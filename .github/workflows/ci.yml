@@ -642,17 +642,92 @@ jobs:
         timeout-minutes: 90
         permissions:
             contents: read
+        env:
+            CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe02ec39f572c652cacfd3
         steps:
             - name: Checkout Code
               uses: actions/checkout@v6
-            - name: Build and Run Confined Helper Kernel
+            - name: Validate confined helper controls
+              run: python3 scripts/test_confined_helper_ci.py
+            - name: Identify confined runner image
+              id: confined_image_key
               run: |
                   set -euo pipefail
-                  python3 scripts/test_confined_helper_ci.py
-                  docker --host unix:///var/run/docker.sock build -t mazewall-confined-ci -f infra/dev/Containerfile .
-                  image=$(docker --host unix:///var/run/docker.sock image inspect --format '{{.Id}}' mazewall-confined-ci)
-                  mkdir -p "$RUNNER_TEMP/mazewall-confined-gradle"
-                  ./scripts/run_confined_helper_tests.sh --image "$image" --gradle-home "$RUNNER_TEMP/mazewall-confined-gradle"
+                  printf '%s\n' "CONFINED_IMAGE_CACHE=$RUNNER_TEMP/mazewall-confined-image" "CONFINED_GRADLE_HOME=$RUNNER_TEMP/mazewall-confined-gradle" >> "$GITHUB_ENV"
+                  hash=$(bash scripts/confined_ci_image.sh key "$CONFINED_BASE_IMAGE")
+                  printf 'hash=%s\n' "$hash" >> "$GITHUB_OUTPUT"
+            - name: Restore confined runner image
+              id: confined_image_cache
+              uses: actions/cache/restore@v4
+              with:
+                  path: ${{ env.CONFINED_IMAGE_CACHE }}
+                  key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
+            - name: Load or build confined runner image
+              id: confined_image
+              run: |
+                  set -euo pipefail
+                  image=$(bash scripts/confined_ci_image.sh prepare "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE")
+                  printf 'id=%s\n' "$image" >> "$GITHUB_OUTPUT"
+            - name: Identify confined Gradle inputs
+              id: confined_gradle_key
+              env:
+                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'buildSrc/src/**') }}
+              run: |
+                  set -euo pipefail
+                  test -n "$BUILD_INPUTS"
+                  printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+            - name: Restore confined Gradle inputs
+              id: confined_gradle_cache
+              uses: actions/cache/restore@v4
+              with:
+                  path: |
+                      ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  key: confined-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  restore-keys: |
+                      confined-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
+            - name: Run fresh Confined Helper Kernel tests
+              id: confined_tests
+              env:
+                  CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
+                  MAZEWALL_CONFINED_GRADLE_PROFILE: "1"
+              run: |
+                  set -euo pipefail
+                  mkdir -p "$CONFINED_GRADLE_HOME"
+                  if [[ ! -d "$CONFINED_GRADLE_HOME" || ! -O "$CONFINED_GRADLE_HOME" || -L "$CONFINED_GRADLE_HOME" ]]; then
+                      echo 'Confined Gradle home must be a directory owned by the runner' >&2
+                      exit 1
+                  fi
+                  invalid=$(find "$CONFINED_GRADLE_HOME" -xdev \( -type l -o ! -uid "$(id -u)" \) -print -quit)
+                  if [[ -n "$invalid" ]]; then
+                      printf 'Unexpected ownership or symlink in confined Gradle home: %q\n' "$invalid" >&2
+                      exit 1
+                  fi
+                  ./scripts/run_confined_helper_tests.sh --image "$CONFINED_IMAGE_ID" --gradle-home "$CONFINED_GRADLE_HOME"
+            - name: Export verified confined runner image
+              id: confined_image_export
+              if: success() && steps.confined_tests.outcome == 'success' && steps.confined_image_cache.outputs.cache-hit != 'true'
+              env:
+                  CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
+              run: bash scripts/confined_ci_image.sh export "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE" "$CONFINED_IMAGE_ID"
+            - name: Save confined runner image
+              if: success() && steps.confined_image_export.outcome == 'success'
+              uses: actions/cache/save@v4
+              with:
+                  path: ${{ env.CONFINED_IMAGE_CACHE }}
+                  key: ${{ steps.confined_image_cache.outputs.cache-primary-key }}
+            - name: Save confined Gradle inputs
+              if: success() && steps.confined_tests.outcome == 'success' && steps.confined_gradle_cache.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v4
+              with:
+                  path: |
+                      ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  key: ${{ steps.confined_gradle_cache.outputs.cache-primary-key }}
             - name: Upload Confined Helper Evidence
               if: always()
               uses: actions/upload-artifact@v4

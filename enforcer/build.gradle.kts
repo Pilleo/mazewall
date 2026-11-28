@@ -1,3 +1,4 @@
+import org.gradle.api.specs.Specs
 import java.io.File
 import java.math.BigDecimal
 
@@ -145,7 +146,7 @@ if (cliTestPatterns.isNotEmpty()) {
     }
 }
 
-fun Test.configureEnforcerIntegrationPrerequisites() {
+fun Test.configureEnforcerIntegrationPrerequisites(includeDemoFixture: Boolean) {
     group = "verification"
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
@@ -155,7 +156,7 @@ fun Test.configureEnforcerIntegrationPrerequisites() {
     if (System.getProperty("debug.enableSelfVerify") == "true") {
         jvmArgs("-Dio.mazewall.selfVerify=true")
     }
-    dependsOn(compileVulnerableRop)
+    if (includeDemoFixture) dependsOn(compileVulnerableRop)
     // issue-20260823-172001: routing hints are emitted at CONFIGURATION time (see
     // cliTestPatterns logic above) because CLI --tests patterns are not visible here.
 }
@@ -187,8 +188,10 @@ fun Test.rejectUnopenableAllLane() {
 
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        configureEnforcerIntegrationPrerequisites()
+        val confined = mazewallKernelLane == "CONFINED"
+        configureEnforcerIntegrationPrerequisites(includeDemoFixture = !confined)
         configureConfinedHelperLane()
+        if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
         rejectUnopenableAllLane()
         description = "Kernel tests that do not install on the JUnit worker JVM"
         useJUnitPlatform {
@@ -200,7 +203,7 @@ val integrationTest =
 
 val integrationTestFreshJvm =
     tasks.register<Test>("integrationTestFreshJvm") {
-        configureEnforcerIntegrationPrerequisites()
+        configureEnforcerIntegrationPrerequisites(includeDemoFixture = true)
         description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
         // Both kernel suites install restrictive filters. Running their worker processes concurrently
         // can deny HotSpot's post-install native-memory commits, so preserve fresh-JVM isolation
