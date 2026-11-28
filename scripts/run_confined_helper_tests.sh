@@ -11,6 +11,8 @@ cd "$root"
 }
 image=$2
 gradle_home=$4
+gradle_profile=${MAZEWALL_CONFINED_GRADLE_PROFILE:-0}
+[[ "$gradle_profile" == 0 || "$gradle_profile" == 1 ]] || exit 2
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ && "$gradle_home" == /* && -d "$gradle_home" && ! -L "$gradle_home" ]] || exit 2
 gradle_home=$(cd "$gradle_home" && pwd -P)
 [[ "$root" != *','* && "$gradle_home" != *','* && "$root" != *$'\n'* && "$gradle_home" != *$'\n'* && "$root" != *$'\r'* && "$gradle_home" != *$'\r'* ]] || {
@@ -71,6 +73,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
     --security-opt no-new-privileges --security-opt "seccomp=$profile" --user 0:0 \
     --pids-limit 1024 --memory 8g --cpus 2 --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
+    --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
     --mount "type=bind,src=$root,dst=$root" --mount "type=bind,src=$gradle_home,dst=/container-gradle-home" \
     --workdir "$root" --entrypoint /usr/bin/timeout "$image" --signal=TERM --kill-after=15s 2700s \
     /bin/sh -c '
@@ -96,7 +99,9 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                 for field in CapInh CapPrm CapEff CapBnd CapAmb; do
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
-                exec ./gradlew :enforcer:integrationTest --rerun -PmazewallKernelLane=CONFINED --no-daemon --no-parallel --max-workers=1
+                set -- :enforcer:integrationTest --rerun -PmazewallKernelLane=CONFINED --no-daemon --no-parallel --max-workers=1
+                if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
+                exec ./gradlew "$@"
             '\'' sh "$1" "$2" "$3" "$4"
     ' sh "$uid" "$gid" "$host_userns" "$receipt")
 [[ "$id" =~ ^[0-9a-f]{64}$ ]] || exit 2
@@ -122,6 +127,21 @@ finish() {
         echo 'source or index changed during run' >&2; status=99;
     }
     printf '%s\n' "$status" > "$receipt/final-exit.txt"
+    if [[ "$gradle_profile" == 1 ]]; then
+        # The CI job owns this checkout. Use only the profile generated during this receipt.
+        local profile_dir="$root/build/reports/profile" profile_result=unavailable
+        local -a profiles=()
+        if [[ -d "$profile_dir" ]]; then
+            mapfile -d '' profiles < <(find "$profile_dir" -maxdepth 1 -type f \
+                -name 'profile-*.html' -newer "$receipt/start-ns.txt" -print0)
+        fi
+        if [[ ${#profiles[@]} == 1 ]] && cp -- "${profiles[0]}" "$receipt/gradle-profile.html"; then
+            profile_result=recorded
+            cp -R -- "$profile_dir/css" "$profile_dir/js" "$receipt/" || true
+        fi
+        printf 'container_and_verification_ns=%s\ngradle_profile=%s\n' \
+            "$(( $(date +%s%N) - started ))" "$profile_result" > "$receipt/timing.txt"
+    fi
     python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$receipt" --uid "$uid" --recursive || status=98
     printf '%s\n' "$status" > "$receipt/final-exit.txt"
     printf 'Receipt: %s\n' "$receipt"

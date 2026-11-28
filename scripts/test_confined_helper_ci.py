@@ -1,11 +1,83 @@
 #!/usr/bin/env python3
-"""Focused negative controls for confined-helper CI result validation."""
+"""Focused controls for confined-helper CI input reuse and result validation."""
 
-import tempfile
+import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 import verify_confined_helper_results as results
+
+
+class ImageCacheTest(unittest.TestCase):
+    def test_prepare_uses_only_a_compatible_image_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            docker = work / "docker"
+            docker.write_text("""#!/usr/bin/env bash
+shift 2
+printf '%s\n' "$*" >> "$DOCKER_CALLS"
+case "$1 $2" in
+    "image inspect") printf '%s\n' "$IMAGE_ID" ;;
+    "image save") printf 'image archive' > "$4" ;;
+esac
+""")
+            docker.chmod(0o755)
+            calls = work / "calls"
+            image = f"sha256:{'1' * 64}"
+            base = f"eclipse-temurin:25-jdk@sha256:{'2' * 64}"
+            env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "IMAGE_ID": image, "DOCKER_CALLS": str(calls)}
+            script = Path(__file__).with_name("confined_ci_image.sh")
+            cache = work / "archive"
+
+            def run(operation: str, base_image: str, *args: str) -> str:
+                result = subprocess.run(
+                    ["bash", script, operation, base_image, cache, *args],
+                    env=env, text=True, capture_output=True, check=True,
+                )
+                return result.stdout.strip()
+
+            self.assertEqual(image, run("prepare", base))
+            self.assertIn("build ", calls.read_text())
+            run("export", base, image)
+            calls.write_text("")
+            self.assertEqual(image, run("prepare", base))
+            self.assertIn("image load ", calls.read_text())
+            self.assertNotIn("build ", calls.read_text())
+            mismatched_id = f"sha256:{'4' * 64}"
+            env["IMAGE_ID"] = mismatched_id
+            calls.write_text("")
+            self.assertEqual(mismatched_id, run("prepare", base))
+            self.assertIn("image load ", calls.read_text())
+            self.assertIn("build ", calls.read_text())
+            env["IMAGE_ID"] = image
+            for changed_base in (f"eclipse-temurin:25-jdk@sha256:{'3' * 64}", base):
+                if changed_base == base:
+                    (cache / "image.tar").write_bytes(b"corrupt archive")
+                calls.write_text("")
+                self.assertEqual(image, run("prepare", changed_base))
+                self.assertIn("build ", calls.read_text())
+                self.assertNotIn("image load ", calls.read_text())
+
+    def test_image_key_changes_with_recipe_or_base(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "scripts/confined_ci_image.sh"
+            script.parent.mkdir()
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            recipe = root / "infra/dev/Containerfile.confined"
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text("first recipe\n")
+            base = f"eclipse-temurin:25-jdk@sha256:{'1' * 64}"
+
+            def key(base_image: str) -> str:
+                return subprocess.check_output(["bash", script, "key", base_image], text=True).strip()
+
+            first = key(base)
+            self.assertRegex(first, r"^[a-f0-9]{64}$")
+            self.assertNotEqual(first, key(f"eclipse-temurin:25-jdk@sha256:{'2' * 64}"))
+            recipe.write_text("updated recipe\n")
+            self.assertNotEqual(first, key(base))
 
 
 class ResultsTest(unittest.TestCase):
@@ -102,6 +174,12 @@ class ResultsTest(unittest.TestCase):
         for args in ([], ["--image", "latest", "--gradle-home", str(self.path)]):
             process = subprocess.run(["bash", str(runner), *args], capture_output=True, check=False)
             self.assertEqual(2, process.returncode)
+        process = subprocess.run(
+            ["bash", runner, "--image", f"sha256:{'1' * 64}", "--gradle-home", self.path],
+            env={**os.environ, "MAZEWALL_CONFINED_GRADLE_PROFILE": "invalid"},
+            capture_output=True, check=False,
+        )
+        self.assertEqual(2, process.returncode)
 
 
 class SecurityReceiptTest(unittest.TestCase):

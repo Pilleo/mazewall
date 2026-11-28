@@ -20,6 +20,7 @@ internal enum class CiCacheViolation(val explanation: String) {
     CONTAINER_CACHE_SAVE("Container cache saves must require successful identity computation"),
     CONTAINER_CACHE_REUSE("Main verification must try compatible optional PR caches before the broad main fallback"),
     CORE_COMPILATION_CACHE("Core PR reruns must overlay only the discovered container Gradle build-cache subtree after the whole-home restore"),
+    CONFINED_CACHE("Confined Helper must reuse only recipe-specific images and allowlisted Gradle inputs saved after fresh verification"),
     SERIAL_VALIDATION("Optional, core and mutation validation must run independently without allowing failure"),
     VALIDATION_RUNNER("All three validation lanes must use ubuntu-26.04 and JDK 25"),
     CODE_CHANGE_FILTER("Core and mutation need unconditional PR-readable code filters including the CI workflow"),
@@ -68,6 +69,7 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
                 )
             }
             CiCacheViolation.CORE_COMPILATION_CACHE -> !hasCoreCompilationCache(containerJobs[1])
+            CiCacheViolation.CONFINED_CACHE -> !hasConfinedCache(workflowJob(workflow, "confined-helper-kernel"))
             CiCacheViolation.SERIAL_VALIDATION -> validationJobs.withIndex().any { (index, job) ->
                 val headers = workflowHeaders(job)
                 headers.filter { it.startsWith("name:") } != listOf("name: ${validationNames[index]}") ||
@@ -135,6 +137,52 @@ private fun hasCoreCompilationCache(core: String): Boolean {
             key: $key
     """.trimIndent() && core.indexOf("- name: Restore Container Gradle Cache") < core.indexOf("- name: Restore Core Integration Compilation Cache") &&
         core.indexOf("- name: Verify Workspace and Cache Ownership") < core.indexOf("- name: Save Core Integration Compilation Cache")
+}
+
+private fun hasConfinedCache(job: String): Boolean {
+    val imagePath = "${'$'}{{ env.CONFINED_IMAGE_CACHE }}"
+    val imageKey = "confined-image-v1-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image_key.outputs.hash }}"
+    val gradleHome = "${'$'}{{ env.CONFINED_GRADLE_HOME }}"
+    val gradleKeyPrefix = "confined-gradle-v1-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-" +
+        "${'$'}{{ steps.confined_image.outputs.id }}-${'$'}{{ steps.confined_gradle_key.outputs.hash }}-"
+    val gradlePaths = listOf(
+        "path: |", "$gradleHome/wrapper/dists", "$gradleHome/caches/modules-2/files-2.1",
+        "$gradleHome/caches/modules-2/metadata-*", "$gradleHome/caches/build-cache-1",
+    )
+    val verified = "success() && steps.confined_tests.outcome == 'success'"
+    val steps = listOf(
+        "Restore confined runner image", "Load or build confined runner image", "Restore confined Gradle inputs",
+        "Run fresh Confined Helper Kernel tests", "Export verified confined runner image", "Save confined runner image",
+        "Save confined Gradle inputs",
+    )
+    val offsets = steps.map { job.indexOf("- name: $it\n") }
+    fun body(name: String): String = workflowStep(job, name).trimIndent().trim()
+    fun lines(name: String): List<String> = body(name).lines().map(String::trim)
+    val tests = lines("Run fresh Confined Helper Kernel tests")
+    return offsets.all { it >= 0 } && offsets.zipWithNext().all { (first, second) -> first < second } &&
+        workflowHeaders(job).any { it.matches(Regex("CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:[a-f0-9]{64}")) } &&
+        "id: confined_tests" in tests && tests.none { it.startsWith("if:") || it.startsWith("continue-on-error:") } &&
+        tests.any { it.startsWith("./scripts/run_confined_helper_tests.sh ") } &&
+        body("Restore confined runner image") == """
+            id: confined_image_cache
+            uses: actions/cache/restore@v4
+            with:
+                path: $imagePath
+                key: $imageKey
+        """.trimIndent() && lines("Restore confined Gradle inputs") ==
+        (listOf("id: confined_gradle_cache", "uses: actions/cache/restore@v4", "with:") + gradlePaths +
+            listOf("key: $gradleKeyPrefix${'$'}{{ github.sha }}", "restore-keys: |", gradleKeyPrefix)) &&
+        body("Export verified confined runner image").lineSequence().any {
+            it == "if: $verified && steps.confined_image_cache.outputs.cache-hit != 'true'"
+        } && body("Save confined runner image") == """
+            if: success() && steps.confined_image_export.outcome == 'success'
+            uses: actions/cache/save@v4
+            with:
+                path: $imagePath
+                key: ${'$'}{{ steps.confined_image_cache.outputs.cache-primary-key }}
+        """.trimIndent() && lines("Save confined Gradle inputs") ==
+        (listOf("if: $verified && steps.confined_gradle_cache.outputs.cache-hit != 'true'", "uses: actions/cache/save@v4", "with:") +
+            gradlePaths + "key: ${'$'}{{ steps.confined_gradle_cache.outputs.cache-primary-key }}")
 }
 
 private fun workflowJob(workflow: String, job: String): String =

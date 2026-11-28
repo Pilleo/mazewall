@@ -332,6 +332,19 @@ launches a container. The narrow cache remains PR-scoped and does not include
 dependency metadata, transforms, NVD data, native executions, or the trusted
 default-branch container-home archive.
 
+Confined Helper uses its own minimal JDK 25 Docker recipe. Its exact image
+cache key covers the pinned Temurin digest, recipe and image helper. The helper
+checks the archive digest and loaded image ID before starting the test runner.
+A separate Gradle cache keeps only wrapper distributions, dependency artifacts
+and metadata, and task outputs from cacheable work. Its restore prefix includes
+the Docker image ID and the build input digest. Both caches save after the job
+verifies fresh kernel results. Update the pinned base digest to refresh the runner.
+
+The confined task runs with `--rerun` and Gradle task output caching disabled
+for the test task itself. Its receipt records container wall time and captures the
+Gradle profile when available. Use the profile's dependency, task and test timing
+alongside the cache transfer and image preparation steps when comparing CI runs.
+
 The host Core gate executes `:unitCheck` and `:verifyGradleReproducibility` in
 one bounded Gradle invocation. Its configuration-cache proof primes and replays
 that same graph with `--dry-run`; no task action is re-executed by the proof, and

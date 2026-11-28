@@ -11,6 +11,7 @@ object CiCachePolicyTest {
         verifySharedCodeFilter()
         verifyDecoupledSecurityContract()
         verifyCoreIntegrationCompilationOverlay()
+        verifyConfinedCache()
         verifyOptionalJoin()
         verifyOptionalDiagnostics()
         verifyBuildLogicLane()
@@ -205,13 +206,18 @@ object CiCachePolicyTest {
             val actualSecurity = job(actualWorkflow, "security-check")
             val actualBuildLogic = job(actualWorkflow, "build-logic-validation")
             val actualGo = job(actualWorkflow, "go-validation")
+            val actualConfined = job(actualWorkflow, "confined-helper-kernel")
             val optionalUpload = "            - name: Upload Optional JUnit Diagnostics\n" +
                 step(job(actualWorkflow, "optional-integrations"), "Upload Optional JUnit Diagnostics").trimEnd()
             val fixtureFilter = step(job(legacy, "core-quality"), "Check file changes").trimEnd()
             val securityFixture = actualSecurity.replace(step(actualSecurity, "Check file changes").trimEnd(), fixtureFilter)
             legacy
                 .replace("    core-quality:\n", optionalUpload + "\n    core-quality:\n")
-                .replace("    optional-integrations:\n", securityFixture.trimEnd() + "\n" + actualBuildLogic.trimEnd() + "\n" + actualGo.trimEnd() + "\n    optional-integrations:\n")
+                .replace(
+                    "    optional-integrations:\n",
+                    listOf(securityFixture, actualBuildLogic, actualGo, actualConfined)
+                        .joinToString("\n") { it.trimEnd() } + "\n    optional-integrations:\n",
+                )
                 .replace("needs: [core-quality, mutation-tests]", "needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]")
                 .replace(
                     "            - name: Require Core and Mutation Success\n" + step(job(legacy, "build-test-publish"), "Require Core and Mutation Success").trimEnd(),
@@ -565,6 +571,27 @@ object CiCachePolicyTest {
             val mutated = workflow.replace(upload, upload.replace(required, "missing"))
             check(mutated != workflow && ciCachePolicyViolations(mutated).any { it.name == "OPTIONAL_DIAGNOSTICS" }) {
                 "Missing failure diagnostics must be refused: $required"
+            }
+        }
+    }
+
+    private fun verifyConfinedCache() {
+        val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
+        val workflow = repository.resolve(".github/workflows/ci.yml").readText()
+        val lane = job(workflow, "confined-helper-kernel")
+        val mutations = listOf(
+            "/caches/build-cache-1" to "/caches",
+            "/caches/modules-2/metadata-*" to "/build/test-results",
+            " && steps.confined_tests.outcome == 'success'" to "",
+            "id: confined_tests\n" to "id: confined_tests\n              continue-on-error: true\n",
+            "steps.confined_image_key.outputs.hash }}\n" to "steps.confined_image_key.outputs.hash }}\n                  restore-keys: confined-image-v1-\n",
+            "steps.confined_image.outputs.id }}-" to "",
+            "steps.confined_gradle_key.outputs.hash }}-" to "",
+        )
+        for ((original, replacement) in mutations) {
+            val changed = lane.replace(original, replacement)
+            check(changed != lane && CiCacheViolation.CONFINED_CACHE in ciCachePolicyViolations(workflow.replace(lane, changed))) {
+                "Confined cache policy must reject changing '$original' to '$replacement'"
             }
         }
     }

@@ -1,9 +1,6 @@
+import org.gradle.api.specs.Specs
 import java.io.File
 import java.math.BigDecimal
-import java.nio.file.FileSystemException
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 
 plugins {
     id("mazewall.quality-conventions")
@@ -149,7 +146,7 @@ if (cliTestPatterns.isNotEmpty()) {
     }
 }
 
-fun Test.configureEnforcerIntegrationPrerequisites() {
+fun Test.configureEnforcerIntegrationPrerequisites(includeDemoFixture: Boolean) {
     group = "verification"
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
@@ -159,7 +156,7 @@ fun Test.configureEnforcerIntegrationPrerequisites() {
     if (System.getProperty("debug.enableSelfVerify") == "true") {
         jvmArgs("-Dio.mazewall.selfVerify=true")
     }
-    dependsOn(compileVulnerableRop)
+    if (includeDemoFixture) dependsOn(compileVulnerableRop)
     // issue-20260823-172001: routing hints are emitted at CONFIGURATION time (see
     // cliTestPatterns logic above) because CLI --tests patterns are not visible here.
 }
@@ -183,44 +180,18 @@ fun Test.configureConfinedHelperLane() {
         "CONFINED" -> filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
     }
 }
-// END confined helper CI routing
-
-fun mapFilesOpenDenied(): Boolean {
-    val dir = Path.of("/proc/self/map_files")
-    if (!Files.isDirectory(dir)) return false
-    val entry =
-        Files.newDirectoryStream(dir).use { stream ->
-            val entries = stream.iterator()
-            if (entries.hasNext()) entries.next() else null
-        }
-    if (entry == null) return false
-    return try {
-        Files.newByteChannel(entry, StandardOpenOption.READ).close()
-        false
-    } catch (failure: FileSystemException) {
-        val reason = failure.reason ?: failure.message.orEmpty()
-        reason.contains("not permitted") || reason.contains("Permission denied")
-    }
-}
 
 fun Test.rejectUnopenableAllLane() {
-    if (mazewallKernelLane != "ALL") return
-    // Probe at execution. A configuration-time directory listing is a changing cache input.
-    doFirst {
-        if (mapFilesOpenDenied()) {
-            error(
-                "Lane ALL cannot open /proc/self/map_files on this host. " +
-                    "From the checkout root, ./gradlew build runs BASELINE here and CONFINED in Docker. " +
-                    "Host only: -PmazewallKernelLane=BASELINE",
-            )
-        }
-    }
+    if (mazewallKernelLane == "ALL") doFirst(io.mazewall.build.MapFilesAccessCheckAction())
 }
+// END confined helper CI routing
 
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        configureEnforcerIntegrationPrerequisites()
+        val confined = mazewallKernelLane == "CONFINED"
+        configureEnforcerIntegrationPrerequisites(includeDemoFixture = !confined)
         configureConfinedHelperLane()
+        if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
         rejectUnopenableAllLane()
         description = "Kernel tests that do not install on the JUnit worker JVM"
         useJUnitPlatform {
@@ -232,7 +203,7 @@ val integrationTest =
 
 val integrationTestFreshJvm =
     tasks.register<Test>("integrationTestFreshJvm") {
-        configureEnforcerIntegrationPrerequisites()
+        configureEnforcerIntegrationPrerequisites(includeDemoFixture = true)
         description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
         // Both kernel suites install restrictive filters. Running their worker processes concurrently
         // can deny HotSpot's post-install native-memory commits, so preserve fresh-JVM isolation
