@@ -4,11 +4,20 @@ Read [STABILITY.md](STABILITY.md) and the [threat model](docs/internals/designs/
 
 ---
 
-## 0.1.0 Stable Release: Process-Wide Execution Lockdown (`io.mazewall:mazewall-lockdown`)
+## Developer preview
 
-For the `0.1.0` release, `:lockdown` (`io.mazewall:mazewall-lockdown`, JPMS module `io.mazewall.lockdown`) is the standalone, supported stable library. Callers can choose between curated presets (`ProcessPolicy.elasticsearch(...)`, `ProcessPolicy.openSearch(...)`, `ProcessPolicy.denyProcessCreation(...)`, or `ProcessPolicy.fromPreset(LockdownPreset.MAZEWALL_STRICT, ...)`) and immutably add or remove individual syscalls via `.block(...)` / `.unblock(...)` over `LockdownSyscall`. Across every thread in the JVM process, the installed filter blocks the configured syscalls plus `prctl` subcommands outside the 6 safe options (`PR_SET_NAME`, `PR_GET_NAME`, `PR_GET_SECCOMP`, `PR_SET_SECCOMP`, `PR_SET_NO_NEW_PRIVS`, `PR_GET_NO_NEW_PRIVS`) with `EPERM`, and returns `ENOSYS` for `clone3` (falling back to `clone`).
+Start with the [Enforcer and Profiler quickstarts](README.md#quickstart-process-wide-lockdown).
+Use [local snapshot installation](#installation) and see the [preview runtime
+scope](STABILITY.md#developer-preview) for qualification details.
 
-### Supported Matrix (`:lockdown` `0.1.0`)
+## Legacy standalone Lockdown
+
+The standalone snapshot uses `io.mazewall:mazewall-lockdown` and exports
+`io.mazewall.lockdown` on the module path. See the
+[legacy API reference](docs/public-api.md) for custom policies and the curated
+presets. Across every thread in the JVM process, the installed filter blocks the configured syscalls plus `prctl` subcommands outside the 6 safe options (`PR_SET_NAME`, `PR_GET_NAME`, `PR_GET_SECCOMP`, `PR_SET_SECCOMP`, `PR_SET_NO_NEW_PRIVS`, `PR_GET_NO_NEW_PRIVS`) with `EPERM`, and returns `ENOSYS` for `clone3` (falling back to `clone`).
+
+### Legacy Lockdown qualification targets
 
 | Requirement | Supported |
 |---|---|
@@ -19,7 +28,7 @@ For the `0.1.0` release, `:lockdown` (`io.mazewall:mazewall-lockdown`, JPMS modu
 
 ### Gradle Dependency
 
-Once published, `0.1.0` will be available from GitHub Packages, not Maven Central. GitHub requires authentication even for public Maven packages. Set `gpr.user` to your GitHub username and `gpr.key` to a personal access token (classic) with `read:packages` in your user-level `~/.gradle/gradle.properties`. Do not commit credentials. Maven Central below supplies dependencies such as `kotlin-stdlib`, not Mazewall.
+The standalone `0.1.0-SNAPSHOT` publication uses GitHub Packages. GitHub requires authentication even for public Maven packages. Set `gpr.user` to your GitHub username and `gpr.key` to a personal access token (classic) with `read:packages` in your user-level `~/.gradle/gradle.properties`. Do not commit credentials. Maven Central below supplies dependencies such as `kotlin-stdlib`, not Mazewall.
 
 ```kotlin
 repositories {
@@ -39,7 +48,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.mazewall:mazewall-lockdown:0.1.0")
+    implementation("io.mazewall:mazewall-lockdown:0.1.0-SNAPSHOT")
 }
 ```
 
@@ -89,7 +98,7 @@ java --enable-native-access=io.mazewall.lockdown --module-path 'app.jar:libs' \
 ```
 
 - Use `RuntimeProfile.HOTSPOT_JIT` on standard HotSpot JVMs so JIT compilation can continue allocating executable code-cache pages.
-- `RuntimeProfile.NATIVE_IMAGE` also denies new executable `mmap`/`mprotect`/`pkey_mprotect` mappings. The policy has been exercised on interpreted HotSpot; an actual GraalVM Native Image deployment is not qualified for `0.1.0`. Once `NATIVE_IMAGE` is installed, attempting to relax back to `HOTSPOT_JIT` fails closed with `MazewallInstallationException`.
+- `RuntimeProfile.NATIVE_IMAGE` also denies new executable `mmap`/`mprotect`/`pkey_mprotect` mappings. The policy has been exercised on interpreted HotSpot; qualification of an actual GraalVM Native Image deployment is outside the legacy test matrix. Once `NATIVE_IMAGE` is installed, attempting to relax back to `HOTSPOT_JIT` fails closed with `MazewallInstallationException`.
 - **Startup verification:** Default installation checks `prctl(PR_GET_SECCOMP) == 2` and `getpid()` liveness without firing synthetic denied syscalls; pass `-Dio.mazewall.selfVerify=true` in CI/staging to enable active denied-syscall probing.
 - **Container `no_new_privs`:** If an outer profile denies setting this bit, lockdown proceeds only after confirming it is already set. The outer profile must still permit TSYNC installation. Test your exact deployment profile before relying on lockdown there.
 - **Incompatible JVM flags:** No-exec policies reject `-XX:OnError=...` and `-XX:OnOutOfMemoryError=...` at pre-install validation time; use `-XX:+ExitOnOutOfMemoryError` or `-XX:+CrashOnOutOfMemoryError` so OOM handling does not attempt a blocked fork/exec shell spawn.
@@ -97,9 +106,9 @@ java --enable-native-access=io.mazewall.lockdown --module-path 'app.jar:libs' \
 
 ---
 
-## Experimental In-Repository Evaluation (`:enforcer` and `:profiler`, unpublished in `0.1.0`)
+## Evaluate Enforcer and Profiler
 
-The remainder of this guide covers evaluating kernel-enforced per-worker restrictions and automated profiling using the unpublished `0.1.0-SNAPSHOT` `:enforcer` and `:profiler` modules.
+Use the local `0.1.0-SNAPSHOT` builds to evaluate process lockdown, experimental worker containment, and profiling.
 
 ---
 
@@ -127,12 +136,12 @@ Kotlin **2.4.20** (the producer version is in [the version catalog](gradle/libs.
 ### Option 1: Build locally (recommended for evaluation)
 
 With JDK 25 selected through `JAVA_HOME`, clone the repository and publish the
-enforcer and its platform dependency to your local Maven repository:
+Platform, Enforcer, and Profiler artifacts to your local Maven repository:
 
 ```bash
 git clone https://github.com/Pilleo/mazewall.git
 cd mazewall
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :profiler:publishToMavenLocal
 ```
 
 This builds the library artifacts without installing containment in your application
@@ -156,12 +165,13 @@ dependencyResolutionManagement {
 // build.gradle.kts
 dependencies {
     implementation("io.mazewall:enforcer:0.1.0-SNAPSHOT")
+    testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")
 }
 ```
 
 Use `--enable-native-access=ALL-UNNAMED` when running a classpath application that
 installs containment. Installing the dependency alone does not apply any policy;
-continue with the trusted bootstrap and owned-worker example below.
+continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown) or the owned-worker evaluation below.
 
 ### Option 2: JitPack (on-demand builds)
 

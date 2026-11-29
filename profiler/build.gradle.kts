@@ -899,8 +899,8 @@ val plantumlConfig = configurations.create("plantumlConfig")
 
 dependencies {
     plantumlConfig(libs.plantuml.core)
-    implementation(project(":platform"))
-    implementation(project(":enforcer"))
+    api(project(":platform"))
+    api(project(":enforcer"))
     implementation(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
 

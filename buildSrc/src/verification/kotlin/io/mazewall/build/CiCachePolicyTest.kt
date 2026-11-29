@@ -16,6 +16,7 @@ object CiCachePolicyTest {
         verifyOptionalDiagnostics()
         verifyBuildLogicLane()
         verifyGoLane()
+        verifyPreviewPublication()
         val valid = """
             cache-read-only: false
             dependency-check-data
@@ -464,6 +465,20 @@ object CiCachePolicyTest {
         }
         check(failures.isEmpty()) { failures.joinToString("\n") }
         println("CI policy: cache/graph regressions, required security/build-logic/Go/integration checks, join projections, default-push publication and PR-only cancellation passed.")
+    }
+
+    private fun verifyPreviewPublication() {
+        val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
+        val workflow = repository.resolve(".github/workflows/ci.yml").readText()
+        check(CiCacheViolation.PREVIEW_PUBLICATION !in ciCachePolicyViolations(workflow))
+        val mutations = listOf(
+            workflow.replace("needs: [build-test-publish]", "needs: [core-quality]"),
+            workflow.replace("-PpreviewRemote=true verifyPreview", "-PpreviewRemote=true"),
+            workflow.replace(":profiler:publishMavenJavaPublicationToPreviewPackagesRepository", ""),
+        )
+        for (mutation in mutations) {
+            check(CiCacheViolation.PREVIEW_PUBLICATION in ciCachePolicyViolations(mutation))
+        }
     }
 
     private fun verifyCoreIntegrationCompilationOverlay() {

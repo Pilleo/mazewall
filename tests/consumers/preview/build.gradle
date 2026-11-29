@@ -1,0 +1,88 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.4.20'
+}
+
+kotlin { jvmToolchain(25) }
+
+def version = providers.gradleProperty('previewVersion').get()
+if (!(version ==~ /0\.1\.0-alpha\.[1-9]\d*/)) {
+    throw new GradleException("Invalid preview version: ${version}")
+}
+def remote = providers.gradleProperty('previewRemote').getOrElse('false').toBoolean()
+def location = remote
+    ? uri('https://maven.pkg.github.com/pilleo/mazewall')
+    : uri(providers.gradleProperty('previewRepository').get())
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = location
+                if (remote) {
+                    credentials {
+                        username = providers.environmentVariable('MAZEWALL_PACKAGE_READER').get()
+                        password = providers.environmentVariable('MAZEWALL_PACKAGE_READ_KEY').get()
+                    }
+                }
+            }
+        }
+        filter { includeGroup('io.mazewall') }
+    }
+    mavenCentral()
+}
+
+configurations {
+    profilerOnlyCompile {
+        canBeConsumed = false
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
+    }
+}
+
+dependencies {
+    implementation "io.mazewall:enforcer:${version}"
+    testImplementation "io.mazewall:profiler:${version}"
+    profilerOnlyCompile "io.mazewall:profiler:${version}"
+}
+
+tasks.register('verifyPreviewClasspaths') {
+    doLast {
+        [compileClasspath: ['enforcer', 'platform'],
+         runtimeClasspath: ['enforcer', 'platform'],
+         profilerOnlyCompile: ['enforcer', 'platform', 'profiler'],
+         testRuntimeClasspath: ['enforcer', 'platform', 'profiler']].each { name, expected ->
+            def artifacts = configurations[name].resolvedConfiguration.resolvedArtifacts
+                .findAll { it.moduleVersion.id.group == 'io.mazewall' }
+            assert artifacts.collect { it.moduleVersion.id.name }.toSet() == expected.toSet()
+            artifacts.each { artifact ->
+                assert artifact.moduleVersion.id.version == version
+                if (!remote) {
+                    def id = artifact.moduleVersion.id
+                    def staged = new File(new File(location), "io/mazewall/${id.name}/${version}/${id.name}-${version}.jar")
+                    assert artifact.file.canonicalFile == staged.canonicalFile
+                }
+                logger.lifecycle("${name}: ${artifact.moduleVersion.id}")
+            }
+        }
+    }
+}
+
+def verifyEnforcer = tasks.register('verifyEnforcer', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'preview.EnforcerQuickstart'
+}
+
+def verifyProfiler = tasks.register('verifyProfiler', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'preview.ProfilerQuickstartKt'
+}
+
+tasks.withType(JavaExec).configureEach {
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '--illegal-native-access=deny'
+    timeout = java.time.Duration.ofSeconds(60)
+    dependsOn 'verifyPreviewClasspaths'
+}
+
+tasks.register('verifyPreview') {
+    dependsOn verifyEnforcer, verifyProfiler
+}

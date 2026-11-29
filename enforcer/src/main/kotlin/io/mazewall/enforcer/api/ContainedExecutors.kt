@@ -69,7 +69,7 @@ import java.util.logging.Logger
  */
 public object ContainedExecutors {
     private val logger = Logger.getLogger(ContainedExecutors::class.java.name)
-    private val processLock = Any()
+    private val processLock = ContainmentStateRegistry.processInstallationLock
 
     init {
         // Pre-load exception-related classes to avoid NoClassDefFoundError when classloading under active seccomp
@@ -179,7 +179,7 @@ public object ContainedExecutors {
      */
     public fun installOnProcess(vararg policies: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): io.mazewall.enforcer.api.InstallationReceipt {
         val combined = acceptedProcessDefinition(policies.map { it.definition })
-        return installInternal(true, combined)
+        return synchronized(processLock) { installInternal(true, combined) }
     }
 
     internal fun installOnProcess(
@@ -187,7 +187,7 @@ public object ContainedExecutors {
         environment: InstallationEnvironment,
     ): InstallationReceipt {
         policy.claimProcessScope()
-        return installInternal(true, policy, environment = environment)
+        return synchronized(processLock) { installInternal(true, policy, environment = environment) }
     }
 
     /**
@@ -210,7 +210,7 @@ public object ContainedExecutors {
         check(!combined.enforceLandlock || environment.platform.capabilities.matrix.landlockTsyncSupported) {
             "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
         }
-        val receipt = installInternal(true, combined, environment = environment).requireInstalled()
+        val receipt = synchronized(processLock) { installInternal(true, combined, environment = environment).requireInstalled() }
         check(!combined.enforceLandlock || receipt.landlockApplied) { "Dedicated process Landlock was not applied" }
         return receipt
     }
@@ -233,11 +233,10 @@ public object ContainedExecutors {
      * - Native stages publish their successful irreversible changes before verification or
      *   diagnostics. Failures expose partial progress; neither this installer nor its wrappers
      *   rewind the registry to a pre-install snapshot.
-     * - Merging the two phases into one critical section was evaluated and rejected: Java monitors
-     *   are reentrant (no self-deadlock either way), and the worst-case lock-hold time is already
-     *   bounded by the supervised-filter handshake that runs inside the lock today. The daemon
-     *   spawn ([io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager.getOrSpawnSharedDaemon])
-     *   deliberately happens before any locking.
+     * - Process-wide installation holds the same monitor as the dedicated lockdown installer
+     *   through planning, publication, verification, and failure recording. Process-wide
+     *   supervision is rejected before daemon startup. Thread-scoped supervision spawns its
+     *   daemon before acquiring the monitor for filter installation.
      */
     private sealed interface InstallationScoping {
         class Legacy(

@@ -138,6 +138,32 @@ from the JDK 22+ application runtime requirement.
 
 ## Core API Usage
 
+### Process-wide lockdown at startup
+
+For the Enforcer preview on Linux x86-64 with HotSpot JDK 25, call
+`ProcessLockdown.install` from a platform thread during trusted startup.
+Enable native access with `--enable-native-access=ALL-UNNAMED` for classpath use.
+
+```java
+import io.mazewall.enforcer.api.ProcessLockdown;
+import io.mazewall.enforcer.api.RuntimeProfile;
+
+var installation = ProcessLockdown.install(
+    ProcessLockdown.Preset.MAZEWALL,
+    RuntimeProfile.HOTSPOT_JIT
+);
+System.out.println(installation.getFilterDepth());
+```
+
+The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and
+`MAZEWALL_STRICT`. They match the [standalone Lockdown presets](../lockdown/README.md).
+The `MAZEWALL` preset denies execution of external programs, so finish any
+required child-process startup before installing it. Installation is irreversible,
+requires kernel thread synchronization, and throws on refusal or failure.
+If installation throws, abort startup because a filter may already be active.
+
+### Managed workers and caller-owned executors
+
 `ManagedRuntime` owns prepared synchronous worker generations. `ContainedExecutors`
 provides manual installation and adapters for caller-owned `ExecutorService` instances.
 Wrapped tasks check `InstallationReceipt.requireInstalled()` before entering their

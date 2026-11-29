@@ -31,7 +31,8 @@ internal enum class CiCacheViolation(val explanation: String) {
     GO_VALIDATION("Opt-in Go tests and pinned vulnerability scanning must stay flag-gated, bounded and fail closed for both modules"),
     REQUIRED_CHECK_JOIN("The unchanged required check must always evaluate and require core, mutation, security, build-logic, optional-integration, confined-helper and enabled Go validation success"),
     PUBLISH_GRAPH("Publication must publish only verified :lockdown after core, mutation, security, build-logic, and confined-helper validations succeed on a default-branch push without coupling to optional integrations"),
-    PACKAGE_WRITE_SCOPE("Only the publication job may have package-write permission"),
+    PREVIEW_PUBLICATION("Preview tags require the full quality gate, staged consumers, three explicit publications, and a separate read-only consumer check"),
+    PACKAGE_WRITE_SCOPE("Only validated publication jobs may have package-write permission"),
     PR_RUN_CONCURRENCY("Only superseded PR runs may cancel; push runs need separate run-ID groups"),
 }
 
@@ -89,8 +90,14 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
             CiCacheViolation.GO_VALIDATION -> !hasGoValidation(workflow)
             CiCacheViolation.REQUIRED_CHECK_JOIN -> !hasRequiredCheckJoin(join)
             CiCacheViolation.PUBLISH_GRAPH -> !hasGatedPublication(workflow, containerJobs[1], join)
+            CiCacheViolation.PREVIEW_PUBLICATION -> !hasGatedPreviewPublication(workflow)
             CiCacheViolation.PACKAGE_WRITE_SCOPE -> {
-                val outsidePublication = workflow.replace(workflowJobBlock(workflow, "publish"), "")
+                val outsideLegacy = workflow.replace(workflowJobBlock(workflow, "publish"), "")
+                val outsidePublication = if (hasGatedPreviewPublication(workflow)) {
+                    outsideLegacy.replace(workflowJobBlock(workflow, "publish-preview"), "")
+                } else {
+                    outsideLegacy
+                }
                 val packageWrite = Regex("(?m)^\\s*(?:packages:\\s*write\\b|permissions:.*(?:write-all|packages:\\s*write\\b))")
                 packageWrite.containsMatchIn(outsidePublication)
             }
@@ -105,6 +112,40 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
             }
         }
     }
+}
+
+private fun hasGatedPreviewPublication(workflow: String): Boolean {
+    val publish = workflowJob(workflow, "publish-preview")
+    val verify = workflowJob(workflow, "verify-preview-packages")
+    val tagFilter = "tags: ['v0.1.0-alpha.*']"
+    val uploadTasks = listOf("platform", "enforcer", "profiler").map { ":$it:publishMavenJavaPublicationToPreviewPackagesRepository" }
+    val previewUpload = Regex(":[a-zA-Z0-9:_-]+:publish[a-zA-Z0-9]+ToPreviewPackagesRepository")
+    if (publish.isEmpty() && verify.isEmpty() && tagFilter !in workflow && !previewUpload.containsMatchIn(workflow)) return true
+
+    val publishHeaders = workflowHeaders(publish)
+    val verifyHeaders = workflowHeaders(verify)
+    val stage = workflowStep(publish, "Stage Preview Publications")
+    val stagedConsumer = workflowStep(publish, "Verify Staged Preview Quickstarts")
+    val upload = workflowStep(publish, "Upload Preview to GitHub Packages")
+    val remoteConsumer = workflowStep(verify, "Resolve Published Artifacts and Run Quickstarts")
+    val stageIndex = publish.indexOf("- name: Stage Preview Publications")
+    val consumerIndex = publish.indexOf("- name: Verify Staged Preview Quickstarts")
+    val uploadIndex = publish.indexOf("- name: Upload Preview to GitHub Packages")
+    return tagFilter in workflow.substringBefore("jobs:") &&
+        publishHeaders.filter { it.startsWith("if:") } ==
+            listOf("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.1.0-alpha.')") &&
+        publishHeaders.filter { it.startsWith("needs:") } == listOf("needs: [build-test-publish]") &&
+        verifyHeaders.filter { it.startsWith("needs:") } == listOf("needs: [publish-preview]") &&
+        verifyHeaders.none { it.startsWith("if:") } &&
+        (publish.lineSequence() + verify.lineSequence()).none { it.trimStart().startsWith("continue-on-error:") } &&
+        "packages: write" in publishHeaders && "packages: read" in verifyHeaders &&
+        "git merge-base --is-ancestor" in workflowStep(publish, "Validate Preview Tag") &&
+        stageIndex >= 0 && consumerIndex > stageIndex && uploadIndex > consumerIndex &&
+        listOf("platform", "enforcer", "profiler").all { ":$it:publishMavenJavaPublicationToConsumerBaselineRepository" in stage } &&
+        "verifyPreview" in stagedConsumer && "-PpreviewRepository=" in stagedConsumer &&
+        previewUpload.findAll(workflow).map { it.value }.toList() == uploadTasks &&
+        uploadTasks.all { it in upload } &&
+        "--gradle-user-home" in remoteConsumer && "-PpreviewRemote=true verifyPreview" in remoteConsumer
 }
 
 private fun hasCoreCompilationCache(core: String): Boolean {

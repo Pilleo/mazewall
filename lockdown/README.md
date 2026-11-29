@@ -7,14 +7,15 @@ across the entire JVM process, including existing and future threads. That
 removes one capability compromised code could otherwise use.
 
 `:lockdown` exists to deliver this protection as a standalone library. It is
-the only artifact planned for `0.1.0` (`io.mazewall:mazewall-lockdown`), with
+available as a legacy snapshot (`io.mazewall:mazewall-lockdown`), with
 `kotlin-stdlib` as its only runtime dependency. You do not need the experimental
-worker sandbox, Landlock, profiler, or Portal runtime.
+worker sandbox, Landlock, profiler, or Portal runtime. For the developer preview,
+see the [Enforcer quickstart](../README.md#quickstart-process-wide-lockdown).
 
 ## Install at startup
 
 Follow the [installation guide](../GETTING_STARTED.md#gradle-dependency) for
-GitHub Packages or a local snapshot. The `0.1.0` qualification targets are
+GitHub Packages or a local snapshot. The legacy qualification targets are
 HotSpot JDK 22 and 25 on Linux x86_64. Grant native access to `io.mazewall.lockdown`
 on the module path or `ALL-UNNAMED` on the classpath.
 

@@ -1,0 +1,13 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+}
+
+kotlin { jvmToolchain(providers.gradleProperty('consumerJdk').getOrElse('25').toInteger()) }
+
+dependencies {
+    implementation "io.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
+}
+
+tasks.named('check') {
+    dependsOn 'consumerEnvironment', 'classes'
+}

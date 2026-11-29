@@ -106,6 +106,28 @@ native profile→install→post-install-JIT proof remains a separate gate.
 `snippetSnapshot` selects a retained pre-change source directory only for diagnostic
 compilation; acceptance extracts live guide text without that property.
 
+## Profiler publication API and dependency scope
+
+When staging a new candidate, add
+`:profiler:publishAllPublicationsToConsumerBaselineRepository` to the Platform
+and Enforcer publication tasks above. Then run the independent JDK 25 checks
+against that same file repository and version:
+
+```bash
+flock "$lock" ./gradlew -p tests/consumers --console=plain \
+  --no-configuration-cache --no-build-cache \
+  -PincludeProfilerApi=true -PconsumerJdk=25 \
+  -PconsumerRepository="$repository" -PconsumerVersion="$version" \
+  :profiler-api:check :java-api:verifyProfilerTestScope
+```
+
+For a new coordinate, first run the same command with `--write-locks`, review
+the generated locks, then run without that flag. The Profiler fixture declares
+only Profiler and compiles Java and Kotlin calls returning `Policy` and
+`Set<Syscall>`. The Java Enforcer fixture declares Profiler only for tests and
+checks both compile and runtime classpaths. Both checks require the staged
+Maven artifacts. They run without installing kernel filters.
+
 ## Recorded candidate and historical locks
 
 The checked-in candidate locks under
@@ -122,6 +144,30 @@ historical locks to make a new candidate resolve.
 Native packaged enforcement, Portal executables, merged-final-source publication,
 and framework application behavior belong to subsequent coordinated release
 gates. No remote repository availability is established by this local gate.
+
+## Developer preview release check
+
+The preview tag workflow stages Platform, Enforcer, and Profiler at the exact
+tag version. It copies the fixture in [`preview/`](preview/) outside the checkout
+and runs it with JDK 25 before uploading the three explicit publications.
+The same fixture runs again from GitHub Packages with a fresh Gradle home and
+read-only package access. The runtime checks use disposable JVMs and require
+Linux seccomp thread synchronization and `USER_NOTIF`.
+
+To run the staged check locally, use the three-module staging command above
+with a preview version such as `0.1.0-alpha.1`. Then run:
+
+```bash
+consumer=$(mktemp -d)
+cp -R tests/consumers/preview/. "$consumer"
+./gradlew -p "$consumer" --no-configuration-cache \
+  -PpreviewVersion="$version" -PpreviewRepository="$repository" verifyPreview
+```
+
+The fixture checks that Enforcer keeps Profiler off its application runtime
+classpath and that Profiler exposes Enforcer and Platform on its own compile
+classpath. It also verifies live process lockdown and a file observation in
+the synchronous profiler.
 
 ## Standalone `:lockdown` packaged consumer (`tests/consumers/lockdown/`)
 

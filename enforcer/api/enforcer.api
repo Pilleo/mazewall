@@ -547,6 +547,26 @@ public abstract interface class io/mazewall/enforcer/api/PolicyState$Compiled : 
 public abstract interface class io/mazewall/enforcer/api/PolicyState$Uncompiled : io/mazewall/enforcer/api/PolicyState {
 }
 
+public final class io/mazewall/enforcer/api/ProcessLockdown {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/ProcessLockdown;
+	public static final fun install (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessLockdown$Installation;
+}
+
+public final class io/mazewall/enforcer/api/ProcessLockdown$Installation {
+	public final fun getArchitecture ()Ljava/lang/String;
+	public final fun getFilterDepth ()I
+}
+
+public final class io/mazewall/enforcer/api/ProcessLockdown$Preset : java/lang/Enum {
+	public static final field ELASTICSEARCH Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+	public static final field MAZEWALL Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+	public static final field MAZEWALL_STRICT Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+	public static final field OPENSEARCH Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+	public static fun values ()[Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+}
+
 public final class io/mazewall/enforcer/api/ProcessPolicies {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/ProcessPolicies;
 	public static final fun denyNetwork (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/Policy;
