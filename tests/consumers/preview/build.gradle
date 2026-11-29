@@ -44,24 +44,15 @@ dependencies {
     profilerOnlyCompile "io.mazewall:profiler:${version}"
 }
 
+apply from: 'verify-packaged-artifacts.gradle'
+
 tasks.register('verifyPreviewClasspaths') {
     doLast {
         [compileClasspath: ['enforcer', 'platform'],
          runtimeClasspath: ['enforcer', 'platform'],
          profilerOnlyCompile: ['enforcer', 'platform', 'profiler'],
          testRuntimeClasspath: ['enforcer', 'platform', 'profiler']].each { name, expected ->
-            def artifacts = configurations[name].resolvedConfiguration.resolvedArtifacts
-                .findAll { it.moduleVersion.id.group == 'io.mazewall' }
-            assert artifacts.collect { it.moduleVersion.id.name }.toSet() == expected.toSet()
-            artifacts.each { artifact ->
-                assert artifact.moduleVersion.id.version == version
-                if (!remote) {
-                    def id = artifact.moduleVersion.id
-                    def staged = new File(new File(location), "io/mazewall/${id.name}/${version}/${id.name}-${version}.jar")
-                    assert artifact.file.canonicalFile == staged.canonicalFile
-                }
-                logger.lifecycle("${name}: ${artifact.moduleVersion.id}")
-            }
+            verifyPublishedArtifacts(configurations[name], expected, version, remote ? null : new File(location))
         }
     }
 }

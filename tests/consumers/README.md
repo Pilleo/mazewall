@@ -5,6 +5,8 @@ This separate Gradle build consumes real pinned `io.mazewall:enforcer` and
 External artifacts resolve from Maven Central. It has no included source builds
 or project dependencies; the gates reject dependency edges selecting projects
 and require the MazeWall JAR paths to match the supplied repository/version.
+The matrix and standalone Preview build share the [artifact verifier](preview/verify-packaged-artifacts.gradle).
+Each fixture declares the modules it expects on each classpath.
 
 The default consumer compiler is **stable Kotlin 2.4.20**. The producer pins its
 compiler separately. No metadata or prerelease skip flags are used.

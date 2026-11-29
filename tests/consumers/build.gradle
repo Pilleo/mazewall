@@ -61,24 +61,12 @@ tasks.register('resolveIntegrationBaselines') {
     }
 }
 
+apply from: 'preview/verify-packaged-artifacts.gradle'
+
 ext.verifyPackagedArtifacts = { configuration, expectedModules = ['enforcer', 'platform'] ->
-    def dependencies = configuration.incoming.resolutionResult.allDependencies
-    if (dependencies.any { it instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult &&
-        it.selected.id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier }) {
-        throw new GradleException("${configuration.name}: project/source substitution is forbidden")
-    }
-    def mazeArtifacts = configuration.resolvedConfiguration.resolvedArtifacts.findAll { it.moduleVersion.id.group == 'io.mazewall' }
-    if (mazeArtifacts.collect { it.moduleVersion.id.name }.toSet() != expectedModules.toSet()) {
-        throw new GradleException("${configuration.name}: expected packaged ${expectedModules}")
-    }
-    mazeArtifacts.each { artifact ->
-        def id = artifact.moduleVersion.id
-        def version = providers.gradleProperty('consumerVersion').get()
-        def expected = new File(providers.gradleProperty('consumerRepository').get(), "io/mazewall/${id.name}/${version}/${id.name}-${version}.jar")
-        if (id.version != version || artifact.file.canonicalFile != expected.canonicalFile) {
-            throw new GradleException("${configuration.name}: unexpected MazeWall publication ${id} at ${artifact.file}")
-        }
-    }
+    verifyPublishedArtifacts(configuration, expectedModules,
+        providers.gradleProperty('consumerVersion').get(),
+        new File(providers.gradleProperty('consumerRepository').get()))
 }
 
 subprojects {
