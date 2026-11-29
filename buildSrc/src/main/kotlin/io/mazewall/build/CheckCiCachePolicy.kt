@@ -288,9 +288,33 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
             timeout-minutes: 90
             permissions:
                 contents: read
+                pull-requests: read
             steps:
                 - name: Checkout Code
                   uses: actions/checkout@v6
+                - name: Check HotSpot Bridge SDK Changes
+                  id: hotspot_sdk_changes
+                  uses: dorny/paths-filter@v3
+                  with:
+                      filters: |
+                          sdk:
+                              - 'hotspot-bridge/**'
+                              - '.github/workflows/ci.yml'
+                - name: Set up Go for the HotSpot Bridge SDK
+                  if: steps.hotspot_sdk_changes.outputs.sdk == 'true'
+                  uses: actions/setup-go@v6
+                  with:
+                      go-version-file: hotspot-bridge/go.mod
+                      cache: false
+                - name: Test the HotSpot Bridge SDK
+                  if: steps.hotspot_sdk_changes.outputs.sdk == 'true'
+                  working-directory: hotspot-bridge
+                  env:
+                      GOWORK: 'off'
+                      GOPROXY: 'off'
+                      GOTOOLCHAIN: local
+                      GOFLAGS: -buildvcs=false
+                  run: go test -race ./... -count=1
                 - name: Set up JDK 25
                   uses: actions/setup-java@v5
                   with:

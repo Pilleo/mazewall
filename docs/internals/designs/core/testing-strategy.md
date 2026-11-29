@@ -387,17 +387,22 @@ than assuming a system file is foreign; production ownership checks are unchange
 
 The `optional-integrations`, `core-quality`, `mutation-tests`, `security-check`,
 `build-logic-validation` and `go-validation` jobs run
-independently on separate `ubuntu-26.04` runners with JDK 25; heavy commands are
-never backgrounded together in one checkout. Core retains host quality,
+independently on separate `ubuntu-26.04` runners. JVM checks use JDK 25, and heavy
+commands run in separate checkouts. Core retains host quality,
 kernel/fresh-JVM and exploitation gates; independent security retains the real
 vulnerability scan. Mutation uses host Gradle without Podman
 or another container-cache archive. Core, mutation and security independently filter code
 changes through the same external `.github/ci-code-paths.yml` filter. It covers
 source, scripts, CI workflows, Gradle declarations and properties, root/nested
 `gradle.lockfile` and `settings-gradle.lockfile`, dependency verification metadata,
-`gradlew`/`gradlew.bat`, wrapper JAR/properties, container definitions and SpotBugs
-configuration. Changes to the shared filter also trigger these gates. Docs-only
-steps may skip while their jobs succeed; the required join is never job-level skipped.
+`gradlew`/`gradlew.bat`, wrapper JAR/properties, container definitions, and
+Dependency-Check, Detekt, and SpotBugs configuration. Changes to the shared filter
+also trigger these gates. Docs-only steps may skip while their jobs succeed.
+The required join always runs.
+
+Build Logic also runs the HotSpot Bridge SDK race tests when `hotspot-bridge/` or
+the CI workflow changes. The SDK uses its own Go version and tests offline with
+workspaces disabled. The separate collector validation job remains opt-in.
 
 Core invokes the root `:unitCheck` explicitly, avoiding Gradle's recursive bare
 task-name selection of demo gates. Slow Gradle-backed consumer regressions are
