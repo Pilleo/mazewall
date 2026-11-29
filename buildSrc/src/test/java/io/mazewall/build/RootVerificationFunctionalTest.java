@@ -74,7 +74,6 @@ final class RootVerificationFunctionalTest {
                     }
                 }
                 """ + dependencyPreparationTask() + """
-                sourceSets { create("sharedTest") }
                 """ + convention(source) + """
                 // Existing cross-module build scripts query Java providers before child evaluation.
                 val earlyCoreJar = project(":core").tasks.named("jar")
@@ -812,9 +811,9 @@ final class RootVerificationFunctionalTest {
 
     private static String convention(String source) {
         int start = source.indexOf("\nsubprojects {", source.indexOf("\ndetekt {"));
-        int end = source.indexOf("\n// The root shared-test source set", start);
+        int end = source.indexOf("\n}", start);
         if (start < 0 || end < 0) throw new AssertionError("Missing production source-quality convention");
-        return source.substring(start, end);
+        return source.substring(start, end + 2) + "\n";
     }
 
     private static String ktlintVersionSetting(String source) {

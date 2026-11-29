@@ -61,7 +61,6 @@ dependencies {
         add(guest.implementationConfigurationName, project(":koog-denied-api"))
     }
     testImplementation(kotlin("test"))
-    testImplementation(rootProject.sourceSets["sharedTest"].output)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)

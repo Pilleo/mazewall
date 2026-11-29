@@ -239,13 +239,7 @@ sourceSets {
     main {
         resources.srcDir(layout.buildDirectory.dir("generated/resources"))
     }
-    test {
-        java.srcDir(rootProject.file("src/sharedTest/kotlin"))
-        kotlin.exclude("io/mazewall/testing/containers/ContainerEndpointDiscovery.kt")
-    }
     create("integrationTest") {
-        java.srcDir(rootProject.file("src/sharedTest/kotlin"))
-        kotlin.exclude("io/mazewall/testing/containers/ContainerEndpointDiscovery.kt")
         compileClasspath += main.get().output + test.get().output
         runtimeClasspath += main.get().output + test.get().output
     }
@@ -269,8 +263,6 @@ tasks.register<JavaExec>("tierEA4Replay") {
 // jar. Ordinary Kotlin unit tests can exercise them without Docker/Podman.
 val toolingSourceSet =
     sourceSets.create("tooling") {
-        kotlin.srcDir(rootProject.file("src/sharedTest/kotlin/io/mazewall/testing/containers"))
-        kotlin.exclude("EnabledIfRootfulContainerAvailable.kt")
         compileClasspath += sourceSets.main.get().output
         runtimeClasspath += sourceSets.main.get().output
     }
@@ -281,6 +273,9 @@ sourceSets.test {
 sourceSets.named("integrationTest") {
     compileClasspath += toolingSourceSet.output
     runtimeClasspath += toolingSourceSet.output
+}
+dependencies {
+    "toolingImplementation"(rootProject.sourceSets["containerTestSupport"].output)
 }
 configurations.named("toolingImplementation") {
     extendsFrom(configurations.implementation.get())
@@ -678,6 +673,7 @@ val tierEToolingJar =
     tasks.register<Jar>("tierEToolingJar") {
         archiveBaseName.set("tier-e-tools")
         from(toolingSourceSet.output)
+        from(rootProject.sourceSets["containerTestSupport"].output)
     }
 
 val tierEToolsStartScripts =
