@@ -22,7 +22,7 @@ runs:
           env:
               SNAPSHOT_PREFIX: ${{ inputs.prefix }}
               SNAPSHOT_ALLOW_MISSING: ${{ inputs.allow-missing }}
-                SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}
+              SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}
           with:
               script: |
                   const fs = require('node:fs');

@@ -94,6 +94,11 @@ class SnapshotControls(unittest.TestCase):
         self.assertEqual(self.select(recent, wait_for_fresh=True).returncode, 0)
         self.assertIn('artifact_id=88', self.output.read_text())
 
+    def test_wait_input_is_wired_into_snapshot_selection_environment(self):
+        selection_step = RESTORE_ACTION.read_text().split('- name: Select Retained Security Snapshot', 1)[1]
+        env = selection_step.split('          env:\n', 1)[1].split('          with:\n', 1)[0]
+        self.assertIn('              SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}', env.splitlines())
+
     def test_wait_retries_only_snapshot_unavailability(self):
         harness = r"""
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
