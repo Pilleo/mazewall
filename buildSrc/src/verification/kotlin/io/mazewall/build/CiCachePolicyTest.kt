@@ -16,6 +16,7 @@ object CiCachePolicyTest {
         verifyOptionalDiagnostics()
         verifyBuildLogicLane()
         verifyGoLane()
+        verifyPreviewPublication()
         val valid = """
             cache-read-only: false
             dependency-check-data
@@ -466,6 +467,20 @@ object CiCachePolicyTest {
         println("CI policy: cache/graph regressions, required security/build-logic/Go/integration checks, join projections, default-push publication and PR-only cancellation passed.")
     }
 
+    private fun verifyPreviewPublication() {
+        val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
+        val workflow = repository.resolve(".github/workflows/ci.yml").readText()
+        check(CiCacheViolation.PREVIEW_PUBLICATION !in ciCachePolicyViolations(workflow))
+        val mutations = listOf(
+            workflow.replace("needs: [build-test-publish]", "needs: [core-quality]"),
+            workflow.replace("-PpreviewRemote=true verifyPreview", "-PpreviewRemote=true"),
+            workflow.replace(":profiler:publishMavenJavaPublicationToPreviewPackagesRepository", ""),
+        )
+        for (mutation in mutations) {
+            check(CiCacheViolation.PREVIEW_PUBLICATION in ciCachePolicyViolations(mutation))
+        }
+    }
+
     private fun verifyCoreIntegrationCompilationOverlay() {
         val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
         val workflow = repository.resolve(".github/workflows/ci.yml").readText()
@@ -528,6 +543,7 @@ object CiCachePolicyTest {
             "gradle.lockfile", "nested/gradle.lockfile", "settings-gradle.lockfile", "nested/settings-gradle.lockfile",
             "verification-metadata.xml", "gradle/verification-metadata.xml", "nested/gradle/verification-metadata.xml",
             "src/Main.kt", "Main.java", "build.gradle.kts", "build.gradle", "gradle/libs.versions.toml",
+            "config/dependency-check/suppressions.xml", "config/detekt/detekt.yml", "config/detekt/warnings/enforcer.txt",
             "config/spotbugs/exclude.xml", "gradle.properties", "infra/dev/Containerfile", "scripts/check.sh",
             ".github/workflows/ci.yml", ".github/workflows/security-data.yml", ".github/ci-code-paths.yml",
         )) check(matches(path)) { "Code/build change missed: $path" }
@@ -611,6 +627,14 @@ object CiCachePolicyTest {
             "ubuntu-26.04" to "ubuntu-24.04",
             "timeout-minutes: 90" to "timeout-minutes: 180",
             "contents: read" to "contents: write",
+            "pull-requests: read" to "pull-requests: write",
+            "- 'hotspot-bridge/**'" to "- 'profiler/hotspot-agentless/**'",
+            "if: steps.hotspot_sdk_changes.outputs.sdk == 'true'" to "if: vars.ENABLE_GO_VALIDATION == 'true'",
+            "go-version-file: hotspot-bridge/go.mod" to "go-version-file: profiler/hotspot-agentless/go.mod",
+            "working-directory: hotspot-bridge" to "working-directory: profiler/hotspot-agentless",
+            "GOWORK: 'off'" to "GOWORK: auto",
+            "GOPROXY: 'off'" to "GOPROXY: direct",
+            "go test -race ./... -count=1" to "go test ./... || true",
             "java-version: \"25\"" to "java-version: \"22\"",
             "cache-read-only: false" to "cache-read-only: true",
             "gradle/actions/setup-gradle@v6" to "gradle/actions/setup-gradle@v5",

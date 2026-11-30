@@ -1,24 +1,26 @@
-# Supported Public API
+# Public API
 
-`0.1.0` establishes a three-tier API classification (see [STABILITY.md](../STABILITY.md)).
+See the [stability policy](../STABILITY.md) for compatibility and runtime qualification.
 
-## 0.1.0 Release Tiers
+## Preview and legacy APIs
 
-- **Stable surface planned for `0.1.0` — [`:lockdown`](../lockdown/README.md) (`io.mazewall:mazewall-lockdown`):**
+- **Enforcer preview** uses `ProcessLockdown.install(Preset, RuntimeProfile)` with a curated preset and `HOTSPOT_JIT`. The installation reports filter depth and architecture. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
+- **Profiler preview** uses synchronous `USER_NOTIF` through `MazewallProfiler.open` and `profile`. Inspect coverage and the profile document before using the observations in policy design. [Profiler quickstart](../profiler/README.md#quick-start)
+- **Legacy standalone snapshot — [`:lockdown`](../lockdown/README.md) (`io.mazewall:mazewall-lockdown`):**
   - Public package: `io.mazewall.lockdown` (`Mazewall`, `ProcessPolicy`, `LockdownPreset`, `LockdownSyscall`, `RuntimeProfile`, `ProcessInstallation`, `MazewallInstallationException`).
   - Install explicitly with `Mazewall.installOnProcess(first, ...more)` on a startup platform thread before readiness. The `ProcessInstallation` receipt reports `filterDepth()` and `architecture()`; it cannot uninstall the filter.
   - Select a preset (`ProcessPolicy.elasticsearch`, `ProcessPolicy.openSearch`, `ProcessPolicy.denyProcessCreation`, `ProcessPolicy.fromPreset`). Inspect its syscall set with `LockdownPreset.defaultBlockedSyscalls()` or `ProcessPolicy.blockedSyscalls()`, then customize it with `block` or `unblock` before installation. These methods return new policies; they cannot relax an installed filter.
   - Pre-install validation fails closed with `MazewallInstallationException` when `-XX:OnError` / `-XX:OnOutOfMemoryError` is active on a no-exec policy, and `PR_SET_NO_NEW_PRIVS` denials fall back to verifying `PR_GET_NO_NEW_PRIVS == 1` for pre-locked containers without relaxing security.
   - Has zero project dependencies beyond `kotlin-stdlib`, targets JDK 22 bytecode, and is guarded by `lockdown/api/lockdown.api`, `verifySupportedApiSurface`, and `verifyLockdownPublication`.
-- **Unpublished Experimental (`0.1.0`) — `:enforcer`, `:profiler`, `:portals:*`, `:integrations:*`:**
-  - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, and out-of-process portals). Not published as stable `0.1.0` Maven coordinates.
+- **Experimental features — `:enforcer`, `:profiler`, `:portals:*`, `:integrations:*`:**
+  - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, and out-of-process portals).
   - Their in-repo API boundaries remain guarded by `enforcer/api/enforcer.api`, `profiler/api/profiler.api`, and `verifySupportedApiSurface`.
 - **Internal — `:platform`, `io.mazewall.ffi.*`, `io.mazewall.seccomp.*`, `io.mazewall.platform.*`, `*.internal.*`:**
   - Private implementation details with no compatibility guarantee. Inside `:lockdown`, internalized core classes carry Kotlin `internal` visibility and never appear in `lockdown/api/lockdown.api`.
 
 ## In-Repository Experimental Surface (`0.1.0-SNAPSHOT` modules)
 
-Supported in-repo experimental contracts across the unpublished evaluation modules are limited to:
+Supported in-repo experimental contracts across the evaluation modules are limited to:
 
 - `io.mazewall`: configuration, policies, installation assessment and receipts;
 - `io.mazewall.enforcer.api` and `io.mazewall.enforcer.diagnostics`: contained execution, violations and diagnostics;

@@ -5,6 +5,8 @@ code:
     - '**/*.gradle'
     - 'gradle/libs.versions.toml'
     - '**/gradle.lockfile'
+    - 'config/dependency-check/**'
+    - 'config/detekt/**'
     - 'config/spotbugs/**'
     - '**/gradle.properties'
     - '**/Containerfile'

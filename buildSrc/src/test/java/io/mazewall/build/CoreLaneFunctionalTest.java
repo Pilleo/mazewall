@@ -49,7 +49,6 @@ public final class CoreLaneFunctionalTest {
             repositories { mavenCentral() }
             dependencies {
                 "sharedTestImplementation"(project(":platform"))
-                "sharedTestImplementation"(project(":enforcer"))
                 "sharedTestImplementation"("org.junit.jupiter:junit-jupiter-api:5.10.2")
                 "sharedTestImplementation"("org.junit.platform:junit-platform-launcher:1.10.2")
                 testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
@@ -99,7 +98,7 @@ public final class CoreLaneFunctionalTest {
         require(!Files.exists(root.resolve("effects/consumerHarnessTest-HeavyTest")), "Heavy build fixture remained in Core");
         run(root, arguments(step(workflow, "Run Build Logic Verification")));
         BuildResult buildLogic = run(root, arguments(step(workflow, "Run Consumer Build Logic Regressions")));
-        require(buildLogic.task(":profiler:compileJava") == null && buildLogic.task(":portals:codegen:compileJava") == null, "Consumer harness selected unrelated architecture producers");
+        require(buildLogic.task(":profiler:compileJava") == null && buildLogic.task(":portals:codegen:compileJava") == null && buildLogic.task(":enforcer:compileJava") == null, "Consumer harness selected unrelated architecture producers");
         require(buildLogic.task(":consumerBuildLogicTest") != null, "Build Logic omitted required consumer regressions");
         require(Files.readString(root.resolve("effects/consumerBuildLogicTest-HeavyTest")).equals("executed\n"), "Heavy case missing or duplicated");
         require(!Files.exists(root.resolve("effects/consumerBuildLogicTest-FastTest")), "Fast case duplicated in Build Logic");

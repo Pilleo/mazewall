@@ -47,7 +47,6 @@ internal object ProcessFilterInstaller {
             "-d",
             "--source",
         )
-    private val processLock = Any()
 
     private class IncompatiblePolicyException(
         message: String,
@@ -105,18 +104,19 @@ internal object ProcessFilterInstaller {
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine? = null,
         cmdlineTokens: List<String>? = null,
-    ): InstalledProcessFilter {
-        validateInstallPreconditions(policy, cmdlineTokens)
-        return try {
-            executeProcessInstall(policy, native)
-        } catch (expectedIncompatible: IncompatiblePolicyException) {
-            throw expectedIncompatible
-        } catch (expectedFatal: Error) {
-            quarantineAndRethrow(expectedFatal)
-        } catch (expectedInstallFailure: Throwable) {
-            quarantineAndRethrow(expectedInstallFailure)
+    ): InstalledProcessFilter =
+        synchronized(ContainmentStateRegistry.processInstallationLock) {
+            validateInstallPreconditions(policy, cmdlineTokens)
+            try {
+                executeProcessInstall(policy, native)
+            } catch (expectedIncompatible: IncompatiblePolicyException) {
+                throw expectedIncompatible
+            } catch (expectedFatal: Error) {
+                quarantineAndRethrow(expectedFatal)
+            } catch (expectedInstallFailure: Throwable) {
+                quarantineAndRethrow(expectedInstallFailure)
+            }
         }
-    }
 
     private fun quarantineAndRethrow(failure: Throwable): Nothing {
         ContainmentRegistryEffectInterpreter.apply(
@@ -241,65 +241,64 @@ internal object ProcessFilterInstaller {
         if (activeSelfVerify && resolvedNative is RuntimeSnapshot) {
             InstallSelfVerifier.warmup()
         }
-        return installUnderProcessLock(policy, activeSelfVerify, arch, resolvedNative)
+        return applyProcessFilter(policy, activeSelfVerify, arch, resolvedNative)
     }
 
-    private fun installUnderProcessLock(
+    private fun applyProcessFilter(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         activeSelfVerify: Boolean,
         arch: Arch,
         resolvedNative: NativeEngine,
-    ): InstalledProcessFilter =
-        synchronized(processLock) {
-            ContainerState.resolveCurrentState().installationFailure?.let { throw it }
-            val processState = ContainmentStateRegistry.processState
-            if (processState.filterDepth > 0 && policy.allowMmapExec && !processState.allowsMmapExec) {
-                throw IncompatiblePolicyException(
-                    "Cannot apply a policy allowing executable mappings (RuntimeProfile.HOTSPOT_JIT) after " +
-                        "executable mappings were already denied (RuntimeProfile.NATIVE_IMAGE); seccomp filters are irreversible.",
+    ): InstalledProcessFilter {
+        ContainerState.resolveCurrentState().installationFailure?.let { throw it }
+        val processState = ContainmentStateRegistry.processState
+        if (processState.filterDepth > 0 && policy.allowMmapExec && !processState.allowsMmapExec) {
+            throw IncompatiblePolicyException(
+                "Cannot apply a policy allowing executable mappings (RuntimeProfile.HOTSPOT_JIT) after " +
+                    "executable mappings were already denied (RuntimeProfile.NATIVE_IMAGE); seccomp filters are irreversible.",
+            )
+        }
+        when (val decision = FilterInstallationPlanner.plan(policy, processState)) {
+            is FilterInstallationPlanner.PlanDecision.AlreadySatisfied -> Unit
+            is FilterInstallationPlanner.PlanDecision.Install -> {
+                val currentState = ContainerState.resolveCurrentState()
+                val priorFilterDepth = currentState.filterDepth
+                FilterInstallationPlanner.verifyFilterDepth(priorFilterDepth)
+                val compiledSandbox =
+                    PolicyCompilationCache.getOrCompile(
+                        decision.fragment,
+                        arch,
+                        warnOnUnsafePrctl = policy.allowUnsafePrctl,
+                    )
+                val mergedState = currentState.withAppliedFilter(decision.fragment)
+                val publish =
+                    ContainmentRegistryEffectInterpreter.prepare(
+                        ContainmentRegistryEffect.SeccompInstalled(
+                            processWide = true,
+                            policy = decision.fragment,
+                        ),
+                    )
+                PureJavaBpfEngine.installWithPublication(
+                    compiledSandbox,
+                    processWide = true,
+                    native = resolvedNative,
+                    isLinux = true,
+                    tsyncSupported = true,
+                ) {
+                    publish()
+                }
+                verifyPostInstall(
+                    activeSelfVerify = activeSelfVerify,
+                    program = compiledSandbox.program,
+                    arch = arch,
+                    priorFilterDepth = priorFilterDepth,
+                    mergedState = mergedState,
+                    resolvedNative = resolvedNative,
                 )
             }
-            when (val decision = FilterInstallationPlanner.plan(policy, processState)) {
-                is FilterInstallationPlanner.PlanDecision.AlreadySatisfied -> Unit
-                is FilterInstallationPlanner.PlanDecision.Install -> {
-                    val currentState = ContainerState.resolveCurrentState()
-                    val priorFilterDepth = currentState.filterDepth
-                    FilterInstallationPlanner.verifyFilterDepth(priorFilterDepth)
-                    val compiledSandbox =
-                        PolicyCompilationCache.getOrCompile(
-                            decision.fragment,
-                            arch,
-                            warnOnUnsafePrctl = policy.allowUnsafePrctl,
-                        )
-                    val mergedState = currentState.withAppliedFilter(decision.fragment)
-                    val publish =
-                        ContainmentRegistryEffectInterpreter.prepare(
-                            ContainmentRegistryEffect.SeccompInstalled(
-                                processWide = true,
-                                policy = decision.fragment,
-                            ),
-                        )
-                    PureJavaBpfEngine.installWithPublication(
-                        compiledSandbox,
-                        processWide = true,
-                        native = resolvedNative,
-                        isLinux = true,
-                        tsyncSupported = true,
-                    ) {
-                        publish()
-                    }
-                    verifyPostInstall(
-                        activeSelfVerify = activeSelfVerify,
-                        program = compiledSandbox.program,
-                        arch = arch,
-                        priorFilterDepth = priorFilterDepth,
-                        mergedState = mergedState,
-                        resolvedNative = resolvedNative,
-                    )
-                }
-            }
-            InstalledProcessFilter(filterDepth = ContainerState.resolveCurrentState().filterDepth, arch = arch)
         }
+        return InstalledProcessFilter(filterDepth = ContainerState.resolveCurrentState().filterDepth, arch = arch)
+    }
 
     private fun isExplicitActiveSelfVerifyRequested(): Boolean {
         return System.getProperty(SELF_VERIFY_PROPERTY)?.equals("true", ignoreCase = true) == true

@@ -64,7 +64,6 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(kotlin("test"))
-    testImplementation(rootProject.sourceSets["sharedTest"].output)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

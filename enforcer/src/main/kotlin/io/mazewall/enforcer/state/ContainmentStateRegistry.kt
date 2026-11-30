@@ -17,6 +17,8 @@ internal object ContainmentStateRegistry {
 
     private val processStateRef = AtomicReference(ContainerState())
 
+    internal val processInstallationLock: Any = Any()
+
     /**
      * The current global security state of the process.
      */

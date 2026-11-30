@@ -4,6 +4,8 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PolicyCompilationCache
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessLockdown
+import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
@@ -75,6 +77,26 @@ class ProcessFilterInstallerTest {
         ContainmentStateRegistry.processState = ContainerState()
         ContainmentStateRegistry.threadState = ContainerState()
         PolicyCompilationCache.clear()
+    }
+
+    @Test
+    fun `public lockdown presets install their exact policies and are idempotent`() {
+        val expected =
+            mapOf(
+                ProcessLockdown.Preset.ELASTICSEARCH to ProcessFilterInstaller.ELASTICSEARCH_BLOCKED_SYSCALLS,
+                ProcessLockdown.Preset.OPENSEARCH to ProcessFilterInstaller.OPENSEARCH_BLOCKED_SYSCALLS,
+                ProcessLockdown.Preset.MAZEWALL to ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS,
+                ProcessLockdown.Preset.MAZEWALL_STRICT to ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
+            )
+        assertEquals(ProcessLockdown.Preset.entries.toSet(), expected.keys)
+        for ((preset, syscalls) in expected) {
+            ContainmentStateRegistry.processState = ContainerState()
+            val installed = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
+            assertEquals(1, installed.filterDepth)
+            assertEquals(Arch.current().name.lowercase(), installed.architecture)
+            assertEquals(syscalls, ContainmentStateRegistry.processState.syscallActions.keys)
+            assertEquals(1, ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT).filterDepth)
+        }
     }
 
     @Test

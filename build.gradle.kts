@@ -219,6 +219,20 @@ sourceSets {
         kotlin.srcDir("src/sharedTest/kotlin")
         resources.srcDir("src/sharedTest/resources")
     }
+    create("containerTestSupport") {
+        kotlin.srcDir("src/containerTestSupport/kotlin")
+    }
+    create("enforcerTestFixtures") {
+        kotlin.srcDir("src/enforcerTestFixtures/kotlin")
+    }
+    create("nativeTestFixtures") {
+        kotlin.srcDir("src/nativeTestFixtures/kotlin")
+    }
+}
+
+sourceSets.test {
+    compileClasspath += sourceSets["containerTestSupport"].output
+    runtimeClasspath += sourceSets["containerTestSupport"].output
 }
 
 // Shared test fixtures deliberately model native and platform failure paths.
@@ -232,13 +246,19 @@ gradle.projectsEvaluated {
     rootPlatformJar.set(project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile })
     rootEnforcerJar.set(project(":enforcer").tasks.named<Jar>("jar").flatMap { it.archiveFile })
 }
-configurations.named("sharedTestCompileClasspath") {
+configurations.matching { it.name in setOf("nativeTestFixturesCompileClasspath", "enforcerTestFixturesCompileClasspath", "sharedTestCompileClasspath") }.configureEach {
     attributes.attribute(
         org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
         objects.named(org.gradle.api.attributes.LibraryElements.JAR),
     )
 }
 rootKotlinCompilations.matching { it.name == "sharedTest" }.configureEach {
+    compileTaskProvider.configure {
+        dependsOn(":platform:jar")
+        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(rootPlatformJar)
+    }
+}
+rootKotlinCompilations.matching { it.name in setOf("nativeTestFixtures", "enforcerTestFixtures") }.configureEach {
     compileTaskProvider.configure {
         dependsOn(":platform:jar", ":enforcer:jar")
         (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(rootPlatformJar, rootEnforcerJar)
@@ -249,15 +269,25 @@ tasks.named<ProcessResources>("processSharedTestResources") {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 }
 
-tasks.matching { it.name.startsWith("spotbugsTest") || it.name.startsWith("spotbugsIntegrationTest") || it.name.startsWith("spotbugsSharedTest") }.configureEach {
-    enabled = false
-}
+tasks
+    .matching {
+        listOf("spotbugsTest", "spotbugsIntegrationTest", "spotbugsSharedTest", "spotbugsNativeTestFixtures", "spotbugsEnforcerTestFixtures", "spotbugsContainerTestSupport")
+            .any(it.name::startsWith)
+    }.configureEach {
+        enabled = false
+    }
 dependencies {
-    "sharedTestImplementation"(project(":enforcer"))
     "sharedTestImplementation"(project(":platform"))
+    "containerTestSupportImplementation"(project(":platform"))
+    "enforcerTestFixturesImplementation"(project(":enforcer"))
+    "enforcerTestFixturesImplementation"(project(":platform"))
+    "enforcerTestFixturesImplementation"(platform(libs.junit.bom))
+    "enforcerTestFixturesImplementation"(libs.junit.jupiter.api)
     "sharedTestImplementation"(libs.archunit.junit5)
     "sharedTestImplementation"(libs.junit.jupiter.api)
     "sharedTestImplementation"(libs.junit.platform.launcher)
+    "nativeTestFixturesImplementation"(project(":enforcer"))
+    "nativeTestFixturesImplementation"(project(":platform"))
     testImplementation(sourceSets["sharedTest"].output)
     testImplementation(libs.archunit.junit5)
     testImplementation(platform(libs.junit.bom))
@@ -301,6 +331,10 @@ val consumerVerification =
 tasks.named<com.github.spotbugs.snom.SpotBugsTask>("spotbugsConsumerVerification") {
     // JUnit's compile-only API annotations are absent from the consumer harness's runtime-derived classpath.
     auxClassPaths.from(configurations.testCompileClasspath)
+}
+
+dependencies {
+    add(consumerVerification.implementationConfigurationName, libs.kotlinxSerialization)
 }
 
 tasks.register<Test>("consumerHarnessTest") {
@@ -688,8 +722,6 @@ subprojects {
                     .findLibrary("findsecbugs")
                     .get(),
             )
-            "testImplementation"(rootProject.sourceSets["sharedTest"].output)
-            "testRuntimeOnly"(rootProject.sourceSets["sharedTest"].output)
         }
 
         tasks.withType<Test>().configureEach {
@@ -976,15 +1008,83 @@ subprojects {
     }
 }
 
-// The root shared-test source set holds internal native test doubles. Module
-// test compilations consume it through a friend path; production compilations
-// and published consumers never receive this access.
-val sharedTestClasses = layout.buildDirectory.dir("classes/kotlin/sharedTest")
+// Runtime listener remains available to every Java test suite; compile access is scoped.
+val sharedFixtureConsumers =
+    setOf(
+        ":platform",
+        ":enforcer",
+        ":lockdown",
+        ":profiler",
+        ":portals:runtime",
+        ":portals:worker",
+        ":demos:cli-demo",
+        ":demos:vulnerable-web-app",
+        ":demos:agent-sandbox-demo",
+        ":demos:koog-contained-tool",
+        ":integrations:koog",
+    )
+val enforcerFixtureConsumers =
+    setOf(
+        ":enforcer",
+        ":profiler",
+        ":portals:runtime",
+        ":demos:cli-demo",
+        ":demos:vulnerable-web-app",
+        ":demos:agent-sandbox-demo",
+    )
+val nativeFixtureConsumers =
+    setOf(
+        ":platform",
+        ":enforcer",
+        ":profiler",
+        ":portals:runtime",
+        ":portals:worker",
+        ":integrations:koog",
+        ":integrations:spring:mazewall-spring-boot",
+    )
+val sharedFriendCompilations =
+    setOf(
+        ":platform:compileTestKotlin",
+        ":enforcer:compileTestKotlin",
+        ":profiler:compileTestKotlin",
+    )
+val nativeFriendCompilations =
+    setOf(
+        ":platform:compileTestKotlin",
+        ":enforcer:compileTestKotlin",
+        ":enforcer:compileIntegrationTestKotlin",
+        ":profiler:compileTestKotlin",
+        ":portals:runtime:compileTestKotlin",
+        ":portals:worker:compileTestKotlin",
+        ":integrations:koog:compileTestKotlin",
+    )
 subprojects {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        if (name.contains("Test", ignoreCase = true)) {
-            dependsOn(":compileSharedTestKotlin")
-            friendPaths.from(sharedTestClasses)
+    plugins.withId("java") {
+        dependencies {
+            "testRuntimeOnly"(rootProject.sourceSets["sharedTest"].output)
+            if (project.path in sharedFixtureConsumers) {
+                "testImplementation"(rootProject.sourceSets["sharedTest"].output)
+            }
+            if (project.path in enforcerFixtureConsumers) {
+                "testImplementation"(rootProject.sourceSets["enforcerTestFixtures"].output)
+            }
+            if (project.path in nativeFixtureConsumers) {
+                "testImplementation"(rootProject.sourceSets["nativeTestFixtures"].output)
+            }
+        }
+        tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+            if (path in sharedFriendCompilations) {
+                dependsOn(":compileSharedTestKotlin")
+                friendPaths.from(rootProject.layout.buildDirectory.dir("classes/kotlin/sharedTest"))
+            }
+            if (path == ":enforcer:compileTestKotlin") {
+                dependsOn(":compileEnforcerTestFixturesKotlin")
+                friendPaths.from(rootProject.layout.buildDirectory.dir("classes/kotlin/enforcerTestFixtures"))
+            }
+            if (path in nativeFriendCompilations) {
+                dependsOn(":compileNativeTestFixturesKotlin")
+                friendPaths.from(rootProject.layout.buildDirectory.dir("classes/kotlin/nativeTestFixtures"))
+            }
         }
     }
 }

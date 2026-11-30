@@ -2,11 +2,19 @@
 
 All notable changes to the supported public release artifacts of Mazewall are documented in this file.
 
-## [Unreleased] — 0.1.0 Lockdown
+## [Unreleased] — 0.1.0-alpha.1 developer preview
 
 ### Added
-- Added standalone [`:lockdown`](lockdown/README.md), planned for GitHub Packages as `io.mazewall:mazewall-lockdown`. It includes a source JAR and the `io.mazewall.lockdown` JPMS module descriptor, and depends only on `kotlin-stdlib`.
-- Added the stable Java-friendly public API in package `io.mazewall.lockdown`:
+
+- Added the Enforcer process-lockdown entry point with four curated presets, an explicit runtime profile, and an installation result.
+- Added JDK 25 consumer checks for Profiler's published API dependencies and its test-only use beside Enforcer.
+- Documented [the preview compatibility policy](STABILITY.md) and [the two quickstarts](README.md#quickstart-process-wide-lockdown).
+
+## Legacy standalone Lockdown snapshot
+
+### Added
+- Added standalone [`:lockdown`](lockdown/README.md), published as a snapshot on GitHub Packages as `io.mazewall:mazewall-lockdown`. It includes a source JAR and the `io.mazewall.lockdown` JPMS module descriptor, and depends only on `kotlin-stdlib`.
+- Added the Java-friendly public API in package `io.mazewall.lockdown`:
   - `Mazewall.installOnProcess(first, ...more)` for process-wide Seccomp-BPF installation via `SECCOMP_FILTER_FLAG_TSYNC`.
   - Selectable `LockdownPreset` presets (`ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, `MAZEWALL_STRICT`) via `ProcessPolicy.elasticsearch(...)`, `ProcessPolicy.openSearch(...)`, `ProcessPolicy.denyProcessCreation(...)`, and `ProcessPolicy.fromPreset(...)`, plus type-safe immutable syscall customization via `ProcessPolicy.block(...)` and `ProcessPolicy.unblock(...)` over `LockdownSyscall` (including `pidfd_open` / `pidfd_getfd`, excluding critical JVM coordination syscalls) and `PR_SET_NAME` / `PR_GET_NAME` / seccomp / `no_new_privs` `prctl` allowlisting + `clone3 -> ENOSYS`.
   - Explicit `RuntimeProfile` (`HOTSPOT_JIT` vs `NATIVE_IMAGE`) without runtime profile guessing, rejecting conflicting profiles in one call and rejecting irreversible `NATIVE_IMAGE` -> `HOTSPOT_JIT` relaxation.
@@ -16,4 +24,4 @@ All notable changes to the supported public release artifacts of Mazewall are do
 - Fixed shared seccomp internals used by `:lockdown`, including variadic native calls, missing-libc-symbol handling, `prctl` pointer validation, filter stacking, and redundant diagnostics.
 - Targeted JDK 22 bytecode (`--release 22` / JVM target 22) using finalized JDK FFM APIs with zero external C libraries or JNI artifacts.
 - Enforced ABI, JPMS, dependency, and publication gates via `lockdown/api/lockdown.api`, `verifySupportedApiSurface`, and `verifyLockdownPublication`.
-- Added [STABILITY.md](STABILITY.md) and Apache License 2.0 ([LICENSE](LICENSE)) defining Stable, Experimental, and Internal tiers.
+- Added [STABILITY.md](STABILITY.md) and Apache License 2.0 ([LICENSE](LICENSE)) documenting API compatibility.

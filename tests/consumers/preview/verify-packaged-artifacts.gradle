@@ -1,0 +1,25 @@
+// Shared by the copied preview fixture and the wider packaged-consumer build.
+ext.verifyPublishedArtifacts = { configuration, expectedModules, expectedVersion, repository ->
+    def projectEdges = configuration.incoming.resolutionResult.allDependencies.findAll {
+        it instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult &&
+            it.selected.id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier
+    }
+    if (!projectEdges.empty) {
+        throw new GradleException("${configuration.name}: project/source substitution is forbidden: ${projectEdges.collect { "${it.requested} -> ${it.selected.id}" }}")
+    }
+    def artifacts = configuration.resolvedConfiguration.resolvedArtifacts.findAll {
+        it.moduleVersion.id.group == 'io.mazewall'
+    }
+    def actual = artifacts.collect { it.moduleVersion.id.name }
+    if (actual.size() != expectedModules.size() || actual.toSet() != expectedModules.toSet()) {
+        throw new GradleException("${configuration.name}: expected packaged modules ${expectedModules}; found ${artifacts.collect { "${it.moduleVersion.id} at ${it.file}" }}")
+    }
+    artifacts.each { artifact ->
+        def id = artifact.moduleVersion.id
+        def expected = repository == null ? null : new File(repository, "io/mazewall/${id.name}/${expectedVersion}/${id.name}-${expectedVersion}.jar")
+        if (id.version != expectedVersion || (expected != null && artifact.file.canonicalFile != expected.canonicalFile)) {
+            throw new GradleException("${configuration.name}: unexpected MazeWall publication ${id} at ${artifact.file}; expected version ${expectedVersion}${expected == null ? '' : " and ${expected}"}")
+        }
+        logger.lifecycle("${configuration.name}: ${id} -> ${artifact.file}")
+    }
+}

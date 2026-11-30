@@ -1,0 +1,30 @@
+// Configure only the reviewed preview upload. Local staging uses tests/consumers/stage.init.gradle.
+def previewModules = [':platform', ':enforcer', ':profiler']
+allprojects {
+    afterEvaluate {
+        def previewVersion = providers.gradleProperty('consumerVersion').get()
+        if (!(previewVersion ==~ /0\.1\.0-alpha\.[1-9]\d*/)) {
+            throw new GradleException("Invalid Mazewall preview version: ${previewVersion}")
+        }
+        version = previewVersion
+        if (path in previewModules) {
+            plugins.withId('maven-publish') {
+                publishing {
+                    publications.named('mavenJava') {
+                        version = previewVersion
+                    }
+                    repositories {
+                        maven {
+                            name = 'PreviewPackages'
+                            url = uri('https://maven.pkg.github.com/pilleo/mazewall')
+                            credentials {
+                                username = providers.environmentVariable('MAZEWALL_PACKAGE_PUBLISHER').get()
+                                password = providers.environmentVariable('MAZEWALL_PACKAGE_WRITE_KEY').get()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -3,11 +3,12 @@ layout: default
 ---
 # mazewall — Behavioral Sandboxing for JVM Applications
 
-**`0.1.0`: process-wide Seccomp-BPF lockdown for Linux x86_64 JVMs.**
+**Developer preview for Linux x86-64 and HotSpot JDK 25.**
 
-The first release, `io.mazewall:mazewall-lockdown`, is planned for GitHub Packages. See [why you would use lockdown](https://github.com/Pilleo/mazewall/tree/master/lockdown), or [try a local snapshot](https://github.com/Pilleo/mazewall/blob/master/GETTING_STARTED.md#gradle-dependency).
+Try process lockdown with Enforcer and synchronous test profiling with Profiler.
+Start with the [local snapshot setup](https://github.com/Pilleo/mazewall/blob/master/GETTING_STARTED.md#installation).
 
-The articles below also cover experimental per-thread sandboxing, Landlock, and profiling. Those features are not part of the `0.1.0` artifact.
+The articles also cover experimental per-thread sandboxing and Landlock.
 
 ## Read the Article Series
 
