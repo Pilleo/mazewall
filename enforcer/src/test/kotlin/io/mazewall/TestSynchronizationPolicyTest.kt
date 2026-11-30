@@ -20,12 +20,12 @@ class TestSynchronizationPolicyTest {
         val roots = listOf("enforcer", "platform", "profiler", "portal", "portal-worker", "portal-codegen")
             .flatMap { module -> listOf("$module/src/test", "$module/src/integrationTest") } +
             listOf(
-                "src/sharedTest",
-                "src/containerTestSupport",
-                "src/enforcerTestFixtures",
-                "src/nativeTestFixtures",
-                "src/test/kotlin/io/mazewall/IsolatedProcessLifecycleFixture.kt",
-                "src/test/kotlin/io/mazewall/testing/containers/EnabledIfRootfulContainerAvailable.kt",
+                "tests/repository/src/sharedTest",
+                "tests/repository/src/containerTestSupport",
+                "tests/repository/src/enforcerTestFixtures",
+                "tests/repository/src/nativeTestFixtures",
+                "tests/repository/src/test/kotlin/io/mazewall/IsolatedProcessLifecycleFixture.kt",
+                "tests/repository/src/test/kotlin/io/mazewall/testing/containers/EnabledIfRootfulContainerAvailable.kt",
             )
         val violations = roots.flatMap { relative ->
             val directory = root.resolve(relative)

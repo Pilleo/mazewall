@@ -71,7 +71,7 @@ class BootFixtureTest {
                 "demos/spring-boot-sandbox/build.gradle",
                 "demos/spring-boot-sandbox/settings.gradle",
                 "demos/spring-boot-sandbox/src/main/java/App.java",
-                "src/consumerVerification/kotlin/Review.kt",
+                "tests/repository/src/consumerVerification/kotlin/Review.kt",
                 "tests/consumers/spring-boot/optional-modules.init.gradle",
             )) {
             val path = repository.resolve(name)
