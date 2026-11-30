@@ -3,7 +3,7 @@
 Checkpoint based on `d6c02260`, collected 2026-10-02 on x86-64 Linux
 `7.2.8-x64v3-xanmod1`. Gadget/profiler/Cilium versions and container image digests
 remain the experiment's pinned inputs. This checkpoint adds a native test fixture
-and [finalization design](../../../docs/plans/2026-10-02-agentless-finalization-design.md),
+and [finalization design](../../../../docs/plans/2026-10-02-agentless-finalization-design.md),
 not a draining capture implementation.
 
 ## Deterministic test

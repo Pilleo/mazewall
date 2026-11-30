@@ -31,7 +31,7 @@ repeats captured all marked tokens; a higher-pressure 10000-operation run retain
 4569 missing tokens and exactly 4569 forwarded loss observations, with a later
 same-thread target-summary event delivered. Equality in that run is not general
 loss proof. Native buffers, producer/cache bounds and loss completeness are unchanged.
-See [`event-read-loss.md`](../../../experiments/hotspot-agentless/results/event-read-loss.md).
+See [`event-read-loss.md`](../../../profiler/experiments/hotspot-agentless/results/event-read-loss.md).
 Keep open for independent patch review; native finality remains a separate gate.
 
 ---

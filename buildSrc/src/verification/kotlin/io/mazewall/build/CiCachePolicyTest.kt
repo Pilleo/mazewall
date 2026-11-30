@@ -604,8 +604,8 @@ object CiCachePolicyTest {
             "pull-requests: read" to "pull-requests: write",
             "- 'profiler/hotspot-agentless/internal/bridge/**'" to "- 'profiler/hotspot-agentless/**'",
             "if: steps.hotspot_bridge_changes.outputs.sdk == 'true'" to "if: vars.ENABLE_GO_VALIDATION == 'true'",
-            "go-version-file: profiler/hotspot-agentless/go.mod" to "go-version-file: experiments/hotspot-agentless/go.mod",
-            "working-directory: profiler/hotspot-agentless" to "working-directory: experiments/hotspot-agentless",
+            "go-version-file: profiler/hotspot-agentless/go.mod" to "go-version-file: profiler/experiments/hotspot-agentless/go.mod",
+            "working-directory: profiler/hotspot-agentless" to "working-directory: profiler/experiments/hotspot-agentless",
             "GOWORK: 'off'" to "GOWORK: auto",
             "GOPROXY: 'off'" to "GOPROXY: direct",
             "go test -race ./internal/bridge/... -count=1" to "go test ./... || true",
@@ -660,7 +660,7 @@ object CiCachePolicyTest {
             "    go-validation:\n" to "    go-validation:\n        needs: [core-quality]\n",
             "    go-validation:\n" to "    go-validation:\n        continue-on-error: true\n",
             "profiler/hotspot-agentless/**" to "other/**",
-            "experiments/hotspot-agentless/**" to "other/**",
+            "profiler/experiments/hotspot-agentless/**" to "other/**",
             goStepGuard to "false",
             goStepGuard to "steps.go_changes.outputs.go == 'true'",
             "actions/setup-go@v6" to "actions/setup-go@v5",
@@ -688,7 +688,7 @@ object CiCachePolicyTest {
                 writeText("#!/bin/sh\nprintf '%s\\n' \"\$2:\$3\" >>\"\$CALLS\"\n[ \"\$FAILURE\" != all ] && [ \"\$FAILURE\" != \"\$2:\$3\" ]\n")
                 check(setExecutable(true))
             }
-            val expected = listOf("profiler/hotspot-agentless:unit", "profiler/hotspot-agentless:vuln", "experiments/hotspot-agentless:unit", "experiments/hotspot-agentless:vuln")
+            val expected = listOf("profiler/hotspot-agentless:unit", "profiler/hotspot-agentless:vuln", "profiler/experiments/hotspot-agentless:unit", "profiler/experiments/hotspot-agentless:vuln")
             for (failure in listOf("") + expected + "all") {
                 calls.writeText("")
                 val success = shellSucceeds(command, mapOf("PATH" to scratch.path + File.pathSeparator + System.getenv("PATH"), "CALLS" to calls.path, "FAILURE" to failure))

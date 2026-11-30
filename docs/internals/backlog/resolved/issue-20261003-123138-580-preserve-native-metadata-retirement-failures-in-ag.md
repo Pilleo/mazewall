@@ -55,7 +55,7 @@ definition tails and event-finalization controls pass. Three 1200-token live
 strict repeats and strict unloading pass on the initial checked build; the final
 reader-join build passes a 200-token live control. Full merge gate passed after
 an unrelated intermittent JVM integration failure and unchanged focused retry.
-See [`metadata-retirement.md`](../../../../experiments/hotspot-agentless/results/metadata-retirement.md).
+See [`metadata-retirement.md`](../../../../profiler/experiments/hotspot-agentless/results/metadata-retirement.md).
 
 ---
 <!-- id: issue-20261003-123138-580-preserve-native-metadata-retirement-failures-in-ag  file: issue-20261003-123138-580-preserve-native-metadata-retirement-failures-in-ag.md -->

@@ -560,7 +560,7 @@ jobs:
                   filters: |
                       go:
                           - 'profiler/hotspot-agentless/**'
-                          - 'experiments/hotspot-agentless/**'
+                          - 'profiler/experiments/hotspot-agentless/**'
                           - '.github/workflows/ci.yml'
                           - 'scripts/ci_resource_probe.py'
             - name: Set up Go
@@ -570,7 +570,7 @@ jobs:
                   go-version-file: profiler/hotspot-agentless/go.mod
                   cache-dependency-path: |
                       profiler/hotspot-agentless/go.sum
-                      experiments/hotspot-agentless/go.sum
+                      profiler/experiments/hotspot-agentless/go.sum
             - name: Install Pinned Vulnerability Scanner
               if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
               run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -581,7 +581,7 @@ jobs:
                   mkdir -p build/reports/ci-resources
                   python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/go.json -- bash -euo pipefail -c '
                       result=0
-                      for module in profiler/hotspot-agentless experiments/hotspot-agentless; do
+                      for module in profiler/hotspot-agentless profiler/experiments/hotspot-agentless; do
                           if ! make -C "$module" unit; then result=1; fi
                           if ! make -C "$module" vuln; then result=1; fi
                       done

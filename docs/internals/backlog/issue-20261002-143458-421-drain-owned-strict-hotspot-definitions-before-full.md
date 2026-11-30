@@ -35,7 +35,7 @@ explicit. Three paced strict repeats resolved all 1200 tokens each; burst repeat
 captured all 1200 with 1024 correct segments/176 bounded admission skips each.
 Genuine first-definition recovery and strict 80-generation unloading passed with
 both component drains observed. See
-[`full-definition-finalization.md`](../../../experiments/hotspot-agentless/results/full-definition-finalization.md).
+[`full-definition-finalization.md`](../../../profiler/experiments/hotspot-agentless/results/full-definition-finalization.md).
 Keep open for independent ownership/producer/loss-domain review. Transport drain
 does not prove complete native loss or broader HotSpot lifecycle/BCI fidelity.
 

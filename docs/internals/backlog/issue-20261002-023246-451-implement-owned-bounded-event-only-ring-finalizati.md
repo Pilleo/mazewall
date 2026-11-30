@@ -33,7 +33,7 @@ race tests cover unsupported ownership, counter overflow/layout, duplicate wait
 cancellation and EPERM/EACCES at each phase. Three 1200-token repeats and the final
 guarded live repeat passed; high-pressure and injected-discard loss remain honest
 separate dimensions. See
-[`event-only-finalization.md`](../../../experiments/hotspot-agentless/results/event-only-finalization.md).
+[`event-only-finalization.md`](../../../profiler/experiments/hotspot-agentless/results/event-only-finalization.md).
 Keep open for independent lifecycle/detach review; full-mode drain and complete
 loss remain separate gates.
 

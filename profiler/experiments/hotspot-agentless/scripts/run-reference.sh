@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-repository=$(cd "$root/../.." && pwd)
+repository=$(cd "$root/../../.." && pwd -P)
 cd "$root"
 docker_cmd=("${DOCKER:-docker}")
 if [[ -n "${COLLECTOR_DOCKER_HOST:-}" ]]; then docker_cmd+=(--host "$COLLECTOR_DOCKER_HOST"); fi

@@ -875,7 +875,7 @@ tasks.check {
 }
 
 tasks.named<ProcessResources>("processTestResources") {
-    from(rootProject.file("experiments/hotspot-agentless/src/ObservedWorkload.java")) {
+    from(rootProject.file("profiler/experiments/hotspot-agentless/src/ObservedWorkload.java")) {
         into("hotspot")
     }
 }

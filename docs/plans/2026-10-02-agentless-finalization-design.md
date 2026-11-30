@@ -46,7 +46,7 @@ failures, especially EPERM/EACCES, rather than treating them as successful drain
 
 ## Deterministic native proof
 
-See [queued-tail evidence](../../experiments/hotspot-agentless/results/queued-tail.md).
+See [queued-tail evidence](../../profiler/experiments/hotspot-agentless/results/queued-tail.md).
 Eight unique records are successfully published before readout, on a single CPU
 for deterministic perf ordering. After delivering token 1:
 
@@ -208,7 +208,7 @@ records delivered, native failure accounting without another event, and no new
 publications after detach. A held callback exceeding budget prevents map/reader
 retirement and repeated Close cannot bypass the owner. Independent review of the
 supported detach path and broader covered loss domains remains outstanding.
-See [implementation evidence](../../experiments/hotspot-agentless/results/event-only-finalization.md)
+See [implementation evidence](../../profiler/experiments/hotspot-agentless/results/event-only-finalization.md)
 and the scoped execution plan under `docs/superpowers/plans/`.
 
 ## Strict full implementation checkpoint (2026-10-02)
@@ -219,13 +219,13 @@ actions and joins. Lazy Gadget pruning is sealed/joined too. Full handoff finish
 enrichment, then joins auxiliary work before event collection retirement under
 the existing remaining deadline. `auxiliary_stopped` is an independent required
 full-report observation, not a complete native loss or auxiliary-buffer drain.
-See [auxiliary retirement evidence](../../experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
+See [auxiliary retirement evidence](../../profiler/experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
 
 Subsequent metadata watermark correction (2026-10-03): interpreter detach errors
 now use an additive checked boundary, preserve failed process/instance ownership
 and native errno causes, notify the strict fatal owner after unlocking, and
 propagate through original definition readout and reader joins. See
-[metadata-retirement evidence](../../experiments/hotspot-agentless/results/metadata-retirement.md).
+[metadata-retirement evidence](../../profiler/experiments/hotspot-agentless/results/metadata-retirement.md).
 This addresses the specific watermark error gap without upgrading complete loss
 or auxiliary-monitor lifecycle claims.
 
@@ -242,4 +242,4 @@ Actual strict workload, genuine definition-drop recovery and unloading controls
 pass both component observations. Buffer drain remains independent of submit/
 probe/decode loss and metadata cleanup/error coverage; full whole-session loss
 fields and broader lifecycle/fidelity claims remain gated. See
-[strict full evidence](../../experiments/hotspot-agentless/results/full-definition-finalization.md).
+[strict full evidence](../../profiler/experiments/hotspot-agentless/results/full-definition-finalization.md).

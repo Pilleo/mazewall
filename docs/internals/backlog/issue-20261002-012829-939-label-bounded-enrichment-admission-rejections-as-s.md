@@ -30,7 +30,7 @@ records are unchanged. The corrected pressure report separates 735 measured
 skips from 4569 missing operations and zero measured unavailable outcomes; the
 strict summary counter validation now passes while the missing-token gate still
 fails. Original incorrect records in `benchmark.8b6ad46e` remain immutable.
-See [`event-read-loss.md`](../../../experiments/hotspot-agentless/results/event-read-loss.md).
+See [`event-read-loss.md`](../../../profiler/experiments/hotspot-agentless/results/event-read-loss.md).
 Keep open for review of the experimental reporting change.
 
 ---

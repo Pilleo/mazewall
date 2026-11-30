@@ -49,9 +49,9 @@ budget. Errors and held callbacks prevent certified retirement.
 | Native shutdown controls | Queued definition8/5000, held perf callback and idle netlink wake/join pass | Scoped transport/worker ownership, not every native loss/FD domain |
 
 Detailed source/runtime/compiler artifacts and rejected controls:
-[verification index](../../experiments/hotspot-agentless/results/README.md),
-[pressure/resource windows](../../experiments/hotspot-agentless/results/full-pressure-envelope.md),
-[auxiliary finalization](../../experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
+[verification index](../../profiler/experiments/hotspot-agentless/results/README.md),
+[pressure/resource windows](../../profiler/experiments/hotspot-agentless/results/full-pressure-envelope.md),
+[auxiliary finalization](../../profiler/experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
 GraalVM JVM mode has no accepted pinned-runtime integration matrix here. Virtual
 thread identity, asynchronous parents, OpenJ9, Native Image and ARM64 are outside
 this first integration scope. The normal C2 corpus is distinct from strict epoch
@@ -187,7 +187,7 @@ pressure, with explicit reason/counts.
 
 ## Review units and integration decisions
 
-[Patch inventory](../../experiments/hotspot-agentless/patches/README.md) identifies
+[Patch inventory](../../profiler/experiments/hotspot-agentless/patches/README.md) identifies
 the independent local review families. Small structured capability/immutable-frame
 changes should be reviewed separately from quality annotations, recovery, loss
 dispatch, strict epoch/native ABI changes and lifecycle work. The entire local

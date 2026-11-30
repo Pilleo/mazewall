@@ -9,7 +9,7 @@ the linked evidence/issue; broader identity coverage remains open.
 
 **Issue:** [Captured interpreted method identity](../internals/backlog/issue-20260930-220901-114-validate-captured-interpreted-hotspot-method-ident.md).
 
-**Evidence:** [Identity investigation](../../experiments/hotspot-agentless/results/identity-investigation.md).
+**Evidence:** [Identity investigation](../../profiler/experiments/hotspot-agentless/results/identity-investigation.md).
 
 ## Second-review findings (2026-10-01)
 

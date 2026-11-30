@@ -103,4 +103,4 @@ The loader's perf-typed entry shares these maps but is not actively attached in
 the supported profile. Mixed active perf/NMI nesting, arbitrary entry combinations,
 exhaustive schedules, scratch leases and JVM metadata lifetime remain unqualified.
 Host insertion/output faults remain helper-boundary controls, not observed native
-ENOMEM/permission failures. See [Task3 evidence](../../../../docs/plans/2026-10-18-hotspot-correlation-allocator-evidence.md#task3-finite-native-cache-publication-and-drain).
+ENOMEM/permission failures. See [Task3 evidence](../../../../../docs/plans/2026-10-18-hotspot-correlation-allocator-evidence.md#task3-finite-native-cache-publication-and-drain).
