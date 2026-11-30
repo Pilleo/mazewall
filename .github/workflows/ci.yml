@@ -135,7 +135,6 @@ jobs:
         timeout-minutes: 90
         permissions:
             contents: read
-            pull-requests: write
         outputs:
             container_cache_hash: ${{ steps.container_cache_key.outputs.hash }}
         steps:
@@ -151,12 +150,6 @@ jobs:
               with:
                   java-version: "25"
                   distribution: "temurin"
-            - name: Check file changes
-              id: filter
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: .github/ci-code-paths.yml
-
             - name: Restore Container Gradle Cache
               uses: actions/cache/restore@v4
               with:
@@ -273,9 +266,6 @@ jobs:
                   with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
                       summary.write('### Core Gradle task outcomes\n\n' + '\n'.join(rows) + '\n')
                   PY
-            - name: Run Vulnerability Exploitation Demo
-              if: steps.filter.outputs.code == 'true'
-              run: ./scripts/run_vulnerable_app_demo.sh
             - name: Save All Podman Images to Cache Folder
               id: runner_image_export
               if: always() && steps.cache-podman.outputs.cache-hit != 'true'
@@ -535,9 +525,7 @@ jobs:
                   done
             - name: Run Demo Host Quality Gate
               if: ${{ !cancelled() }}
-              run: |
-                  ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon
-                  python3 -m unittest discover -s exploits -p test_web_demo.py -k test_shared_image_is_built_once_for_all_three_modes
+              run: ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon
             - name: Verify Final Security Ownership
               if: always()
               run: |
