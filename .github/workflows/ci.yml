@@ -135,7 +135,6 @@ jobs:
         timeout-minutes: 90
         permissions:
             contents: read
-            pull-requests: write
         outputs:
             container_cache_hash: ${{ steps.container_cache_key.outputs.hash }}
         steps:
@@ -151,12 +150,6 @@ jobs:
               with:
                   java-version: "25"
                   distribution: "temurin"
-            - name: Check file changes
-              id: filter
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: .github/ci-code-paths.yml
-
             - name: Restore Container Gradle Cache
               uses: actions/cache/restore@v4
               with:
@@ -165,9 +158,9 @@ jobs:
                   key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
+                      container-gradle-${{ runner.os }}-
                       optional-container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
                       optional-container-gradle-${{ runner.os }}-
-                      container-gradle-${{ runner.os }}-
             - name: Setup Gradle
               uses: gradle/actions/setup-gradle@v6
               with:
@@ -185,7 +178,10 @@ jobs:
               id: host_verification
               # This gate intentionally precedes Podman setup: ordinary CI
               # runners must be able to prove unit behavior and coverage.
-              run: ./gradlew :unitCheck :verifyGradleReproducibility --no-daemon
+              run: |
+                  set -o pipefail
+                  mkdir -p build/reports/ci-resources
+                  ./gradlew :unitCheck :verifyGradleReproducibility --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/core-host.log
             - name: Run C ABI oracle cache regression
               run: bash scripts/tests/c_abi_oracle_cache_test.sh
             - name: Prove configuration-cache reuse
@@ -234,11 +230,42 @@ jobs:
               run: |
                   set -o pipefail
                   # unitCheck already ran on the host for this exact checkout.
-                  ./scripts/run_containerized_tests.sh :kernelCheck assemble -PmazewallKernelLane=BASELINE 2>&1 | tee build.log
+                  ./scripts/run_containerized_tests.sh :kernelCheck assemble -PmazewallKernelLane=BASELINE --console=plain 2>&1 | tee build.log
                   python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
-            - name: Run Vulnerability Exploitation Demo
-              if: steps.filter.outputs.code == 'true'
-              run: ./scripts/run_vulnerable_app_demo.sh
+            - name: Summarize Core task cache reuse
+              if: ${{ !cancelled() }}
+              run: |
+                  python3 - <<'PY'
+                  import os
+                  import re
+                  from collections import Counter
+                  from pathlib import Path
+
+                  task_line = re.compile(r'^> Task :(?:\S+:)?([^:\s]+)(?: (\S+))?$')
+                  rows = ['| Phase | Task kind | Executed | From cache | Up to date | Failed |',
+                          '|---|---|---:|---:|---:|---:|']
+                  for phase, name in [('Host', 'build/reports/ci-resources/core-host.log'), ('Kernel and assembly', 'build.log')]:
+                      log = Path(name)
+                      if not log.is_file():
+                          continue
+                      counts = Counter()
+                      with log.open(errors='replace') as lines:
+                          for line in lines:
+                              if match := task_line.fullmatch(line.strip()):
+                                  task, outcome = match.groups()
+                                  if task.startswith('compile'):
+                                      kind = 'Compilation'
+                                  elif task in {'test', 'integrationTest', 'integrationTestFreshJvm', 'consumerHarnessTest'}:
+                                      kind = 'Tests'
+                                  else:
+                                      continue
+                                  counts[kind, outcome or 'EXECUTED'] += 1
+                      for kind in ('Compilation', 'Tests'):
+                          values = [str(counts[kind, key]) for key in ('EXECUTED', 'FROM-CACHE', 'UP-TO-DATE', 'FAILED')]
+                          rows.append('| ' + ' | '.join([phase, kind, *values]) + ' |')
+                  with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
+                      summary.write('### Core Gradle task outcomes\n\n' + '\n'.join(rows) + '\n')
+                  PY
             - name: Save All Podman Images to Cache Folder
               id: runner_image_export
               if: always() && steps.cache-podman.outputs.cache-hit != 'true'
@@ -462,6 +489,7 @@ jobs:
               with:
                   prefix: ${{ steps.security_metadata.outputs.prefix }}
                   destination: ${{ steps.security_metadata.outputs.data_dir }}
+                  wait-for-fresh: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'true' || 'false' }}
             - name: Verify Restored Security Ownership
               id: restored_ownership
               if: steps.filter.outputs.code == 'true'
@@ -497,9 +525,7 @@ jobs:
                   done
             - name: Run Demo Host Quality Gate
               if: ${{ !cancelled() }}
-              run: |
-                  ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon
-                  python3 -m unittest discover -s exploits -p test_web_demo.py -k test_shared_image_is_built_once_for_all_three_modes
+              run: ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon
             - name: Verify Final Security Ownership
               if: always()
               run: |
@@ -621,23 +647,31 @@ jobs:
             - name: Identify confined Gradle inputs
               id: confined_gradle_key
               env:
+                  DEPENDENCY_INPUTS: ${{ hashFiles('**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*') }}
                   BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'buildSrc/src/**') }}
               run: |
                   set -euo pipefail
+                  test -n "$DEPENDENCY_INPUTS"
                   test -n "$BUILD_INPUTS"
+                  printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS" >> "$GITHUB_OUTPUT"
                   printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
-            - name: Restore confined Gradle inputs
-              id: confined_gradle_cache
+            - name: Restore confined Gradle dependencies
+              id: confined_gradle_dependencies
               uses: actions/cache/restore@v4
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
-                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: confined-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  key: confined-dependencies-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.dependencies }}
+            - name: Restore confined Gradle task outputs
+              id: confined_gradle_outputs
+              uses: actions/cache/restore@v4
+              with:
+                  path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
-                      confined-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
+                      confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
             - name: Run fresh Confined Helper Kernel tests
               id: confined_tests
               env:
@@ -668,16 +702,21 @@ jobs:
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
                   key: ${{ steps.confined_image_cache.outputs.cache-primary-key }}
-            - name: Save confined Gradle inputs
-              if: success() && steps.confined_tests.outcome == 'success' && steps.confined_gradle_cache.outputs.cache-hit != 'true'
+            - name: Save confined Gradle dependencies
+              if: success() && steps.confined_tests.outcome == 'success' && steps.confined_gradle_dependencies.outputs.cache-hit != 'true'
               uses: actions/cache/save@v4
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
-                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: ${{ steps.confined_gradle_cache.outputs.cache-primary-key }}
+                  key: ${{ steps.confined_gradle_dependencies.outputs.cache-primary-key }}
+            - name: Save confined Gradle task outputs
+              if: success() && steps.confined_tests.outcome == 'success' && steps.confined_gradle_outputs.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v4
+              with:
+                  path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  key: ${{ steps.confined_gradle_outputs.outputs.cache-primary-key }}
             - name: Upload Confined Helper Evidence
               if: always()
               uses: actions/upload-artifact@v4

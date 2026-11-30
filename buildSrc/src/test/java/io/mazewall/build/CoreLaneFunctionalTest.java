@@ -15,6 +15,8 @@ public final class CoreLaneFunctionalTest {
 
     static void verify(Path repository) throws Exception {
         String workflow = Files.readString(repository.resolve(".github/workflows/ci.yml"));
+        require(!workflow.contains("run_vulnerable_app_demo.sh") && !workflow.contains("run_cet_demo.sh"),
+            "Required CI must keep live demos out of its task graph");
         String source = Files.readString(repository.resolve("build.gradle.kts"));
         List<String> core = arguments(step(workflow, "Run Host-Safe Unit and Reproducibility Gates"));
         Path root = Files.createTempDirectory("core-lane-");
@@ -103,6 +105,8 @@ public final class CoreLaneFunctionalTest {
         require(Files.readString(root.resolve("effects/consumerBuildLogicTest-HeavyTest")).equals("executed\n"), "Heavy case missing or duplicated");
         require(!Files.exists(root.resolve("effects/consumerBuildLogicTest-FastTest")), "Fast case duplicated in Build Logic");
         String demo = step(workflow, "Run Demo Host Quality Gate");
+        require(demo.lines().anyMatch(line -> line.trim().equals("run: ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon")),
+            "Required CI must run the demo's host unit gate");
         BuildResult demoResult = run(root, arguments(demo));
         require(demoResult.getOutput().contains("DEMO_HOST_GATE_OK"), "Explicit demo gate disappeared");
         String condition = demo.lines().map(String::trim).filter(s -> s.startsWith("if: ")).findFirst().orElse("if: success()");
