@@ -96,9 +96,9 @@ object CiCachePolicyTest {
                               key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-${'$'}{{ github.sha }}
                               restore-keys: |
                                   container-gradle-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-
+                                  container-gradle-${'$'}{{ runner.os }}-
                                   optional-container-gradle-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-
-                                   optional-container-gradle-${'$'}{{ runner.os }}-
-                                   container-gradle-${'$'}{{ runner.os }}-
+                                  optional-container-gradle-${'$'}{{ runner.os }}-
                         - name: Resolve Core Integration Compilation Cache
                           id: core_compile_cache
                           run: |
@@ -330,6 +330,17 @@ object CiCachePolicyTest {
         val mainWithoutOptionalCache = valid.substring(0, mainStart) +
             valid.substring(mainStart).replace("optional-container-gradle-", "unused-container-gradle-")
         expectViolations("optional PR cache reuse", mainWithoutOptionalCache, "CONTAINER_CACHE_REUSE")
+
+        val coreFallback = "container-gradle-${'$'}{{ runner.os }}-"
+        val optionalFallback = "optional-container-gradle-${'$'}{{ runner.os }}-"
+        val coreJob = job(valid, "core-quality")
+        val coreFallbackLine = coreJob.lines().single { it.trim() == coreFallback }
+        val optionalFallbackLine = coreJob.lines().single { it.trim() == optionalFallback }
+        val reversedFallback = valid.replace(
+            coreJob, coreJob.replace("$coreFallbackLine\n", "").replace(optionalFallbackLine, "$optionalFallbackLine\n$coreFallbackLine"),
+        )
+        check(reversedFallback != valid)
+        expectViolations("Core cache fallback priority", reversedFallback, "CONTAINER_CACHE_REUSE")
 
         val mutationStart = valid.indexOf("    mutation-tests:\n")
         val joinStart = valid.indexOf("    build-test-publish:\n")
@@ -606,6 +617,8 @@ object CiCachePolicyTest {
             "steps.confined_image_key.outputs.hash }}\n" to "steps.confined_image_key.outputs.hash }}\n                  restore-keys: confined-image-v1-\n",
             "steps.confined_image.outputs.id }}-" to "",
             "steps.confined_gradle_key.outputs.hash }}-" to "",
+            "steps.confined_gradle_key.outputs.dependencies }}" to "steps.confined_gradle_key.outputs.hash }}",
+            "DEPENDENCY_INPUTS: ${'$'}{{ hashFiles(" to "DEPENDENCY_INPUTS: ${'$'}{{ hashFiles('**/*.gradle.kts', ",
         )
         for ((original, replacement) in mutations) {
             val changed = lane.replace(original, replacement)
