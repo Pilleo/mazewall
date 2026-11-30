@@ -213,13 +213,13 @@ internal object TierEA4DiagnosticSupport {
 
     val diagnosticSources: List<String> get() = (
         listOf(
-        "profiler-native/src/agent.cpp",
-        "profiler-native/include/open_boundary_recorder.hpp",
-        "profiler-native/include/capture_yield_recorder.hpp",
-        "profiler-native/CMakeLists.txt",
-        "profiler-native/tests/TierEAllTargetWorkload.java",
-        "profiler-native/tests/OpenBoundaryWorkload.java",
-        "profiler-native/tests/open_boundary_recorder_test.cpp",
+        "profiler/native/src/agent.cpp",
+        "profiler/native/include/open_boundary_recorder.hpp",
+        "profiler/native/include/capture_yield_recorder.hpp",
+        "profiler/native/CMakeLists.txt",
+        "profiler/native/tests/TierEAllTargetWorkload.java",
+        "profiler/native/tests/OpenBoundaryWorkload.java",
+        "profiler/native/tests/open_boundary_recorder_test.cpp",
         "profiler/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEBpfProgramBuilder.kt",
         "profiler/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEbpfEngine.kt",
         "profiler/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEBoundaryDiagnostics.kt",
@@ -491,10 +491,10 @@ internal object TierEA4DiagnosticSupport {
     private const val nativeWorkspace = ".superpowers/sdd/2026-11-03-tier-e-improvement-roadmap"
     private const val nativeDirectory = "$nativeWorkspace/a4-yield-diagnostic-native-001"
     private val nativeSources = listOf(
-        "profiler-native/CMakeLists.txt",
-        "profiler-native/src/agent.cpp",
-        "profiler-native/src/live_stack_context.cpp",
-        "profiler-native/src/live_stack_jni.cpp",
+        "profiler/native/CMakeLists.txt",
+        "profiler/native/src/agent.cpp",
+        "profiler/native/src/live_stack_context.cpp",
+        "profiler/native/src/live_stack_jni.cpp",
     ) +
         listOf(
         "binding_manifest.hpp",
@@ -511,7 +511,7 @@ internal object TierEA4DiagnosticSupport {
             "marker_version_proof.hpp",
         "symbolization_generation.hpp",
             "tier_e_usdt_marker.hpp",
-    ).map { "profiler-native/include/$it" } +
+    ).map { "profiler/native/include/$it" } +
         listOf(
         "open_boundary_recorder_test.cpp",
             "capture_yield_recorder_test.cpp",
@@ -527,7 +527,7 @@ internal object TierEA4DiagnosticSupport {
         "InvocationFdWorkload.java",
             "TierEAllTargetWorkload.java",
             "OpenBoundaryWorkload.java",
-    ).map { "profiler-native/tests/$it" }
+    ).map { "profiler/native/tests/$it" }
 
     private val nativeTargets = listOf(
         "mazewall_stack_agent",
@@ -691,7 +691,7 @@ internal object TierEA4DiagnosticSupport {
         require(cache.map { it.first }.distinct().size == cache.size) { "duplicate CMake cache facts" }
         val fields = cache.toMap()
         val expected = mapOf(
-            "CMAKE_HOME_DIRECTORY" to repository.resolve("profiler-native").toString(),
+            "CMAKE_HOME_DIRECTORY" to repository.resolve("profiler/native").toString(),
             "CMAKE_CACHEFILE_DIR" to native.toString(),
             "CMAKE_BUILD_TYPE" to "Release",
             "CMAKE_CXX_FLAGS" to "",
@@ -768,13 +768,13 @@ internal object TierEA4DiagnosticSupport {
                 lines.filter { it.startsWith("EXIT_STATUS=") }.singleOrNull()?.matches(Regex("EXIT_STATUS=0(?: ELAPSED_SECONDS=[0-9]+\\.[0-9]+)?")) == true &&
                 lines.lastOrNull { it.isNotBlank() }?.startsWith("EXIT_STATUS=") == true,
         ) { "native verification receipt missing" }
-        val workloadSource = repository.resolve("profiler-native/tests/TierEAllTargetWorkload.java")
+        val workloadSource = repository.resolve("profiler/native/tests/TierEAllTargetWorkload.java")
         val workloadClass = native.resolve("agent-test-classes/TierEAllTargetWorkload.class")
         validateNativeGenerated(repository, native, compiler, requireNotNull(fields["Java_JAVA_EXECUTABLE"]) { "missing configured Java launcher" }, ::generated)
         val javac = compilerRole("Java_JAVAC_EXECUTABLE")
         val workloadRules = generated("CMakeFiles/agent_workload_test_classes.dir/build.make")
         val javaSources = listOf("AgentWorkload", "OpenatProfileWorkload", "AgentCoverageWorkload", "NativeOutcomeWorkload", "InvocationFdWorkload", "TierEAllTargetWorkload", "OpenBoundaryWorkload")
-        val javacCommand = "$javac -d $native/agent-test-classes " + javaSources.joinToString(" ") { "${repository.resolve("profiler-native/tests/$it.java")}" }
+        val javacCommand = "$javac -d $native/agent-test-classes " + javaSources.joinToString(" ") { "${repository.resolve("profiler/native/tests/$it.java")}" }
         require(
             workloadRules.contains("agent-test-classes/TierEAllTargetWorkload.class:") &&
                 workloadRules.lineSequence().any { line ->
@@ -826,21 +826,21 @@ internal object TierEA4DiagnosticSupport {
             }
             val includes = flags.lines().singleOrNull { it.startsWith("CXX_INCLUDES = ") }.orEmpty()
             if (target !in listOf("marker_export_test", "usdt_marker_note_test")) {
-                require("-I${repository.resolve("profiler-native/include")}" in includes.split(' ')) { "missing owned include: $target" }
+                require("-I${repository.resolve("profiler/native/include")}" in includes.split(' ')) { "missing owned include: $target" }
             }
             if (sharedUnits) {
-                require(Regex("-I[^ ]+/include(?: |$)").containsMatchIn(includes.substringAfter("profiler-native/include")) && Regex("-I[^ ]+/include/linux(?: |$)").containsMatchIn(includes)) {
+                require(Regex("-I[^ ]+/include(?: |$)").containsMatchIn(includes.substringAfter("profiler/native/include")) && Regex("-I[^ ]+/include/linux(?: |$)").containsMatchIn(includes)) {
                     "missing JNI include: $target"
                 }
             }
             val rules = generated("$prefix/build.make")
             for (source in sourceNames) {
-                require(rules.lines().count { it == "$prefix/$source.o: ${repository.resolve("profiler-native/$source")}" } == 1) { "generated source/object contract: $target/$source" }
+                require(rules.lines().count { it == "$prefix/$source.o: ${repository.resolve("profiler/native/$source")}" } == 1) { "generated source/object contract: $target/$source" }
                 val command = "\$(CXX_DEFINES) \$(CXX_INCLUDES) \$(CXX_FLAGS)" + if (source.startsWith("src/live_stack_")) " -fvisibility=hidden -fvisibility-inlines-hidden" else ""
                 require(
                     rules.lines().count {
                         it.trim() == "$compiler $command -MD -MT $prefix/$source.o -MF $prefix/$source.o.d -o $prefix/$source.o -c ${repository.resolve(
-                        "profiler-native/$source",
+                        "profiler/native/$source",
                     )}"
                     } ==
                         1,

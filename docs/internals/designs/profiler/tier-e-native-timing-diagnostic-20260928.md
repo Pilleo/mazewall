@@ -79,15 +79,15 @@ aggregate remain separate decisions.
 
 ## File and interface map
 
-- `profiler-native/include/capture_timing_diagnostic.hpp`: bounded, opt-in clock accounting (`CaptureTimingDiagnostic::begin()/finish()`, `snapshot()`), fail-closed clock and migration observations; no per-capture allocation.
-- `profiler-native/tests/capture_timing_diagnostic_test.cpp`: test disabled-path no calls, valid deltas, failed clocks and counter overflow.
-- `profiler-native/src/agent.cpp`: parse explicit `capture-timing-diagnostic`, measure synchronous `GetStackTrace` only when enabled and print separate diagnostic summary; leave the existing `get_stack_trace_ns` metric intact.
-- `profiler-native/CMakeLists.txt`: register test and two CTest fixture variants. Both run `AgentWorkload 0 platform 100` in full and unique modes; C includes the explicit diagnostic option.
+- `profiler/native/include/capture_timing_diagnostic.hpp`: bounded, opt-in clock accounting (`CaptureTimingDiagnostic::begin()/finish()`, `snapshot()`), fail-closed clock and migration observations; no per-capture allocation.
+- `profiler/native/tests/capture_timing_diagnostic_test.cpp`: test disabled-path no calls, valid deltas, failed clocks and counter overflow.
+- `profiler/native/src/agent.cpp`: parse explicit `capture-timing-diagnostic`, measure synchronous `GetStackTrace` only when enabled and print separate diagnostic summary; leave the existing `get_stack_trace_ns` metric intact.
+- `profiler/native/CMakeLists.txt`: register test and two CTest fixture variants. Both run `AgentWorkload 0 platform 100` in full and unique modes; C includes the explicit diagnostic option.
 - `profiler/src/tooling/kotlin/io/mazewall/profiler/tierE/tools/TierENativeTimingDiagnostic.kt`: pure fixed schedule and fail-closed sample parser, separate from the rootful phase receipt.
 - `profiler/src/tooling/kotlin/io/mazewall/profiler/tierE/tools/TierENativeTimingDiagnosticRunner.kt`: source-clean, pinned-image three-arm acquisition, owned resource lifecycle, per-fork host telemetry and non-qualifying receipts.
 - `profiler/src/tooling/kotlin/io/mazewall/profiler/tierE/tools/TierENativeTimingReadiness.kt`: fail-closed, read-only cross-check of readiness plan, fixed six-sample schedule, raw sample/telemetry hashes and owner export before acquisition.
 - `profiler/src/test/kotlin/io/mazewall/profiler/tierE/tools/TierENativeTimingDiagnosticTest.kt`: schedule/stop/identity/missing-telemetry and non-promotion tests.
-- `config/testing/tier-e/rootful-gate-pinned.json`: existing exact image/CPU profile, checked against diagnostic constants; per-run `plan.json` and `schedule.jsonl` seal identities, sample budget and timeout before acquisition.
+- `profiler/config/tier-e/rootful-gate-pinned.json`: existing exact image/CPU profile, checked against diagnostic constants; per-run `plan.json` and `schedule.jsonl` seal identities, sample budget and timeout before acquisition.
 - `docs/internals/evidence/tier-e-native-timing-diagnostic-20260928/`: predeclared identity/schedule followed by raw artifact checksums, all results and a bounded decision; scoped backlog and testing-design links.
 
 ---
@@ -95,7 +95,7 @@ aggregate remain separate decisions.
 ### Task 1: Native measurement contract
 
 - [ ] Write a native test that drives the wished-for bounded clock helper with deterministic time and CPU IDs; assert zero invocations while disabled, one valid elapsed/CPU sample, failures invalidate the snapshot, and no integer overflow is accepted.
-- [ ] Register and run `ctest --test-dir profiler-native/build -R '^capture_timing_diagnostic_test$' --output-on-failure` and confirm it fails because the helper does not exist.
+- [ ] Register and run `ctest --test-dir profiler/native/build -R '^capture_timing_diagnostic_test$' --output-on-failure` and confirm it fails because the helper does not exist.
 - [ ] Implement the header with confined per-call data, atomic aggregate counters and explicit snapshot validity; never allocate or write logs inside the synchronous call.
 - [ ] Run the test again; compile the native agent; check valid sample count exactly equals attempted count.
 - [ ] Add an opt-in agent option and a distinct summary line; add red/green end-to-end CTest assertions verifying A/B omit it and C emits it with 514 captures and no clock error. Preserve old `tier-e-benchmark:` rows verbatim.

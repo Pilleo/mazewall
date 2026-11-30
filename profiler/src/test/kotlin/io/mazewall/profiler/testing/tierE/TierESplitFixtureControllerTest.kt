@@ -16,7 +16,7 @@ class TierESplitFixtureControllerTest {
         val root = Files.createTempDirectory("tier-e-real-reuse-preflight-")
         val output = Files.createTempDirectory("tier-e-real-reuse-output-")
         try {
-            Files.createDirectory(root.resolve("profiler-native"))
+            Files.createDirectories(root.resolve("profiler/native"))
             val profile = root.resolve("profile.json")
             Files.writeString(
                 profile,
@@ -53,7 +53,7 @@ class TierESplitFixtureControllerTest {
         val state = artifacts.resolve("$runId.creation.lock.state")
         val configFile = repository.resolve("config.json")
         try {
-            Files.createDirectory(repository.resolve("profiler-native"))
+            Files.createDirectories(repository.resolve("profiler/native"))
             Files.writeString(
                 configFile,
                 """{"schema_version":1,"container":{"engine":"docker","uri":"unix:///var/run/docker.sock","image":"fixture"},"fixture":{"coverage":true,"operations":72,"emission_mode":"full-stream","recovery_mode":"disabled"},"measurement":{"forks":1,"workload_cpu":0,"collector_cpu":1}}""",

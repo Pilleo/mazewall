@@ -44,6 +44,9 @@ public abstract class TierENativeBuildTask extends DefaultTask {
     @Internal
     public abstract DirectoryProperty getNativeDirectory();
 
+    @Internal
+    public abstract DirectoryProperty getPlatformFixtureDirectory();
+
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getNativeSources();
@@ -87,6 +90,7 @@ public abstract class TierENativeBuildTask extends DefaultTask {
             throw new IllegalArgumentException("Native build needs an immutable image digest and validated build type");
         }
         Path root = getNativeDirectory().get().getAsFile().toPath().toRealPath();
+        Path platformFixtures = getPlatformFixtureDirectory().get().getAsFile().toPath().toRealPath();
         Path output = getArtifactDirectory().get().getAsFile().toPath();
         Path parent = output.toAbsolutePath().getParent();
         Files.createDirectories(parent);
@@ -97,12 +101,13 @@ public abstract class TierENativeBuildTask extends DefaultTask {
         try {
             String uid = Files.getAttribute(root, "unix:uid").toString();
             String gid = Files.getAttribute(root, "unix:gid").toString();
-            String command = "cmake -S /workspace/profiler-native -B /workspace/native-build "
+            String command = "cmake -S /workspace/profiler/native -B /workspace/native-build "
                 + "-DCMAKE_BUILD_TYPE=" + variant + " -DMAZEWALL_ENABLE_TIER_E_USDT=" + getUsdtEnabled().get()
                 + " && cmake --build /workspace/native-build -j2";
             execution.exec(spec -> {
                 spec.commandLine(getDockerExecutable().get().getAsFile(), "run", "--rm", "--userns=host", "--user", uid + ":" + gid,
-                    "-v", root + ":/workspace/profiler-native:ro",
+                    "-v", root + ":/workspace/profiler/native:ro",
+                    "-v", platformFixtures + ":/workspace/platform/src/main/java/io/mazewall/ffi/internal:ro",
                     "-v", working + ":/workspace/native-build",
                     "-w", "/workspace", image, "/bin/sh", "-c", command);
                 spec.environment("DOCKER_HOST", getDockerEndpoint().get());
@@ -112,6 +117,13 @@ public abstract class TierENativeBuildTask extends DefaultTask {
             }
             var files = new ArrayList<String>();
             copyArtifact(working.resolve("libmazewall_stack_agent.so"), staged.resolve("libmazewall_stack_agent.so"), staged, files);
+            copyArtifact(working.resolve("live-stack-fixture.jar"), staged.resolve("test-fixtures/live-stack-fixture.jar"), staged, files);
+            try (var entries = Files.list(working)) {
+                for (Path library : entries.filter(path -> path.getFileName().toString().endsWith(".so"))
+                        .filter(path -> !path.getFileName().toString().equals("libmazewall_stack_agent.so")).toList()) {
+                    copyArtifact(library, staged.resolve("test-fixtures").resolve(library.getFileName()), staged, files);
+                }
+            }
             for (String target : targets) {
                 Path executable = working.resolve(target);
                 if (!Files.isExecutable(executable)) throw new IllegalArgumentException("Native test binary is not executable: " + target);

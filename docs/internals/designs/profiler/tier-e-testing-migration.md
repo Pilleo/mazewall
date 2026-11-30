@@ -16,7 +16,7 @@ opt-in experimental status, `policy_eligibility=false`, or the operator's
 
 ## Configuration contract
 
-Profiles live under `config/testing/tier-e/`. The initial v1 schema has
+Profiles live under `profiler/config/tier-e/`. The initial v1 schema has
 container (engine, URI, image), fixture (coverage, operation count, emission,
 recovery), and measurement (fork count, two CPU selections) sections. A
 profiler-local Kotlin loader rejects unknown/missing keys, invalid schema
@@ -90,9 +90,9 @@ independently of the invocation directory. For example, from the repository root
 ./gradlew :profiler:installDist
 tools="$PWD/profiler/build/install/tier-e-daemon/bin/tier-e-tools"
 "$tools" version
-"$tools" fixture-run "$PWD/config/testing/tier-e/smoke.json" "$PWD" "$PWD/build/tier-e-smoke"
-"$tools" rootful-gate-profile "$PWD" "$PWD/build/tier-e-evidence" "$PWD/config/testing/tier-e/rootful-gate.json"
-"$tools" experiment-run "$PWD/config/testing/tier-e/trustworthy.json" "$PWD" "$PWD/build/tier-e-trustworthy-benchmark"
+"$tools" fixture-run "$PWD/profiler/config/tier-e/smoke.json" "$PWD" "$PWD/build/tier-e-smoke"
+"$tools" rootful-gate-profile "$PWD" "$PWD/build/tier-e-evidence" "$PWD/profiler/config/tier-e/rootful-gate.json"
+"$tools" experiment-run "$PWD/profiler/config/tier-e/trustworthy.json" "$PWD" "$PWD/build/tier-e-trustworthy-benchmark"
 ```
 
 Capacity and node-noise profiles use `capacity-profile` and `node-noise-profile`
@@ -199,7 +199,7 @@ The installed CLI dispatches to the existing substantive Kotlin controllers:
   was increased or baseline replaced.
   The subsequent **clean**, committed `de268c9e` gate explicitly pinned the
   Docker runner to CPUs `0,1` through the versioned
-  `config/testing/tier-e/rootful-gate.json` profile. All 39 native CTests,
+  `profiler/config/tier-e/rootful-gate.json` profile. All 39 native CTests,
   the profiler/rootful/fresh-JVM suites and both unchanged version-two phase
   bounds passed with a complete, policy-ineligible terminal. The matched
   [source-pinned phase comparison](../../evidence/tier-e-pinned-native-comparison-20260927/README.md)
@@ -226,7 +226,7 @@ The installed CLI dispatches to the existing substantive Kotlin controllers:
   select strict experiment JSON profiles rather than operator benchmark
   variables. Version-two profiles also pin image and workload/collector CPUs,
   and `tierECapacityExperiment` resolves its typed pilot/decision schedule from
-  `config/testing/tier-e/capacity.json`. Legacy environment-based entrypoints
+  `profiler/config/tier-e/capacity.json`. Legacy environment-based entrypoints
   remain available for historical reproduction. The bundle's bootstrap and
   nested Gradle builds use owned project caches to avoid host-checkout locks;
   two bounded 1,000-operation typed pilots completed with an independently
@@ -530,7 +530,7 @@ The installed CLI dispatches to the existing substantive Kotlin controllers:
        perf image used in generic correctness/timing evidence has no
        such label, so running that legacy gate would change the image
        ID and invalidate phase reuse. The opt-in version-two profile
-       `config/testing/tier-e/rootful-gate-pinned.json` instead pins
+       `profiler/config/tier-e/rootful-gate-pinned.json` instead pins
        **both** tag and exact image ID. Before any source volume is
        allocated, the gate checks the tag resolves to that ID; it
        launches all image-dependent containers by digest, never

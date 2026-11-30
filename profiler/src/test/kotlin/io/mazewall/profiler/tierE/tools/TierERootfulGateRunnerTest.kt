@@ -15,7 +15,7 @@ class TierERootfulGateRunnerTest {
         val command = TierERootfulGateRunner.profilerVerificationCommand("owned-runner")
         assertTrue(command.contains(":profiler:integrationTestFreshJvm"))
         assertFalse(command.contains("--rerun-tasks"))
-        assertTrue(command.contains("TIER_E_AGENT_LIBRARY=/workspace/profiler-native/build/libmazewall_stack_agent.so"))
+        assertTrue(command.contains("TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_stack_agent.so"))
     }
 
     @Test

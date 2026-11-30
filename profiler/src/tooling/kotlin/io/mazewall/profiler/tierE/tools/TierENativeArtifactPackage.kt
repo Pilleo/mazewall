@@ -29,15 +29,17 @@ public object TierENativeArtifactPackage {
     /** Materialize immutable cached bytes into this run's fresh CMake/CTest directory. */
     public fun installCommands(runner: String): List<List<String>> =
         listOf(
-        listOf("exec", runner, "cp", "-a", "/native-package/libmazewall_stack_agent.so", "/workspace/profiler-native/build/"),
-        listOf("exec", runner, "cp", "-a", "/native-package/test-binaries/.", "/workspace/profiler-native/build/"),
-        listOf("exec", runner, "mkdir", "-p", "/workspace/profiler-native/build/agent-test-classes"),
-        listOf("exec", runner, "cp", "-a", "/native-package/agent-test-classes/.", "/workspace/profiler-native/build/agent-test-classes/"),
+        listOf("exec", runner, "cp", "-a", "/native-package/libmazewall_stack_agent.so", "/workspace/profiler/native/build/"),
+        listOf("exec", runner, "cp", "-a", "/native-package/test-binaries/.", "/workspace/profiler/native/build/"),
+        listOf("exec", runner, "cp", "-a", "/native-package/test-fixtures/.", "/workspace/profiler/native/build/"),
+        listOf("exec", runner, "mkdir", "-p", "/workspace/profiler/native/build/agent-test-classes"),
+        listOf("exec", runner, "cp", "-a", "/native-package/agent-test-classes/.", "/workspace/profiler/native/build/agent-test-classes/"),
     )
 
     public fun sourceDigest(native: Path): String {
         require(Files.isDirectory(native, NOFOLLOW_LINKS)) { "Native source directory unavailable" }
-        val sources = Files.walk(native).use { paths ->
+        val platformFixtures = native.resolve("../../platform/src/main/java/io/mazewall/ffi/internal").normalize()
+        val nativeSources = Files.walk(native).use { paths ->
             paths
                 .filter { file ->
                 val name = native.relativize(file).toString().replace('\\', '/')
@@ -45,7 +47,8 @@ public object TierENativeArtifactPackage {
             }.filter { !Files.isDirectory(it, NOFOLLOW_LINKS) }
                 .toList()
         }
-        require(sources.isNotEmpty() && sources.all { Files.isRegularFile(it, NOFOLLOW_LINKS) }) {
+        val sources = nativeSources + listOf(platformFixtures.resolve("LiveStackBootstrap.java"), platformFixtures.resolve("ProductionDeploymentVerifier.java"))
+        require(nativeSources.isNotEmpty() && sources.all { Files.isRegularFile(it, NOFOLLOW_LINKS) }) {
             "Native sources contain missing, special or symlinked inputs"
         }
         val sha = MessageDigest.getInstance("SHA-256")
@@ -116,6 +119,7 @@ public object TierENativeArtifactPackage {
                     "libmazewall_stack_agent.so",
             "agent-test-classes/AgentWorkload.class",
                     "agent-test-classes/redefinition-agent.jar",
+                    "test-fixtures/live-stack-fixture.jar",
                 ),
             ) &&
             files.keys.any { it.startsWith("test-binaries/") },

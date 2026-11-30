@@ -236,11 +236,12 @@ target_include_directories(lifecycle_barrier_test PRIVATE include)
 target_compile_options(lifecycle_barrier_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME lifecycle_barrier_test COMMAND lifecycle_barrier_test)
 
+get_filename_component(MAZEWALL_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(AGENT_TEST_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/agent-test-classes")
 set(LIVE_TEST_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/LiveStackContextWorkload.class")
-set(LIVE_HELPER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")
+set(LIVE_HELPER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")
 set(LIVE_HELPER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/LiveStackBootstrap.class")
-set(LIVE_OBSERVER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")
+set(LIVE_OBSERVER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")
 set(LIVE_OBSERVER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/ProductionDeploymentVerifier.class")
 add_custom_command(OUTPUT "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
@@ -291,7 +292,7 @@ foreach(preparation_case IN LISTS LIVE_PREPARATION_CASES)
             "-agentpath:$<TARGET_FILE:mazewall_stack_agent>=live-stack=${preparation_variant}"
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             ${preparation_case} $<TARGET_FILE:mazewall_stack_agent>
-            "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${preparation_case} PROPERTIES TIMEOUT 90)
 endforeach()
 add_test(NAME live_stack_agent_deployment_init_failure
@@ -301,7 +302,7 @@ add_test(NAME live_stack_agent_deployment_init_failure
         "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=only"
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_init_failure $<TARGET_FILE:mazewall_stack_agent_jni_test>
-        "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_deployment_init_failure PROPERTIES TIMEOUT 90)
 foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployment_rebind_commit enrollment_validation
         enrollment_rollback enrollment_retention enrollment_replacement enrollment_seal_race
@@ -315,7 +316,7 @@ foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployme
             "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=only"
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             ${jni_case} $<TARGET_FILE:mazewall_stack_agent_jni_test>
-            "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${jni_case} PROPERTIES TIMEOUT 90)
 endforeach()
 foreach(fifo_variant only shared)
@@ -326,7 +327,7 @@ foreach(fifo_variant only shared)
             "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=${fifo_variant}"
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             guard_fifo_${fifo_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
-            "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_guard_fifo_${fifo_variant} PROPERTIES TIMEOUT 90)
     add_test(NAME live_stack_agent_guard_fifo_openat_${fifo_variant}
         COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -335,7 +336,7 @@ foreach(fifo_variant only shared)
             "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=${fifo_variant}"
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             guard_fifo_openat_${fifo_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
-            "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_guard_fifo_openat_${fifo_variant} PROPERTIES TIMEOUT 90)
 endforeach()
 add_test(NAME live_stack_agent_guard_runtime_shared
@@ -345,12 +346,12 @@ add_test(NAME live_stack_agent_guard_runtime_shared
         "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=shared"
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         guard_runtime_shared $<TARGET_FILE:mazewall_stack_agent_jni_test>
-        "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_runtime_shared PROPERTIES TIMEOUT 90)
 add_test(NAME live_stack_agent_deployment_launch_matrix
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_launch_matrix $<TARGET_FILE:mazewall_stack_agent>
-        "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_deployment_launch_matrix PROPERTIES TIMEOUT 90)
 add_custom_command(
     OUTPUT "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class"

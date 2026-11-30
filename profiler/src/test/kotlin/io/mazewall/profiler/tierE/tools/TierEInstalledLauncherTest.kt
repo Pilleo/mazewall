@@ -24,7 +24,7 @@ class TierEInstalledLauncherTest {
     @Test
     fun `installed CLI resolves typed profile and rejects malformed input`() {
         val repository = Path.of("..").toAbsolutePath().normalize()
-        val profile = repository.resolve("config/testing/tier-e/trustworthy.json")
+        val profile = repository.resolve("profiler/config/tier-e/trustworthy.json")
         val output = directory.resolve("resolved.json")
         val result = invoke("experiment-config", profile.toString(), output.toString())
         assertEquals(0, result.first, result.second)

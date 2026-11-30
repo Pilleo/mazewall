@@ -174,7 +174,7 @@ public object TierENativeScenarioRunner {
             }
             check(process.exitValue() == 0) { "Tier E native benchmark failed: ${args.first()} (${process.exitValue()})" }
         }
-        execute(listOf("cmake", "-S", repository.resolve("profiler-native").toString(), "-B", build.toString(), "-DCMAKE_BUILD_TYPE=Release"))
+        execute(listOf("cmake", "-S", repository.resolve("profiler/native").toString(), "-B", build.toString(), "-DCMAKE_BUILD_TYPE=Release"))
         execute(listOf("cmake", "--build", build.toString(), "-j2"), append = true)
         Files.writeString(output, "tier-e-$kind-benchmark: mode=native-agent-only build_type=Release\n")
         for (scenario in schedule) {

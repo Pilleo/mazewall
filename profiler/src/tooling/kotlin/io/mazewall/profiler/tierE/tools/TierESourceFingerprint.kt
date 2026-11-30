@@ -24,7 +24,7 @@ public object TierESourceFingerprint {
         "enforcer/src",
         "platform/src",
         "profiler/src",
-        "profiler-native",
+        "profiler/native",
         "scripts",
         "infra/dev/Containerfile",
     )

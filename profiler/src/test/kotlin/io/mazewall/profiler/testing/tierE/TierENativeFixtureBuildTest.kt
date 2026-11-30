@@ -19,8 +19,8 @@ class TierENativeFixtureBuildTest {
     fun `separate checkouts never share mutable native CMake cache`() {
         val dir = Files.createTempDirectory("tier-e-native-identity-")
         try {
-            val first = Files.createDirectories(dir.resolve("first/profiler-native"))
-            val second = Files.createDirectories(dir.resolve("second/profiler-native"))
+            val first = Files.createDirectories(dir.resolve("first/profiler/native"))
+            val second = Files.createDirectories(dir.resolve("second/profiler/native"))
             val a = TierENativeFixtureBuild.cacheDirectory(first.parent, "Release", "clang-18", "x86_64", "usdt=false")
             val b = TierENativeFixtureBuild.cacheDirectory(second.parent, "Release", "clang-18", "x86_64", "usdt=false")
             assertTrue(a != b)
@@ -35,12 +35,12 @@ class TierENativeFixtureBuildTest {
     fun `explicit cache configured for another checkout is rejected without rebuilding`() {
         val root = Files.createTempDirectory("tier-e-native-foreign-")
         try {
-            Files.createDirectories(root.resolve("profiler-native"))
+            Files.createDirectories(root.resolve("profiler/native"))
             val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
             val cache = Files.createDirectories(root.resolve("cache"))
             Files.writeString(
                 cache.resolve("CMakeCache.txt"),
-                "CMAKE_HOME_DIRECTORY:INTERNAL=/someone/else/profiler-native\nCMAKE_BUILD_TYPE:STRING=Release\n",
+                "CMAKE_HOME_DIRECTORY:INTERNAL=/someone/else/profiler/native\nCMAKE_BUILD_TYPE:STRING=Release\n",
             )
             val calls = mutableListOf<List<String>>()
             val error = assertThrows(IllegalStateException::class.java) {
@@ -60,7 +60,7 @@ class TierENativeFixtureBuildTest {
     fun `same checkout reuses configuration but incrementally rebuilds source edits`() {
         val root = Files.createTempDirectory("tier-e-native-reuse-")
         try {
-            val source = Files.createDirectories(root.resolve("profiler-native"))
+            val source = Files.createDirectories(root.resolve("profiler/native"))
             val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
             val input = source.resolve("fixture.cpp")
             Files.writeString(input, "first revision")
@@ -103,7 +103,7 @@ class TierENativeFixtureBuildTest {
         )) {
             val root = Files.createTempDirectory("tier-e-native-altered-")
             try {
-                val source = Files.createDirectories(root.resolve("profiler-native"))
+                val source = Files.createDirectories(root.resolve("profiler/native"))
                 val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
                 val directory = root.resolve("cache")
                 var builds = 0
@@ -143,7 +143,7 @@ class TierENativeFixtureBuildTest {
     fun `validated default cache can recover after configure ended before marker publication`() {
         val root = Files.createTempDirectory("tier-e-native-partial-")
         try {
-            val source = Files.createDirectories(root.resolve("profiler-native"))
+            val source = Files.createDirectories(root.resolve("profiler/native"))
             val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
             val directory = TierENativeFixtureBuild.cacheDirectory(root, "Release", compiler, "x86_64", "usdt=false")
             Files.createDirectories(directory)
@@ -177,7 +177,7 @@ class TierENativeFixtureBuildTest {
     fun `parallel preparation serializes writes to the same native cache`() {
         val root = Files.createTempDirectory("tier-e-native-serial-")
         try {
-            val source = Files.createDirectories(root.resolve("profiler-native"))
+            val source = Files.createDirectories(root.resolve("profiler/native"))
             val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
             val directory = TierENativeFixtureBuild.cacheDirectory(root, "Release", compiler, "x86_64", "usdt=false")
             val buildStarted = CountDownLatch(1)

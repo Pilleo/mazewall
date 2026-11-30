@@ -59,7 +59,7 @@ public object TierESplitFixtureController {
         }
         require(endpoint.engine.name.equals(configuration.container.engine, ignoreCase = true)) { "Selected engine differs from profile" }
         require(configuration.container.uri == null || configuration.container.uri == endpoint.resolvedUri) { "Container URI disagrees with profile" }
-        require(Files.isDirectory(repository.resolve("profiler-native"))) { "Missing native profiler source" }
+        require(Files.isDirectory(repository.resolve("profiler/native"))) { "Missing native profiler source" }
         require(Files.isDirectory(artifacts)) { "Missing caller-owned artifact directory" }
         val external = ownedRunId != null
         require((ownedRunId != null) == (ownedShared != null) && (ownedRunId != null) == (creationLock != null) && (ownedRunId != null) == (creationState != null)) {

@@ -24,7 +24,7 @@ public object TierERootfulGateRunner {
         require(mode in setOf("full", "unique")) { "Unsupported native phase mode" }
         return listOf("exec", runner) +
             (if (cpuSet == null) emptyList() else listOf("taskset", "-c", cpuSet)) +
-            listOf("ctest", "--test-dir", "profiler-native/build", "-V", "-R", "^agent_phase_comparable_$mode$")
+            listOf("ctest", "--test-dir", "profiler/native/build", "-V", "-R", "^agent_phase_comparable_$mode$")
     }
 
     public fun nativeBuildCache(
@@ -38,16 +38,16 @@ public object TierERootfulGateRunner {
         listOf(
         "exec",
         "-e",
-        "TIER_E_AGENT_LIBRARY=/workspace/profiler-native/build/libmazewall_stack_agent.so",
+        "TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_stack_agent.so",
         "-e",
-        "TIER_E_WORKLOAD_CLASSPATH=/workspace/profiler-native/build/agent-test-classes",
+        "TIER_E_WORKLOAD_CLASSPATH=/workspace/profiler/native/build/agent-test-classes",
         runner,
         "./gradlew",
         ":profiler:test",
         ":profiler:integrationTest",
         ":profiler:integrationTestFreshJvm",
-        "-Dtier.e.agent=/workspace/profiler-native/build/libmazewall_stack_agent.so",
-        "-Dtier.e.workloadClasspath=/workspace/profiler-native/build/agent-test-classes",
+        "-Dtier.e.agent=/workspace/profiler/native/build/libmazewall_stack_agent.so",
+        "-Dtier.e.workloadClasspath=/workspace/profiler/native/build/agent-test-classes",
         "--no-daemon",
         "--stacktrace",
     )
@@ -203,7 +203,7 @@ public object TierERootfulGateRunner {
             val architecture = docker("image", "inspect", imageReference, "--format", "{{.Architecture}}")
             TierENativeArtifactPackage.verify(
                 packageRoot,
-                repository.resolve("profiler-native"),
+                repository.resolve("profiler/native"),
                 TierENativeArtifactPackage.Expected(imageId, "Debug", false, compiler, javaVersion, cmake, architecture),
             )
         }
@@ -282,7 +282,7 @@ public object TierERootfulGateRunner {
                     "${owner.volume}:/workspace",
                     *(
                         if (verifiedPackage == null) {
-                        arrayOf("-v", "$nativeCache:/workspace/profiler-native/build")
+                        arrayOf("-v", "$nativeCache:/workspace/profiler/native/build")
                     } else {
                         arrayOf("-v", "${requireNotNull(nativePackage).toRealPath()}:/native-package:ro")
                     }
@@ -322,18 +322,18 @@ public object TierERootfulGateRunner {
                     owner.runner,
                     "cmake",
                     "-S",
-                    "profiler-native",
+                    "profiler/native",
                     "-B",
-                    "profiler-native/build",
+                    "profiler/native/build",
                     "-DCMAKE_BUILD_TYPE=Debug",
                     timeout = Duration.ofMinutes(5),
                 )
                 if (verifiedPackage == null) {
-                    docker("exec", owner.runner, "cmake", "--build", "profiler-native/build", "-j2", timeout = Duration.ofMinutes(5))
+                    docker("exec", owner.runner, "cmake", "--build", "profiler/native/build", "-j2", timeout = Duration.ofMinutes(5))
                 } else {
                     for (command in TierENativeArtifactPackage.installCommands(owner.runner)) docker(*command.toTypedArray())
-                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler-native/build/libmazewall_stack_agent.so").substringBefore(' ')
-                    val classSha = docker("exec", owner.runner, "sha256sum", "profiler-native/build/agent-test-classes/AgentWorkload.class")
+                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_stack_agent.so").substringBefore(' ')
+                    val classSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/agent-test-classes/AgentWorkload.class")
                         .substringBefore(' ')
                     require(agentSha == verifiedPackage.agentSha256 && classSha == verifiedPackage.workloadClassSha256) {
                         "Native cached bytes changed during rootful staging"
@@ -344,17 +344,17 @@ public object TierERootfulGateRunner {
                     owner.runner,
                     "ctest",
                     "--test-dir",
-                    "profiler-native/build",
+                    "profiler/native/build",
                     "-V",
                     timeout = Duration.ofMinutes(5),
                     log = artifacts.resolve("native-ctest.log"),
                 )
                 val gate = artifacts.resolve("benchmark-gate.log")
                 Files.writeString(artifacts.resolve("benchmark-gate-contract.txt"), "2\n")
-                val baseline = repository.resolve("profiler-native/tier-e-benchmark-baseline.env")
+                val baseline = repository.resolve("profiler/native/tier-e-benchmark-baseline.env")
                 if (phaseRoot != null) {
-                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler-native/build/libmazewall_stack_agent.so").substringBefore(' ')
-                    val classSha = docker("exec", owner.runner, "sha256sum", "profiler-native/build/agent-test-classes/AgentWorkload.class")
+                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_stack_agent.so").substringBefore(' ')
+                    val classSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/agent-test-classes/AgentWorkload.class")
                         .substringBefore(' ')
                     TierERootfulPhaseReuse.accept(
                         phaseRoot,

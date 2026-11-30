@@ -78,8 +78,8 @@ class TierETrustworthySettingsTest {
             .of("")
             .toAbsolutePath(),
         ) { it.parent }
-            .first { Files.isRegularFile(it.resolve("config/testing/tier-e/trustworthy.json")) }
-        val document = Files.readString(repository.resolve("config/testing/tier-e/trustworthy.json"))
+            .first { Files.isRegularFile(it.resolve("profiler/config/tier-e/trustworthy.json")) }
+        val document = Files.readString(repository.resolve("profiler/config/tier-e/trustworthy.json"))
         val profile = Files.createTempFile("tier-e-profile-types-", ".json")
         try {
             for ((before, after) in listOf(
@@ -152,8 +152,8 @@ class TierETrustworthySettingsTest {
             .of("")
             .toAbsolutePath(),
         ) { it.parent }
-            .first { Files.isRegularFile(it.resolve("config/testing/tier-e/capacity.json")) }
-        val document = Files.readString(repository.resolve("config/testing/tier-e/capacity.json"))
+            .first { Files.isRegularFile(it.resolve("profiler/config/tier-e/capacity.json")) }
+        val document = Files.readString(repository.resolve("profiler/config/tier-e/capacity.json"))
         val profile = Files.createTempFile("tier-e-capacity-types-", ".json")
         try {
             for ((before, after) in listOf(

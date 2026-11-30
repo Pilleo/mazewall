@@ -17,8 +17,11 @@ class TierEBenchmarkBundleBuilderTest {
     fun `verified Gradle-native package skips CMake but still stages and checks runtime bundle`() {
         val root = Files.createTempDirectory("tier-e-bundle-native-package-")
         try {
-            val source = Files.createDirectory(root.resolve("profiler-native"))
+            val source = Files.createDirectories(root.resolve("profiler/native"))
             Files.writeString(source.resolve("CMakeLists.txt"), "native fixture\n")
+            val platformFixtures = Files.createDirectories(root.resolve("platform/src/main/java/io/mazewall/ffi/internal"))
+            Files.writeString(platformFixtures.resolve("LiveStackBootstrap.java"), "bootstrap fixture")
+            Files.writeString(platformFixtures.resolve("ProductionDeploymentVerifier.java"), "observer fixture")
             val packageRoot = Files.createDirectory(root.resolve("native-package"))
             val library = packageRoot.resolve("libmazewall_stack_agent.so")
             Files.writeString(library, "verified native binary")
@@ -29,6 +32,8 @@ class TierEBenchmarkBundleBuilderTest {
             val classes = Files.createDirectory(packageRoot.resolve("agent-test-classes"))
             Files.writeString(classes.resolve("AgentWorkload.class"), "class")
             Files.writeString(classes.resolve("redefinition-agent.jar"), "jar")
+            val fixtureJar = Files.createDirectories(packageRoot.resolve("test-fixtures")).resolve("live-stack-fixture.jar")
+            Files.writeString(fixtureJar, "fixture jar")
             val identity = TierENativeArtifactPackage.Expected(
                 "sha256:" + "a".repeat(64),
                 "Release",
@@ -54,7 +59,7 @@ class TierEBenchmarkBundleBuilderTest {
                 put(
                     "files",
                     buildJsonObject {
-                    for (file in listOf(library, executable, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))) {
+                    for (file in listOf(library, executable, fixtureJar, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))) {
                         put(
                             packageRoot.relativize(file).toString(),
                             MessageDigest
@@ -115,7 +120,7 @@ class TierEBenchmarkBundleBuilderTest {
     fun `native and runtime builds stage an independently verified bundle`() {
         val root = Files.createTempDirectory("tier-e-bundle-staging-")
         try {
-            Files.createDirectory(root.resolve("profiler-native"))
+            Files.createDirectories(root.resolve("profiler/native"))
             val bundle = root.resolve("artifacts/bundle")
             val cache = root.resolve("cache")
             val fingerprint = "c".repeat(64)

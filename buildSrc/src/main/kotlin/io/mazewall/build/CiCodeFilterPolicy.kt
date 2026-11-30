@@ -6,6 +6,7 @@ internal fun ciCodeFilterValid(filter: String): Boolean {
         "**/*.kt", "**/*.java", "**/*.kts", "**/*.gradle", "gradle/libs.versions.toml",
         "**/gradle.lockfile", "**/settings-gradle.lockfile", "**/verification-metadata.xml",
         "config/dependency-check/**", "config/detekt/**", "config/spotbugs/**",
+        "profiler/native/**", "profiler/config/tier-e/**",
         "**/gradle.properties", "**/Containerfile", "scripts/**",
         ".github/workflows/ci.yml", ".github/workflows/security-data.yml", ".github/ci-code-paths.yml",
         "**/gradlew", "**/gradlew.bat", "**/gradle/wrapper/gradle-wrapper.jar",

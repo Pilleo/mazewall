@@ -68,7 +68,7 @@ public object TierENativeTimingDiagnosticRunner {
             "Native diagnostic requires the explicit local rootful Docker endpoint"
         }
         val repository = root.toRealPath()
-        val pinned = TierERootfulPinnedImageProfile.load(repository.resolve("config/testing/tier-e/rootful-gate-pinned.json"))
+        val pinned = TierERootfulPinnedImageProfile.load(repository.resolve("profiler/config/tier-e/rootful-gate-pinned.json"))
         require(pinned.profile.cpuSet == "0,2") { "Native diagnostic CPU set differs from predeclared 0,2" }
         require(pinned.imageId == IMAGE_SHA) { "Native diagnostic image ID differs from the predeclared image" }
         require(System.getProperty("os.name") == "Linux") { "Native diagnostic requires Linux" }
@@ -122,6 +122,7 @@ public object TierENativeTimingDiagnosticRunner {
             val resolvedImage = docker("image", "inspect", pinned.profile.image, "--format", "{{.Id}}")
             require(resolvedImage == pinned.imageId) { "Native diagnostic image tag differs from immutable image ID" }
             val original = artifacts.resolve("original-agent.so")
+            // The retained runner was created before the native source relocation.
             docker("cp", "$ORIGINAL_RUNNER:/workspace/profiler-native/build/libmazewall_stack_agent.so", original.toString())
             require(sha(original) == ORIGINAL_SHA) { "Original native agent differs from retained timing receipt" }
             require(runContainerCommand(endpoint.command("volume", "inspect", owner.volume)).exitCode != 0) { "Diagnostic volume already exists" }
@@ -154,9 +155,9 @@ public object TierENativeTimingDiagnosticRunner {
             val compiler = docker("exec", owner.runner, "c++", "--version").lineSequence().first()
             TierENativeTimingDiagnostic.requireToolchain(java, compiler)
             val cmake = docker("exec", owner.runner, "cmake", "--version").lineSequence().first()
-            docker("exec", owner.runner, "cmake", "-S", "/source/profiler-native", "-B", "/workspace/profiler-native/build", "-DCMAKE_BUILD_TYPE=Debug")
-            docker("exec", owner.runner, "cmake", "--build", "/workspace/profiler-native/build", "-j2")
-            val build = "/workspace/profiler-native/build"
+            docker("exec", owner.runner, "cmake", "-S", "/source/profiler/native", "-B", "/workspace/profiler/native/build", "-DCMAKE_BUILD_TYPE=Debug")
+            docker("exec", owner.runner, "cmake", "--build", "/workspace/profiler/native/build", "-j2")
+            val build = "/workspace/profiler/native/build"
             val diagnosticSha = docker("exec", owner.runner, "sha256sum", "$build/libmazewall_stack_agent.so").substringBefore(' ')
             val workload = docker("exec", owner.runner, "sha256sum", "$build/agent-test-classes/AgentWorkload.class").substringBefore(' ')
             TierENativeTimingDiagnostic.requireBinaryIdentities(sha(original), diagnosticSha, workload)

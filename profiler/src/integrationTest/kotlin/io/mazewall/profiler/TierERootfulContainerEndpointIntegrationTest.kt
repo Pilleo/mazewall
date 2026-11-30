@@ -53,7 +53,7 @@ class TierERootfulContainerEndpointIntegrationTest {
         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.exists(it.resolve("gradlew")) }
         val configuration = TierERunConfiguration.load(
-            root.resolve("config/testing/tier-e/smoke.json"),
+            root.resolve("profiler/config/tier-e/smoke.json"),
             environment = mapOf("TIER_E_DOCKER_IMAGE" to (System.getenv("TIER_E_DOCKER_IMAGE") ?: "")),
             overrides = mapOf(
                 "container.engine" to endpoint.engine.name.lowercase(),
@@ -302,7 +302,7 @@ class TierERootfulContainerEndpointIntegrationTest {
         assumeTrue(endpoint.resolvedUri?.startsWith("unix://") == true)
         val prepared = prepareFixture(endpoint)
         val fault = TierERunConfiguration.load(
-            prepared.root.resolve("config/testing/tier-e/fault-recovery.json"),
+            prepared.root.resolve("profiler/config/tier-e/fault-recovery.json"),
             environment = emptyMap(),
                 overrides = mapOf(
                     "container.engine" to endpoint.engine.name.lowercase(),
