@@ -135,8 +135,8 @@ Record actual build-selected versions with `go list -m -json all`; do not label 
 ### Existing MazeWall tests to reuse carefully
 
 - [Tier E design](https://github.com/Pilleo/mazewall/blob/master/docs/internals/designs/profiler/tier-e-design.md).
-- [`TierEDifferentialSmoke.kt`](https://github.com/Pilleo/mazewall/blob/master/profiler/src/main/kotlin/io/mazewall/profiler/tierE/stress/TierEDifferentialSmoke.kt).
-- [`UserNotifOracleSmoke.kt`](https://github.com/Pilleo/mazewall/blob/master/profiler/src/main/kotlin/io/mazewall/profiler/tierE/stress/UserNotifOracleSmoke.kt).
+- [`TierEDifferentialSmoke.kt`](../../profiler/src/tooling/kotlin/io/mazewall/profiler/tierE/stress/TierEDifferentialSmoke.kt).
+- [`UserNotifOracleSmoke.kt`](../../profiler/src/tooling/kotlin/io/mazewall/profiler/tierE/stress/UserNotifOracleSmoke.kt).
 
 The current differential smoke launches separate Tier E and USER_NOTIF runs and checks counts, attribution/loss summaries, and speed. It does not compare per-event frame sequences. The USER_NOTIF smoke exposes `StackTraceElement` stacks, not a BCI oracle. Reuse its workload and launch approach, but implement the stronger experiment-specific checks below.
 

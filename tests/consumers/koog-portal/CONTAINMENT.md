@@ -7,8 +7,8 @@ not a run, port or score of its 18 container-escape scenarios. This recipe is no
 a measured result or security certification; a passing run is evidence only for
 the named contracts, exact artifacts and environment exercised.
 
-The [published-JAR consumer](../../tests/consumers/koog-portal/README.md) uses
-Koog 1.3.0 and the [Portal adapter](../../integrations/koog/README.md). The sole
+The [published-JAR consumer](README.md) uses
+Koog 1.3.0 and the [Portal adapter](../../../integrations/koog/README.md). The sole
 advertised production tool remains `uppercase_ascii`, a bounded first-party
 ASCII transformer with zero capabilities. Dangerous operations exist only in
 the `koogNativeFixtures=true` service and are bound through test-only adapters,
@@ -64,7 +64,7 @@ around with a thread-only baseline, in-process fallback or skip.
 The independent consumer uses stable Kotlin 2.4.20, coroutines 1.10.2 and host
 serialization 1.10.0; the independent worker closure uses serialization 1.9.0.
 Use the existing configured Podman/Docker harness for aggregate acceptance; see
-the [testing strategy](../../docs/internals/designs/core/testing-strategy.md#build-and-evidence-gates).
+the [testing strategy](../../../docs/internals/designs/core/testing-strategy.md#build-and-evidence-gates).
 Do not install alternate tooling or downgrade the kernel to run upstream exploits.
 
 ### Required committed aggregate acceptance
@@ -82,7 +82,7 @@ excludes Koog and cannot substitute for this gate.
 
 ### Focused Koog-only staging
 
-This is the existing [local staging recipe](../../tests/consumers/koog-portal/README.md#declared-source-workflow-and-local-staging),
+This is the existing [local staging recipe](README.md#declared-source-workflow-and-local-staging),
 with a newly acquired candidate/repository for each run. Run from the repository
 root in the disposable environment. Never republish changed fixture bytes over
 an accepted coordinate or rewrite historical locks.
