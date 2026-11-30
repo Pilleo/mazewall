@@ -8,7 +8,13 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -69,6 +75,36 @@ class OwnedServiceOperationTest {
         } finally {
             assertIs<ExecutorDrain.Complete>(owner.stopAdmissionAndDrain())
             root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    @EnabledIfLinuxAndSupported
+    fun `worker denies outbound connections and preserves permission evidence`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkDenialBody")
+    }
+
+    @Suppress("unused")
+    fun networkDenialBody() {
+        ServerSocket().use { listener ->
+            listener.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+            listener.soTimeout = 2_000
+            val endpoint = listener.localSocketAddress
+            val owner = ServiceExecutorOwner(Duration.ofSeconds(5))
+            try {
+                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+                owner.prepare(policy.build()).call { Socket().use { it.connect(endpoint, 2_000) } }
+                listener.accept().close()
+
+                val blocked = owner.prepare(policy.block(Syscall.CONNECT).build())
+                val failure = assertFailsWith<ContainmentViolationException> {
+                    blocked.call { Socket().use { it.connect(endpoint, 2_000) } }
+                }
+                assertIs<SocketException>(failure.cause)
+                assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(failure)?.evidence)
+            } finally {
+                assertIs<ExecutorDrain.Complete>(owner.stopAdmissionAndDrain())
+            }
         }
     }
 
