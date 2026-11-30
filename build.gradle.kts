@@ -216,21 +216,24 @@ dependencies {
 
 sourceSets {
     create("sharedTest") {
-        kotlin.srcDir("src/sharedTest/kotlin")
-        resources.srcDir("src/sharedTest/resources")
+        kotlin.srcDir("tests/repository/src/sharedTest/kotlin")
+        resources.srcDir("tests/repository/src/sharedTest/resources")
     }
     create("containerTestSupport") {
-        kotlin.srcDir("src/containerTestSupport/kotlin")
+        kotlin.srcDir("tests/repository/src/containerTestSupport/kotlin")
     }
     create("enforcerTestFixtures") {
-        kotlin.srcDir("src/enforcerTestFixtures/kotlin")
+        kotlin.srcDir("tests/repository/src/enforcerTestFixtures/kotlin")
     }
     create("nativeTestFixtures") {
-        kotlin.srcDir("src/nativeTestFixtures/kotlin")
+        kotlin.srcDir("tests/repository/src/nativeTestFixtures/kotlin")
     }
 }
 
 sourceSets.test {
+    kotlin.setSrcDirs(listOf("tests/repository/src/test/kotlin"))
+    java.setSrcDirs(listOf("tests/repository/src/test/java"))
+    resources.setSrcDirs(listOf("tests/repository/src/test/resources"))
     compileClasspath += sourceSets["containerTestSupport"].output
     runtimeClasspath += sourceSets["containerTestSupport"].output
 }
@@ -309,7 +312,7 @@ tasks.named<Test>("test") {
 
 val consumerVerification =
     sourceSets.create("consumerVerification") {
-        kotlin.srcDir("src/consumerVerification/kotlin")
+        kotlin.srcDir("tests/repository/src/consumerVerification/kotlin")
         // Consumer fixtures need shared process support, not the aggregate architecture SDK runtime.
         compileClasspath +=
             files(

@@ -110,7 +110,7 @@ Tracked under release epic [issue-20261120-122411-300](../internals/backlog/issu
 | Bytecode model and checks | `E/seccomp/`, `P/seccomp/` | Resolve the current `Arch`/`Syscall`/`SeccompAction`/native-constant dependencies and the instruction-model/native-packing cycle. |
 | Kernel installation | `E/seccomp/PureJavaBpfEngine.kt`, `InstallSelfVerifier.kt`, `E/ffi/ScopedBpfProgram.kt` | Retain no-new-privileges, TSYNC/error handling, verified-program packing, state publication, and required verification. |
 | Native implementation | `P/platform/native/NativeEngine.kt`, `P/ffi/internal/RealNativeEngine.kt` | Identify the required native operations and layouts without carrying unrelated protocol/daemon implementations. Keep the FFM isolation boundary. |
-| Build and consumers | `settings.gradle.kts`, module build files, `buildSrc/`, `src/sharedTest/`, `tests/consumers/` | Inventory `friendPaths`, generated resources, test fixtures, artifact metadata, and every consumer affected by ownership changes. |
+| Build and consumers | `settings.gradle.kts`, module build files, `buildSrc/`, `tests/repository/src/sharedTest/`, `tests/consumers/` | Inventory `friendPaths`, generated resources, test fixtures, artifact metadata, and every consumer affected by ownership changes. |
 
 Here `E/` and `P/` abbreviate `enforcer/src/main/kotlin/io/mazewall/` and `platform/src/main/kotlin/io/mazewall/`. Unqualified source filenames share the preceding source file's directory.
 
@@ -135,7 +135,7 @@ Here `E/` and `P/` abbreviate `enforcer/src/main/kotlin/io/mazewall/` and `platf
 | Startup and irreversible installation | `enforcer/src/test/kotlin/io/mazewall/enforcer/InstallationBootstrapTest.kt`, `PermanentInstallationTest.kt`, `FilterInstallationFailureTest.kt` | Preserve the selected behavior through extraction and qualify actual denied/unsupported native setup. |
 | Required success and quarantine | `enforcer/src/test/kotlin/io/mazewall/RequiredInstallationReceiptTest.kt`, `FailedInstallationQuarantineTest.kt` | Confirm the new public contract cannot admit readiness after a bypass or incomplete install; distinguish actual success from configured fallback capability. |
 | BPF and native ABI | `enforcer/src/test/kotlin/io/mazewall/seccomp/`, `enforcer/src/integrationTest/kotlin/io/mazewall/seccomp/SeccompDifferentialVerdictTest.kt`, `platform/src/test/kotlin/io/mazewall/seccomp/` | Preserve instruction, verifier, syscall-ABI, argument-inspection, and native packing coverage for the selected source revision. |
-| Independent consumption | `tests/consumers/java-api/`, `tests/consumers/kotlin-api/`, `src/consumerVerification/` | Select or adapt a minimal consumer that uses real packaged dependencies, not sibling sources or substitution; inspect the resolved artifact set. |
+| Independent consumption | `tests/consumers/java-api/`, `tests/consumers/kotlin-api/`, `tests/repository/src/consumerVerification/` | Select or adapt a minimal consumer that uses real packaged dependencies, not sibling sources or substitution; inspect the resolved artifact set. |
 
 These are reuse candidates, not a claim that every case already exists or passes. For each acceptance row below, record the exact test, source/artifact identity, environment, result, and remaining gap. Reuse valid checks; add only missing behavioral or packaging evidence.
 

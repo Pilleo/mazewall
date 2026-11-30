@@ -106,11 +106,11 @@ internal object BootFixture {
         val tracked = git("producer-inputs", *(listOf("ls-files", "-z", "--") + scopes).toTypedArray()).split('\u0000').filter(String::isNotEmpty)
         val producer = identities(root, tracked.map(root::resolve).filter(Files::isRegularFile))
         val demo = root.resolve("demos/spring-boot-sandbox")
-        val harness = root.resolve("src/consumerVerification/kotlin")
+        val harness = root.resolve("tests/repository/src/consumerVerification/kotlin")
         val applicationFiles = listOf(demo.resolve("build.gradle"), demo.resolve("settings.gradle"), root.resolve("tests/consumers/spring-boot/optional-modules.init.gradle")) +
             Files.walk(demo.resolve("src")).use { it.filter { path -> path.toString().endsWith(".java") }.toList() } +
             Files.walk(harness).use { it.filter { path -> path.toString().endsWith(".kt") }.toList() } +
-            listOf(root.resolve("src/sharedTest/kotlin/io/mazewall/IsolatedProcessTester.kt")).filter(Files::isRegularFile)
+            listOf(root.resolve("tests/repository/src/sharedTest/kotlin/io/mazewall/IsolatedProcessTester.kt")).filter(Files::isRegularFile)
         val application = identities(root, applicationFiles)
         return buildJsonObject {
             put("producerRevision", actualRevision)

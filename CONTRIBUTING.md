@@ -55,11 +55,14 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 ./gradlew kernelCheck
 
 # Alternative containerized test runner
-./scripts/run_tests.sh
+./scripts/run_containerized_tests.sh kernelCheck
 
 # Completion gate: formatting, lint, tests, and configured coverage thresholds
 ./gradlew build
 ```
+
+See the [test ownership map](tests/README.md), [script index](scripts/README.md), and
+[maintainer documentation](docs/internals/README.md) for where to make changes.
 
 The full build already selects kernel and fresh-JVM suites for included modules; equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
 

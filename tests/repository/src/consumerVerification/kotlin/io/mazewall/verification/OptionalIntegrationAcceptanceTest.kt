@@ -141,7 +141,7 @@ class OptionalIntegrationAcceptanceTest {
                     "gradle.properties",
                     "demos/koog-document-agent",
                     "demos/spring-report-api",
-                    "src/consumerVerification",
+                    "tests/repository/src/consumerVerification",
                     "tests/consumers/spring-jdbc",
                     ".github/workflows/ci.yml",
                 )
