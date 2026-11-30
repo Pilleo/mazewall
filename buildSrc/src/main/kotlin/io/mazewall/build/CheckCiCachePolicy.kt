@@ -490,6 +490,7 @@ private fun hasCompletedSecurityLifecycle(security: String): Boolean {
             with:
                 prefix: ${'$'}{{ steps.security_metadata.outputs.prefix }}
                 destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}
+                wait-for-fresh: ${'$'}{{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'true' || 'false' }}
         """.trimIndent() &&
         scan.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" && "verifySecuritySnapshot dependencyCheckSdk" in scan &&
         reports.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" &&
