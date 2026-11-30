@@ -7,10 +7,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from textwrap import dedent
 import unittest
 import zipfile
 
 SCRIPT = Path(__file__).with_name('security_snapshot.py')
+GITHUB = SCRIPT.parent.parent / '.github'
+RESTORE_ACTION = GITHUB / 'actions/restore-security-snapshot/action.yml'
 PREFIX = 'dc-data-v1-Linux-X64-dc13.0.0_'
 SHA = 'a' * 40
 DIGEST = 'sha256:' + 'b' * 64
@@ -32,6 +35,12 @@ def candidate(attempt=1, latest=1):
     return {'artifact': artifact, 'run': run, 'attempt': producer}
 
 
+def selection_script():
+    selection = RESTORE_ACTION.read_text().split('- name: Select Retained Security Snapshot', 1)[1].split(
+        '- name: Download Retained Security Snapshot', 1)[0]
+    return dedent(selection.split('script: |\n', 1)[1])
+
+
 class SnapshotControls(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -39,15 +48,17 @@ class SnapshotControls(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.output = self.root / 'output'
         self.env = dict(os.environ, GITHUB_OUTPUT=str(self.output), SNAPSHOT_PREFIX=PREFIX)
+        self.env.pop('SNAPSHOT_ALLOW_MISSING', None)
 
-    def select(self, item, *, updater=101, legacy=102):
+    def select(self, item, *, updater=101, legacy=102, allow_missing=False):
         payload = {'repository_id': 1, 'default_branch': 'master',
                    'workflow_ids': {'updater': updater, 'legacy_ci': legacy},
                    'candidates': [] if item is None else [item]}
         path = self.root / 'candidates.json'
         path.write_text(json.dumps(payload))
+        env = dict(self.env, SNAPSHOT_ALLOW_MISSING='true' if allow_missing else 'false')
         return subprocess.run([sys.executable, str(SCRIPT), 'select', str(path)],
-                              env=self.env, capture_output=True, text=True)
+                              env=env, capture_output=True, text=True)
 
     def test_trusted_updater_and_legacy_bootstrap(self):
         self.assertEqual(self.select(candidate()).returncode, 0)
@@ -87,11 +98,7 @@ class SnapshotControls(unittest.TestCase):
         self.assertNotIn("can't open file", result.stderr)
 
     def test_workflow_resolution_errors_fail_closed(self):
-        workflow = (SCRIPT.parent.parent / '.github/workflows/ci.yml').read_text()
-        selection = workflow.split('- name: Select Retained Security Snapshot', 1)[1].split(
-            '- name: Download Retained Security Snapshot', 1)[0]
-        script = selection.split('script: |\n', 1)[1]
-        script = '\n'.join(line[22:] for line in script.splitlines())
+        script = selection_script()
         harness = r"""
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const script = JSON.parse(process.argv[1]);
@@ -114,10 +121,7 @@ new AsyncFunction('require', 'context', 'github', 'exec', script)(require, conte
                 self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_selector_skips_untrusted_before_attempt_lookup(self):
-        workflow = (SCRIPT.parent.parent / '.github/workflows/ci.yml').read_text()
-        selection = workflow.split('- name: Select Retained Security Snapshot', 1)[1].split(
-            '- name: Download Retained Security Snapshot', 1)[0]
-        script = '\n'.join(line[22:] for line in selection.split('script: |\n', 1)[1].splitlines())
+        script = selection_script()
         harness = r"""
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const fs = require('node:fs');
@@ -159,6 +163,23 @@ new AsyncFunction('require', 'context', 'github', 'exec', script)(require, conte
                 result = subprocess.run(['node', '-e', harness, json.dumps(script), scenario],
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_seed_can_start_cold_only_when_no_eligible_snapshot_exists(self):
+        result = self.select(None, allow_missing=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('starting a cold update', result.stdout)
+        self.assertFalse(self.output.exists())
+
+        item = candidate()
+        item['artifact']['digest'] = None
+        result = self.select(item, allow_missing=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no verifiable GitHub SHA-256 digest', result.stderr)
+        self.assertFalse(self.output.exists())
+
+        result = self.select(candidate(), allow_missing=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('artifact_id=88', self.output.read_text())
 
     def test_pack_restore_round_trip(self):
         source = self.root / 'source'

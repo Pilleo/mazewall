@@ -477,17 +477,19 @@ private fun hasExclusiveSecurityCache(workflow: String, security: String): Boole
 
 private fun hasCompletedSecurityLifecycle(security: String): Boolean {
     val controls = workflowStep(security, "Test Security Snapshot Controls")
-    val selector = workflowStep(security, "Select Retained Security Snapshot")
-    val download = workflowStep(security, "Download Retained Security Snapshot")
     val restore = workflowStep(security, "Restore Retained Security Snapshot")
     val scan = workflowStep(security, "Run Security Check")
     val reports = workflowStep(security, "Require SDK Security Reports")
     return "continue-on-error:" !in security && "dependencyCheckUpdate" !in security && "NVD_API_KEY" !in security &&
         hasCodeFilter(security) &&
         controls.trimIndent().trim() == "if: steps.filter.outputs.code == 'true'\nrun: python3 scripts/test_security_snapshot.py" &&
-        listOf("getWorkflow", "getWorkflowRunAttempt", "security-data.yml", "ci.yml", "error.status !== 404", "throw error", "scripts/security_snapshot.py", "origin.repository_id !== repositoryId", "origin.head_repository_id !== repositoryId", "origin.head_branch !== defaultBranch", "!trustedWorkflow", "run.head_sha !== origin.head_sha", "Number(match[2]) > run.run_attempt").all { it in selector } &&
-        listOf("archiveSize > 2147483648", "bytes > archiveSize", "bytes !== archiveSize", "parseSuccessResponseBody: false", "flags: 'wx'").all { it in download } &&
-        listOf("SNAPSHOT_KEY", "SNAPSHOT_DIGEST", "scripts/security_snapshot.py restore").all { it in restore } &&
+        restore.trimIndent().trim() == """
+            if: steps.filter.outputs.code == 'true'
+            uses: ./.github/actions/restore-security-snapshot
+            with:
+                prefix: ${'$'}{{ steps.security_metadata.outputs.prefix }}
+                destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}
+        """.trimIndent() &&
         scan.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" && "verifySecuritySnapshot dependencyCheckSdk" in scan &&
         reports.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" &&
         listOf("build/reports/dependency-check-report.json", "platform/build/reports/dependency-check-report.json",
@@ -496,10 +498,24 @@ private fun hasCompletedSecurityLifecycle(security: String): Boolean {
             "portals/runtime/build/reports/dependency-check-report.json", "portals/worker/build/reports/dependency-check-report.json",
             "portals/codegen/build/reports/dependency-check-report.json", "set -e", "test -s \"${'$'}report\"").all { it in reports } &&
         "-Pmazewall.securitySnapshotScan=true" in scan && "--no-configuration-cache" in scan &&
-        security.indexOf("- name: Select Retained Security Snapshot") < security.indexOf("- name: Download Retained Security Snapshot") &&
-        security.indexOf("- name: Download Retained Security Snapshot") < security.indexOf("- name: Restore Retained Security Snapshot") &&
         security.indexOf("- name: Restore Retained Security Snapshot") < security.indexOf("- name: Verify Restored Security Ownership") &&
         security.indexOf("- name: Verify Restored Security Ownership") < security.indexOf("- name: Run Security Check")
+}
+
+internal fun securitySnapshotRestorePolicyValid(action: String): Boolean {
+    val steps = action.substringAfter("    steps:\n", "").lines()
+        .joinToString("\n") { it.removePrefix("        ") }
+    val selector = workflowStep(steps, "Select Retained Security Snapshot")
+    val download = workflowStep(steps, "Download Retained Security Snapshot")
+    val restore = workflowStep(steps, "Restore Retained Security Snapshot")
+    return "using: composite" in action && "continue-on-error:" !in action &&
+        "default: 'false'" in action &&
+        "SNAPSHOT_ALLOW_MISSING: ${'$'}{{ inputs.allow-missing }}" in selector &&
+        "if: steps.security_artifact.outputs.artifact_id != ''" in download &&
+        "if: steps.security_artifact_download.outcome == 'success'" in restore &&
+        listOf("getWorkflow", "getWorkflowRunAttempt", "security-data.yml", "ci.yml", "error.status !== 404", "throw error", "scripts/security_snapshot.py", "origin.repository_id !== repositoryId", "origin.head_repository_id !== repositoryId", "origin.head_branch !== defaultBranch", "!trustedWorkflow", "run.head_sha !== origin.head_sha", "Number(match[2]) > run.run_attempt").all { it in selector } &&
+        listOf("archiveSize > 2147483648", "bytes > archiveSize", "bytes !== archiveSize", "parseSuccessResponseBody: false", "flags: 'wx'").all { it in download } &&
+        listOf("SNAPSHOT_KEY", "SNAPSHOT_DIGEST", "scripts/security_snapshot.py restore").all { it in restore }
 }
 
 internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
@@ -509,6 +525,21 @@ internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
     require("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in workflow, "default branch")
     require("group: security-data-updater" in workflow && "cancel-in-progress: false" in workflow, "concurrency")
     val job = workflowJob(workflow, "update")
+    val restore = workflowStep(job, "Restore Security Data")
+    val seed = workflowStep(job, "Seed Security Data from Retained Snapshot")
+    require("id: security_restore" in restore && "uses: actions/cache/restore@" in restore, "cache restore")
+    require(seed.trimIndent().trim() == """
+        if: steps.security_restore.outputs.cache-matched-key == ''
+        uses: ./.github/actions/restore-security-snapshot
+        with:
+            prefix: ${'$'}{{ steps.security_metadata.outputs.prefix }}
+            destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}
+            allow-missing: 'true'
+    """.trimIndent(), "cache-miss seed")
+    val seedIndex = job.indexOf("- name: Seed Security Data from Retained Snapshot")
+    require(job.indexOf("- name: Restore Security Data") in 0 until seedIndex &&
+        job.indexOf("- name: Verify Restored Security Ownership") in (seedIndex + 1) until job.indexOf("- name: Update Security Data"),
+        "seed before ownership and update")
     val update = workflowStep(job, "Update Security Data")
     require("-Pmazewall.securitySnapshotUpdate=true" in update && "dependencyCheckUpdate" in update && "set -o pipefail" in update && "check-records security-update.log" in update, "forced update and records")
     require("verifySecuritySnapshot" in workflowStep(job, "Verify Security Snapshot"), "database verification")
@@ -600,6 +631,11 @@ abstract class CheckCiCachePolicy : DefaultTask() {
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
+    val securitySnapshotRestore: java.io.File
+        get() = workflow.get().asFile.parentFile.parentFile.resolve("actions/restore-security-snapshot/action.yml")
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     val securitySnapshotHelper: java.io.File
         get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/security_snapshot.py")
 
@@ -625,6 +661,9 @@ abstract class CheckCiCachePolicy : DefaultTask() {
     @TaskAction
     fun verify() {
         if (!ciCodeFilterValid(codePaths.readText())) throw GradleException("CODE_CHANGE_FILTER: invalid shared code paths")
+        if (!securitySnapshotRestorePolicyValid(securitySnapshotRestore.readText())) {
+            throw GradleException("SECURITY_LIFECYCLE: invalid shared snapshot restore action")
+        }
         val updaterFailures = securityUpdaterPolicyViolations(securityUpdater.readText())
         if (updaterFailures.isNotEmpty()) throw GradleException("SECURITY_UPDATER: " + updaterFailures.joinToString())
         val violations = ciCachePolicyViolations(workflow.get().asFile.readText())

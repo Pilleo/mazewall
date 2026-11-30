@@ -58,6 +58,13 @@ jobs:
                   path: ${{ steps.security_metadata.outputs.data_dir }}
                   key: ${{ steps.security_metadata.outputs.key }}
                   restore-keys: ${{ steps.security_metadata.outputs.prefix }}
+            - name: Seed Security Data from Retained Snapshot
+              if: steps.security_restore.outputs.cache-matched-key == ''
+              uses: ./.github/actions/restore-security-snapshot
+              with:
+                  prefix: ${{ steps.security_metadata.outputs.prefix }}
+                  destination: ${{ steps.security_metadata.outputs.data_dir }}
+                  allow-missing: 'true'
             - name: Verify Restored Security Ownership
               id: restored_ownership
               run: |

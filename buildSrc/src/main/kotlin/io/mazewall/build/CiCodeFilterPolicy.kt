@@ -9,6 +9,7 @@ internal fun ciCodeFilterValid(filter: String): Boolean {
         "profiler/native/**", "profiler/config/tier-e/**",
         "**/gradle.properties", "**/Containerfile", "scripts/**",
         ".github/workflows/ci.yml", ".github/workflows/security-data.yml", ".github/ci-code-paths.yml",
+        ".github/actions/restore-security-snapshot/**",
         "**/gradlew", "**/gradlew.bat", "**/gradle/wrapper/gradle-wrapper.jar",
         "**/gradle/wrapper/gradle-wrapper.properties",
     )

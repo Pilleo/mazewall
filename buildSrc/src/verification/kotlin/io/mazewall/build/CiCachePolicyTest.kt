@@ -547,6 +547,7 @@ object CiCachePolicyTest {
             "config/spotbugs/exclude.xml", "gradle.properties", "infra/dev/Containerfile", "scripts/check.sh",
             "profiler/native/include/live_stack_context_abi.h", "profiler/config/tier-e/smoke.json",
             ".github/workflows/ci.yml", ".github/workflows/security-data.yml", ".github/ci-code-paths.yml",
+            ".github/actions/restore-security-snapshot/action.yml",
         )) check(matches(path)) { "Code/build change missed: $path" }
         for (path in listOf("README.md", "AGENTS.md", "docs/guide.md", "docs/images/overview.svg")) {
             check(!matches(path)) { "Docs-only change unexpectedly selects code gates: $path" }
@@ -857,11 +858,21 @@ object CiCachePolicyTest {
         check(ciCachePolicyViolations(ci.replace("dependencyCheckSdk", "dependencyCheckAnalyze")).isNotEmpty()) {
             "Security policy must reject a root-only scan"
         }
-        check("getWorkflowRunAttempt" in security && "getWorkflow" in security)
-        check("security-data.yml" in security && "ci.yml" in security)
+        val restoreAction = repository.resolve(".github/actions/restore-security-snapshot/action.yml").readText()
+        check(securitySnapshotRestorePolicyValid(restoreAction)) { "Valid snapshot restore action rejected" }
+        for (required in listOf("getWorkflowRunAttempt", "SNAPSHOT_DIGEST", "default: 'false'")) {
+            check(!securitySnapshotRestorePolicyValid(restoreAction.replace(required, "removed-contract"))) {
+                "Snapshot restore policy accepted removal of $required"
+            }
+        }
+        check(CiCacheViolation.SECURITY_LIFECYCLE in ciCachePolicyViolations(
+            ci.replace("destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}",
+                "destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}\n                  allow-missing: 'true'"),
+        )) { "Scanner must require a retained artifact" }
         check(securityUpdaterPolicyViolations(updater).isEmpty()) { "Valid updater rejected" }
         for (required in listOf(
             "schedule:", "workflow_dispatch:", "github.event.repository.default_branch", "cancel-in-progress: false",
+            "steps.security_restore.outputs.cache-matched-key == ''", "allow-missing: 'true'",
             "-Pmazewall.securitySnapshotUpdate=true", "check-records security-update.log", "verifySecuritySnapshot",
             "!cancelled()", "steps.security_update.outcome == 'success'", "steps.updated_ownership.outcome == 'success'",
             "steps.verified_snapshot.outcome == 'success'", "steps.security_artifact_prepare.outcome == 'success'",
