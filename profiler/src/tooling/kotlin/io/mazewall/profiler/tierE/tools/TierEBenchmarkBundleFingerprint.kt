@@ -36,7 +36,6 @@ public object TierEBenchmarkBundleFingerprint {
             "enforcer",
             "platform",
             "profiler",
-            "profiler-native",
             "gradlew",
             "gradlew.bat",
             "build.gradle.kts",
@@ -44,7 +43,7 @@ public object TierEBenchmarkBundleFingerprint {
             "gradle.properties",
         )
         val tracked = command("git", "ls-files", "--cached", "--", *scope).lineSequence().filter(String::isNotBlank)
-        val others = command("git", "ls-files", "--others", "--exclude-standard", "--", *scope.take(6).toTypedArray())
+        val others = command("git", "ls-files", "--others", "--exclude-standard", "--", *scope.take(5).toTypedArray())
             .lineSequence()
             .filter(String::isNotBlank)
         val paths = (tracked + others).distinct().sorted().toList()

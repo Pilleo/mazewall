@@ -78,7 +78,7 @@ val compileCAbiOracle =
         group = "verification"
         description = "Compiles the host C-header ABI oracle used by Layouts tests."
         inputs.file(layout.projectDirectory.file("src/test/resources/abi/layout_oracle.c"))
-        inputs.file(rootProject.layout.projectDirectory.file("profiler-native/include/live_stack_context_abi.h"))
+        inputs.file(rootProject.layout.projectDirectory.file("profiler/native/include/live_stack_context_abi.h"))
         outputs.file(cAbiOracle)
         // The host compiler and headers can change outside Gradle's declared inputs.
         outputs.upToDateWhen { false }
@@ -101,7 +101,7 @@ val compileCAbiOracle =
                 .asFile.absolutePath,
             cAbiOracle.get().asFile.absolutePath,
             rootProject.layout.projectDirectory
-                .dir("profiler-native/include")
+                .dir("profiler/native/include")
                 .asFile.absolutePath,
         )
     }

@@ -14,7 +14,6 @@ public object TierERootfulSourceTransfer {
         "enforcer",
         "platform",
         "profiler",
-        "profiler-native",
         "portals",
         "integrations",
         "tests",

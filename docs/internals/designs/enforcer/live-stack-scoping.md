@@ -10,7 +10,7 @@ The controller decision (workspace-only artifact: `../../../../.superpowers/sdd/
 
 ### Historical protected startup and verifier slice (2026-11-11)
 
-This update records a bounded implementation slice; it does not qualify the live-stack contract below. The native agent starts in `DiagnosticOnly`. It reads the protected binding only after an explicit live-mode selection. The fixed files are `/etc/mazewall/live/startup-binding.v1` and `/etc/mazewall/live/distribution.v1`; directory traversal refuses symlinks, and final files are opened no-follow/nonblocking and checked as stable regular files. A clean `ENOENT` while resolving the fixed binding path yields `Absent`. A present binding with a missing manifest, bad digest, malformed packet, unsupported launch, or any other read/access/stat/close error is invalid and fails `Agent_OnLoad` before native-bind event setup. A valid protected packet is accepted only with `live-stack=only`; a valid packet with `shared` is refused. Absence leaves the prior diagnostic or explicit-mode behavior in place and creates no protected snapshot. See [startup capture](../../../../profiler-native/src/live_startup_capture.cpp), [agent mode selection](../../../../profiler-native/src/agent.cpp), and [packet parser](../../../../profiler-native/src/live_distribution_manifest.cpp).
+This update records a bounded implementation slice; it does not qualify the live-stack contract below. The native agent starts in `DiagnosticOnly`. It reads the protected binding only after an explicit live-mode selection. The fixed files are `/etc/mazewall/live/startup-binding.v1` and `/etc/mazewall/live/distribution.v1`; directory traversal refuses symlinks, and final files are opened no-follow/nonblocking and checked as stable regular files. A clean `ENOENT` while resolving the fixed binding path yields `Absent`. A present binding with a missing manifest, bad digest, malformed packet, unsupported launch, or any other read/access/stat/close error is invalid and fails `Agent_OnLoad` before native-bind event setup. A valid protected packet is accepted only with `live-stack=only`; a valid packet with `shared` is refused. Absence leaves the prior diagnostic or explicit-mode behavior in place and creates no protected snapshot. See [startup capture](../../../../profiler/native/src/live_startup_capture.cpp), [agent mode selection](../../../../profiler/native/src/agent.cpp), and [packet parser](../../../../profiler/native/src/live_distribution_manifest.cpp).
 
 The protected launch check is a narrow structural grammar: the captured Java executable, nine ordered JVM arguments, literal `-cp`, seven ordered JAR paths, one syntactically valid ASCII Java main name, and bounded application arguments. It does not hardcode the fixture or any application main class. Extra JVM options/agents, alternate classpath forms, wildcard paths, and loader overrides are refused. The package-private [`ProductionDeploymentVerifier`](../../../../platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java) observes the actual runtime properties and JVM arguments, ordered classpath files and digests, duplicate effective classes, and the twelve expected system-loader/unnamed-module/CodeSource witnesses. Native code independently checks captured process arguments, artifact hashes, mapped images/build IDs, and actual binding/dependency targets before a checked preparation can reach `Reserve`. A matching manifest or argv alone does not establish trusted deployment custody. The complete launch shape and its boundary are recorded in the protected launch grammar (workspace-only artifact: `../../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/verifier-launch-grammar-20261111-001.md`).
 
@@ -28,10 +28,10 @@ A synthetic `CLOSED_V1` / private `mazewall-t4/2` fixture exercised the checked 
 
 The native v1 records/three exports, inert fixed-lifetime cells, exact-ID lifecycle,
 enrollment-ownership handoff and translated-token publication/copy core now exist in
-`profiler-native/include/live_stack_context_abi.h`,
-`profiler-native/include/live_stack_context.hpp` and
-`profiler-native/src/live_stack_context.cpp`. The separately compiled
-`profiler-native/tests/live_stack_context_test.cpp` uses explicitly synthetic
+`profiler/native/include/live_stack_context_abi.h`,
+`profiler/native/include/live_stack_context.hpp` and
+`profiler/native/src/live_stack_context.cpp`. The separately compiled
+`profiler/native/tests/live_stack_context_test.cpp` uses explicitly synthetic
 enrollment owners and test-only deterministic pause/fault controls. It establishes
 core behavior, not JNI/Class identity or actual agent startup/proxy authority.
 

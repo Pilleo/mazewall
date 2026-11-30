@@ -24,7 +24,7 @@ public object TierENativeFixtureBuild {
         architecture: String,
         flags: String,
     ): Path {
-        val identity = "${root.toRealPath()}/profiler-native\n$buildType\n$compiler\n$architecture\n$flags"
+        val identity = "${root.toRealPath()}/profiler/native\n$buildType\n$compiler\n$architecture\n$flags"
         val hash = MessageDigest
             .getInstance("SHA-256")
             .digest(identity.toByteArray(Charsets.UTF_8))
@@ -43,7 +43,7 @@ public object TierENativeFixtureBuild {
         execute: (List<String>, Duration) -> ContainerCommandResult = { command, timeout -> runContainerCommand(command, timeout) },
     ): Path {
         require(buildType.matches(Regex("[A-Za-z0-9_]+")))
-        val source = root.resolve("profiler-native").toRealPath()
+        val source = root.resolve("profiler/native").toRealPath()
         val directory = (explicit ?: cacheDirectory(root, buildType, compiler, architecture, flags)).toAbsolutePath().normalize()
         Files.createDirectories(directory)
         val identity = "${source}\n$buildType\n$compiler\n$architecture\n$flags\n"

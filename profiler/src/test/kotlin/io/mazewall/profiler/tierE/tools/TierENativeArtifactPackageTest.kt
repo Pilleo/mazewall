@@ -15,10 +15,13 @@ class TierENativeArtifactPackageTest {
     fun `package is rejected when binary or immutable image identity changes`() {
         val root = Files.createTempDirectory("tier-e-verified-native-")
         try {
-            val native = Files.createDirectories(root.resolve("native"))
+            val native = Files.createDirectories(root.resolve("profiler/native"))
             val src = Files.createDirectories(native.resolve("src"))
             Files.writeString(native.resolve("CMakeLists.txt"), "cmake contract\n")
             Files.writeString(src.resolve("agent.cpp"), "agent source\n")
+            val platformFixtures = Files.createDirectories(root.resolve("platform/src/main/java/io/mazewall/ffi/internal"))
+            val bootstrap = Files.writeString(platformFixtures.resolve("LiveStackBootstrap.java"), "bootstrap source")
+            val observer = Files.writeString(platformFixtures.resolve("ProductionDeploymentVerifier.java"), "observer source")
             val bundle = Files.createDirectories(root.resolve("package"))
             val library = bundle.resolve("libmazewall_stack_agent.so")
             Files.writeString(library, "exact native library")
@@ -28,8 +31,10 @@ class TierENativeArtifactPackageTest {
             val classes = Files.createDirectories(bundle.resolve("agent-test-classes"))
             Files.writeString(classes.resolve("AgentWorkload.class"), "workload class")
             Files.writeString(classes.resolve("redefinition-agent.jar"), "agent jar")
+            val fixtureJar = Files.createDirectories(bundle.resolve("test-fixtures")).resolve("live-stack-fixture.jar")
+            Files.writeString(fixtureJar, "fixture jar")
             val digest = MessageDigest.getInstance("SHA-256")
-            for (path in listOf(native.resolve("CMakeLists.txt"), src.resolve("agent.cpp"))) {
+            for (path in listOf(bootstrap, observer, native.resolve("CMakeLists.txt"), src.resolve("agent.cpp"))) {
                 val name = native.relativize(path).toString()
                 digest.update(name.toByteArray())
                 digest.update(0)
@@ -37,7 +42,7 @@ class TierENativeArtifactPackageTest {
                 digest.update(0)
             }
             val sourceHash = hex(digest.digest())
-            val outputs = listOf(library, fixture, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))
+            val outputs = listOf(library, fixture, fixtureJar, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))
             Files.writeString(
                 bundle.resolve("manifest.json"),
                 buildJsonObject {
@@ -67,6 +72,9 @@ class TierENativeArtifactPackageTest {
             assertThrows(IllegalArgumentException::class.java) {
                 TierENativeArtifactPackage.verify(bundle, native, expected.copy(imageId = "sha256:" + "b".repeat(64)))
             }
+            Files.writeString(bootstrap, "mutated bootstrap source")
+            assertThrows(IllegalArgumentException::class.java) { TierENativeArtifactPackage.verify(bundle, native, expected) }
+            Files.writeString(bootstrap, "bootstrap source")
             Files.writeString(library, "mutated library")
             assertThrows(IllegalArgumentException::class.java) { TierENativeArtifactPackage.verify(bundle, native, expected) }
         } finally {

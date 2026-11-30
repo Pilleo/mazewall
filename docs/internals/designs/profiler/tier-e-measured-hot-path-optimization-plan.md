@@ -71,9 +71,9 @@
 ### [55%] Task 3: Decompose and evaluate marker-transition cost
 
 **Files:**
-- Modify: `profiler-native/src/agent.cpp`
+- Modify: `profiler/native/src/agent.cpp`
 - Modify: `profiler/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEBpfProgramBuilder.kt`
-- Test: `profiler-native/tests/marker_export_test.cpp`
+- Test: `profiler/native/tests/marker_export_test.cpp`
 - Test: `profiler/src/test/kotlin/io/mazewall/profiler/tierE/engine/TierEBpfProgramBuilderTest.kt`
 
 **Interfaces:**
@@ -93,11 +93,11 @@
 ### [100%] Task 4: Implement cache-guided exact stack capture (rejected)
 
 **Files:**
-- Modify: `profiler-native/src/agent.cpp`
-- Modify: `profiler-native/include/symbolization_generation.hpp`
-- Modify: `profiler-native/tests/symbolization_generation_test.cpp`
-- Add: `profiler-native/tests/cache_guided_stack_capture_test.cpp`
-- Modify: `profiler-native/CMakeLists.txt`
+- Modify: `profiler/native/src/agent.cpp`
+- Modify: `profiler/native/include/symbolization_generation.hpp`
+- Modify: `profiler/native/tests/symbolization_generation_test.cpp`
+- Add: `profiler/native/tests/cache_guided_stack_capture_test.cpp`
+- Modify: `profiler/native/CMakeLists.txt`
 
 **Interfaces:**
 - Add internal capture result `ExactCaptureProbe { frames, matchedCachedDepth, requiresFullFallback }`.

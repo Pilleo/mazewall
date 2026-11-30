@@ -91,7 +91,7 @@ public object TierEChecksRunner {
                         "native-configure" -> listOf(
                             "cmake",
                             "-S",
-                            repository.resolve("profiler-native").toString(),
+                            repository.resolve("profiler/native").toString(),
                             "-B",
                             native.toString(),
                             "-DCMAKE_BUILD_TYPE=Release",

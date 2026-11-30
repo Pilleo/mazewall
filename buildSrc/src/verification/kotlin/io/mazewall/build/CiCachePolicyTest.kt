@@ -545,6 +545,7 @@ object CiCachePolicyTest {
             "src/Main.kt", "Main.java", "build.gradle.kts", "build.gradle", "gradle/libs.versions.toml",
             "config/dependency-check/suppressions.xml", "config/detekt/detekt.yml", "config/detekt/warnings/enforcer.txt",
             "config/spotbugs/exclude.xml", "gradle.properties", "infra/dev/Containerfile", "scripts/check.sh",
+            "profiler/native/include/live_stack_context_abi.h", "profiler/config/tier-e/smoke.json",
             ".github/workflows/ci.yml", ".github/workflows/security-data.yml", ".github/ci-code-paths.yml",
         )) check(matches(path)) { "Code/build change missed: $path" }
         for (path in listOf("README.md", "AGENTS.md", "docs/guide.md", "docs/images/overview.svg")) {

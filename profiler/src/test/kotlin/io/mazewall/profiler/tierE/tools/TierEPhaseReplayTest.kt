@@ -16,7 +16,7 @@ class TierEPhaseReplayTest {
     @Test
     fun `replay preserves six raw inputs and invalidates prior complete terminal on failure`() {
         val repository = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("profiler-native/tier-e-benchmark-baseline.env")) }
+            .first { Files.isRegularFile(it.resolve("profiler/native/tier-e-benchmark-baseline.env")) }
         val source = Files.createTempDirectory("tier-e-phase-input-")
         val output = Files.createTempDirectory("tier-e-phase-output-")
         try {
@@ -27,7 +27,7 @@ class TierEPhaseReplayTest {
                 requireNotNull(javaClass.getResourceAsStream(resource)).use { Files.copy(it, input.resolve(name)) }
             }
             val hashes = names.associateWith { name -> hash(input.resolve(name)) }
-            val baseline = repository.resolve("profiler-native/tier-e-benchmark-baseline.env")
+            val baseline = repository.resolve("profiler/native/tier-e-benchmark-baseline.env")
 
             assertTrue(TierERootfulPhaseEvidence.replay(input, baseline, output).isSuccess)
             assertEquals("COMPLETE", reason(output))

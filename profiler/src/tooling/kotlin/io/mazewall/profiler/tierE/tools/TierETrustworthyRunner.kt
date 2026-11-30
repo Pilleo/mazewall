@@ -120,7 +120,7 @@ public object TierETrustworthyRunner {
                     cmake,
                     architecture,
                 )
-                TierENativeArtifactPackage.verify(packageRoot, repository.resolve("profiler-native"), selected)
+                TierENativeArtifactPackage.verify(packageRoot, repository.resolve("profiler/native"), selected)
                 selected
             }
             val uid = Files.getAttribute(repository, "unix:uid") as Int

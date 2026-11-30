@@ -7,7 +7,7 @@ markers, rings or dictionaries authorization authority; Tier E evidence remains
 policy-ineligible. Historical results here do not qualify that proposed path.
 
 **Status:** EXPERIMENTAL IMPLEMENTATION (InvocationId stack backend and correctness hardening, 2026-09-13)
-**Component:** `:platform`, `:profiler`, `profiler-native/`
+**Component:** `:platform`, `:profiler`, `profiler/native/`
 **Related:** [profiler-design.md](profiler-design.md) (Tiers P/S/A), [security-considerations.md](../core/security-considerations.md) (Shared-Memory ACE threat model)
 **Work packages:** [docs/internals/backlog/implementation/issue-20260825-*tier-e*.md](../../backlog/implementation/)
 
@@ -372,7 +372,7 @@ method identity plus symbolization epoch; every value carries a weak declaring-c
 guard and is rejected when the class is unloaded. The cache is bounded at 4096 entries.
 Class load, retransformation, and redefinition advance the epoch, preventing cross-version
 method collapse. A live Java retransformation fixture and full-stream/unique-edge
-warmed benchmark fixtures run in `profiler-native` CTest.
+warmed benchmark fixtures run in `profiler/native` CTest.
 
 ## 2.5 Protocol fixture contract
 
@@ -452,7 +452,7 @@ gate opens, but never reports recovered coverage. Missing or unreadable artifact
 deployments emit neither this file nor its additional collector work.
 
 After `./gradlew :profiler:installDist`, run
-`profiler/build/install/tier-e-daemon/bin/tier-e-tools fixture-run config/testing/tier-e/smoke.json "$PWD" "$PWD/build/tier-e-smoke"`
+`profiler/build/install/tier-e-daemon/bin/tier-e-tools fixture-run profiler/config/tier-e/smoke.json "$PWD" "$PWD/build/tier-e-smoke"`
 for the bounded 72-edge rootful smoke. It runs the target non-root and the collector privileged, and retains the
 target oracle, collector manifest, terminal report, dictionary envelope, logs, and verdict. The
 default smoke uses one operation per path; `TIER_E_SPLIT_COVERAGE_OPERATIONS=75000` explicitly

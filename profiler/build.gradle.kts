@@ -246,7 +246,7 @@ sourceSets {
 }
 
 tasks.named<ProcessResources>("processTestResources") {
-    from(rootProject.file("profiler-native/tests/TierEAllTargetWorkload.java")) { into("tierE") }
+    from(rootProject.file("profiler/native/tests/TierEAllTargetWorkload.java")) { into("tierE") }
 }
 
 tasks.register<JavaExec>("tierEA4Replay") {
@@ -352,7 +352,7 @@ tasks.register<JavaExec>("tierEResolveConfig") {
     classpath = toolingSourceSet.runtimeClasspath
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/smoke.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/smoke.json")
     val output = providers.gradleProperty("tierEConfigOutput")
     doFirst {
         require(output.isPresent) { "Pass -PtierEConfigOutput=/path/to/resolved-config.json" }
@@ -366,7 +366,7 @@ tasks.register<JavaExec>("tierEResolveExperiment") {
     classpath = toolingSourceSet.runtimeClasspath
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/trustworthy.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/trustworthy.json")
     val output = providers.gradleProperty("tierEConfigOutput")
     doFirst {
         require(output.isPresent) { "Pass -PtierEConfigOutput=/path/to/resolved.json" }
@@ -381,7 +381,7 @@ tasks.register<JavaExec>("tierETrustworthyExperiment") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/trustworthy.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/trustworthy.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     val nativeBuild = tasks.named<io.mazewall.build.TierENativeBuildTask>("tierETrustworthyNativeBuild")
@@ -400,7 +400,7 @@ tasks.register<JavaExec>("tierENodeNoiseExperiment") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/node-noise.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/node-noise.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     val nativeBuild = tasks.named<io.mazewall.build.TierENativeBuildTask>("tierETrustworthyNativeBuild")
@@ -419,7 +419,7 @@ tasks.register<JavaExec>("tierENodeNoiseQualification") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/node-noise.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/node-noise.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     val nativeBuild = tasks.named<io.mazewall.build.TierENativeBuildTask>("tierETrustworthyNativeBuild")
@@ -438,7 +438,7 @@ tasks.register<JavaExec>("tierECapacityExperiment") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/capacity.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/capacity.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     val nativeBuild = tasks.named<io.mazewall.build.TierENativeBuildTask>("tierETrustworthyNativeBuild")
@@ -457,7 +457,7 @@ tasks.register<JavaExec>("tierERootfulPhaseProbe") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/rootful-gate.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/rootful-gate.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     val nativeBuild = tasks.named<io.mazewall.build.TierENativeBuildTask>("tierENativeBuild")
@@ -506,7 +506,7 @@ tasks.register<JavaExec>("tierERootfulGate") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     providers.gradleProperty("tierEEndpoint").orNull?.let { systemProperty("mazewall.tier-e.endpoint", it) }
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/rootful-gate.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/rootful-gate.json")
     val output = providers.gradleProperty("tierEOutput")
     val phase = providers.gradleProperty("tierEPhaseArtifacts")
     val repositoryPath = rootProject.projectDir.absolutePath
@@ -532,7 +532,7 @@ tasks.register<io.mazewall.build.TierEPhaseReplayTask>("tierEReplayPhaseEvidence
             }
         }
     }
-    baseline.fileValue(rootProject.file("profiler-native/tier-e-benchmark-baseline.env"))
+    baseline.fileValue(rootProject.file("profiler/native/tier-e-benchmark-baseline.env"))
     verifierClasspath.from(toolingSourceSet.runtimeClasspath)
     verifierMainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     contractVersion.set("2")
@@ -553,7 +553,7 @@ fun registerTierENativeBuild(
             .gradleProperty("tierEEndpoint")
             .orElse(providers.environmentVariable("MAZEWALL_DOCKER_HOST"))
             .orElse("unix:///var/run/docker.sock")
-    val defaultProfile = if (defaultBuildType == "Debug") "config/testing/tier-e/rootful-gate.json" else "config/testing/tier-e/trustworthy.json"
+    val defaultProfile = if (defaultBuildType == "Debug") "profiler/config/tier-e/rootful-gate.json" else "profiler/config/tier-e/trustworthy.json"
     val profileFile = rootProject.file(providers.gradleProperty("tierEProfile").orElse(defaultProfile).get())
     val profiledImage =
         providers.fileContents(layout.file(providers.provider { profileFile })).asText.map { text ->
@@ -584,12 +584,16 @@ fun registerTierENativeBuild(
         commandLine(docker.get(), "run", "--rm", "--entrypoint", tool, inspectedImage.get(), argument)
         environment("DOCKER_HOST", endpoint.get())
     }
-    nativeDirectory.fileValue(rootProject.file("profiler-native"))
+    nativeDirectory.fileValue(rootProject.file("profiler/native"))
+    val platformFixtures = rootProject.file("platform/src/main/java/io/mazewall/ffi/internal")
+    platformFixtureDirectory.fileValue(platformFixtures)
     nativeSources.from(
-        rootProject.fileTree("profiler-native") {
+        rootProject.fileTree("profiler/native") {
             include("CMakeLists.txt", "src/**", "include/**", "tests/**")
             exclude("build/**")
         },
+        platformFixtures.resolve("LiveStackBootstrap.java"),
+        platformFixtures.resolve("ProductionDeploymentVerifier.java"),
     )
     dockerExecutable.fileValue(file(docker.get()))
     dockerEndpoint.set(endpoint)
@@ -629,7 +633,7 @@ tasks.register<JavaExec>("tierEShortFixture") {
     classpath = toolingSourceSet.runtimeClasspath
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/smoke.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/smoke.json")
     val output = providers.gradleProperty("tierEOutput")
     val repositoryPath = rootProject.projectDir.absolutePath
     if (providers.environmentVariable("MAZEWALL_DOCKER_HOST").isPresent) environment("DOCKER_HOST", "")
@@ -650,7 +654,7 @@ tasks.register<JavaExec>("tierELongMatchedBenchmark") {
     workingDir(rootProject.projectDir)
     mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
     val repositoryPath = rootProject.projectDir.absolutePath
-    val profile = providers.gradleProperty("tierEProfile").orElse("config/testing/tier-e/long-matched.json")
+    val profile = providers.gradleProperty("tierEProfile").orElse("profiler/config/tier-e/long-matched.json")
     val forks = providers.gradleProperty("tierEForks").orElse("15")
     val operations = providers.gradleProperty("tierEOperations").orElse("75000")
     val output =

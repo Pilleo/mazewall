@@ -19,7 +19,6 @@ public object TierETrustworthySourceState {
         "enforcer",
         "platform",
         "profiler",
-        "profiler-native",
     )
 
     public fun read(repository: Path): JsonObject {

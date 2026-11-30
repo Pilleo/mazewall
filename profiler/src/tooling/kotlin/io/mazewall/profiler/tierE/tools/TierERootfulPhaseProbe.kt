@@ -146,7 +146,7 @@ public object TierERootfulPhaseProbe {
                     val architecture = docker("image", "inspect", image, "--format", "{{.Architecture}}")
                     TierENativeArtifactPackage.verify(
                         packageRoot,
-                        repository.resolve("profiler-native"),
+                        repository.resolve("profiler/native"),
                         TierENativeArtifactPackage.Expected(imageId, "Debug", false, toolchain, java, cmake, architecture),
                     )
                 }
@@ -166,7 +166,7 @@ public object TierERootfulPhaseProbe {
                     "${owner.volume}:/workspace",
                     *(
                         if (verifiedPackage == null) {
-                        arrayOf("-v", "$buildCache:/workspace/profiler-native/build")
+                        arrayOf("-v", "$buildCache:/workspace/profiler/native/build")
                     } else {
                         arrayOf("-v", "${requireNotNull(nativePackage).toRealPath()}:/native-package:ro")
                     }
@@ -180,8 +180,8 @@ public object TierERootfulPhaseProbe {
                 owner.ownRunner()
                 docker("start", owner.runner)
                 docker("exec", owner.runner, "mkdir", "-p", "/artifacts")
-                val build = "/workspace/profiler-native/build"
-                docker("exec", owner.runner, "cmake", "-S", "profiler-native", "-B", build, "-DCMAKE_BUILD_TYPE=Debug")
+                val build = "/workspace/profiler/native/build"
+                docker("exec", owner.runner, "cmake", "-S", "profiler/native", "-B", build, "-DCMAKE_BUILD_TYPE=Debug")
                 if (verifiedPackage == null) {
                     docker("exec", owner.runner, "cmake", "--build", build, "-j2")
                 } else {
@@ -238,7 +238,7 @@ public object TierERootfulPhaseProbe {
                 }
                 val replay = TierERootfulPhaseEvidence.verify(
                     artifacts,
-                    repository.resolve("profiler-native/tier-e-benchmark-baseline.env"),
+                    repository.resolve("profiler/native/tier-e-benchmark-baseline.env"),
                 )
                 val publish = listOf("native-identity.json", "phase-full-verdict.txt", "phase-unique-verdict.txt") +
                     listOf("full", "unique").flatMap { mode -> (1..3).map { "$mode-$it.log" } }

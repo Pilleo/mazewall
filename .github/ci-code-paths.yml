@@ -8,6 +8,8 @@ code:
     - 'config/dependency-check/**'
     - 'config/detekt/**'
     - 'config/spotbugs/**'
+    - 'profiler/native/**'
+    - 'profiler/config/tier-e/**'
     - '**/gradle.properties'
     - '**/Containerfile'
     - 'scripts/**'

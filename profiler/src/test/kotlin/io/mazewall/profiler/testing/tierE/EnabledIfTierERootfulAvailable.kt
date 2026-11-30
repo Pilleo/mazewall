@@ -30,8 +30,8 @@ public class TierERootfulExtension :
         .getOrComputeIfAbsent(TierERootfulExtension::class.java.name, {
             try {
                 val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-                    .first { Files.exists(it.resolve("config/testing/tier-e/smoke.json")) }
-                val settings = TierERunConfiguration.load(root.resolve("config/testing/tier-e/smoke.json")).container
+                    .first { Files.exists(it.resolve("profiler/config/tier-e/smoke.json")) }
+                val settings = TierERunConfiguration.load(root.resolve("profiler/config/tier-e/smoke.json")).container
                 ContainerEndpointDiscovery().discover(EndpointConfig(ContainerEngine.valueOf(settings.engine.uppercase()), settings.uri))
             } catch (error: Exception) {
                 EndpointSelection.Skipped("invalid Tier E profile/endpoint: ${error.message}")

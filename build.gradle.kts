@@ -1264,12 +1264,6 @@ tasks.register<Copy>("installGitHooks") {
     }
 }
 
-tasks.named("check") {
-    findProject(":tools:orchestrator")?.let { orchestrator ->
-        dependsOn(orchestrator.tasks.named("checkBacklog"))
-    }
-}
-
 tasks.register("updateDiagrams") {
     group = "documentation"
     description = "Regenerates the checked-in class diagrams."

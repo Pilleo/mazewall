@@ -474,7 +474,7 @@ class TierEA4DiagnosticSupportTest {
         "tests/InvocationFdWorkload.java",
         "tests/TierEAllTargetWorkload.java",
         "tests/OpenBoundaryWorkload.java",
-    ).map { "profiler-native/$it" }
+    ).map { "profiler/native/$it" }
     private val fixtureTargets = listOf(
         "mazewall_stack_agent",
         "open_boundary_recorder_test",
@@ -563,7 +563,7 @@ class TierEA4DiagnosticSupportTest {
         write(
             "$fixtureNative/CMakeCache.txt",
             """
-            CMAKE_HOME_DIRECTORY:INTERNAL=${repository.resolve("profiler-native")}
+            CMAKE_HOME_DIRECTORY:INTERNAL=${repository.resolve("profiler/native")}
             CMAKE_CACHEFILE_DIR:INTERNAL=$native
             CMAKE_BUILD_TYPE:STRING=Release
             CMAKE_CXX_COMPILER:FILEPATH=$compiler
@@ -605,15 +605,15 @@ class TierEA4DiagnosticSupportTest {
             write(
                 "$fixtureNative/$prefix/flags.make",
                 "# compile CXX with $compiler\nCXX_DEFINES = $define\nCXX_INCLUDES = -I${repository.resolve(
-                    "profiler-native/include",
+                    "profiler/native/include",
                 )} -I/frozen-jdk/include -I/frozen-jdk/include/linux\nCXX_FLAGS = $flags\n$visibility",
             )
             val rules = sources.joinToString("\n") { source ->
                 val extra = if (source.startsWith("src/live_stack_")) " -fvisibility=hidden -fvisibility-inlines-hidden" else ""
                 "$prefix/$source.o: ${repository.resolve(
-                    "profiler-native/$source",
+                    "profiler/native/$source",
                 )}\n\t$compiler \$(CXX_DEFINES) \$(CXX_INCLUDES) \$(CXX_FLAGS)$extra -MD -MT $prefix/$source.o -MF $prefix/$source.o.d -o $prefix/$source.o -c ${repository.resolve(
-                    "profiler-native/$source",
+                    "profiler/native/$source",
                 )}"
             }
             write("$fixtureNative/$prefix/build.make", rules + "\n")
@@ -635,7 +635,7 @@ class TierEA4DiagnosticSupportTest {
         write(
             "$fixtureNative/CMakeFiles/agent_workload_test_classes.dir/build.make",
             "agent-test-classes/TierEAllTargetWorkload.class: agent-test-classes/AgentWorkload.class\n\t$compiler -d $native/agent-test-classes " +
-                javaSources.joinToString(" ") { "${repository.resolve("profiler-native/tests/$it.java")}" } +
+                javaSources.joinToString(" ") { "${repository.resolve("profiler/native/tests/$it.java")}" } +
                 "\n",
         )
         val otherTests = listOf(
@@ -749,7 +749,7 @@ class TierEA4DiagnosticSupportTest {
     @Test
     fun recorderHeaderDriftIsRejectedWithUnchangedDso() {
         val (repository, native) = directNativeFixture()
-        val header = repository.resolve("profiler-native/include/capture_yield_recorder.hpp")
+        val header = repository.resolve("profiler/native/include/capture_yield_recorder.hpp")
         if (!Files.exists(header)) Files.writeString(header, "accepted recorder")
         TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native)
         val dso = TierEA4DiagnosticSupport.sha256(native.resolve("libmazewall_stack_agent.so"))
@@ -837,7 +837,7 @@ class TierEA4DiagnosticSupportTest {
                 Files.writeString(manifest, originalManifest)
             }
         }
-        for (name in listOf("unexpected", "profiler-native/./src/agent.cpp", "profiler-native/src/../src/agent.cpp", repository.resolve("profiler-native/src/agent.cpp").toString())) {
+        for (name in listOf("unexpected", "profiler/native/./src/agent.cpp", "profiler/native/src/../src/agent.cpp", repository.resolve("profiler/native/src/agent.cpp").toString())) {
             TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native)
             Files.writeString(manifest, originalManifest + "${"0".repeat(64)}  $name\n")
             assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native) }
@@ -859,7 +859,7 @@ class TierEA4DiagnosticSupportTest {
             defects += Triple(path, old to replacement, guard)
         }
         for ((old, replacement) in listOf(
-                "CMAKE_HOME_DIRECTORY:INTERNAL=${repository.resolve("profiler-native")}" to "CMAKE_HOME_DIRECTORY:INTERNAL=/wrong",
+                "CMAKE_HOME_DIRECTORY:INTERNAL=${repository.resolve("profiler/native")}" to "CMAKE_HOME_DIRECTORY:INTERNAL=/wrong",
                 "CMAKE_CACHEFILE_DIR:INTERNAL=$native" to "CMAKE_CACHEFILE_DIR:INTERNAL=/wrong",
                 "STRING=Release" to "STRING=Debug",
                 "BOOL=OFF" to "BOOL=ON",
@@ -890,7 +890,7 @@ class TierEA4DiagnosticSupportTest {
             }
             val source = if (target == "mazewall_stack_agent") "src/agent.cpp" else "tests/$target.cpp"
             defect("$prefix/build.make", "$source.o: ", "wrong.cpp.o: ", "generated source/object contract")
-            defect("$prefix/build.make", "-c ${repository.resolve("profiler-native/$source")}", "-c /wrong.cpp", "generated compile contract")
+            defect("$prefix/build.make", "-c ${repository.resolve("profiler/native/$source")}", "-c /wrong.cpp", "generated compile contract")
             defect("$prefix/link.txt", "$source.o", "wrong.cpp.o", "generated link contract")
             if (target in listOf("mazewall_stack_agent", "open_boundary_recorder_test", "capture_yield_agent_test")) {
                 for (unit in listOf(
@@ -981,7 +981,7 @@ class TierEA4DiagnosticSupportTest {
                 Executable {
                 val path = native.resolve("CMakeFiles/$target.dir/flags.make")
                 val original = Files.readString(path)
-                val include = "-I${repository.resolve("profiler-native/include")}"
+                val include = "-I${repository.resolve("profiler/native/include")}"
                 require(original.contains("$include "))
                 TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native)
                 try {
@@ -1003,7 +1003,7 @@ class TierEA4DiagnosticSupportTest {
         val (repository, native) = directNativeFixture()
         val path = native.resolve("CMakeFiles/mazewall_stack_agent.dir/flags.make")
         TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native)
-        Files.writeString(path, Files.readString(path).replace("profiler-native/include ", "profiler-native/include-other "))
+        Files.writeString(path, Files.readString(path).replace("profiler/native/include ", "profiler/native/include-other "))
         val failure = assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native) }
         assertEquals("native provenance changed: $fixtureNative/CMakeFiles/mazewall_stack_agent.dir/flags.make", failure.message)
     }
@@ -1202,7 +1202,7 @@ class TierEA4DiagnosticSupportTest {
         assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(repository, nativeAlias) }
         val alias = Files.createSymbolicLink(directory.resolve("repo-alias"), repository)
         assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(alias, alias.resolve(fixtureNative)) }
-        val include = repository.resolve("profiler-native/include")
+        val include = repository.resolve("profiler/native/include")
         val real = include.resolveSibling("real-include")
         Files.move(include, real)
         Files.createSymbolicLink(include, real)

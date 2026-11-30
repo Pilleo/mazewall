@@ -27,6 +27,8 @@ final class TierENativeBuildTaskFunctionalTest {
                 done
                 mkdir -p "$output/agent-test-classes"
                 printf native > "$output/libmazewall_stack_agent.so"
+                printf participant > "$output/liblive_stack_participant.so"
+                printf jar > "$output/live-stack-fixture.jar"
                 printf fixture > "$output/dummy_test"
                 chmod +x "$output/dummy_test"
                 printf class > "$output/agent-test-classes/AgentWorkload.class"
@@ -44,16 +46,23 @@ final class TierENativeBuildTaskFunctionalTest {
             if (!Files.readString(second.resolve("build/native-package/manifest.json")).contains(IMAGE_DIGEST)) {
                 throw new AssertionError("Restored native package lost image identity");
             }
-            Files.writeString(second.resolve("native/src/agent.cpp"), "different native source\n");
+            for (String fixture : List.of("live-stack-fixture.jar", "liblive_stack_participant.so")) {
+                if (!Files.isRegularFile(second.resolve("build/native-package/test-fixtures").resolve(fixture))) {
+                    throw new AssertionError("Restored native package lost " + fixture);
+                }
+            }
+            Files.writeString(second.resolve("profiler/native/src/agent.cpp"), "different native source\n");
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
-            Files.writeString(second.resolve("native/src/agent.cpp"), "native source\n");
+            Files.writeString(second.resolve("profiler/native/src/agent.cpp"), "native source\n");
             equal(TaskOutcome.FROM_CACHE, run(second).task(":nativeBuild").getOutcome());
             Files.writeString(second.resolve("build.gradle"),
                 Files.readString(second.resolve("build.gradle")).replace("compilerVersion.set('compiler-a')", "compilerVersion.set('compiler-b')"));
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
-            write(second, "native/include/config.h", "new native header\n");
+            write(second, "profiler/native/include/config.h", "new native header\n");
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
-            write(second, "native/tests/AgentWorkload.java", "new native workload\n");
+            write(second, "profiler/native/tests/AgentWorkload.java", "new native workload\n");
+            equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
+            write(second, "platform/fixtures/LiveStackBootstrap.java", "changed fixture source\n");
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
             change(second, IMAGE_DIGEST, "sha256:" + "b".repeat(64));
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
@@ -69,7 +78,7 @@ final class TierENativeBuildTaskFunctionalTest {
             equal(TaskOutcome.SUCCESS, run(second).task(":nativeBuild").getOutcome());
             Path note = second.resolve("build/native-package/operator-note.txt");
             Files.writeString(note, "operator-owned\n");
-            Files.writeString(second.resolve("native/src/agent.cpp"), "third native source\n");
+            Files.writeString(second.resolve("profiler/native/src/agent.cpp"), "third native source\n");
             GradleRunner.create().withProjectDir(second.toFile()).withPluginClasspath(pluginClasspath())
                 .withArguments("nativeBuild", "--build-cache").buildAndFail();
             if (!Files.readString(note).equals("operator-owned\n")) {
@@ -87,8 +96,9 @@ final class TierENativeBuildTaskFunctionalTest {
             import io.mazewall.build.TierENativeBuildTask
             plugins { id 'io.mazewall.test-health' }
             tasks.register('nativeBuild', TierENativeBuildTask) {
-                nativeDirectory.fileValue(file('native'))
-                nativeSources.from(fileTree('native') { include 'CMakeLists.txt', 'src/**', 'include/**', 'tests/**' })
+                nativeDirectory.fileValue(file('profiler/native'))
+                platformFixtureDirectory.fileValue(file('platform/fixtures'))
+                nativeSources.from(fileTree('profiler/native') { include 'CMakeLists.txt', 'src/**', 'include/**', 'tests/**' }, file('platform/fixtures/LiveStackBootstrap.java'))
                 dockerExecutable.fileValue(file('%s'))
                 dockerEndpoint.set('unix:///var/run/docker.sock')
                 imageDigest.set('%s')
@@ -101,9 +111,10 @@ final class TierENativeBuildTaskFunctionalTest {
                 artifactDirectory.fileValue(file('build/native-package'))
             }
             """.formatted(docker, IMAGE_DIGEST));
-        write(root, "native/CMakeLists.txt", "add_library(mazewall_stack_agent SHARED src/agent.cpp)\nadd_executable(dummy_test tests/dummy_test.cpp)\n");
-        write(root, "native/src/agent.cpp", "native source\n");
-        write(root, "native/tests/dummy_test.cpp", "test source\n");
+        write(root, "platform/fixtures/LiveStackBootstrap.java", "fixture source\n");
+        write(root, "profiler/native/CMakeLists.txt", "add_library(mazewall_stack_agent SHARED src/agent.cpp)\nadd_executable(dummy_test tests/dummy_test.cpp)\n");
+        write(root, "profiler/native/src/agent.cpp", "native source\n");
+        write(root, "profiler/native/tests/dummy_test.cpp", "test source\n");
     }
 
     private static void write(Path root, String name, String value) throws Exception {

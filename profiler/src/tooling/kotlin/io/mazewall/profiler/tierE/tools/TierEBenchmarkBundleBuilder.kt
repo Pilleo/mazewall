@@ -115,7 +115,7 @@ public object TierEBenchmarkBundleBuilder {
                 } else {
                     requireNotNull(expected) { "Native package requires declared image and toolchain" }
                     require(expected.buildType == nativeBuildType && expected.usdt == usdt) { "Native package build mode differs" }
-                    TierENativeArtifactPackage.verify(nativePackage, repository.resolve("profiler-native"), expected)
+                    TierENativeArtifactPackage.verify(nativePackage, repository.resolve("profiler/native"), expected)
                 }
                 val native = nativePackage ?: cacheRoot.resolve("native-$fingerprint")
                 var configureMillis = 0L
@@ -127,7 +127,7 @@ public object TierEBenchmarkBundleBuilder {
                         listOf(
                             "cmake",
                             "-S",
-                            repository.resolve("profiler-native").toString(),
+                            repository.resolve("profiler/native").toString(),
                             "-B",
                             native.toString(),
                             "-DCMAKE_BUILD_TYPE=$nativeBuildType",
