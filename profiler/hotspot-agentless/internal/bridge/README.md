@@ -1,11 +1,13 @@
 # HotSpot bridge
 
-Module `github.com/Pilleo/mazewall/hotspot-bridge` uses Go 1.26 and only the
-standard library. It supplies bundle verification, plain wire DTOs, bounded
-schema2/3 consumption and canonical observed-stack content IDs. The **v0.2.0 source**
-adds format3 bundle negotiation. Published v0.1.0 stays immutable at
-`1a6d58d2c73f5b089588add7364bf8d7913c5604`; its verifier does not gain this behavior.
-Neither DTO/decoder nor bundle support admits a native runtime profile.
+The canonical collector owns these internal Go packages. They verify native
+bundles and decode bounded schema2/3 wire records and observed-stack IDs.
+
+The standalone Go module remains available at its immutable Git tags
+[`hotspot-bridge/v0.1.0`](https://github.com/Pilleo/mazewall/tree/hotspot-bridge/v0.1.0/hotspot-bridge)
+and [`hotspot-bridge/v0.2.0`](https://github.com/Pilleo/mazewall/tree/hotspot-bridge/v0.2.0/hotspot-bridge).
+The experimental collector and external consumers keep their published pins.
+New bridge changes ship with the canonical collector.
 
 `bundle.Verify(root, expectedManifestSHA, wire.Strict25)` checks the actual
 manifest bytes against an independently trusted SHA256 before parsing, hashes
@@ -32,15 +34,8 @@ business validator. Hash/JSON readers retain joined read and close error causes.
 `ManifestSHA256` uses the bounded reader for the legacy native packaging wrapper;
 its local checksum is not an independently trusted deployment pin.
 
-For candidate behavior, use an **explicit local workspace** with this module and
-one native owner, plus the owner's actual prepared replacements. Canonical and
-experimental owners share a module path and require separate workspaces. Follow
-the governing plan's setup, setting `GOWORK` to the generated `go.work` after
-`go work init` and before `go work edit`.
-Never combine workspace mode with `-modfile`. Native modules pin real v0.1.0;
-GOWORK=off selects those released bytes, not this candidate's new bundle behavior.
-No absolute replacement is committed in release module declarations.
-Native source distributions include the selected bridge source from that graph.
+The collector source archive includes this directory and its license. Use the
+[collector guide](../../README.md) for native bundle and release verification.
 
 ## Wire consumer
 
@@ -104,37 +99,12 @@ identity/offset and every other typed frame/quality/BCI field remain significant
 It rejects empty/error-frame stacks and never mutates caller frames or mappings.
 It groups provider observations, not universal class-loader/method identities.
 
-The v0.1.0 module Sum is `h1:tWCzIDVBquWo6tWwuqIT5oKlfRPP+XMshdJ8B7hFcIs=`;
-GoModSum is `h1:FEiVroH+pQOmKfe6YXTFkvkpAF3z799E4hFDPza6e/s=`.
-Hermetic consumers require the actual `hotspot-bridge/v0.2.0` release and its
-remotely resolved origin/checksums before selecting format3 behavior. Release
-preparation is not proof that this tag is already published: require a release
-receipt with the actual remote tag, commit and checksums. Local workspace checks
-supply neither a published dependency nor native runtime qualification.
+## Verify the bridge
 
-Standalone checks: `GOWORK=off go test -race ./... -count=1`.
-Native checks: with the selected explicit `GOWORK`, run
-`go test -race -buildvcs=false ./internal/model ./internal/preflight ./internal/capture ./internal/accounting ./internal/tooling -count=1`
-in each owner.
-
-## Release isolation check
-
-Before publication, test the committed module alone in a fresh directory with no
-`profiler` sibling. All SDK test inputs, including the historical lifecycle rows
-at the start of `wire/testdata/legacy-serialized.jsonl`, ship inside this module.
-From the repository root, using the installed Go toolchain:
+Run the pure Go tests from the canonical collector directory with its pinned
+Go toolchain. The test fixtures live beside the packages.
 
 ```bash
-set -eu
-isolated=$(mktemp -d)
-git archive HEAD hotspot-bridge | tar -x -C "$isolated"
-(
-    cd "$isolated/hotspot-bridge"
-    GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-buildvcs=false go test -race ./... -count=1
-)
+GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-buildvcs=false \
+  go test -race ./internal/bridge/... -count=1
 ```
-
-Keep the source inventory and test receipts. For uncommitted release preparation,
-test an exact owned copy of the SDK working-tree inventory first, then compare the
-new commit's archive inventory with those tested bytes. This is a local packaging
-check; SDK tag/push/publication still requires separate operator authorization.

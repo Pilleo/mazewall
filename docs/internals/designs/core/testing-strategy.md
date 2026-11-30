@@ -400,9 +400,10 @@ Dependency-Check, Detekt, and SpotBugs configuration. Changes to the shared filt
 also trigger these gates. Docs-only steps may skip while their jobs succeed.
 The required join always runs.
 
-Build Logic also runs the HotSpot Bridge SDK race tests when `hotspot-bridge/` or
-the CI workflow changes. The SDK uses its own Go version and tests offline with
-workspaces disabled. The separate collector validation job remains opt-in.
+Build Logic runs the internal HotSpot bridge race tests when the bridge sources,
+the collector Go version, or the CI workflow changes. These tests run offline
+with the collector's Go toolchain and workspaces disabled. The separate
+collector validation job remains opt-in.
 
 Core invokes the root `:unitCheck` explicitly, avoiding Gradle's recursive bare
 task-name selection of demo gates. Slow Gradle-backed consumer regressions are

@@ -3,7 +3,6 @@ module io.mazewall/experiments/hotspot-agentless
 go 1.26.11
 
 require (
-	github.com/Pilleo/mazewall/hotspot-bridge v0.2.0
 	github.com/cilium/ebpf v0.22.0
 	github.com/containerd/containerd/api v1.11.1
 	github.com/containerd/errdefs v1.0.0

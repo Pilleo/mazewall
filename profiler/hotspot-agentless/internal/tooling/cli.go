@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"os"
 	"strings"
 )

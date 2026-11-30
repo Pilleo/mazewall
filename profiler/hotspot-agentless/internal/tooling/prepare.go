@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/bundle"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/bundle"
 )
 
 type preparationMode uint8

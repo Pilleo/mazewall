@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"golang.org/x/sys/unix"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"io.mazewall/experiments/hotspot-agentless/internal/identity"
 	"io.mazewall/experiments/hotspot-agentless/internal/preflight"
 )
@@ -26,22 +26,22 @@ const (
 )
 
 type captureTargetOwner struct {
-	mu              sync.Mutex
-	state           captureOwnerState
-	pidfd           int
-	barrier         *identity.ExecBarrier
-	holds           int
+	mu                  sync.Mutex
+	state               captureOwnerState
+	pidfd               int
+	barrier             *identity.ExecBarrier
+	holds               int
 	closeReqDone        chan struct{}
 	closeEntered        chan struct{}
 	barrierCloseEntered chan struct{}
 	closeErr            error
-	retained        bool
-	barrierCloseReq bool
-	barrierRetained bool
-	barrierClosed   bool
-	barrierInFlight bool
-	barrierDone     chan struct{}
-	barrierCloser   func(*identity.ExecBarrier) error
+	retained            bool
+	barrierCloseReq     bool
+	barrierRetained     bool
+	barrierClosed       bool
+	barrierInFlight     bool
+	barrierDone         chan struct{}
+	barrierCloser       func(*identity.ExecBarrier) error
 }
 
 func newCaptureTargetOwner(pidfd int) *captureTargetOwner {
@@ -310,15 +310,15 @@ func (o *captureTargetOwner) Close(retain bool) error {
 
 // Borrowed capture resources remain owned until the final readout callback ends.
 type definitionLifetime struct {
-	session  string
-	pid      uint32
-	birth    uint64
-	ctx      context.Context
-	pidfd    int
-	barrier  *identity.ExecBarrier
-	fatal    *fatalState
-	observed bool
-	expected wire.Target
+	session      string
+	pid          uint32
+	birth        uint64
+	ctx          context.Context
+	pidfd        int
+	barrier      *identity.ExecBarrier
+	fatal        *fatalState
+	observed     bool
+	expected     wire.Target
 	gc           operators.GadgetContext
 	owner        *captureTargetOwner
 	validateHook func() error

@@ -3,8 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"io"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"io.mazewall/experiments/hotspot-agentless/internal/capture"
 	"time"
 )

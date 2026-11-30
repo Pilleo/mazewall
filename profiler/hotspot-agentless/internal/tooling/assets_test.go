@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/bundle"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"golang.org/x/sys/unix"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/bundle"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 type assetFixture struct{ root, store, collector, bundle, layer, digest string }

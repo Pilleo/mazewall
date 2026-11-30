@@ -21,7 +21,7 @@ repository, migration, deployment, rebuild or recovery route.
 - [Current delivery recovery plan](../../superpowers/plans/2026-11-02-profiler-delivery-critical-path.md),
   especially M1, M4/M5 and its effort/reassessment checkpoints.
 - [Canonical collector](../../../profiler/hotspot-agentless/README.md),
-  [shared Go bridge](../../../hotspot-bridge/README.md), and
+  [shared Go bridge at v0.2.0](https://github.com/Pilleo/mazewall/tree/hotspot-bridge/v0.2.0/hotspot-bridge), and
   [mazewall public integration](../../../profiler/HOTSPOT_AGENTLESS.md).
 - [Native fixture evidence](2026-10-23-hotspot-public-native-attempt.md) and
   [coverage/performance analysis](../research/hotspot-sbob-coverage-and-performance.md).

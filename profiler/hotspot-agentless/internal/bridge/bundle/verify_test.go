@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 type assetFixture struct{ root, store, collector, bundle, layer, digest string }

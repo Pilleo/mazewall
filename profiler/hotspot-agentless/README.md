@@ -85,11 +85,12 @@ Task3 adds a separately negotiated schema3 observation profile, described in
 the [profile contract](../../docs/plans/2026-10-18-hotspot-observed-profile-contract.md).
 The rebuilt CLI and `RunObserved*` now use the qualified owned implementation after
 explicit operator approval. Strict2 and false policy eligibility are unchanged.
-`RunObservedCandidate` is only a tagged compatibility alias. Native modules pin released SDKv0.2.0.
-Use `GOWORK=off` with the owner's prepared `build/experiment.go.mod`; the SDK must
-resolve to that released module, not a local workspace replacement. Existing helper
-bundles do not qualify the new graph; rebuild and verify their embedded module
-provenance before distribution. Strict2 and the Kotlin facade retain their scope.
+`RunObservedCandidate` is a tagged compatibility alias. The canonical collector
+builds the [bridge packages](internal/bridge/README.md) within this module. The
+historical experiment keeps its published v0.2.0 dependency. Use `GOWORK=off`
+with the prepared `build/experiment.go.mod`. Rebuild bundles and verify the
+new embedded module provenance before distribution. Strict2 and the Kotlin
+facade retain their scope.
 Preparation and release both verify the file inventory of each generated dependency.
 If an older directory lacks the inventory, or verification reports a changed member,
 move the named generated dependency directory aside before running preparation again.

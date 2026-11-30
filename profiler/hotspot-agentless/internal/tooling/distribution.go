@@ -221,17 +221,6 @@ func moduleGraph(root string) (map[string]graphModule, error) {
 	return modules, nil
 }
 
-func bridgeSource(graph map[string]graphModule) (string, error) {
-	module, ok := graph["github.com/Pilleo/mazewall/hotspot-bridge"]
-	if module.Replace != nil {
-		module = *module.Replace
-	}
-	if !ok || module.Dir == "" {
-		return "", fmt.Errorf("missing actual hotspot-bridge source")
-	}
-	return module.Dir, nil
-}
-
 func verifiedPreparationIdentity(root string) (string, error) {
 	id, err := patchID(root, standard)
 	if err != nil {
@@ -311,6 +300,13 @@ func copySourceTree(source, destination string, excludeGenerated bool) error {
 		}
 		return os.Chmod(target, info.Mode().Perm())
 	})
+}
+
+func copyCollectorSourceTree(source, destination string) error {
+	if _, err := ownedAsset(source, "internal/bridge/LICENSE"); err != nil {
+		return fmt.Errorf("missing internal HotSpot bridge license: %w", err)
+	}
+	return copySourceTree(source, destination, true)
 }
 
 func selectedModuleLicenses(modulePath, directory string) ([]string, error) {
@@ -399,6 +395,9 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 	}
 	var notices []map[string]any
 	for _, linked := range info.Deps {
+		if linked.Path == "github.com/Pilleo/mazewall/hotspot-bridge" {
+			return fmt.Errorf("collector still links the retired external bridge module")
+		}
 		module, ok := graph[linked.Path]
 		if !ok {
 			return fmt.Errorf("linked module absent from prepared graph: %s", linked.Path)
@@ -465,10 +464,6 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 	if !ok || profilerModule.Replace == nil {
 		return fmt.Errorf("missing actual patched profiler source")
 	}
-	bridge, err := bridgeSource(graph)
-	if err != nil {
-		return err
-	}
 	if err := os.Mkdir(filepath.Join(root, "licenses/mazewall"), 0755); err != nil {
 		return err
 	}
@@ -479,11 +474,14 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 	if err := os.Mkdir(sourceRoot, 0755); err != nil {
 		return err
 	}
-	for _, copy := range []struct {
-		from, to  string
-		generated bool
-	}{{engine, "mazewall-hotspot", true}, {bridge, "hotspot-bridge", true}, {gadget, "inspektor-gadget", false}, {profilerModule.Replace.Dir, "opentelemetry-ebpf-profiler", false}} {
-		if err := copySourceTree(copy.from, filepath.Join(sourceRoot, copy.to), copy.generated); err != nil {
+	if err := copyCollectorSourceTree(engine, filepath.Join(sourceRoot, "mazewall-hotspot")); err != nil {
+		return err
+	}
+	for _, copy := range []struct{ from, to string }{
+		{gadget, "inspektor-gadget"},
+		{profilerModule.Replace.Dir, "opentelemetry-ebpf-profiler"},
+	} {
+		if err := copySourceTree(copy.from, filepath.Join(sourceRoot, copy.to), false); err != nil {
 			return err
 		}
 	}

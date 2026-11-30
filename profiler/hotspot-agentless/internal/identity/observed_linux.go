@@ -4,8 +4,8 @@ package identity
 
 import (
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"golang.org/x/sys/unix"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"io.mazewall/experiments/hotspot-agentless/internal/preflight"
 	"os"
 	"path/filepath"

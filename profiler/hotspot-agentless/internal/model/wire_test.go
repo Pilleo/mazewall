@@ -3,13 +3,13 @@ package model
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"os"
 	"testing"
 )
 
 func TestSharedDTOsPreserveOriginalNativeJSON(t *testing.T) {
-	data, err := os.ReadFile("../../../../hotspot-bridge/wire/testdata/legacy-serialized.jsonl")
+	data, err := os.ReadFile("../bridge/wire/testdata/legacy-serialized.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
