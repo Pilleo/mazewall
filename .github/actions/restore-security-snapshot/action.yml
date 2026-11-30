@@ -10,6 +10,9 @@ inputs:
     allow-missing:
         description: Allow a cold update if there is no compatible trusted artifact
         default: 'false'
+    wait-for-fresh:
+        description: Wait up to five minutes for a recently uploaded trusted snapshot
+        default: 'false'
 runs:
     using: composite
     steps:
@@ -19,6 +22,7 @@ runs:
           env:
               SNAPSHOT_PREFIX: ${{ inputs.prefix }}
               SNAPSHOT_ALLOW_MISSING: ${{ inputs.allow-missing }}
+              SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}
           with:
               script: |
                   const fs = require('node:fs');
@@ -33,34 +37,47 @@ runs:
                     updater = null;
                   }
                   if (!Number.isSafeInteger(legacy) || legacy <= 0 || (updater !== null && (!Number.isSafeInteger(updater) || updater <= 0))) throw new Error('Invalid trusted workflow identity');
-                  const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {owner, repo, per_page: 100});
-                  const candidates = [];
                   const prefix = 'security-snapshot-' + process.env.SNAPSHOT_PREFIX;
-                  for (const artifact of artifacts) {
-                    if (!artifact.name.startsWith(prefix) || artifact.expired || !Number.isSafeInteger(artifact.workflow_run?.id)) continue;
-                    const origin = artifact.workflow_run;
-                    const runId = origin.id;
-                    const repositoryId = context.payload.repository.id;
-                    const defaultBranch = context.payload.repository.default_branch;
-                    if (origin.repository_id !== repositoryId || origin.head_repository_id !== repositoryId || origin.head_branch !== defaultBranch) continue;
-                    const suffix = artifact.name.slice(prefix.length);
-                    const match = /^(\d+)-([1-9]\d*)$/.exec(suffix);
-                    if (!match || Number(match[1]) !== runId || !Number.isSafeInteger(Number(match[2]))) continue;
-                    const run = (await github.rest.actions.getWorkflowRun({owner, repo, run_id: runId})).data;
-                    const trustedWorkflow = (run.workflow_id === legacy && run.event === 'push') ||
-                      (updater !== null && run.workflow_id === updater && ['schedule', 'workflow_dispatch'].includes(run.event));
-                    if (!trustedWorkflow || run.id !== runId || run.repository?.id !== repositoryId ||
-                        run.head_repository?.id !== repositoryId || run.head_branch !== defaultBranch ||
-                        run.head_sha !== origin.head_sha || !Number.isSafeInteger(run.run_attempt) ||
-                        run.run_attempt < 1 || Number(match[2]) > run.run_attempt) continue;
-                    const attempt = (await github.rest.actions.getWorkflowRunAttempt({owner, repo, run_id: runId, attempt_number: Number(match[2])})).data;
-                    candidates.push({artifact, run, attempt});
+                  const select = async () => {
+                    const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {owner, repo, per_page: 100});
+                    const candidates = [];
+                    for (const artifact of artifacts) {
+                      if (!artifact.name.startsWith(prefix) || artifact.expired || !Number.isSafeInteger(artifact.workflow_run?.id)) continue;
+                      const origin = artifact.workflow_run;
+                      const runId = origin.id;
+                      const repositoryId = context.payload.repository.id;
+                      const defaultBranch = context.payload.repository.default_branch;
+                      if (origin.repository_id !== repositoryId || origin.head_repository_id !== repositoryId || origin.head_branch !== defaultBranch) continue;
+                      const suffix = artifact.name.slice(prefix.length);
+                      const match = /^(\d+)-([1-9]\d*)$/.exec(suffix);
+                      if (!match || Number(match[1]) !== runId || !Number.isSafeInteger(Number(match[2]))) continue;
+                      const run = (await github.rest.actions.getWorkflowRun({owner, repo, run_id: runId})).data;
+                      const trustedWorkflow = (run.workflow_id === legacy && run.event === 'push') ||
+                        (updater !== null && run.workflow_id === updater && ['schedule', 'workflow_dispatch'].includes(run.event));
+                      if (!trustedWorkflow || run.id !== runId || run.repository?.id !== repositoryId ||
+                          run.head_repository?.id !== repositoryId || run.head_branch !== defaultBranch ||
+                          run.head_sha !== origin.head_sha || !Number.isSafeInteger(run.run_attempt) ||
+                          run.run_attempt < 1 || Number(match[2]) > run.run_attempt) continue;
+                      const attempt = (await github.rest.actions.getWorkflowRunAttempt({owner, repo, run_id: runId, attempt_number: Number(match[2])})).data;
+                      candidates.push({artifact, run, attempt});
+                    }
+                    const input = path.join(process.env.RUNNER_TEMP, 'security-snapshot-candidates.json');
+                    fs.writeFileSync(input, JSON.stringify({repository_id: context.payload.repository.id,
+                      default_branch: context.payload.repository.default_branch,
+                      workflow_ids: {updater, legacy_ci: legacy}, candidates}));
+                    return await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input], {ignoreReturnCode: true});
+                  };
+                  const waitForFresh = process.env.SNAPSHOT_WAIT_FOR_FRESH === 'true';
+                  const deadline = Date.now() + 5 * 60 * 1000;
+                  while (true) {
+                    const result = await select();
+                    if (result === 0) break;
+                    if (!waitForFresh || result !== 75) throw new Error('Trusted security snapshot selection failed');
+                    const remaining = deadline - Date.now();
+                    if (remaining <= 0) throw new Error('No fresh security snapshot became available within five minutes. Check the Security Data workflow.');
+                    console.log('Waiting for the Security Data workflow to publish a verified snapshot');
+                    await new Promise(resolve => setTimeout(resolve, Math.min(30_000, remaining)));
                   }
-                  const input = path.join(process.env.RUNNER_TEMP, 'security-snapshot-candidates.json');
-                  fs.writeFileSync(input, JSON.stringify({repository_id: context.payload.repository.id,
-                    default_branch: context.payload.repository.default_branch,
-                    workflow_ids: {updater, legacy_ci: legacy}, candidates}));
-                  await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input]);
         - name: Download Retained Security Snapshot
           id: security_artifact_download
           if: steps.security_artifact.outputs.artifact_id != ''

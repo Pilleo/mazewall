@@ -416,14 +416,12 @@ Its compile/test graph must not build unrelated profiler/Portal producers;
 ordinary architecture tests retain their full module runtime. This avoids moving
 unnecessary SDK compilation into the Build Logic lane without adding dependencies.
 
-The existing Security lane explicitly owns `:demos:vulnerable-web-app:unitCheck`
-and the shared-image script regression. This step runs unless cancelled, even
-without scanner eligibility or after a scanner failure; it cannot erase an
-earlier failure. Demo JUnit/HTML and triage output are always retained. The real
-profile-first exploit demonstration remains fresh in Core. Its owned run image
-is built once from the profile service's shared definition; all three service
-modes use that exact hash-checked image with `--no-build`, retaining identity,
-permission and physical-retirement checks.
+The Security lane owns `:demos:vulnerable-web-app:unitCheck`. It runs unless
+cancelled, including after a scanner failure, and retains demo JUnit, HTML and
+triage output. Required CI uses these unit checks and the defensive kernel
+suites. The live web demonstration and the CET exploit demo class sit outside
+the required task graph. Enforcer's defensive CET integration tests continue
+to exercise runtime status and policy decisions.
 
 Build-logic validation is an independent unconditional Ubuntu26.04/JDK25 lane,
 with the existing setup-gradle policy, no extra heap/worker/fork allowance and

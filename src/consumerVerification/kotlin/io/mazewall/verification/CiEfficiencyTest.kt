@@ -168,10 +168,7 @@ class CiEfficiencyTest {
         )
         copyWrapper(project)
         val core = steps("core-quality")
-        val host = core
-            .getValue("Run Host-Safe Unit and Reproducibility Gates")
-            .substringAfter("run: ")
-            .trim()
+        val host = script(core.getValue("Run Host-Safe Unit and Reproducibility Gates"))
         val proof = script(core.getValue("Prove configuration-cache reuse"))
         val hostResult = command(
             listOf("bash", "-ec", host.replace("./gradlew", project.resolve("gradlew").toString())),
