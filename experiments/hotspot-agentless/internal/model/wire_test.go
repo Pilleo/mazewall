@@ -9,7 +9,7 @@ import (
 )
 
 func TestSharedDTOsPreserveOriginalNativeJSON(t *testing.T) {
-	data, err := os.ReadFile("../../../../hotspot-bridge/wire/testdata/legacy-serialized.jsonl")
+	data, err := os.ReadFile("testdata/legacy-serialized.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

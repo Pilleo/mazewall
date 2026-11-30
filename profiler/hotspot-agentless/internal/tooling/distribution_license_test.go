@@ -1,41 +1,48 @@
 package tooling
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestSelectedBridgeLicenseIsPackagedAndAbsenceRejects(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	graph, err := moduleGraph(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := bridgeSource(graph)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const module = "github.com/Pilleo/mazewall/hotspot-bridge"
-	names, err := selectedModuleLicenses(module, dir)
-	if err != nil || len(names) == 0 {
-		t.Fatal("actual selected bridge notice missing", dir, err)
-	}
-	copy := filepath.Join(t.TempDir(), "sdk")
-	if err := copySourceTree(dir, copy, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range names {
-		if err := os.Remove(filepath.Join(copy, filepath.FromSlash(name))); err != nil {
+func TestDistributionCopiesInternalBridgeSourceAndRequiresLicense(t *testing.T) {
+	const bridge = "internal/bridge"
+	root := t.TempDir()
+	for _, member := range []string{bridge + "/LICENSE", bridge + "/wire/decoder.go", bridge + "/bundle/verify.go"} {
+		content, err := os.ReadFile(filepath.Join("../..", member))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(root, member)
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, content, 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := selectedModuleLicenses(module, copy); err == nil ||
-		!strings.Contains(err.Error(), "missing selected-module license: "+module) {
-		t.Fatal("unlicensed selected bridge was accepted", err)
+
+	destination := filepath.Join(t.TempDir(), "mazewall-hotspot")
+	if err := copyCollectorSourceTree(root, destination); err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range []string{"LICENSE", "wire/decoder.go", "bundle/verify.go"} {
+		path := filepath.Join(bridge, member)
+		want, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(destination, path))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("archived bridge member %s differs: %v", member, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, bridge, "LICENSE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyCollectorSourceTree(root, filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("accepted collector source without an internal bridge license")
 	}
 }

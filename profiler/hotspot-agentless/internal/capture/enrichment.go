@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"github.com/cilium/ebpf"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"sync"
 	"time"
 

@@ -1,8 +1,8 @@
 package tooling
 
 import (
-	"github.com/Pilleo/mazewall/hotspot-bridge/bundle"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/bundle"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"testing"
 )
 

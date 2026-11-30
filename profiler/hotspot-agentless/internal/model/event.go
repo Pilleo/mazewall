@@ -1,8 +1,8 @@
 package model
 
 import (
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 // Event is an occurrence at the selected handler entry, not an open result.

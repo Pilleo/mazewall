@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"io.mazewall/experiments/hotspot-agentless/internal/accounting"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"io.mazewall/experiments/hotspot-agentless/internal/model"
 	jsonoutput "io.mazewall/experiments/hotspot-agentless/internal/output"
 )
@@ -471,7 +471,9 @@ func TestNotExercisedWithoutCombinedReceiptFailsClosed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "combined definition receipt not accepted") {
 		t.Fatalf("missing combined qualification error: %v", err)
 	}
-	if defAcc.status == definitionAccepted { t.Fatal("unqualified receipt was accepted") }
+	if defAcc.status == definitionAccepted {
+		t.Fatal("unqualified receipt was accepted")
+	}
 
 	// The local zero trace is retained as diagnostic evidence, not all-source authority.
 	raw, ok := summary.Extensions["definition_accounting"]
@@ -497,7 +499,9 @@ func TestNotExercisedWithoutCombinedReceiptFailsClosed(t *testing.T) {
 		t.Fatalf("local zero-trace evidence changed: %+v", decoded.Final)
 	}
 	var attached definitionReceiptError
-	if !errors.As(err, &attached) || !bytes.Equal(attached.raw, raw) { t.Fatal("error did not retain exact diagnostic receipt") }
+	if !errors.As(err, &attached) || !bytes.Equal(attached.raw, raw) {
+		t.Fatal("error did not retain exact diagnostic receipt")
+	}
 
 	// An owned failure must not publish a success summary.
 	for _, cfg := range []Config{{production: true}, {profile: wire.Observed25}} {
@@ -513,20 +517,38 @@ func TestNotExercisedWithoutCombinedReceiptFailsClosed(t *testing.T) {
 	var out bytes.Buffer
 	sink := newProductionSink(&out)
 	start, startErr := lifecycleRecord("session_started", cfg.sessionID, uint32(cfg.PID), 456)
-	if startErr != nil { t.Fatal(startErr) }
-	if startErr = sink.Write(context.Background(), start); startErr != nil { t.Fatal(startErr) }
-	if got := writeProductionFailure(sink, cfg, err); !errors.Is(got, err) { t.Fatalf("failure lost cause: %v", got) }
+	if startErr != nil {
+		t.Fatal(startErr)
+	}
+	if startErr = sink.Write(context.Background(), start); startErr != nil {
+		t.Fatal(startErr)
+	}
+	if got := writeProductionFailure(sink, cfg, err); !errors.Is(got, err) {
+		t.Fatalf("failure lost cause: %v", got)
+	}
 	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte{'\n'})
-	if len(lines) != 2 { t.Fatalf("expected start and failure, got %d lines", len(lines)) }
+	if len(lines) != 2 {
+		t.Fatalf("expected start and failure, got %d lines", len(lines))
+	}
 	var failure wire.Record
-	if decodeErr := json.Unmarshal(lines[1], &failure); decodeErr != nil { t.Fatal(decodeErr) }
-	if failure.Kind != "collector_error" || failure.Lifecycle == nil || !strings.Contains(failure.Lifecycle.Message, "\nfailed_definition_receipt:"+string(raw)) { t.Fatal("failure wire lost raw receipt") }
+	if decodeErr := json.Unmarshal(lines[1], &failure); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if failure.Kind != "collector_error" || failure.Lifecycle == nil || !strings.Contains(failure.Lifecycle.Message, "\nfailed_definition_receipt:"+string(raw)) {
+		t.Fatal("failure wire lost raw receipt")
+	}
 	decoder := wire.NewDecoder(wire.Expected{Schema: 2, Profile: wire.Strict25, Target: wire.Target{PID: 123, StartTicks: 456}, Provider: start.Lifecycle.Provider})
-	if decodeErr := decoder.Accept(lines[0]); decodeErr != nil { t.Fatal(decodeErr) }
-	if decodeErr := decoder.Accept(lines[1]); !errors.Is(decodeErr, wire.ErrCollector) { t.Fatalf("failure not classified as collector error: %v", decodeErr) }
+	if decodeErr := decoder.Accept(lines[0]); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if decodeErr := decoder.Accept(lines[1]); !errors.Is(decodeErr, wire.ErrCollector) {
+		t.Fatalf("failure not classified as collector error: %v", decodeErr)
+	}
 	waitErr := errors.New("failed capture process")
 	capture, finishErr := decoder.Finish(waitErr)
-	if !errors.Is(finishErr, waitErr) || !errors.Is(finishErr, wire.ErrProcess) || !reflect.DeepEqual(capture, wire.Capture{}) { t.Fatalf("unqualified capture published: %v, %v", capture, finishErr) }
+	if !errors.Is(finishErr, waitErr) || !errors.Is(finishErr, wire.ErrProcess) || !reflect.DeepEqual(capture, wire.Capture{}) {
+		t.Fatalf("unqualified capture published: %v, %v", capture, finishErr)
+	}
 }
 
 func TestProductionFailureReceiptCapAndBoundBehavior(t *testing.T) {

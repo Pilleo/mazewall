@@ -2,7 +2,7 @@ package identity
 
 import (
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 type ObservedTarget struct {

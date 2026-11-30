@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"strings"
 	"syscall"
 	"testing"

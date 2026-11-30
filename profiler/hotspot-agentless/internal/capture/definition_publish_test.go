@@ -8,20 +8,26 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
 	"syscall"
 	"testing"
+	"time"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/symbolizer"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"go.opentelemetry.io/ebpf-profiler/tracer"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 	"io.mazewall/experiments/hotspot-agentless/internal/model"
 )
 
 func capturePublishModelJoin(t *testing.T, name string, done <-chan struct{}) bool {
 	t.Helper()
-	select { case <-done: return true; case <-time.After(time.Second): t.Errorf("%s did not finish", name); return false }
+	select {
+	case <-done:
+		return true
+	case <-time.After(time.Second):
+		t.Errorf("%s did not finish", name)
+		return false
+	}
 }
 
 func TestDefinitionCallbackReceiptPublishers(t *testing.T) {
@@ -56,11 +62,17 @@ func TestDefinitionCallbackReceiptPublishers(t *testing.T) {
 			var expiryStarted bool
 			var cancelExpiry context.CancelFunc
 			t.Cleanup(func() {
-				if cancelExpiry != nil { cancelExpiry() }
+				if cancelExpiry != nil {
+					cancelExpiry()
+				}
 				releaseOnce.Do(func() { close(release) })
 				if expiryStarted {
 					capturePublishModelJoin(t, "expiry callback", callbackDone)
-					select { case <-started: capturePublishModelJoin(t, "expiry finish", finishDone); default: }
+					select {
+					case <-started:
+						capturePublishModelJoin(t, "expiry finish", finishDone)
+					default:
+					}
 				}
 			})
 			finish := func() error {
@@ -93,11 +105,17 @@ func TestDefinitionCallbackReceiptPublishers(t *testing.T) {
 				cancelExpiry = cancel
 				expiryStarted = true
 				go func() { defer close(callbackDone); cause = callback(ctx) }()
-				if !capturePublishModelJoin(t, "expiry start", started) { return }
+				if !capturePublishModelJoin(t, "expiry start", started) {
+					return
+				}
 				cancel()
-				if !capturePublishModelJoin(t, "expiry callback", callbackDone) { return }
+				if !capturePublishModelJoin(t, "expiry callback", callbackDone) {
+					return
+				}
 				releaseOnce.Do(func() { close(release) })
-				if !capturePublishModelJoin(t, "expiry finish", finishDone) { return }
+				if !capturePublishModelJoin(t, "expiry finish", finishDone) {
+					return
+				}
 			} else {
 				cause = callback(context.Background())
 			}
@@ -235,17 +253,24 @@ func TestDefinitionObservedPendingGuardAndLateCallback(t *testing.T) {
 	var callbackStarted bool
 	var callbackErr error
 	t.Cleanup(func() {
-		cancel(); releaseOnce.Do(func() { close(release) })
+		cancel()
+		releaseOnce.Do(func() { close(release) })
 		if callbackStarted {
 			capturePublishModelJoin(t, "pending callback", done)
-			select { case <-started: capturePublishModelJoin(t, "pending finish", finishDone); default: }
+			select {
+			case <-started:
+				capturePublishModelJoin(t, "pending finish", finishDone)
+			default:
+			}
 		}
 	})
 	ok := func() error { return nil }
 	callback := newDefinitionAfterReadout(ctx, ok, ok, owner, &state, marker, func() error { defer close(finishDone); close(started); <-release; return nil })
 	callbackStarted = true
 	go func() { defer close(done); callbackErr = callback(ctx) }()
-	if !capturePublishModelJoin(t, "pending start", started) { return }
+	if !capturePublishModelJoin(t, "pending start", started) {
+		return
+	}
 	first := marker.closeMissing()
 	pending := attachDefinitionReceipt(errors.Join(errReadoutPending, syscall.EACCES), nil, marker)
 	cfg := Config{ExpectedTarget: wire.Target{PID: 123, StartTicks: 456, CgroupID: 789, MountNS: 42}}
@@ -269,8 +294,12 @@ func TestDefinitionObservedPendingGuardAndLateCallback(t *testing.T) {
 	releaseOnce.Do(func() { close(release) })
 	finishJoined := capturePublishModelJoin(t, "pending finish", finishDone)
 	callbackJoined := capturePublishModelJoin(t, "pending callback", done)
-	if !finishJoined || !callbackJoined { return }
-	if callbackErr == nil { t.Fatal("late trace-only callback acquired combined authority") }
+	if !finishJoined || !callbackJoined {
+		return
+	}
+	if callbackErr == nil {
+		t.Fatal("late trace-only callback acquired combined authority")
+	}
 	if marker.closeMissing() != first || first.Phase != localEnrichment {
 		t.Fatalf("late callback changed marker: %+v", marker.closeMissing())
 	}
@@ -464,60 +493,100 @@ func TestDefinitionPublishMissingTransferPendingReceipt(t *testing.T) {
 func TestCapturePublishModelUnexercisedMissingNativeRetainsRawReceipt(t *testing.T) {
 	binding := validBindingFixture()
 	trace := validObservationFixture(binding)
-	for n := range trace.Rows { trace.Rows[n] = libpf.TraceDefinitionCPUCounts{} }
+	for n := range trace.Rows {
+		trace.Rows[n] = libpf.TraceDefinitionCPUCounts{}
+	}
 	trace.Reader = libpf.TraceDefinitionReaderCounts{}
 	trace.Undelivered, trace.EmissionLoss = 0, 0
 	trace.Outcome = libpf.TraceDefinitionNotExercised
 	aux := tracer.DefinitionAuxiliaryObservation{}
 	state := &definitionAccounting{expected: binding}
 	obs := symbolizer.DefinitionStopObservation{ReaderStopped: true, ConsumerStopped: true, BuffersDrained: true, AuxiliaryStopped: true, TraceDefinition: &trace, Auxiliary: &aux}
-	if err := state.recordFinal(obs, nil); err == nil { t.Fatal("unexercised Missing native receipt was accepted") }
+	if err := state.recordFinal(obs, nil); err == nil {
+		t.Fatal("unexercised Missing native receipt was accepted")
+	}
 	var summary model.Summary
 	err := applyDefinitionAccounting(state, nil, &summary)
-	if err == nil { t.Fatal("unaccepted combined receipt published as known inventory") }
-	raw := summary.Extensions["definition_accounting"]
-	if len(raw) == 0 { t.Fatal("raw receipt missing") }
-	var receipt definitionReceiptError
-	if !errors.As(err, &receipt) || !bytes.Equal(receipt.raw, raw) { t.Fatalf("original receipt bytes not retained: %v", err) }
-	var decoded struct {
-		Expected libpf.TraceDefinitionBinding `json:"expected"`
-		Final libpf.TraceDefinitionObservation `json:"final"`
-		Counts json.RawMessage `json:"counts"`
-		Error string `json:"error"`
+	if err == nil {
+		t.Fatal("unaccepted combined receipt published as known inventory")
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil { t.Fatal(err) }
-	if decoded.Expected != binding || decoded.Final.Outcome != libpf.TraceDefinitionNotExercised || len(decoded.Final.Rows) != binding.PossibleCPUs || len(decoded.Counts) != 0 || decoded.Error == "" { t.Fatalf("unexercised receipt changed: %+v", decoded) }
+	raw := summary.Extensions["definition_accounting"]
+	if len(raw) == 0 {
+		t.Fatal("raw receipt missing")
+	}
+	var receipt definitionReceiptError
+	if !errors.As(err, &receipt) || !bytes.Equal(receipt.raw, raw) {
+		t.Fatalf("original receipt bytes not retained: %v", err)
+	}
+	var decoded struct {
+		Expected libpf.TraceDefinitionBinding     `json:"expected"`
+		Final    libpf.TraceDefinitionObservation `json:"final"`
+		Counts   json.RawMessage                  `json:"counts"`
+		Error    string                           `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Expected != binding || decoded.Final.Outcome != libpf.TraceDefinitionNotExercised || len(decoded.Final.Rows) != binding.PossibleCPUs || len(decoded.Counts) != 0 || decoded.Error == "" {
+		t.Fatalf("unexercised receipt changed: %+v", decoded)
+	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil { t.Fatal(err) }
-	if _, exists := fields["auxiliary"]; exists { t.Fatal("opaque auxiliary leaked into receipt JSON") }
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := fields["auxiliary"]; exists {
+		t.Fatal("opaque auxiliary leaked into receipt JSON")
+	}
 }
 
 func TestCapturePublishModelUnknownRootAndOriginalReceiptBudget(t *testing.T) {
 	binding := validBindingFixture()
 	trace := validObservationFixture(binding)
 	expectedJSON, err := json.Marshal(binding)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	traceJSON, err := json.Marshal(trace)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The extra object is untrusted input, not a native receipt or a schema field.
 	raw := bytes.Join([][]byte{[]byte("  { \"expected\": "), expectedJSON, []byte(", \"final\": "), traceJSON, []byte(", \"untrusted_extension\": { \"claim\": \"complete\", \"label\": \"é\" } } ")}, nil)
 	var input struct {
-		Expected libpf.TraceDefinitionBinding `json:"expected"`
-		Final libpf.TraceDefinitionObservation `json:"final"`
+		Expected libpf.TraceDefinitionBinding     `json:"expected"`
+		Final    libpf.TraceDefinitionObservation `json:"final"`
 	}
-	if err := json.Unmarshal(raw, &input); err != nil { t.Fatal(err) }
-	if input.Expected != binding { t.Fatalf("external expected binding changed: %+v", input.Expected) }
-	if _, err := definitionDiagnostic(binding, input.Final); err != nil { t.Fatalf("trace facts invalid: %v", err) }
+	if err := json.Unmarshal(raw, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Expected != binding {
+		t.Fatalf("external expected binding changed: %+v", input.Expected)
+	}
+	if _, err := definitionDiagnostic(binding, input.Final); err != nil {
+		t.Fatalf("trace facts invalid: %v", err)
+	}
 	state := &definitionAccounting{expected: binding}
-	if err := state.recordFinal(symbolizer.DefinitionStopObservation{ReaderStopped: true, ConsumerStopped: true, BuffersDrained: true, AuxiliaryStopped: true, TraceDefinition: &input.Final}, nil); err == nil { t.Fatal("unknown root promoted trace to native authority") }
-	if _, err := state.Diagnostic(); err == nil { t.Fatal("unknown root produced accepted diagnostic") }
+	if err := state.recordFinal(symbolizer.DefinitionStopObservation{ReaderStopped: true, ConsumerStopped: true, BuffersDrained: true, AuxiliaryStopped: true, TraceDefinition: &input.Final}, nil); err == nil {
+		t.Fatal("unknown root promoted trace to native authority")
+	}
+	if _, err := state.Diagnostic(); err == nil {
+		t.Fatal("unknown root produced accepted diagnostic")
+	}
 	cause := attachDefinitionReceipt(syscall.EACCES, raw, &definitionLocalRun{})
 	var receipt definitionReceiptError
-	if !errors.As(cause, &receipt) || !errors.Is(cause, syscall.EACCES) || !bytes.Equal(receipt.raw, raw) { t.Fatalf("original bytes changed: %v", cause) }
+	if !errors.As(cause, &receipt) || !errors.Is(cause, syscall.EACCES) || !bytes.Equal(receipt.raw, raw) {
+		t.Fatalf("original bytes changed: %v", cause)
+	}
 	oversized := append(append([]byte(nil), raw...), bytes.Repeat([]byte(" "), 262145)...)
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, oversized); err != nil { t.Fatal(err) }
-	if len(compact.Bytes()) > 262144 || len(oversized) <= 262144 { t.Fatal("bad original-byte budget fixture") }
+	if err := json.Compact(&compact, oversized); err != nil {
+		t.Fatal(err)
+	}
+	if len(compact.Bytes()) > 262144 || len(oversized) <= 262144 {
+		t.Fatal("bad original-byte budget fixture")
+	}
 	cause = attachDefinitionReceipt(syscall.EACCES, oversized, &definitionLocalRun{})
-	if !errors.As(cause, &receipt) || !errors.Is(cause, syscall.EACCES) || receipt.raw != nil { t.Fatalf("budget used projected rather than original bytes: %v", cause) }
+	if !errors.As(cause, &receipt) || !errors.Is(cause, syscall.EACCES) || receipt.raw != nil {
+		t.Fatalf("budget used projected rather than original bytes: %v", cause)
+	}
 }

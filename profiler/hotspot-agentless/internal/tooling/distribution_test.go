@@ -147,21 +147,3 @@ func TestModuleGraphUsesExplicitDevelopmentWorkspace(t *testing.T) {
 		t.Fatal("explicit workspace module absent from release provenance")
 	}
 }
-
-func TestDistributionIncludesActualBridgeSource(t *testing.T) {
-	const path = "github.com/Pilleo/mazewall/hotspot-bridge"
-	for _, tc := range []struct {
-		graph map[string]graphModule
-		want  string
-	}{
-		{map[string]graphModule{}, ""},
-		{map[string]graphModule{path: {}}, ""},
-		{map[string]graphModule{path: {Dir: "/workspace/sdk"}}, "/workspace/sdk"},
-		{map[string]graphModule{path: {Dir: "/wrong", Replace: &graphModule{Dir: "/selected/sdk"}}}, "/selected/sdk"},
-	} {
-		got, err := bridgeSource(tc.graph)
-		if got != tc.want || (err != nil) != (tc.want == "") {
-			t.Fatalf("bridge source = %q, %v; want %q", got, err, tc.want)
-		}
-	}
-}

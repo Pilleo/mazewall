@@ -9,9 +9,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Pilleo/mazewall/hotspot-bridge/bundle"
-	"github.com/Pilleo/mazewall/hotspot-bridge/wire"
 	"golang.org/x/sys/unix"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/bundle"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 const acceptedPatch = "7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9"
