@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Executable controls for trusted security snapshot selection and restoration."""
 import hashlib
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -49,14 +50,16 @@ class SnapshotControls(unittest.TestCase):
         self.output = self.root / 'output'
         self.env = dict(os.environ, GITHUB_OUTPUT=str(self.output), SNAPSHOT_PREFIX=PREFIX)
         self.env.pop('SNAPSHOT_ALLOW_MISSING', None)
+        self.env.pop('SNAPSHOT_WAIT_FOR_FRESH', None)
 
-    def select(self, item, *, updater=101, legacy=102, allow_missing=False):
+    def select(self, item, *, updater=101, legacy=102, allow_missing=False, wait_for_fresh=False):
         payload = {'repository_id': 1, 'default_branch': 'master',
                    'workflow_ids': {'updater': updater, 'legacy_ci': legacy},
                    'candidates': [] if item is None else [item]}
         path = self.root / 'candidates.json'
         path.write_text(json.dumps(payload))
-        env = dict(self.env, SNAPSHOT_ALLOW_MISSING='true' if allow_missing else 'false')
+        env = dict(self.env, SNAPSHOT_ALLOW_MISSING=str(allow_missing).lower(),
+                   SNAPSHOT_WAIT_FOR_FRESH=str(wait_for_fresh).lower())
         return subprocess.run([sys.executable, str(SCRIPT), 'select', str(path)],
                               env=env, capture_output=True, text=True)
 
@@ -74,6 +77,57 @@ class SnapshotControls(unittest.TestCase):
             item['run'].update(status=status, conclusion='failure')
             with self.subTest(status=status):
                 self.assertEqual(self.select(item).returncode, 0)
+
+    def test_wait_only_selects_recent_trusted_artifacts(self):
+        self.assertEqual(self.select(None, wait_for_fresh=True).returncode, 75)
+        expired = candidate()
+        expired['artifact']['created_at'] = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+        old = self.select(expired, wait_for_fresh=True)
+        self.assertEqual(old.returncode, 75, old.stderr)
+        self.assertIn('minutes old', old.stdout)
+        self.assertFalse(self.output.exists())
+        recent = candidate()
+        recent['artifact']['created_at'] = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        recent['artifact']['digest'] = None
+        self.assertEqual(self.select(recent, wait_for_fresh=True).returncode, 1)
+        recent['artifact']['digest'] = DIGEST
+        self.assertEqual(self.select(recent, wait_for_fresh=True).returncode, 0)
+        self.assertIn('artifact_id=88', self.output.read_text())
+
+    def test_wait_input_is_wired_into_snapshot_selection_environment(self):
+        selection_step = RESTORE_ACTION.read_text().split('- name: Select Retained Security Snapshot', 1)[1]
+        env = selection_step.split('          env:\n', 1)[1].split('          with:\n', 1)[0]
+        self.assertIn('              SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}', env.splitlines())
+
+    def test_wait_retries_only_snapshot_unavailability(self):
+        harness = r"""
+const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+const scenario = process.argv[2];
+const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}}};
+const github = {rest: {actions: {getWorkflow: async () => ({data: {id: 101}})}}, paginate: async () => []};
+let calls = 0;
+let waited = 0;
+const exec = {exec: async () => {
+  calls++;
+  if (scenario === 'error') return 1;
+  return scenario === 'recovered' && calls === 2 ? 0 : 75;
+}};
+Date.now = () => waited;
+const sleep = (resolve, milliseconds) => { waited += milliseconds; resolve(); };
+const expect = (succeeded) => {
+  const expected = scenario === 'recovered' ? [true, 2, 30000]
+    : scenario === 'timeout' ? [false, 11, 300000] : [false, 1, 0];
+  if (succeeded !== expected[0] || calls !== expected[1] || waited !== expected[2]) process.exit(1);
+};
+new AsyncFunction('require', 'context', 'github', 'exec', 'setTimeout', JSON.parse(process.argv[1]))(
+  require, context, github, exec, sleep).then(() => expect(true), () => expect(false));
+"""
+        env = dict(self.env, RUNNER_TEMP=str(self.root), SNAPSHOT_WAIT_FOR_FRESH='true')
+        for scenario in ('recovered', 'timeout', 'error'):
+            with self.subTest(scenario=scenario):
+                result = subprocess.run(['node', '-e', harness, json.dumps(selection_script()), scenario],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_reject_untrusted_or_inconsistent_producers(self):
         changes = [
@@ -152,6 +206,7 @@ const github = {rest: {actions: {
 const exec = {exec: async (_, args) => {
   const payload = JSON.parse(fs.readFileSync(args[2], 'utf8'));
   if (payload.candidates.length !== 1 || payload.candidates[0].run.id !== 42) throw Error('wrong candidates');
+  return 0;
 }};
 new AsyncFunction('require', 'context', 'github', 'exec', script)(require, context, github, exec)
   .then(() => { if (['404', '403', '500'].includes(scenario) || calls.length !== 1 || calls[0][0] !== 42) process.exit(2); },

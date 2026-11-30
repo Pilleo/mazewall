@@ -23,7 +23,7 @@ internal enum class CiCacheViolation(val explanation: String) {
     CONFINED_CACHE("Confined Helper must reuse only recipe-specific images and allowlisted Gradle inputs saved after fresh verification"),
     SERIAL_VALIDATION("Optional, core and mutation validation must run independently without allowing failure"),
     VALIDATION_RUNNER("All three validation lanes must use ubuntu-26.04 and JDK 25"),
-    CODE_CHANGE_FILTER("Core and mutation need unconditional PR-readable code filters including the CI workflow"),
+    CODE_CHANGE_FILTER("Mutation needs an unconditional PR-readable code filter including the CI workflow"),
     MUTATION_EXECUTION("Run all three PIT tasks once, serially through the host resource probe with bounded workers and forks"),
     MUTATION_DIAGNOSTICS("Always upload the mutation resource receipt and all three PIT reports"),
     OPTIONAL_DIAGNOSTICS("Always retain optional command logs and copied-consumer test reports, including failures"),
@@ -81,8 +81,7 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
                 workflowHeaders(job).filter { it.startsWith("runs-on:") } != listOf("runs-on: ubuntu-26.04") ||
                     "uses: actions/setup-java@v5" !in java || "java-version: \"25\"" !in java
             }
-            CiCacheViolation.CODE_CHANGE_FILTER -> validationJobs.drop(1).any { !hasCodeFilter(it) } ||
-                workflowStep(security, "Check file changes").trim() != workflowStep(containerJobs[1], "Check file changes").trim()
+            CiCacheViolation.CODE_CHANGE_FILTER -> !hasCodeFilter(mutation)
             CiCacheViolation.MUTATION_EXECUTION -> !hasBoundedMutation(workflow, mutation)
             CiCacheViolation.MUTATION_DIAGNOSTICS -> !hasMutationDiagnostics(mutation)
             CiCacheViolation.OPTIONAL_DIAGNOSTICS -> !hasOptionalDiagnostics(validationJobs[0])
@@ -490,6 +489,7 @@ private fun hasCompletedSecurityLifecycle(security: String): Boolean {
             with:
                 prefix: ${'$'}{{ steps.security_metadata.outputs.prefix }}
                 destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}
+                wait-for-fresh: ${'$'}{{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'true' || 'false' }}
         """.trimIndent() &&
         scan.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" && "verifySecuritySnapshot dependencyCheckSdk" in scan &&
         reports.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" &&

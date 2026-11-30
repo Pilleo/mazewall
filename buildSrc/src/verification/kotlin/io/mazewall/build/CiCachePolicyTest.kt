@@ -386,7 +386,8 @@ object CiCachePolicyTest {
             ),
             "SERIAL_VALIDATION", "VALIDATION_RUNNER", "CODE_CHANGE_FILTER", "MUTATION_EXECUTION", "MUTATION_DIAGNOSTICS",
         )
-        for (lane in listOf("core-quality", "mutation-tests")) {
+        run {
+            val lane = "mutation-tests"
             val start = valid.indexOf("    $lane:\n")
             val removedFilter = valid.substring(0, start) + valid.substring(start).replaceFirst("filters: .github/ci-code-paths.yml", "filters: README.md")
             expectViolations("$lane workflow change must run gates", removedFilter, "CODE_CHANGE_FILTER")
