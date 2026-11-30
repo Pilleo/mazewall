@@ -1040,6 +1040,7 @@ val nativeFixtureConsumers =
         ":portals:runtime",
         ":portals:worker",
         ":integrations:koog",
+        ":integrations:spring:mazewall-spring-boot",
     )
 val sharedFriendCompilations =
     setOf(
