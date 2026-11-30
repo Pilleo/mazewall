@@ -1,4 +1,4 @@
-name: Global Benchmarks
+name: Integration Boundary Benchmarks
 
 on:
     workflow_dispatch:

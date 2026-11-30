@@ -741,7 +741,7 @@ val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.arch
 configurations.matching { it.name == "compileClasspath" || it.name.endsWith("CompileClasspath") }.configureEach {
     attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
 }
-kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest") }.configureEach {
+kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest", "tooling") }.configureEach {
     compileTaskProvider.configure {
         dependsOn(enforcerJar, platformJar)
         (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(enforcerJar, platformJar)

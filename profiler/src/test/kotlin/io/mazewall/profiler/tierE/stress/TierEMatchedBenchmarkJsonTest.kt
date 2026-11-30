@@ -748,13 +748,13 @@ class TierEMatchedBenchmarkJsonTest {
     fun `every retained benchmark record is explicitly policy ineligible`() {
         assertEquals(
             "{\"kind\":\"fork-output\",\"policy_eligibility\":false}",
-            TierEMatchedBenchmark.withPolicyIneligibility("{\"kind\":\"fork-output\"}"),
+            TierEMatchedReport.withPolicyIneligibility("{\"kind\":\"fork-output\"}"),
         )
     }
 
     @Test
     fun `paired full matrix intervals retain candidate minus baseline direction`() {
-        val interval = TierEMatchedBenchmark.pairedMedianInterval(
+        val interval = TierEMatchedMeasurements.pairedMedianInterval(
             listOf(100L to 107L, 200L to 207L, 300L to 307L),
         )
 
@@ -785,7 +785,7 @@ class TierEMatchedBenchmarkJsonTest {
                 "user_notif_no_stack_minus_dictionary_unique_edge",
                 "user_notif_stack_minus_dictionary_unique_edge",
             ),
-            TierEMatchedBenchmark.directComparisonNames(),
+            TierEMatchedReport.directComparisonNames(),
         )
         assertEquals(
             mapOf(
@@ -799,9 +799,9 @@ class TierEMatchedBenchmarkJsonTest {
                 "user_notif_no_stack_minus_dictionary_unique_edge" to ("UNIQUE_EDGE" to "USER_NOTIF_NO_STACK"),
                 "user_notif_stack_minus_dictionary_unique_edge" to ("UNIQUE_EDGE" to "USER_NOTIF"),
             ),
-            TierEMatchedBenchmark.directComparisonModePairs(),
+            TierEMatchedReport.directComparisonModePairs(),
         )
-        val interval = TierEMatchedBenchmark.directPairedEffect(
+        val interval = TierEMatchedMeasurements.directPairedEffect(
             leftByFork = mapOf(1 to 100L, 2 to 200L, 3 to 300L),
             rightByFork = mapOf(1 to 107L, 2 to 207L, 3 to 307L),
         )
@@ -813,7 +813,7 @@ class TierEMatchedBenchmarkJsonTest {
 
     @Test
     fun `fork timing separates measured workload from lifecycle overhead`() {
-        val timing = TierEMatchedBenchmark.timingAccounting(
+        val timing = TierEMatchedMeasurements.timingAccounting(
             elapsedNanos = 1_000L,
             workloadDurationsNanos = listOf(250L, 350L),
         )
@@ -824,17 +824,17 @@ class TierEMatchedBenchmarkJsonTest {
 
     @Test
     fun `rate accounting reports matched per-operation overhead without whole-app extrapolation`() {
-        assertEquals(1_000.0, TierEMatchedBenchmark.operationsPerSecond(100, 100_000_000))
-        assertEquals(25.0, TierEMatchedBenchmark.addedNanosPerProfiledOperation(12_500, 10_000, 100))
-        assertEquals(0.025, TierEMatchedBenchmark.estimatedSingleCoreFraction(1_000_000.0, 25.0))
-        assertEquals(-0.025, TierEMatchedBenchmark.estimatedSingleCoreFraction(1_000_000.0, -25.0))
+        assertEquals(1_000.0, TierEMatchedMeasurements.operationsPerSecond(100, 100_000_000))
+        assertEquals(25.0, TierEMatchedMeasurements.addedNanosPerProfiledOperation(12_500, 10_000, 100))
+        assertEquals(0.025, TierEMatchedMeasurements.estimatedSingleCoreFraction(1_000_000.0, 25.0))
+        assertEquals(-0.025, TierEMatchedMeasurements.estimatedSingleCoreFraction(1_000_000.0, -25.0))
     }
 
     @Test
     fun `artifact escaping keeps child control output valid JSON`() {
         assertEquals(
             "failure\\u0000\\t\\n\\r\\b\\f\\\"\\\\",
-            TierEMatchedBenchmark.escape("failure\u0000\t\n\r\b\u000c\"\\"),
+            TierEMatchedReport.escape("failure\u0000\t\n\r\b\u000c\"\\"),
         )
     }
 }

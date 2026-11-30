@@ -19,7 +19,7 @@ for source/JAR identities, actual results and remaining release prerequisites.
 
 ## Optional global benchmark job
 
-Use **Actions → Global Benchmarks → Run workflow** and choose the ref to observe.
+Use **Actions → Integration Boundary Benchmarks → Run workflow** and choose the ref to observe.
 The workflow must exist on the default branch before GitHub exposes manual
 dispatch. With GitHub CLI, after that prerequisite:
 

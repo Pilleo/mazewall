@@ -93,7 +93,7 @@ immutable counter snapshots, and CLOSED/retirement-complete only after actual
 runtime close. Acquired worker `ProcessHandle`s must be dead after joined close.
 Only after all assertions and retirement checks does it emit `KOOG_CONTAINMENT_V1_OK`;
 the parent gate rejects missing, duplicate or altered summaries. See the
-[containment contract demonstration](../../../benchmarks/koog-containment/README.md)
+[containment contract demonstration](CONTAINMENT.md)
 for the scenario matrix, expected summary, disposable-environment recipe and limits.
 These operational observations are not denial-provenance or general agent-isolation claims.
 

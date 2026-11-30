@@ -842,7 +842,7 @@ internal object TierEKernelSmoke {
                         }.distinct()
                             .sortedBy { it.joinToString(";") }
                             .joinToString(",", "[", "]") { fields ->
-                            fields.joinToString(",", "[", "]") { field -> "\"" + TierEMatchedBenchmark.escape(field) + "\"" }
+                            fields.joinToString(",", "[", "]") { field -> "\"" + TierEMatchedReport.escape(field) + "\"" }
                         }
                         "\"$path\":$definitions"
                     }
