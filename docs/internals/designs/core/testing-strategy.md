@@ -741,10 +741,10 @@ this is a cooperative test harness, not an arbitrary-process containment boundar
 `unitCheck` is the fast host-safe development gate. `./gradlew build` is the full
 completion gate for included modules: formatting, lint/static analysis, tests,
 and configured coverage thresholds. Its task graph already selects kernel and
-fresh-JVM integration suites. On a Linux host without `CAP_CHECKPOINT_RESTORE`,
-run `./gradlew build` from the checkout root to run the baseline on the host and
-the confined tests through the project's rootful Docker runner. Flags may precede
-`build`. Both must pass. An explicit `-PmazewallKernelLane` selects just that
+fresh-JVM integration suites. Use `./scripts/run_local_build.sh` from the checkout
+root. On a Linux host without `CAP_CHECKPOINT_RESTORE`, it runs the baseline on the
+host and the confined tests through the project's rootful Docker runner. Both
+must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
 Gradle lane. An unset lane is `ALL`; if this host cannot open `/proc/self/map_files`,
 that lane fails before the confined-helper classes run. Select
 owning-module integration tasks for focused iteration, or use

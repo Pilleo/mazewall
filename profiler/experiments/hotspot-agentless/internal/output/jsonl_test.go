@@ -141,21 +141,8 @@ func TestArithmeticOverflowLatching(t *testing.T) {
 	}
 }
 
-func findFixturePath() string {
-	candidates := []string{
-		"../../../src/test/resources/hotspot/measured-event-projection.jsonl",
-		"../../../../profiler/src/test/resources/hotspot/measured-event-projection.jsonl",
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return candidates[0]
-}
-
 func TestGenuineMeasuredEventProjectionParity(t *testing.T) {
-	raw, err := os.ReadFile(findFixturePath())
+	raw, err := os.ReadFile("../../../../src/test/resources/hotspot/measured-event-projection.jsonl")
 	if err != nil {
 		t.Fatalf("failed to read measured-event-projection.jsonl: %v", err)
 	}

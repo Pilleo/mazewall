@@ -18,6 +18,10 @@ public final class CoreLaneFunctionalTest {
         require(!workflow.contains("run_vulnerable_app_demo.sh") && !workflow.contains("run_cet_demo.sh"),
             "Required CI must keep live demos out of its task graph");
         String source = Files.readString(repository.resolve("build.gradle.kts"));
+        require(source.contains("apply(plugin = \"mazewall.consumer-verification\")"),
+            "The root build must apply the consumer verification convention");
+        String consumer = Files.readString(repository.resolve(
+            "buildSrc/src/main/kotlin/mazewall.consumer-verification.gradle.kts"));
         List<String> core = arguments(step(workflow, "Run Host-Safe Unit and Reproducibility Gates"));
         Path root = Files.createTempDirectory("core-lane-");
         write(root, "settings.gradle.kts", "rootProject.name=\"lane-fixture\"\ninclude(\":demos:vulnerable-web-app\", \":platform\", \":enforcer\", \":profiler\", \":portals:codegen\")\n");
@@ -40,10 +44,14 @@ public final class CoreLaneFunctionalTest {
             String name = module.replace('/', '_');
             write(root, module + "/src/main/java/" + name + ".java", "public class " + name + " {}\n");
         }
-        String harness = source.substring(source.indexOf("tasks.register<Test>(\"consumerHarnessTest\")"), source.indexOf("tasks.register<Test>(\"consumerCheck\")"));
-        String consumerModel = source.substring(source.indexOf("val consumerVerification ="), source.indexOf("\ntasks.named<com.github.spotbugs.snom.SpotBugsTask>(\"spotbugsConsumerVerification\")"));
+        String harness = consumer.substring(consumer.indexOf("val verificationInputs ="),
+            consumer.indexOf("tasks.register<Test>(\"consumerCheck\")"));
+        String consumerModel = consumer.substring(consumer.indexOf("val consumerVerification ="),
+            consumer.indexOf("\ntasks.named<com.github.spotbugs.snom.SpotBugsTask>(\"spotbugsConsumerVerification\")"));
         consumerModel = String.join("\n", consumerModel.lines().filter(line -> !line.trim().startsWith("kotlin.srcDir(")).toList());
         write(root, "build.gradle.kts", """
+            import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
             plugins { java }
             sourceSets.create("sharedTest")
             """ + consumerModel + """

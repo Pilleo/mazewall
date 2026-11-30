@@ -58,7 +58,7 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 ./scripts/run_containerized_tests.sh kernelCheck
 
 # Completion gate: formatting, lint, tests, and configured coverage thresholds
-./gradlew build
+./scripts/run_local_build.sh
 ```
 
 See the [test ownership map](tests/README.md), [script index](scripts/README.md), and
