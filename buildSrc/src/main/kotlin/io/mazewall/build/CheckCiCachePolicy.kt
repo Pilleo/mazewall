@@ -64,9 +64,9 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
                 containerRestoreStep(containerJobs[1], optional = false).substringAfter("restore-keys: |", "")
                     .lines().map(String::trim).filter(String::isNotEmpty) != listOf(
                     "container-gradle-$identity",
+                    "container-gradle-${'$'}{{ runner.os }}-",
                     "optional-container-gradle-$identity",
                     "optional-container-gradle-${'$'}{{ runner.os }}-",
-                    "container-gradle-${'$'}{{ runner.os }}-",
                 )
             }
             CiCacheViolation.CORE_COMPILATION_CACHE -> !hasCoreCompilationCache(containerJobs[1])
@@ -183,21 +183,30 @@ private fun hasConfinedCache(job: String): Boolean {
     val imagePath = "${'$'}{{ env.CONFINED_IMAGE_CACHE }}"
     val imageKey = "confined-image-v1-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image_key.outputs.hash }}"
     val gradleHome = "${'$'}{{ env.CONFINED_GRADLE_HOME }}"
-    val gradleKeyPrefix = "confined-gradle-v1-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-" +
-        "${'$'}{{ steps.confined_image.outputs.id }}-${'$'}{{ steps.confined_gradle_key.outputs.hash }}-"
-    val gradlePaths = listOf(
+    val runnerIdentity = "${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image.outputs.id }}"
+    val dependenciesKey = "confined-dependencies-v1-$runnerIdentity-${'$'}{{ steps.confined_gradle_key.outputs.dependencies }}"
+    val outputsPrefix = "confined-task-outputs-v1-$runnerIdentity-${'$'}{{ steps.confined_gradle_key.outputs.hash }}-"
+    val dependencyPaths = listOf(
         "path: |", "$gradleHome/wrapper/dists", "$gradleHome/caches/modules-2/files-2.1",
-        "$gradleHome/caches/modules-2/metadata-*", "$gradleHome/caches/build-cache-1",
+        "$gradleHome/caches/modules-2/metadata-*",
     )
+    val outputPaths = listOf("path: $gradleHome/caches/build-cache-1")
     val verified = "success() && steps.confined_tests.outcome == 'success'"
     val steps = listOf(
-        "Restore confined runner image", "Load or build confined runner image", "Restore confined Gradle inputs",
+        "Restore confined runner image", "Load or build confined runner image", "Identify confined Gradle inputs",
+        "Restore confined Gradle dependencies", "Restore confined Gradle task outputs",
         "Run fresh Confined Helper Kernel tests", "Export verified confined runner image", "Save confined runner image",
-        "Save confined Gradle inputs",
+        "Save confined Gradle dependencies", "Save confined Gradle task outputs",
     )
     val offsets = steps.map { job.indexOf("- name: $it\n") }
     fun body(name: String): String = workflowStep(job, name).trimIndent().trim()
     fun lines(name: String): List<String> = body(name).lines().map(String::trim)
+    fun hasGradleCache(name: String, id: String, paths: List<String>, keys: List<String>): Boolean =
+        lines("Restore confined Gradle $name") ==
+            (listOf("id: $id", "uses: actions/cache/restore@v4", "with:") + paths + keys) &&
+            lines("Save confined Gradle $name") ==
+            (listOf("if: $verified && steps.$id.outputs.cache-hit != 'true'", "uses: actions/cache/save@v4", "with:") +
+                paths + "key: ${'$'}{{ steps.$id.outputs.cache-primary-key }}")
     val tests = lines("Run fresh Confined Helper Kernel tests")
     return offsets.all { it >= 0 } && offsets.zipWithNext().all { (first, second) -> first < second } &&
         workflowHeaders(job).any { it.matches(Regex("CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:[a-f0-9]{64}")) } &&
@@ -209,9 +218,23 @@ private fun hasConfinedCache(job: String): Boolean {
             with:
                 path: $imagePath
                 key: $imageKey
-        """.trimIndent() && lines("Restore confined Gradle inputs") ==
-        (listOf("id: confined_gradle_cache", "uses: actions/cache/restore@v4", "with:") + gradlePaths +
-            listOf("key: $gradleKeyPrefix${'$'}{{ github.sha }}", "restore-keys: |", gradleKeyPrefix)) &&
+        """.trimIndent() && body("Identify confined Gradle inputs") == """
+            id: confined_gradle_key
+            env:
+                DEPENDENCY_INPUTS: ${'$'}{{ hashFiles('**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*') }}
+                BUILD_INPUTS: ${'$'}{{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'buildSrc/src/**') }}
+            run: |
+                set -euo pipefail
+                test -n "${'$'}DEPENDENCY_INPUTS"
+                test -n "${'$'}BUILD_INPUTS"
+                printf 'dependencies=%s\n' "${'$'}DEPENDENCY_INPUTS" >> "${'$'}GITHUB_OUTPUT"
+                printf 'hash=%s\n' "${'$'}BUILD_INPUTS" >> "${'$'}GITHUB_OUTPUT"
+        """.trimIndent() && hasGradleCache(
+            "dependencies", "confined_gradle_dependencies", dependencyPaths, listOf("key: $dependenciesKey"),
+        ) && hasGradleCache(
+            "task outputs", "confined_gradle_outputs", outputPaths,
+            listOf("key: $outputsPrefix${'$'}{{ github.sha }}", "restore-keys: |", outputsPrefix),
+        ) &&
         body("Export verified confined runner image").lineSequence().any {
             it == "if: $verified && steps.confined_image_cache.outputs.cache-hit != 'true'"
         } && body("Save confined runner image") == """
@@ -220,9 +243,7 @@ private fun hasConfinedCache(job: String): Boolean {
             with:
                 path: $imagePath
                 key: ${'$'}{{ steps.confined_image_cache.outputs.cache-primary-key }}
-        """.trimIndent() && lines("Save confined Gradle inputs") ==
-        (listOf("if: $verified && steps.confined_gradle_cache.outputs.cache-hit != 'true'", "uses: actions/cache/save@v4", "with:") +
-            gradlePaths + "key: ${'$'}{{ steps.confined_gradle_cache.outputs.cache-primary-key }}")
+        """.trimIndent()
 }
 
 private fun workflowJob(workflow: String, job: String): String =

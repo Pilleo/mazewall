@@ -319,10 +319,9 @@ Container Gradle restore/save keys share that immutable job output, retaining th
 OS prefixes, SHA suffixes and dedicated cache layout. Saves
 require successful key computation as well as their existing conditions.
 
-The main container restore first tries its matching build identity, then matching
-and broad optional-container entries before its older broad main fallback. This
-reuses the compatible PR container home already saved by optional acceptance,
-without adding another per-PR archive or mixing host/container cache directories.
+Core first searches its own container cache for the matching build identity, then
+for any prior Core archive. It falls back to Optional Integrations only when
+neither Core key matches. The fallback uses the dedicated container Gradle home.
 
 Core PR reruns additionally restore and save only the selected container Gradle
 local task-output subtree, `caches/build-cache-1`, after Podman selects the
@@ -335,10 +334,12 @@ default-branch container-home archive.
 Confined Helper uses its own minimal JDK 25 Docker recipe. Its exact image
 cache key covers the pinned Temurin digest, recipe and image helper. The helper
 checks the archive digest and loaded image ID before starting the test runner.
-A separate Gradle cache keeps only wrapper distributions, dependency artifacts
-and metadata, and task outputs from cacheable work. Its restore prefix includes
-the Docker image ID and the build input digest. Both caches save after the job
-verifies fresh kernel results. Update the pinned base digest to refresh the runner.
+The Gradle dependency cache stores wrapper distributions, dependency artifacts,
+and resolution metadata. Its key covers the Docker image ID, lockfiles, version
+catalogs, verification metadata, Gradle properties, and wrapper inputs. A separate
+archive stores Gradle task outputs and also keys on the broader build inputs.
+The job saves all three archives only after it verifies fresh kernel results.
+Update the pinned base digest to refresh the runner.
 
 The confined task runs with `--rerun` and Gradle task output caching disabled
 for the test task itself. Its receipt records container wall time and captures the
