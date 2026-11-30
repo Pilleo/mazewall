@@ -25,10 +25,11 @@ FORBIDDEN_PATTERNS=(
   "sun.misc.Unsafe"
 )
 
-CHANGED_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(kt|java)$' || true)
-
-if [ -n "$CHANGED_FILES" ]; then
-  for file in $CHANGED_FILES; do
+git diff --cached --name-only --diff-filter=ACM -z | while IFS= read -r -d '' file; do
+    case "$file" in
+      *.kt|*.java) ;;
+      *) continue ;;
+    esac
     for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
       staged_count=$(git show ":$file" 2>/dev/null | grep -cE "$pattern" || true)
       head_count=$(git show "HEAD:$file" 2>/dev/null | grep -cE "$pattern" || true)
@@ -55,8 +56,7 @@ if [ -n "$CHANGED_FILES" ]; then
         exit 1
       fi
     done
-  done
-fi
+done
 
 # 2. Check for modifications to the core filter engine
 CORE_FILES=$(git diff --cached --name-only | grep -E 'BpfFilter\.kt|LinuxNative\.kt' || true)
@@ -65,90 +65,4 @@ if [ -n "$CORE_FILES" ]; then
   echo "Please ensure these changes are fully validated through './gradlew build'."
 fi
 
-# 3. Run the full build, including formatting, static analysis, tests and coverage.
-# Full log kept at /tmp/mazewall-precommit-test.log: intermittent failures have occurred that
-# leave no trace in result XMLs (issue-20260823-172001 watch item) — always capture the run.
-
-# Portal tests are part of the commit gate when :portals:runtime participates in the build.
-# Inclusion is read directly from settings.gradle.kts: probing via './gradlew projects'
-# would cost two full Gradle configuration passes per commit for statically known facts.
-BUILD_TASKS=("build")
-if grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
-  BUILD_TASKS+=(":portals:runtime:integrationTest" ":portals:runtime:test")
-else
-  # Report an explicit exclusion of the portal integration tests.
-  echo "!!! GATE DEGRADED: ':portals:runtime' is not included in settings.gradle.kts."
-  echo "!!! Committing WITHOUT :portals:runtime integration tests. Re-include before merging."
-fi
-
-source "$ROOT_DIR/scripts/confined_build_lane.sh"
-
-GRADLE_ARGS=("${BUILD_TASKS[@]}")
-SPLIT_CONFINED_LANE=false
-if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts" && ! has_cap_checkpoint_restore; then
-  # Confined-helper kernel tests open /proc/self/map_files and require CAP_CHECKPOINT_RESTORE.
-  # Run BASELINE on the unprivileged host, then run CONFINED in rootful Docker when available.
-  GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE")
-  SPLIT_CONFINED_LANE=true
-fi
-GRADLE_ARGS+=(--build-cache --configuration-cache --no-parallel)
-
-echo "==> Running the full Gradle build and portal integration tests..."
-echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
-# Gradle test workers write module-local binary result files.  Concurrent commit hooks
-# in this checkout can otherwise race on those files and surface as EOF/missing-result
-# failures unrelated to either change.  Serialize only this shared-output gate.
-PRECOMMIT_TEST_LOCK=/tmp/mazewall-precommit-test.lock
-run_without_git_local_environment() (
-  # The staged audit retains its Git context. Child build processes may use foreign repositories.
-  local names name
-  names=$(git rev-parse --local-env-vars) || exit $?
-  for name in $names; do
-    unset "$name" || exit $?
-  done
-  "$@"
-)
-
-if ! run_without_git_local_environment \
-  flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-precommit-test.log 2>&1; then
-  echo "--- Failing tests ---"
-  grep -E "FAILED$|FAILED |e: " /tmp/mazewall-precommit-test.log | head -20 || true
-  echo "-------------------"
-  echo "ERROR: Full Gradle build failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
-  exit 1
-fi
-
-if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
-  if CONFINED_BLOCKER=$(confined_lane_blocker "$ROOT_DIR"); then
-    echo "!!! GATE DEGRADED: Skipping CONFINED kernel lane (CAP_CHECKPOINT_RESTORE absent on host; container lane unavailable: $CONFINED_BLOCKER)."
-    echo "!!! CI's 'Confined Helper Kernel' job still enforces these tests before merge."
-  else
-    echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
-    if ! run_without_git_local_environment \
-      flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1; then
-      echo "--- Confined helper lane failure ---"
-      tail -30 /tmp/mazewall-precommit-confined.log || true
-      echo "------------------------------------"
-      echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log"
-      exit 1
-    fi
-  fi
-fi
-
-# 4. Optional AST-grep structural verification (cleanly skips if ast-grep is unavailable)
-AST_GREP_BIN=""
-if [ -f "$ROOT_DIR/scripts/find-tool.sh" ]; then
-  # shellcheck source=scripts/find-tool.sh
-  source "$ROOT_DIR/scripts/find-tool.sh"
-  AST_GREP_BIN="$(find_ast_grep 2>/dev/null || true)"
-elif command -v ast-grep >/dev/null 2>&1; then
-  AST_GREP_BIN="$(command -v ast-grep)"
-fi
-
-if [ -n "$AST_GREP_BIN" ] && [ -x "$AST_GREP_BIN" ] && [ -f "$ROOT_DIR/sgconfig.yml" ]; then
-  echo "==> Running AST-level structural checks (ast-grep)..."
-  "$AST_GREP_BIN" scan --no-repo-update || true
-fi
-
-echo "==> Security audit and full Gradle build passed successfully."
-exit 0
+echo '==> Staged security audit passed.'

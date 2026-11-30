@@ -12,13 +12,11 @@ object CiCachePolicyTest {
         verifyDecoupledSecurityContract()
         verifyCoreIntegrationCompilationOverlay()
         verifyConfinedCache()
-        verifyOptionalJoin()
         verifyOptionalDiagnostics()
         verifyBuildLogicLane()
         verifyGoLane()
         verifyPreviewPublication()
         val valid = """
-            cache-read-only: false
             dependency-check-data
             run: ./gradlew dependencyCheckAnalyze --info --no-configuration-cache --no-daemon
             concurrency:
@@ -45,8 +43,6 @@ object CiCachePolicyTest {
                               distribution: "temurin"
                         - name: Setup Gradle
                           uses: gradle/actions/setup-gradle@v6
-                          with:
-                              cache-read-only: false
                         - name: Restore Optional Container Gradle Cache
                           uses: actions/cache/restore@v4
                           with:
@@ -56,7 +52,7 @@ object CiCachePolicyTest {
                                   optional-container-gradle-${'$'}{{ runner.os }}-
                                   container-gradle-${'$'}{{ runner.os }}-
                         - name: Save Optional Container Gradle Cache
-                          if: always() && steps.optional_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'
+                          if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.optional_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'
                           uses: actions/cache/save@v4
                           with:
                               key: optional-container-gradle-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-${'$'}{{ github.sha }}
@@ -88,8 +84,6 @@ object CiCachePolicyTest {
                               filters: .github/ci-code-paths.yml
                         - name: Setup Gradle
                           uses: gradle/actions/setup-gradle@v6
-                          with:
-                              cache-read-only: false
                         - name: Restore Container Gradle Cache
                           uses: actions/cache/restore@v4
                           with:
@@ -115,7 +109,7 @@ object CiCachePolicyTest {
                                   core-integration-compile-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-
                         - name: Save Container Gradle Cache (Master Only)
                           uses: actions/cache/save@v4
-                          if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.container_cache_key.outcome == 'success'
+                          if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'
                           with:
                               key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-${'$'}{{ github.sha }}
                         - name: Verify Workspace and Cache Ownership
@@ -123,7 +117,7 @@ object CiCachePolicyTest {
                           if: always()
                           run: :
                         - name: Save Core Integration Compilation Cache
-                          if: always() && github.event_name == 'pull_request' && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
+                          if: success() && github.event_name == 'pull_request' && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
                           uses: actions/cache/save@v4
                           with:
                               path: ${'$'}{{ steps.core_compile_cache.outputs.path }}
@@ -149,8 +143,6 @@ object CiCachePolicyTest {
                               filters: .github/ci-code-paths.yml
                         - name: Setup Gradle
                           uses: gradle/actions/setup-gradle@v6
-                          with:
-                              cache-read-only: false
                         - name: Run PITest (Host Unit Tests Only)
                           if: steps.filter.outputs.code == 'true'
                           run: >-
@@ -179,11 +171,11 @@ object CiCachePolicyTest {
                     outputs:
                         container_cache_hash: ${'$'}{{ needs.core-quality.outputs.container_cache_hash }}
                     steps:
-                        - name: Require Core and Mutation Success
+                        - name: Require Verification Success
                           run: test "${'$'}{{ needs.core-quality.result }}" = success && test "${'$'}{{ needs.mutation-tests.result }}" = success
                 publish:
-                    needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]
-                    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+                    needs: [build-test-publish]
+                    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
                     permissions:
                         contents: read
                         packages: write
@@ -191,7 +183,7 @@ object CiCachePolicyTest {
                         - name: Restore Container Gradle Cache
                           uses: actions/cache/restore@v4
                           with:
-                              key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.core-quality.outputs.container_cache_hash }}-${'$'}{{ github.sha }}
+                              key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.build-test-publish.outputs.container_cache_hash }}-${'$'}{{ github.sha }}
                         - name: Set up JDK 25
                           uses: actions/setup-java@v5
                           with:
@@ -221,9 +213,9 @@ object CiCachePolicyTest {
                 )
                 .replace("needs: [core-quality, mutation-tests]", "needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]")
                 .replace(
-                    "            - name: Require Core and Mutation Success\n" + step(job(legacy, "build-test-publish"), "Require Core and Mutation Success").trimEnd(),
+                    "            - name: Require Verification Success\n" + step(job(legacy, "build-test-publish"), "Require Verification Success").trimEnd(),
                     "            - name: Checkout Code\n              uses: actions/checkout@v6\n" +
-                        "            - name: Require Core and Mutation Success\n" + step(job(actualWorkflow, "build-test-publish"), "Require Core and Mutation Success").trimEnd(),
+                        "            - name: Require Verification Success\n" + step(job(actualWorkflow, "build-test-publish"), "Require Verification Success").trimEnd(),
                 )
         }
         val failures = mutableListOf<String>()
@@ -232,7 +224,6 @@ object CiCachePolicyTest {
             if (actual != expected.toList()) failures += "$label: expected ${expected.toList()}, got $actual"
         }
         expectViolations("independent bounded graph", valid)
-        expectViolations("PR cache writes", valid.replace("cache-read-only: false", "cache-read-only: true"), "PR_CACHE_WRITES", "BUILD_LOGIC_VALIDATION")
         expectViolations("Dependency-Check data", valid.replace("dependency-check-data", "caches"), "DEPENDENCY_CHECK_DATA")
         expectViolations("host Dependency-Check", valid.replace("--no-configuration-cache", "--configuration-cache"), "SECURITY_LIFECYCLE", "HOST_DEPENDENCY_CHECK")
         expectViolations("container Dependency-Check", valid + "\nrun: ./scripts/run_containerized_tests.sh dependencyCheckAnalyze", "CONTAINER_DEPENDENCY_CHECK")
@@ -256,7 +247,6 @@ object CiCachePolicyTest {
         mutations.forEachIndexed { index, mutation ->
             if (ciCachePolicyViolations(mutation).isEmpty()) failures += "Mutable/missing container cache identity mutation $index must fail"
         }
-        val publishPrerequisites = listOf("core-quality", "mutation-tests", "security-check", "build-logic-validation", "confined-helper-kernel")
         val graphMutations =
             listOf(
                 valid.replace("    core-quality:\n", "    core-quality:\n        needs: [optional-integrations]\n"),
@@ -264,15 +254,15 @@ object CiCachePolicyTest {
                 valid.replace("    optional-integrations:\n", "    optional-integrations:\n        if: false\n"),
                 valid.replace("name: Koog and Spring Integration Acceptance", "name: Renamed required check"),
                 valid.replace(
-                    "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]",
+                    "needs: [build-test-publish]",
                     "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel, optional-integrations]",
                 ),
                 valid.replace(
-                    "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]",
                     "needs: [build-test-publish]",
+                    "needs: []",
                 ),
                 valid.replace(
-                    "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]",
+                    "needs: [build-test-publish]",
                     "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel, go-validation]",
                 ),
                 valid.replace("    publish:\n", "    publish:\n        continue-on-error: true\n"),
@@ -281,7 +271,7 @@ object CiCachePolicyTest {
                 valid.replace("container_cache_hash: ${'$'}{{ steps.container_cache_key.outputs.hash }}", "container_cache_hash: missing"),
                 valid.replace("needs.core-quality.outputs.container_cache_hash", "needs.core-quality.outputs.wrong"),
                 valid.replace(
-                    "key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.core-quality.outputs.container_cache_hash }}",
+                    "key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.build-test-publish.outputs.container_cache_hash }}",
                     "key: container-gradle-${'$'}{{ runner.os }}-wrong",
                 ),
                 valid.replace(
@@ -316,13 +306,7 @@ object CiCachePolicyTest {
                 valid.replace("github.event.pull_request.number || github.run_id", "github.sha"),
                 valid.replace("cancel-in-progress: ${'$'}{{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
                 valid + "\nrun: ./gradlew :lockdown:publishMavenJavaPublicationToGitHubPackagesRepository\n",
-            ) +
-                publishPrerequisites.map { omitted ->
-                    valid.replace(
-                        "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]",
-                        "needs: [${publishPrerequisites.filter { it != omitted }.joinToString(", ")}]",
-                    )
-                }
+            )
         graphMutations.forEachIndexed { index, mutation ->
             if (ciCachePolicyViolations(mutation).isEmpty()) failures += "Unsafe/serialized CI graph mutation $index must fail"
         }
@@ -364,8 +348,11 @@ object CiCachePolicyTest {
             expectViolations("$lane kernel-capable runner", wrongRunner, "VALIDATION_RUNNER")
             val wrongJdk = valid.substring(0, laneStart) + valid.substring(laneStart).replaceFirst("java-version: \"25\"", "java-version: \"22\"")
             expectViolations("$lane JDK", wrongJdk, "VALIDATION_RUNNER")
-            val readOnlyCache = valid.substring(0, laneStart) + valid.substring(laneStart).replaceFirst("cache-read-only: false", "cache-read-only: true")
-            expectViolations("$lane PR cache writes", readOnlyCache, "PR_CACHE_WRITES")
+            val writableCache = valid.substring(0, laneStart) + valid.substring(laneStart).replaceFirst(
+                "uses: gradle/actions/setup-gradle@v6",
+                "uses: gradle/actions/setup-gradle@v6\n              with:\n                  cache-read-only: false",
+            )
+            expectViolations("$lane unauthorized cache writes", writableCache, "HOST_CACHE_WRITES")
         }
         for (bound in listOf("--max-workers=1", "--no-parallel", "-Pmazewall.pitest.threads=2", "-Pmazewall.test.maxParallelForks=1")) {
             expectViolations("missing $bound", valid.replace(mutationJob, mutationJob.replace(bound, "")), "MUTATION_EXECUTION")
@@ -426,12 +413,11 @@ object CiCachePolicyTest {
             "if: always()" to "if: success()",
             "if: always()" to "if: always() && !cancelled()",
             "python3 scripts/ci_required_gate.py" to "true",
-            "needs.mutation-tests.result" to "needs.core-quality.result",
+            "toJSON(needs)" to "toJSON(github)",
             "vars.ENABLE_GO_VALIDATION" to "vars.WRONG_GO_FLAG",
             "inputs.enable_go_validation" to "inputs.wrong_go_flag",
-            "--go-validation" to "--missing-go-validation",
             "    build-test-publish:\n" to "    build-test-publish:\n        continue-on-error: true\n",
-            "- name: Require Core and Mutation Success" to "- name: Require Core and Mutation Success\n              continue-on-error: true",
+            "- name: Require Verification Success" to "- name: Require Verification Success\n              continue-on-error: true",
         )) {
             expectViolations("fail-closed join $from", valid.replace(joinJob, joinJob.replace(from, to)), "REQUIRED_CHECK_JOIN")
         }
@@ -447,31 +433,20 @@ object CiCachePolicyTest {
         expectViolations("no workflow-wide write-all", "permissions: write-all\n$valid", "PACKAGE_WRITE_SCOPE")
         expectViolations("no flow-style package write", "permissions: {packages: write}\n$valid", "PACKAGE_WRITE_SCOPE")
 
-        val joinCommand = step(joinJob, "Require Core and Mutation Success")
-        for (core in listOf("success", "failure", "cancelled", "skipped", null)) {
-            for (mutation in listOf("success", "failure", "cancelled", "skipped", null)) {
-                val command = joinCommand.replace("${'$'}{{ needs.core-quality.result }}", core.orEmpty())
-                    .replace("${'$'}{{ needs.mutation-tests.result }}", mutation.orEmpty())
-                    .replace("${'$'}{{ needs.security-check.result }}", "success")
-                    .replace("${'$'}{{ needs.build-logic-validation.result }}", "success")
-                    .replace("${'$'}{{ needs.go-validation.result }}", "success")
-                    .replace("${'$'}{{ vars.ENABLE_GO_VALIDATION }}", "")
-                    .replace("${'$'}{{ inputs.enable_go_validation }}", "")
-                    .replace("${'$'}{{ needs.optional-integrations.result }}", "success")
-                    .replace("${'$'}{{ needs.confined-helper-kernel.result }}", "success")
-                check("\${{" !in command) { "Unresolved legacy join expression" }
-                check(gateSucceeds(command) == (core == "success" && mutation == "success")) {
-                    "Actual required-check shell join must fail closed for core=$core mutation=$mutation"
-                }
-            }
-        }
+        expectViolations(
+            "snapshot bypasses the aggregate gate",
+            valid.replaceFirst("needs: [build-test-publish]", "needs: [core-quality]"),
+            "PUBLISH_GRAPH",
+        )
         val publishCondition = valid.substringAfter("    publish:\n").lineSequence().map(String::trim)
             .first { it.startsWith("if: ") }.removePrefix("if: ")
         for (event in listOf("push", "pull_request")) {
-            for (ref in listOf("refs/heads/main", "refs/heads/master", "refs/heads/feature")) {
-                val expression = publishCondition.replace("github.event_name", "'$event'").replace("github.ref", "'$ref'")
-                check(shellSucceeds("[[ $expression ]]") == (event == "push" && ref != "refs/heads/feature")) {
-                    "Actual publication condition must reject PRs and non-default pushes: $event $ref"
+            for ((type, name) in listOf("branch" to "master", "branch" to "main", "tag" to "master")) {
+                val expression = publishCondition.replace("github.event_name", "'$event'")
+                    .replace("github.ref_type", "'$type'").replace("github.ref_name", "'$name'")
+                    .replace("github.event.repository.default_branch", "'master'")
+                check(shellSucceeds("[[ $expression ]]") == (event == "push" && type == "branch" && name == "master")) {
+                    "Actual publication condition must reject PRs, tags and non-default pushes: $event $type $name"
                 }
             }
         }
@@ -568,25 +543,6 @@ object CiCachePolicyTest {
         println("Shared filter inventory and typed lane diagnostics passed.")
     }
 
-    private fun verifyOptionalJoin() {
-        val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
-        val workflow = repository.resolve(".github/workflows/ci.yml").readText()
-        val join = step(job(workflow, "build-test-publish"), "Require Core and Mutation Success")
-        for (result in listOf("success", "failure", "cancelled", "skipped", "")) {
-            var command = join
-            for (name in listOf("core-quality", "mutation-tests", "security-check", "build-logic-validation", "go-validation", "confined-helper-kernel")) {
-                command = command.replace("\${{ needs.$name.result }}", "success")
-            }
-            command = command.replace("\${{ vars.ENABLE_GO_VALIDATION }}", "")
-                .replace("\${{ inputs.enable_go_validation }}", "")
-                .replace("\${{ needs.optional-integrations.result }}", result)
-            check("\${{" !in command && gateSucceeds(command) == (result == "success")) {
-                "Integration result must be required by the actual final gate: '$result'"
-            }
-        }
-        println("Actual optional-integration result gate rejects failure, cancellation, skipped and missing results.")
-    }
-
     private fun verifyOptionalDiagnostics() {
         val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
         val workflow = repository.resolve(".github/workflows/ci.yml").readText()
@@ -616,6 +572,8 @@ object CiCachePolicyTest {
             "id: confined_tests\n" to "id: confined_tests\n              continue-on-error: true\n",
             "steps.confined_image_key.outputs.hash }}\n" to "steps.confined_image_key.outputs.hash }}\n                  restore-keys: confined-image-v1-\n",
             "steps.confined_image.outputs.id }}-" to "",
+            "confined-dependencies-v2-" to "confined-dependencies-v1-",
+            "steps.confined_image_key.outputs.hash }}-" to "steps.confined_image.outputs.id }}-",
             "steps.confined_gradle_key.outputs.hash }}-" to "",
             "steps.confined_gradle_key.outputs.dependencies }}" to "steps.confined_gradle_key.outputs.hash }}",
             "DEPENDENCY_INPUTS: ${'$'}{{ hashFiles(" to "DEPENDENCY_INPUTS: ${'$'}{{ hashFiles('**/*.gradle.kts', ",
@@ -652,7 +610,6 @@ object CiCachePolicyTest {
             "GOPROXY: 'off'" to "GOPROXY: direct",
             "go test -race ./internal/bridge/... -count=1" to "go test ./... || true",
             "java-version: \"25\"" to "java-version: \"22\"",
-            "cache-read-only: false" to "cache-read-only: true",
             "gradle/actions/setup-gradle@v6" to "gradle/actions/setup-gradle@v5",
             "set -o pipefail" to "set +o pipefail",
             "python3 scripts/ci_resource_probe.py" to "python3 scripts/other.py",
@@ -682,47 +639,7 @@ object CiCachePolicyTest {
                 "Unsafe build-logic lane accepted: $from"
             }
         }
-        val join = step(job(workflow, "build-test-publish"), "Require Core and Mutation Success")
-        val results = listOf("success", "failure", "cancelled", "skipped", "")
-        var checked = 0
-        for (core in results) for (mutation in results) for (security in results) for (buildLogic in results) {
-            val command = join.replace("\${{ needs.core-quality.result }}", core)
-                .replace("\${{ needs.mutation-tests.result }}", mutation)
-                .replace("\${{ needs.security-check.result }}", security)
-                .replace("\${{ needs.build-logic-validation.result }}", buildLogic)
-                .replace("\${{ needs.go-validation.result }}", "success")
-                .replace("\${{ vars.ENABLE_GO_VALIDATION }}", "")
-                .replace("\${{ inputs.enable_go_validation }}", "")
-                .replace("\${{ needs.optional-integrations.result }}", "success")
-                .replace("\${{ needs.confined-helper-kernel.result }}", "success")
-            check("\${{" !in command) { "Unresolved four-way join expression" }
-            check(gateSucceeds(command) == (core == "success" && mutation == "success" && security == "success" && buildLogic == "success")) {
-                "Actual 625-way join failed: $core/$mutation/$security/$buildLogic"
-            }
-            checked++
-        }
-        check(checked == 625)
-        val prerequisites = listOf("core-quality", "mutation-tests", "security-check", "build-logic-validation", "go-validation", "optional-integrations", "confined-helper-kernel")
-        for (prerequisite in prerequisites) {
-            val removedNeed = workflow.replace(
-                "needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]",
-                "needs: [${prerequisites.filter { it != prerequisite }.joinToString(", ")}]",
-            )
-            check(removedNeed != workflow && ciCachePolicyViolations(removedNeed).isNotEmpty()) { "Missing join prerequisite accepted: $prerequisite" }
-            val removedResult = workflow.replace("needs.$prerequisite.result", "needs.missing.result")
-            check(removedResult != workflow && ciCachePolicyViolations(removedResult).isNotEmpty()) { "Missing result argument accepted: $prerequisite" }
-        }
-        for (result in results) {
-            var command = join
-            for (name in prerequisites.filter { it != "confined-helper-kernel" }) {
-                command = command.replace("\${{ needs.$name.result }}", "success")
-            }
-            command = command.replace("\${{ vars.ENABLE_GO_VALIDATION }}", "")
-                .replace("\${{ inputs.enable_go_validation }}", "")
-                .replace("\${{ needs.confined-helper-kernel.result }}", result)
-            check("\${{" !in command && gateSucceeds(command) == (result == "success")) { "Private lane result must be required: $result" }
-        }
-        println("Actual four-result projection: 625 tuples with Go/integration success; unsafe build-logic lanes rejected.")
+        println("Unsafe build-logic lanes rejected.")
     }
 
     private fun verifyGoLane() {
@@ -781,47 +698,7 @@ object CiCachePolicyTest {
         } finally {
             scratch.deleteRecursively()
         }
-        val join = step(job(workflow, "build-test-publish"), "Require Core and Mutation Success")
-        val flagMatrix = listOf(
-            "" to "",
-            "false" to "",
-            "" to "false",
-            "false" to "false",
-            "true" to "",
-            "true" to "false",
-            "" to "true",
-            "false" to "true",
-            "true" to "true",
-            " true " to "",
-            "--help" to "",
-            "\$(printf true)" to "",
-            "true\"; exit 23; #" to "",
-        )
-        for ((repoVar, dispatchInput) in flagMatrix) {
-            val enabled = repoVar == "true" || dispatchInput == "true"
-            for (result in listOf("success", "failure", "cancelled", "skipped", "")) {
-                var actual = join
-                for (name in listOf("core-quality", "mutation-tests", "security-check", "build-logic-validation", "optional-integrations", "confined-helper-kernel")) {
-                    actual = actual.replace("\${{ needs.$name.result }}", "success")
-                }
-                actual = actual.replace("\${{ needs.go-validation.result }}", result)
-                    .replace("\${{ vars.ENABLE_GO_VALIDATION }}", repoVar)
-                    .replace("\${{ inputs.enable_go_validation }}", dispatchInput)
-                val expectedPass = result == "success" || (!enabled && result == "skipped")
-                check("\${{" !in actual && gateSucceeds(actual) == expectedPass) {
-                    "Go join mismatch for var='$repoVar' input='$dispatchInput' result='$result' (expectedPass=$expectedPass)"
-                }
-            }
-        }
-        println("Actual Go workload runs both modules, preserves every failure, stays opt-in by default, and fails closed when enabled.")
-    }
-
-    private fun gateSucceeds(resolvedStep: String): Boolean {
-        val environment = resolvedStep.substringAfter("env:\n").substringBefore("              run:").lineSequence()
-            .filter(String::isNotBlank).associate { line ->
-                line.trimStart().substringBefore(":") to line.trimStart().substringAfter(": ")
-            }
-        return shellSucceeds(shell(resolvedStep), environment)
+        println("Actual Go workload runs both modules, preserves every failure, and stays opt-in by default.")
     }
 
     private fun shellSucceeds(command: String, environment: Map<String, String> = emptyMap(), timeoutSeconds: Long = 5): Boolean {

@@ -84,7 +84,7 @@ if mode == 'select':
     repository_id = payload['repository_id']
     workflow_ids = payload['workflow_ids']
     prefix = 'security-snapshot-' + os.environ['SNAPSHOT_PREFIX']
-    wait_for_fresh = os.environ.get('SNAPSHOT_WAIT_FOR_FRESH') == 'true'
+    allow_missing = os.environ.get('SNAPSHOT_ALLOW_MISSING') == 'true'
     candidates = []
     for candidate in payload['candidates']:
         artifact, run, attempt = candidate['artifact'], candidate['run'], candidate['attempt']
@@ -117,13 +117,11 @@ if mode == 'select':
         if trusted:
             candidates.append((created, artifact['id'], name, run_id, artifact.get('digest'), artifact['size_in_bytes']))
     if not candidates:
-        if wait_for_fresh:
-            print('No compatible trusted security snapshot is available yet')
-            raise SystemExit(75)
-        if os.environ.get('SNAPSHOT_ALLOW_MISSING') == 'true':
+        if allow_missing:
             print('No compatible trusted security snapshot; starting a cold update')
             raise SystemExit(0)
-        raise SystemExit('No compatible trusted security snapshot')
+        print('No compatible trusted security snapshot is available yet')
+        raise SystemExit(75)
     created, artifact_id, name, run_id, digest, size = max(candidates, key=lambda candidate: candidate[:2])
     if not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
         raise SystemExit('Selected snapshot has no verifiable GitHub SHA-256 digest')
@@ -131,7 +129,7 @@ if mode == 'select':
     # Gradle verifies the actual database timestamps after restoration.
     now = datetime.now(timezone.utc)
     age_seconds = (now - datetime.fromtimestamp(created, timezone.utc)).total_seconds()
-    if wait_for_fresh and age_seconds > 4 * 60 * 60:
+    if not allow_missing and age_seconds > 4 * 60 * 60:
         uploaded = datetime.fromtimestamp(created, timezone.utc).isoformat()
         print(f'Latest trusted snapshot is {int(age_seconds // 60)} minutes old '
               f'(uploaded {uploaded}, run {run_id})')
