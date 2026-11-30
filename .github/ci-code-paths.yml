@@ -15,6 +15,7 @@ code:
     - 'scripts/**'
     - '.github/workflows/ci.yml'
     - '.github/workflows/security-data.yml'
+    - '.github/actions/restore-security-snapshot/**'
     - '**/settings-gradle.lockfile'
     - '**/verification-metadata.xml'
     - '**/gradlew'

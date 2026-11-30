@@ -116,6 +116,9 @@ if mode == 'select':
         if trusted:
             candidates.append((created, artifact['id'], name, run_id, artifact.get('digest'), artifact['size_in_bytes']))
     if not candidates:
+        if os.environ.get('SNAPSHOT_ALLOW_MISSING') == 'true':
+            print('No compatible trusted security snapshot; starting a cold update')
+            raise SystemExit(0)
         raise SystemExit('No compatible trusted security snapshot')
     _, artifact_id, name, run_id, digest, size = max(candidates, key=lambda candidate: candidate[:2])
     if not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):

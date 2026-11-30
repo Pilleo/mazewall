@@ -56,6 +56,10 @@ public final class VerificationWorkflowInputFunctionalTest {
             String valid = Files.readString(repository.resolve(".github/workflows/ci.yml"));
             Files.writeString(workflow, valid);
             Files.copy(repository.resolve(".github/workflows/security-data.yml"), fixture.resolve(".github/workflows/security-data.yml"));
+            String restoreActionPath = ".github/actions/restore-security-snapshot/action.yml";
+            Path restoreAction = fixture.resolve(restoreActionPath);
+            Files.createDirectories(restoreAction.getParent());
+            Files.copy(repository.resolve(restoreActionPath), restoreAction);
             Files.copy(repository.resolve(".github/ci-code-paths.yml"), fixture.resolve(".github/ci-code-paths.yml"));
             Files.createDirectories(fixture.resolve("scripts"));
             for (String name : new String[] {"security_snapshot.py", "test_security_snapshot.py", "ci_required_gate.py", "test_ci_required_gate.py"}) {
@@ -74,7 +78,7 @@ public final class VerificationWorkflowInputFunctionalTest {
             outcome(TaskOutcome.UP_TO_DATE, runner(project).build().task(":verificationActionsTest").getOutcome());
             Files.writeString(verificationMetadata, Files.readString(verificationMetadata) + "\n<!-- Metadata-only input invalidation control -->\n");
             outcome(TaskOutcome.SUCCESS, runner(project).build().task(":verificationActionsTest").getOutcome());
-            for (Path input : new Path[] {fixture.resolve(".github/workflows/security-data.yml"),
+            for (Path input : new Path[] {fixture.resolve(".github/workflows/security-data.yml"), restoreAction,
                 fixture.resolve("scripts/security_snapshot.py"), fixture.resolve("scripts/test_security_snapshot.py"),
                 fixture.resolve(".github/ci-code-paths.yml"), fixture.resolve("scripts/ci_required_gate.py"),
                 fixture.resolve("scripts/test_ci_required_gate.py")}) {

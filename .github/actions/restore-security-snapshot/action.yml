@@ -1,0 +1,99 @@
+name: Restore retained security snapshot
+description: Select and verify a compatible Dependency-Check artifact from a trusted workflow.
+inputs:
+    prefix:
+        description: Scanner, OS, and architecture prefix
+        required: true
+    destination:
+        description: Empty or absent Dependency-Check data directory
+        required: true
+    allow-missing:
+        description: Allow a cold update if there is no compatible trusted artifact
+        default: 'false'
+runs:
+    using: composite
+    steps:
+        - name: Select Retained Security Snapshot
+          id: security_artifact
+          uses: actions/github-script@v8
+          env:
+              SNAPSHOT_PREFIX: ${{ inputs.prefix }}
+              SNAPSHOT_ALLOW_MISSING: ${{ inputs.allow-missing }}
+          with:
+              script: |
+                  const fs = require('node:fs');
+                  const path = require('node:path');
+                  const {owner, repo} = context.repo;
+                  const legacy = (await github.rest.actions.getWorkflow({owner, repo, workflow_id: 'ci.yml'})).data.id;
+                  let updater;
+                  try {
+                    updater = (await github.rest.actions.getWorkflow({owner, repo, workflow_id: 'security-data.yml'})).data.id;
+                  } catch (error) {
+                    if (error.status !== 404) throw error;
+                    updater = null;
+                  }
+                  if (!Number.isSafeInteger(legacy) || legacy <= 0 || (updater !== null && (!Number.isSafeInteger(updater) || updater <= 0))) throw new Error('Invalid trusted workflow identity');
+                  const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {owner, repo, per_page: 100});
+                  const candidates = [];
+                  const prefix = 'security-snapshot-' + process.env.SNAPSHOT_PREFIX;
+                  for (const artifact of artifacts) {
+                    if (!artifact.name.startsWith(prefix) || artifact.expired || !Number.isSafeInteger(artifact.workflow_run?.id)) continue;
+                    const origin = artifact.workflow_run;
+                    const runId = origin.id;
+                    const repositoryId = context.payload.repository.id;
+                    const defaultBranch = context.payload.repository.default_branch;
+                    if (origin.repository_id !== repositoryId || origin.head_repository_id !== repositoryId || origin.head_branch !== defaultBranch) continue;
+                    const suffix = artifact.name.slice(prefix.length);
+                    const match = /^(\d+)-([1-9]\d*)$/.exec(suffix);
+                    if (!match || Number(match[1]) !== runId || !Number.isSafeInteger(Number(match[2]))) continue;
+                    const run = (await github.rest.actions.getWorkflowRun({owner, repo, run_id: runId})).data;
+                    const trustedWorkflow = (run.workflow_id === legacy && run.event === 'push') ||
+                      (updater !== null && run.workflow_id === updater && ['schedule', 'workflow_dispatch'].includes(run.event));
+                    if (!trustedWorkflow || run.id !== runId || run.repository?.id !== repositoryId ||
+                        run.head_repository?.id !== repositoryId || run.head_branch !== defaultBranch ||
+                        run.head_sha !== origin.head_sha || !Number.isSafeInteger(run.run_attempt) ||
+                        run.run_attempt < 1 || Number(match[2]) > run.run_attempt) continue;
+                    const attempt = (await github.rest.actions.getWorkflowRunAttempt({owner, repo, run_id: runId, attempt_number: Number(match[2])})).data;
+                    candidates.push({artifact, run, attempt});
+                  }
+                  const input = path.join(process.env.RUNNER_TEMP, 'security-snapshot-candidates.json');
+                  fs.writeFileSync(input, JSON.stringify({repository_id: context.payload.repository.id,
+                    default_branch: context.payload.repository.default_branch,
+                    workflow_ids: {updater, legacy_ci: legacy}, candidates}));
+                  await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input]);
+        - name: Download Retained Security Snapshot
+          id: security_artifact_download
+          if: steps.security_artifact.outputs.artifact_id != ''
+          uses: actions/github-script@v8
+          env:
+              SNAPSHOT_ARTIFACT_ID: ${{ steps.security_artifact.outputs.artifact_id }}
+              SNAPSHOT_SIZE: ${{ steps.security_artifact.outputs.size }}
+          with:
+              script: |
+                  const fs = require('node:fs');
+                  const path = require('node:path');
+                  const {Transform} = require('node:stream');
+                  const {pipeline} = require('node:stream/promises');
+                  const artifactId = Number(process.env.SNAPSHOT_ARTIFACT_ID);
+                  const archiveSize = Number(process.env.SNAPSHOT_SIZE);
+                  if (!Number.isSafeInteger(artifactId) || artifactId <= 0) throw new Error('Invalid snapshot artifact ID');
+                  if (!Number.isSafeInteger(archiveSize) || archiveSize <= 0 || archiveSize > 2147483648) throw new Error('Invalid snapshot archive size');
+                  const response = await github.rest.actions.downloadArtifact({...context.repo,
+                    artifact_id: artifactId, archive_format: 'zip', request: {parseSuccessResponseBody: false}});
+                  let bytes = 0;
+                  const limit = new Transform({transform(chunk, encoding, callback) {
+                    bytes += chunk.length;
+                    if (bytes > archiveSize) return callback(new Error('Snapshot archive exceeds its recorded size'));
+                    callback(null, chunk);
+                  }});
+                  await pipeline(response.data, limit,
+                    fs.createWriteStream(path.join(process.env.RUNNER_TEMP, 'security-snapshot.zip'), {flags: 'wx', mode: 0o600}));
+                  if (bytes !== archiveSize) throw new Error('Snapshot archive is incomplete');
+        - name: Restore Retained Security Snapshot
+          if: steps.security_artifact_download.outcome == 'success'
+          env:
+              SNAPSHOT_DESTINATION: ${{ inputs.destination }}
+              SNAPSHOT_KEY: ${{ steps.security_artifact.outputs.key }}
+              SNAPSHOT_DIGEST: ${{ steps.security_artifact.outputs.digest }}
+          shell: bash
+          run: python3 scripts/security_snapshot.py restore "$RUNNER_TEMP/security-snapshot.zip" "$SNAPSHOT_DESTINATION"
