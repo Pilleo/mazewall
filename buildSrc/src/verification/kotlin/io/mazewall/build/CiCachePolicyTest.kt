@@ -772,6 +772,7 @@ object CiCachePolicyTest {
             "schedule:", "workflow_dispatch:", "github.event.repository.default_branch", "cancel-in-progress: false",
             "queue: max", "types: [in_progress]", "github.event.workflow_run.repository.id", "github.event.workflow_run.path",
             "ref: ${'$'}{{ github.sha }}", "check-only: 'true'", "needs.check-freshness.outputs.refresh-needed == 'true'",
+            "cache-read-only: ${'$'}{{ github.event_name == 'workflow_run' }}",
             "steps.security_restore.outputs.cache-matched-key == ''", "allow-missing: 'true'",
             "-Pmazewall.securitySnapshotUpdate=true", "check-records security-update.log", "verifySecuritySnapshot",
             "!cancelled()", "steps.security_update.outcome == 'success'", "steps.updated_ownership.outcome == 'success'",
@@ -780,6 +781,15 @@ object CiCachePolicyTest {
         )) {
             check(securityUpdaterPolicyViolations(updater.replace(required, "removed-contract")).isNotEmpty()) {
                 "Updater policy accepted removal of $required"
+            }
+        }
+        val cacheWriteEvents = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        check(Regex(Regex.escape(cacheWriteEvents)).findAll(updater).count() == 3) {
+            "Only scheduled and manual updates may save and prove the cache"
+        }
+        for (guard in Regex(Regex.escape(" && $cacheWriteEvents")).findAll(updater)) {
+            check(securityUpdaterPolicyViolations(updater.removeRange(guard.range)).isNotEmpty()) {
+                "Updater policy accepted a cache step without its event guard"
             }
         }
         for (required in listOf("verifySecuritySnapshot", "-Pmazewall.securitySnapshotScan=true")) {

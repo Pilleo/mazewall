@@ -527,6 +527,8 @@ internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
         "github.event.workflow_run.path == '.github/workflows/ci.yml'",
         "check-only: 'true'").all { it in probe }, "trusted automatic freshness check")
     val job = workflowJob(workflow, "update")
+    require("cache-read-only: ${'$'}{{ github.event_name == 'workflow_run' }}" in workflowStep(job, "Setup Gradle"),
+        "read-only Gradle cache for automatic refresh")
     require(listOf(defaultBranch, "needs: [check-freshness]", "needs.check-freshness.result == 'success'",
         "needs.check-freshness.outputs.refresh-needed == 'true'").all { it in job }, "refresh eligibility")
     for (checkout in listOf(workflowStep(probe, "Checkout Default Branch Revision"), workflowStep(job, "Checkout Code"))) {
@@ -551,10 +553,17 @@ internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
     require("-Pmazewall.securitySnapshotUpdate=true" in update && "dependencyCheckUpdate" in update && "set -o pipefail" in update && "check-records security-update.log" in update, "forced update and records")
     require("verifySecuritySnapshot" in workflowStep(job, "Verify Security Snapshot"), "database verification")
     val guards = listOf("!cancelled()", "steps.security_update.outcome == 'success'", "steps.updated_ownership.outcome == 'success'", "steps.verified_snapshot.outcome == 'success'")
-    for (name in listOf("Prepare Completed Security Artifact", "Upload Completed Security Artifact", "Require Retained Security Snapshot", "Save Completed Security Data", "Look Up Completed Security Snapshot", "Require Completed Security Snapshot")) {
+    val artifactSteps = listOf("Prepare Completed Security Artifact", "Upload Completed Security Artifact", "Require Retained Security Snapshot")
+    val cacheSteps = listOf("Save Completed Security Data", "Look Up Completed Security Snapshot", "Require Completed Security Snapshot")
+    for (name in artifactSteps + cacheSteps) {
         val step = workflowStep(job, name)
         val condition = step.lines().map(String::trim).firstOrNull { it.startsWith("if:") }.orEmpty()
-        val expected = guards.joinToString(" && ") + if (name == "Upload Completed Security Artifact") " && steps.security_artifact_prepare.outcome == 'success'" else ""
+        val extraGuard = when {
+            name == "Upload Completed Security Artifact" -> " && steps.security_artifact_prepare.outcome == 'success'"
+            name in cacheSteps -> " && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+            else -> ""
+        }
+        val expected = guards.joinToString(" && ") + extraGuard
         require(condition == "if: ${'$'}{{ $expected }}", name)
     }
     require("steps.security_artifact_prepare.outcome == 'success'" in workflowStep(job, "Upload Completed Security Artifact"), "artifact preparation")
