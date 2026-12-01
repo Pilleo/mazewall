@@ -79,7 +79,7 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | PRT-03 | P2 | W06 | [issue-20261103-235253-722](../backlog/resolved/issue-20261103-235253-722-reject-fifo-portal-grants-without-blocking-before-.md) |
 | PRT-05 | P1 | W07 | [issue-20261103-235254-202](../backlog/resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) |
 | PCG-10 | P2 | W07 | [issue-20261103-235254-619](../backlog/resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md) |
-| SPR-02 | P2 | W13 | [issue-20261103-235255-089](../backlog/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) |
+| SPR-02 | P2 | W13 | [issue-20261103-235255-089](../backlog/resolved/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) |
 | BUILD-01 | P1 | W12 | [issue-20261103-235255-561](../backlog/issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti.md) |
 | BUILD-02 | P2 | W11 | [issue-20261103-235256-009](../backlog/resolved/issue-20261103-235256-009-select-existing-api-abi-and-package-topology-check.md) |
 | TEST-01 | P2 | W11 | [issue-20261103-235256-471](../backlog/resolved/issue-20261103-235256-471-restore-intended-enforcer-and-profiler-mutation-ta.md) |

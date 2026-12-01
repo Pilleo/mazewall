@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 352 | *Total Resolved Issues:* 835
+*Total Active Issues:* 351 | *Total Resolved Issues:* 836
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -207,7 +207,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235253-722](resolved/issue-20261103-235253-722-reject-fifo-portal-grants-without-blocking-before-.md) | Reject FIFO Portal grants without blocking before file-type validation (resolved 2026-11-21) | medium | portal-runtime |
 | Archived [issue-20261103-235254-202](resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) | Dispatch legal Object-name Portal service overloads to the guest (resolved 2026-11-21) | high | portal-runtime |
 | Archived [issue-20261103-235254-619](resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md) | Preserve fatal failures during Portal declared-exception reconstruction (resolved 2026-11-21) | medium | portal-runtime |
-| [issue-20261103-235255-089](issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) | Tie Spring lifecycle completion to physical retirement and retained dependencies | medium | spring |
+| Archived [issue-20261103-235255-089](resolved/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) | Tie Spring lifecycle completion to physical retirement and retained dependencies (resolved 2026-12-01) | medium | spring |
 | [issue-20261103-235255-561](issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti.md) | Complete Kotlin upgrade locks and independent optional consumer approvals | high | build |
 | Archived [issue-20261103-235256-009](resolved/issue-20261103-235256-009-select-existing-api-abi-and-package-topology-check.md) | Select existing API ABI and package topology checks in required CI (resolved 2026-11-21) | medium | build |
 | Archived [issue-20261103-235256-471](resolved/issue-20261103-235256-471-restore-intended-enforcer-and-profiler-mutation-ta.md) | Restore intended enforcer and profiler mutation target inventories (resolved 2026-11-25) | medium | build |

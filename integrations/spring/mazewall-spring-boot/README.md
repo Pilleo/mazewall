@@ -195,6 +195,11 @@ the owning harness acquires it internally.
 
 ## Read-only lifecycle and operation diagnostics
 
+Use `isReady()` for admission readiness. Spring uses `isRunning()` to track the
+lifecycle through drain, and its shutdown callback runs after physical retirement.
+Keep worker dependencies under application ownership through Spring's shutdown
+timeout. See [application-owned shutdown](S1-S2-contract.md#application-owned-shutdown).
+
 `DomainLifecycle` implements `ExecutionDiagnosticsSource`. Its `operationId()` is
 the externally reviewed binding identity; `diagnostics()` samples the existing
 prepared domain without starting it, submitting work, validating resources or

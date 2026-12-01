@@ -1,7 +1,7 @@
 ---
 title: "Tie Spring lifecycle completion to physical retirement and retained dependencies"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "spring"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: MEDIUM]: Tie Spring lifecycle completion to physical retirement and retained dependencies
 
 **Context:**
-Repository-wide review, 2026-11-04: [SPR-02](../reviews/2026-11-04-repository-review-findings.md#spr-02). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [SPR-02](../../reviews/2026-11-04-repository-review-findings.md#spr-02). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
 
 **P2 · reproduced framework integration defect · high confidence · release boundary: optional Spring lifecycle/production adoption.**
 
@@ -44,6 +44,22 @@ This reproduces the framework callback/destruction ordering with simulated drain
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+**Resolution (2026-12-01)**
+
+Spring's stop callback now fires after retirement completes, including when the
+original owner completes an explicit retry. `isRunning()` keeps pending shutdown
+visible to Spring, and `isReady()` samples admission separately. The application
+bootstrap retains worker dependencies through Spring's phase timeout and closes
+them only after retirement. The report demo limits its protected shutdown phase
+wait to 250 ms so its explicit owner can retry after context close.
+
+On JDK 25, the real-context regression reproduced premature acknowledgement
+before the fix. The final Spring suite passed all 126 tests, including a native
+held worker with a retained dependency and failed-refresh cleanup coverage.
+The host build and confined kernel lane passed. A locally staged JDBC consumer
+passed its native verification, and the report demo passed 18 host and 11 native
+tests against staged artifacts.
 
 ---
 <!-- id: issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire  file: issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md -->

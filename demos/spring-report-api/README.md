@@ -145,7 +145,10 @@ audit API. Normal Spring infrastructure stays active on unrelated beans.
 `/actuator/health/readiness` includes both Boot readiness and the protected domain.
 Type `drain` on the server's own stdin to refuse readiness/admission permanently;
 type `stop` to close gracefully. The application retains the runtime through drain
-and requires actual worker retirement before closing its database. An incomplete
+and requires actual worker retirement before closing its database. The protected
+domain's Spring shutdown phase waits up to 250 ms for its completion callback.
+If retirement is still pending, the bootstrap retains the database across context
+close and retries through the original owner. An incomplete
 drain, cancelled delivery or timeout must not be represented as physical termination.
 This synchronous HTTP sample does not infer worker cancellation from a disconnected
 client, and it does not expose a public cancellation or shutdown endpoint. A

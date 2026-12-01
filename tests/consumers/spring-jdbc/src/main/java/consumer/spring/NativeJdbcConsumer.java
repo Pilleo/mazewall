@@ -340,7 +340,7 @@ public final class NativeJdbcConsumer {
                         : "Reviewed JVM method descriptor does not resolve on actual implementation";
                 check(mismatch.getMessage().contains(expectedReason), "Actual contract rejection required: " + mismatch);
             }
-            check(!lifecycle.isRunning(), "Failed preparation cannot be ready");
+            check(!lifecycle.isReady(), "Failed preparation cannot be ready");
             check(lifecycle.diagnostics().getState() == ExecutionDiagnosticState.FAILED
                     && lifecycle.diagnostics().getGeneration() instanceof ExecutionGeneration.Unavailable,
                     "Failed preparation cannot publish protected-ready generation diagnostics");
