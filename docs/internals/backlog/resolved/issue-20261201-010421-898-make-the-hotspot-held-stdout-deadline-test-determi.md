@@ -1,7 +1,7 @@
 ---
 title: "Make the HotSpot held stdout deadline test deterministic"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -20,6 +20,10 @@ The JDK 25 full build ran 1,825 Profiler tests and failed at the zero-wait asser
 
 **Needed:**
 1. Make entry into the real EOF gate precede deadline expiry under a controlled test clock. Preserve the assertions for sticky failure, pending ownership after child exit and until stdout release, and eventual retirement.
+
+**Resolution (2026-12-01)**
+
+The lifecycle test freezes the monotonic clock after startup, waits for the real stdout reader to reach the EOF gate, and then advances past the stop deadline. The assertions still cover pending ownership after child exit, sticky failure on close, and retirement after releasing stdout. All eight lifecycle tests passed on JDK 25.
 
 ---
 <!-- id: issue-20261201-010421-898-make-the-hotspot-held-stdout-deadline-test-determi  file: issue-20261201-010421-898-make-the-hotspot-held-stdout-deadline-test-determi.md -->

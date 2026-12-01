@@ -12,6 +12,7 @@ internal class HotSpotCollectorProcess private constructor(
     private val driver: HotSpotSessionDriver,
     private val workers: HotSpotCollectorWorkers,
     private val timing: HotSpotCollectorTiming,
+    private val nanoTime: () -> Long,
 ) : AutoCloseable {
     private val completed = AtomicReference<HotSpotCollectorSnapshot?>()
 
@@ -24,13 +25,14 @@ internal class HotSpotCollectorProcess private constructor(
             timing: HotSpotCollectorTiming = HotSpotCollectorTiming(),
             limits: HotSpotReplayLimits = HotSpotReplayLimits(),
             expectation: HotSpotCaptureExpectation = HotSpotCaptureExpectation.Strict,
+            nanoTime: () -> Long = System::nanoTime,
         ): HotSpotCollectorProcess {
             require(argv.isNotEmpty())
-            val interpreter = HotSpotSessionInterpreter(expectedPid, expectedStartTicks, limits, timing, expectation)
+            val interpreter = HotSpotSessionInterpreter(expectedPid, expectedStartTicks, limits, timing, expectation, nanoTime)
             val driver = HotSpotSessionDriver(interpreter)
             val workers = HotSpotCollectorWorkers(launcher, limits, driver, expectation.schema)
             driver.bind(workers, argv)
-            val owner = HotSpotCollectorProcess(interpreter, driver, workers, timing)
+            val owner = HotSpotCollectorProcess(interpreter, driver, workers, timing, nanoTime)
             driver.event(HotSpotSessionEvent.Start)
             owner.awaitReady()
             return owner
@@ -41,7 +43,7 @@ internal class HotSpotCollectorProcess private constructor(
 
     fun finish(): HotSpotCollectorSnapshot {
         driver.event(HotSpotSessionEvent.Finish(1))
-        awaitRetirement(System.nanoTime() + timing.stopNanos)
+        awaitRetirement(nanoTime() + timing.stopNanos)
         val value = snapshot()
         if (value.state !is HotSpotSessionState.Completed || value.pendingOwnership) throw HotSpotSessionFailure(value, this)
         completed.compareAndSet(null, value)
@@ -64,7 +66,7 @@ internal class HotSpotCollectorProcess private constructor(
             Thread.currentThread().interrupt()
         }
         if (interpreter.state is HotSpotSessionState.Failed) {
-            if (!Thread.currentThread().isInterrupted) awaitRetirement(System.nanoTime() + timing.stopNanos)
+            if (!Thread.currentThread().isInterrupted) awaitRetirement(nanoTime() + timing.stopNanos)
             throw HotSpotSessionFailure(snapshot(), this)
         }
     }
@@ -72,7 +74,7 @@ internal class HotSpotCollectorProcess private constructor(
     private fun awaitRetirement(deadline: Long) {
         try {
             workers.tryRetire(retry = interpreter.state is HotSpotSessionState.Failed)
-            while (System.nanoTime() - deadline < 0 && !workers.released) {
+            while (nanoTime() - deadline < 0 && !workers.released) {
                 driver.pulse()
                 workers.tryRetire()
                 Thread.sleep(POLL_MILLIS)
