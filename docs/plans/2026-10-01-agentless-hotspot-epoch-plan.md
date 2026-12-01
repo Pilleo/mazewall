@@ -14,7 +14,7 @@
 [execution corrections](2026-10-01-agentless-hotspot-epoch-design.md#authorized-execution-corrections).
 The historical task recipe below is superseded by the executed contract record;
 its rejected shared-reader/mixed-state snippets are not instructions to reuse.
-See [actual artifacts and verification](../../experiments/hotspot-agentless/results/identity-investigation.md#implemented-bounded-remedy-2026-10-01).
+See [actual artifacts and verification](../../profiler/experiments/hotspot-agentless/results/identity-investigation.md#implemented-bounded-remedy-2026-10-01).
 
 ## Executed contract record
 

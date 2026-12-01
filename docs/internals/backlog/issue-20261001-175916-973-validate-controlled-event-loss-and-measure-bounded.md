@@ -32,7 +32,7 @@ attributed 1200/1200 measured segments. Cold burst useful coverage failed, and t
 third ready full burst lost 29 tokens despite eight-route pre-gate readiness.
 CPU/RSS windows include startup/discovery/preparation, not workload-only overhead;
 kernel memory remains unmeasured. See
-[`loss-benchmark.md`](../../../experiments/hotspot-agentless/results/loss-benchmark.md).
+[`loss-benchmark.md`](../../../profiler/experiments/hotspot-agentless/results/loss-benchmark.md).
 Keep open for burst transport/finality and independent measurement review.
 
 ---

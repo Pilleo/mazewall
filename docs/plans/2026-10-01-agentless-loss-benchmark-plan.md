@@ -163,6 +163,6 @@ The third ready burst lost 29 tokens and was rejected; no passing burst aggregat
 is claimed. An extra-loss single-drop attempt was also retained and rejected.
 
 Task 4 evidence is in
-[`loss-benchmark.md`](../../experiments/hotspot-agentless/results/loss-benchmark.md).
+[`loss-benchmark.md`](../../profiler/experiments/hotspot-agentless/results/loss-benchmark.md).
 Native transport finality/burst coverage and independent review remain open under
 the scoped issues; this checkpoint is not approval to enable production usage.

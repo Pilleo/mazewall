@@ -392,9 +392,8 @@ func TestPreparationRetainedA1AdditionsMirrorIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to resolve module root: %v", err)
 	}
-	repoRoot := filepath.Clean(filepath.Join(moduleRoot, "..", ".."))
-	canonicalBase := filepath.Join(repoRoot, "profiler", "hotspot-agentless")
-	mirrorBase := filepath.Join(repoRoot, "experiments", "hotspot-agentless")
+	canonicalBase := moduleRoot
+	mirrorBase := filepath.Join(moduleRoot, "..", "experiments", "hotspot-agentless")
 
 	for _, rel := range retained {
 		cPath := filepath.Join(canonicalBase, rel)

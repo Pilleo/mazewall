@@ -35,7 +35,7 @@ consumer cancellation, held final callbacks and timeout. Strict unloading and
 genuine definition-loss recovery passed after the change. Live summaries explicitly
 report joined workers and `buffers_drained=false`; incomplete joins are session
 errors and unjoined partial snapshots. See
-[`loss-benchmark.md`](../../../experiments/hotspot-agentless/results/loss-benchmark.md).
+[`loss-benchmark.md`](../../../profiler/experiments/hotspot-agentless/results/loss-benchmark.md).
 Keep open for independent review and native producer-buffer finality.
 
 ---

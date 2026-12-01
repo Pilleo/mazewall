@@ -69,7 +69,7 @@ object GradleSourceInventoryTest {
                 Files.move(p.parent, root.resolve("real-target")); link("tracked-source", "real-target"); clean()
             },
             "indexed_ignored_directory_alias_checked" to { write("real-target/build.gradle.kts", ACTION); link("linked-adapter", "real-target"); git("add", "--", "linked-adapter"); write(".gitignore", "/linked-adapter\n/real-target/\n"); clean() },
-            "actual_rootalias_shape_without_gradle_source_is_legitimate" to { write("profiler/hotspot-agentless/cmd/mw-gadget-build/main.go", "package main\n"); link("experiments/hotspot-agentless/cmd/mw-gadget-build", "../../../profiler/hotspot-agentless/cmd/mw-gadget-build"); git("add", "--", "experiments/hotspot-agentless/cmd/mw-gadget-build"); clean() },
+            "nested_go_alias_without_gradle_source_is_legitimate" to { write("profiler/hotspot-agentless/cmd/mw-gadget-build/main.go", "package main\n"); link("profiler/experiments/hotspot-agentless/cmd/mw-gadget-build", "../../../hotspot-agentless/cmd/mw-gadget-build"); git("add", "--", "profiler/experiments/hotspot-agentless/cmd/mw-gadget-build"); clean() },
             "directory_alias_never_hides_eager_gradle_in_ignored_target" to { val p = write("real-target/build.gradle.kts", EAGER); write(".gitignore", "/real-target/\n"); link("visible-adapter", "real-target"); eager(p) },
             "global_git_ignore_cannot_hide_visible_alias_eager_target" to { val p = globalAlias(EAGER); val before = hash(root.resolve(".git/global-config")); eager(p); check(hash(root.resolve(".git/global-config")) == before) },
             "global_git_ignore_cannot_hide_visible_alias_unreadable_target" to { val p = globalAlias(ACTION); deny(p); failure("Permission denied") },

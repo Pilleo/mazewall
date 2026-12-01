@@ -15,11 +15,7 @@ public final class VerificationWorkflowInputFunctionalTest {
     public static void main(String[] args) throws Exception {
         Path marker = Path.of(args[0]);
         Path repository = marker.getParent().getParent().getParent().getParent();
-        var violations = CheckCiCachePolicyKt.ciCachePolicyViolations(Files.readString(repository.resolve(".github/workflows/ci.yml")));
-        if (!CiCodeFilterPolicyKt.ciCodeFilterValid(Files.readString(repository.resolve(".github/ci-code-paths.yml")))) {
-            throw new AssertionError("Actual shared code filter must cover reviewed inputs");
-        }
-        if (!violations.isEmpty()) throw new AssertionError("Actual workflow must satisfy the completed-data policy: " + violations);
+        CheckCiCachePolicyKt.verifyCiWorkflowPolicy(repository);
         Files.createDirectories(marker.getParent());
         Files.writeString(marker, "verified\n");
     }
@@ -93,7 +89,7 @@ public final class VerificationWorkflowInputFunctionalTest {
             Files.writeString(workflow, mutated);
             var failed = runner(project).buildAndFail();
             outcome(TaskOutcome.FAILED, failed.task(":verificationActionsTest").getOutcome());
-            if (!failed.getOutput().contains("Actual workflow must satisfy the completed-data policy") || Files.exists(marker)) {
+            if (!failed.getOutput().contains("SECURITY_LIFECYCLE:") || Files.exists(marker)) {
                 throw new AssertionError("Invalid actual workflow must fail policy checks and remove the old success marker: " + failed.getOutput());
             }
             System.out.println("Actual verifier DSL: prime SUCCESS, unchanged UP-TO-DATE, metadata-only and workflow-only edits SUCCESS, invalid workflow FAILED without stale marker: " + fixture);

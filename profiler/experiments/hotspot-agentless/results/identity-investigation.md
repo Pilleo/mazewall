@@ -376,5 +376,5 @@ startup/periodic mapping checks do not define an authoritative no-exec barrier
 for producer cache hits, so that unsupported-incarnation case still needs an
 explicit contract.
 
-See the [design's second-review findings](../../../docs/plans/2026-10-01-agentless-hotspot-epoch-design.md#second-review-findings-2026-10-01)
+See the [design's second-review findings](../../../../docs/plans/2026-10-01-agentless-hotspot-epoch-design.md#second-review-findings-2026-10-01)
 and their five focused backlog items before starting implementation.

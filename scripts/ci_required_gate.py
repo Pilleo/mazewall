@@ -3,9 +3,11 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Evaluate CI prerequisites; run python3 scripts/ci_required_gate.py --help."""
+"""Evaluate the GitHub Actions needs envelope supplied via CI_NEEDS."""
 
-import argparse
+import json
+import os
+import sys
 from enum import Enum
 from typing import assert_never
 
@@ -49,16 +51,22 @@ def evaluate(lane: Lane, result: Result, go_enabled: bool) -> Outcome:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    for lane in Lane:
-        parser.add_argument(f"--{lane.value}", required=True)
-    parser.add_argument("--go-variable", required=True)
-    parser.add_argument("--go-input", required=True)
-    arguments = parser.parse_args()
-    go_enabled = arguments.go_variable == "true" or arguments.go_input == "true"
+    try:
+        needs = json.loads(os.environ.get("CI_NEEDS", ""))
+    except json.JSONDecodeError:
+        print("CI_NEEDS must contain valid JSON", file=sys.stderr)
+        return 1
+    if not isinstance(needs, dict):
+        print("CI_NEEDS must be an object keyed by job ID", file=sys.stderr)
+        return 1
+    unexpected = needs.keys() - {lane.value for lane in Lane}
+    if unexpected:
+        print(f"Unexpected required jobs: {sorted(unexpected)!r}", file=sys.stderr)
+    go_enabled = os.environ.get("GO_VARIABLE") == "true" or os.environ.get("GO_INPUT") == "true"
     outcomes: list[Outcome] = []
     for lane in Lane:
-        raw: str = getattr(arguments, lane.value.replace("-", "_"))
+        job = needs.get(lane.value, {})
+        raw = job.get("result", "") if isinstance(job, dict) else None
         try:
             result = Result(raw)
         except ValueError:
@@ -66,7 +74,7 @@ def main() -> int:
         outcome = evaluate(lane, result, go_enabled)
         outcomes.append(outcome)
         print(f"{lane.value}: result={result.value or 'missing'} outcome={outcome.value}")
-    return int(Outcome.REJECTED in outcomes)
+    return int(bool(unexpected) or Outcome.REJECTED in outcomes)
 
 
 if __name__ == "__main__":

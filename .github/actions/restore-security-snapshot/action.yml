@@ -11,7 +11,7 @@ inputs:
         description: Allow a cold update if there is no compatible trusted artifact
         default: 'false'
     wait-for-fresh:
-        description: Wait up to five minutes for a recently uploaded trusted snapshot
+        description: Wait up to five minutes if a compatible trusted refresh is active
         default: 'false'
 runs:
     using: composite
@@ -67,15 +67,46 @@ runs:
                       workflow_ids: {updater, legacy_ci: legacy}, candidates}));
                     return await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input], {ignoreReturnCode: true});
                   };
+                  const refreshStatus = async () => {
+                    if (updater === null) return {latest: 'unavailable', active: null};
+                    const {repository: {id: repositoryId, default_branch: branch}} = context.payload;
+                    const {data: {workflow_runs: runs}} = await github.rest.actions.listWorkflowRuns({
+                      owner, repo, workflow_id: updater, branch, per_page: 20,
+                    });
+                    const trusted = runs.filter(run =>
+                      Number.isSafeInteger(run.id) && run.id > 0 && run.workflow_id === updater &&
+                      run.repository?.id === repositoryId && run.head_repository?.id === repositoryId &&
+                      run.head_branch === branch && /^[a-f0-9]{40}$/.test(run.head_sha) &&
+                      ['schedule', 'workflow_dispatch'].includes(run.event));
+                    const latest = trusted[0]?.id ?? 'unavailable';
+                    for (const run of trusted) {
+                      if (!['in_progress', 'queued'].includes(run.status)) continue;
+                      const {data: catalog} = await github.rest.repos.getContent({
+                        owner, repo, ref: run.head_sha, path: 'gradle/libs.versions.toml',
+                      });
+                      if (catalog.type !== 'file' || catalog.encoding !== 'base64') continue;
+                      const version = Buffer.from(catalog.content, 'base64').toString('utf8')
+                        .match(/^dependencyCheck\s*=\s*"([0-9]+(?:\.[0-9]+)+(?:-[A-Za-z0-9.]+)?)"\s*$/m)?.[1];
+                      if (version && process.env.SNAPSHOT_PREFIX.endsWith('-dc' + version + '_')) {
+                        return {latest, active: run.id};
+                      }
+                    }
+                    return {latest, active: null};
+                  };
                   const waitForFresh = process.env.SNAPSHOT_WAIT_FOR_FRESH === 'true';
                   const deadline = Date.now() + 5 * 60 * 1000;
                   while (true) {
                     const result = await select();
                     if (result === 0) break;
-                    if (!waitForFresh || result !== 75) throw new Error('Trusted security snapshot selection failed');
+                    if (result !== 75) throw new Error('Trusted security snapshot validation failed');
+                    const {latest, active} = await refreshStatus();
+                    const recovery = 'Refresh with gh workflow run security-data.yml --ref ' + context.payload.repository.default_branch + ', then rerun the failed job.';
+                    if (!waitForFresh || active === null) {
+                      throw new Error('No fresh trusted security snapshot or compatible refresh. Latest updater run: ' + latest + '. ' + recovery);
+                    }
                     const remaining = deadline - Date.now();
-                    if (remaining <= 0) throw new Error('No fresh security snapshot became available within five minutes. Check the Security Data workflow.');
-                    console.log('Waiting for the Security Data workflow to publish a verified snapshot');
+                    if (remaining <= 0) throw new Error('No fresh security snapshot within five minutes. Updater run: ' + active + '. ' + recovery);
+                    console.log('Waiting for trusted Security Data run ' + active + ' to publish a verified snapshot');
                     await new Promise(resolve => setTimeout(resolve, Math.min(30_000, remaining)));
                   }
         - name: Download Retained Security Snapshot

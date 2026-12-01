@@ -1,7 +1,7 @@
 # Agentless HotSpot event profiler experiment
 
 This is the standalone test/evidence snapshot of the
-[canonical collector](../../profiler/hotspot-agentless/README.md). Runtime packages,
+[canonical collector](../../hotspot-agentless/README.md). Runtime packages,
 module pins, native gadget and overlays are checked-in physical copies with
 [committed source provenance](source-snapshot.json); preparation and builds use this
 local tree. Benchmark, oracle, stress fixtures and historical results stay here.
@@ -25,7 +25,7 @@ The controlled-C2 inline corpus verifies two distinct paths by exact operation
 tokens and checks real compiler inline evidence.
 The broader fidelity/runtime matrix and Kubescape remain gated.
 
-The [local Kubescape contribution proposal](../../docs/plans/2026-10-03-hotspot-kubescape-contribution-proposal.md)
+The [local Kubescape contribution proposal](../../../docs/plans/2026-10-03-hotspot-kubescape-contribution-proposal.md)
 collects the genuine event/frame sample, measured runtime/pressure evidence and
 independent patch review units. Its pinned source inspection identifies a
 Gadget-bridge/dependency mismatch and a storage-schema gap; node-agent wiring
@@ -35,7 +35,7 @@ compatible node-agent build is claimed.
 ## Build and verify
 
 ```bash
-cd experiments/hotspot-agentless
+cd profiler/experiments/hotspot-agentless
 make verify
 make container-build
 ```
@@ -127,7 +127,7 @@ The [queued-tail characterization](results/queued-tail.md) demonstrates why:
 reader Close and receiver join leave published records unconsumed, while native
 Flush preserves them after producer quiescence. Run the race-enabled control with
 `make queued-tail-kernel-test DOCKER_HOST_ARG='--host unix:///var/run/docker.sock'`.
-The [bounded finalization design](../../docs/plans/2026-10-02-agentless-finalization-design.md)
+The [bounded finalization design](../../../docs/plans/2026-10-02-agentless-finalization-design.md)
 specifies explicit producer/reader/callback ownership gates; it is proposed,
 and full-mode buffer drain/whole-session loss-finality acceptance remains open.
 
@@ -203,7 +203,7 @@ Full-mode attachment alone does not certify a checked Java route. A short explic
 post-attachment preparation can conservatively fail while process/definition
 metadata is still cold. Stable epoch0is valid; Unknown validation is not. Keep the
 refusal and calibrate the existing `--post-attach-warmup` option within its bounds;
-the [native diagnosis](../../docs/plans/2026-10-17-hotspot-benchmark-ownership-evidence.md#readiness-diagnosis-follow-on)
+the [native diagnosis](../../../docs/plans/2026-10-17-hotspot-benchmark-ownership-evidence.md#readiness-diagnosis-follow-on)
 records one successful bounded preparation without changing defaults or deadlines.
 
 ```bash
@@ -548,5 +548,5 @@ docker run --rm --privileged --pid=host \
   is a separate validation target.
 - Existing MazeWall Tier E and USER_NOTIF remain unchanged.
 
-See `../../docs/plans/2026-09-29-agentless-hotspot-kubescape-plan.md` for the
+See `../../../docs/plans/2026-09-29-agentless-hotspot-kubescape-plan.md` for the
 general plan and `patches/README.md` for upstream patch status.

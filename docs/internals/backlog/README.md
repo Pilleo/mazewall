@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 352 | *Total Resolved Issues:* 834
+*Total Active Issues:* 353 | *Total Resolved Issues:* 834
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -136,6 +136,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| [issue-20261201-010421-898](issue-20261201-010421-898-make-the-hotspot-held-stdout-deadline-test-determi.md) | Make the HotSpot held stdout deadline test deterministic | high | profiler |
 | Archived [issue-20261126-172817-960](resolved/issue-20261126-172817-960-close-the-raw-memorysegment-escape-on-sock-filter-.md) | Close the raw MemorySegment escape on sock_filter so a widened k does not compile (resolved 2026-11-26) | high | core |
 | [issue-20261121-175747-959](issue-20261121-175747-959-add-oci-container-seccomp-profile-and-no-new-privs.md) | Add OCI container seccomp profile and no_new_privs matrix integration tests for mazewall-lockdown | high | core |
 | Archived [issue-20261121-175746-741](resolved/issue-20261121-175746-741-add-zero-code-javaagent-premain-class-attachment-f.md) | Add zero-code -javaagent Premain-Class attachment for mazewall-lockdown (resolved 2026-11-21) | high | core |

@@ -53,16 +53,30 @@ class CiEfficiencyTest {
             .map(String::trim)
             .first { it.startsWith("if: ") }
             .removePrefix("if: ")
-            .replace("always()", "true")
+        val verified = condition
+            .replace("success()", "'success' == 'success'")
+            .replace("github.event_name", "'push'")
+            .replace("github.ref_name", "'master'")
+            .replace("github.event.repository.default_branch", "'master'")
         for (hit in listOf("true", "false", "")) {
             for (outcome in listOf("success", "failure", "cancelled", "skipped", "")) {
-            val expression = condition
+                val expression = verified
+                    .replace("steps.core_ownership.outcome", "'success'")
                 .replace("steps.cache-podman.outputs.cache-hit", "'$hit'")
                 .replace("steps.runner_image_export.outcome", "'$outcome'")
-            assertFalse("steps." in expression)
+                assertFalse("steps." in expression || "github." in expression)
             val saved = command(listOf("bash", "-euc", "[[ $expression ]]"), root).exitCode == 0
             assertEquals(hit != "true" && outcome == "success", saved, "Cache hit='$hit', export='$outcome'")
         }
+        }
+        val coldImage = verified
+            .replace("steps.core_ownership.outcome", "'success'")
+            .replace("steps.cache-podman.outputs.cache-hit", "'false'")
+            .replace("steps.runner_image_export.outcome", "'success'")
+        for ((from, to) in listOf("'push'" to "'pull_request'", "'master' ==" to "'feature' ==", "'success' ==" to "'failure' ==")) {
+            val invalid = coldImage.replaceFirst(from, to)
+            assertFalse(invalid == coldImage)
+            assertFalse(command(listOf("bash", "-euc", "[[ $invalid ]]"), root).exitCode == 0)
         }
     }
 

@@ -58,7 +58,7 @@ func TestBudgetsAndFileErrors(t *testing.T) {
 // Run explicitly with -bench and -benchtime=1x after verifying the canonical bundle.
 // Timing includes file/socket ownership and checked close, but not manifest parsing.
 func BenchmarkActualKernelCanonicalBundle(b *testing.B) {
-	root := filepath.Join("..", "..", "..", "..", "profiler", "hotspot-agentless", "build", "assets")
+	root := filepath.Join("..", "..", "..", "..", "hotspot-agentless", "build", "assets")
 	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
 	if err != nil {
 		b.Fatal(err)

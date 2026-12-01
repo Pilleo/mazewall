@@ -28,7 +28,7 @@ def candidate(attempt=1, latest=1):
     producer = dict(run, run_attempt=attempt, status='completed')
     artifact = {'id': 88, 'name': f'security-snapshot-{PREFIX}42-{attempt}',
                 'expired': False, 'size_in_bytes': 100, 'digest': DIGEST,
-                'created_at': '2026-01-01T00:00:00Z',
+                'created_at': (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(),
                 'expires_at': '2099-01-01T00:00:00Z',
                 'workflow_run': {'id': 42, 'repository_id': 1,
                                  'head_repository_id': 1, 'head_sha': SHA,
@@ -86,6 +86,9 @@ class SnapshotControls(unittest.TestCase):
         self.assertEqual(old.returncode, 75, old.stderr)
         self.assertIn('minutes old', old.stdout)
         self.assertFalse(self.output.exists())
+        self.assertEqual(self.select(expired).returncode, 75)
+        self.assertEqual(self.select(expired, allow_missing=True).returncode, 0)
+        self.output.unlink()
         recent = candidate()
         recent['artifact']['created_at'] = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
         recent['artifact']['digest'] = None
@@ -104,7 +107,23 @@ class SnapshotControls(unittest.TestCase):
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const scenario = process.argv[2];
 const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}}};
-const github = {rest: {actions: {getWorkflow: async () => ({data: {id: 101}})}}, paginate: async () => []};
+const github = {
+  rest: {
+    actions: {
+      getWorkflow: async () => ({data: {id: 101}}),
+      listWorkflowRuns: async () => ({data: {workflow_runs: [{
+        id: 64, workflow_id: 101, event: 'schedule', head_branch: 'master',
+        repository: {id: 1}, head_repository: {id: 1}, head_sha: 'a'.repeat(40),
+        status: scenario === 'idle' ? 'completed' : 'in_progress',
+      }]}}),
+    },
+    repos: {
+      getContent: async () => ({data: {type: 'file', encoding: 'base64', content:
+        Buffer.from('dependencyCheck = "' + (scenario === 'incompatible' ? '12.0.0' : '13.0.0') + '"\n').toString('base64')}}),
+    },
+  },
+  paginate: async () => [],
+};
 let calls = 0;
 let waited = 0;
 const exec = {exec: async () => {
@@ -120,10 +139,14 @@ const expect = (succeeded) => {
   if (succeeded !== expected[0] || calls !== expected[1] || waited !== expected[2]) process.exit(1);
 };
 new AsyncFunction('require', 'context', 'github', 'exec', 'setTimeout', JSON.parse(process.argv[1]))(
-  require, context, github, exec, sleep).then(() => expect(true), () => expect(false));
+  require, context, github, exec, sleep).then(() => expect(true), (error) => {
+    if (['idle', 'incompatible'].includes(scenario) &&
+        (!error.message.includes('64') || !error.message.includes('gh workflow run security-data.yml'))) process.exit(1);
+    expect(false);
+  });
 """
         env = dict(self.env, RUNNER_TEMP=str(self.root), SNAPSHOT_WAIT_FOR_FRESH='true')
-        for scenario in ('recovered', 'timeout', 'error'):
+        for scenario in ('recovered', 'timeout', 'error', 'idle', 'incompatible'):
             with self.subTest(scenario=scenario):
                 result = subprocess.run(['node', '-e', harness, json.dumps(selection_script()), scenario],
                                         env=env, capture_output=True, text=True)

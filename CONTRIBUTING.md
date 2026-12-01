@@ -58,7 +58,7 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 ./scripts/run_containerized_tests.sh kernelCheck
 
 # Completion gate: formatting, lint, tests, and configured coverage thresholds
-./gradlew build
+./scripts/run_local_build.sh
 ```
 
 See the [test ownership map](tests/README.md), [script index](scripts/README.md), and
@@ -76,27 +76,22 @@ prerequisite. Run the full gate before local publication.
 
 ### Commit verification
 
-The version-controlled `scripts/hooks/pre-commit` runs `./gradlew build` on every
-commit, retaining the explicit portal checks when that module is included. It does
-not exclude `check`: formatting, static analysis, tests and configured coverage
-failures abort the commit. Full output is retained in
-`/tmp/mazewall-precommit-test.log`. The hook preserves staged security audits and
-isolates Git-local repository variables only for the Gradle subprocess.
+The version-controlled `scripts/hooks/pre-commit` audits the staged source on every
+commit. With `core.hooksPath=scripts/hooks`, the audit runs against the index
+that Git commits, including an alternate index.
 
-`build` already includes `check`. Explicitly requesting `build check` does not add
-verification tasks, so the hook selects the full build once.
+Run `./scripts/run_local_build.sh` for the full local build. It selects the
+host and confined lanes for the available environment. The full GitHub CI gate
+is required before merging.
 
-Use the configured host/kernel test environment for commits, just as for the full
-build above. `core.hooksPath=scripts/hooks` selects the tracked hook in this
-checkout. The hook regression can be run independently:
+The hook regression can be run independently:
 
 ```bash
 bash scripts/tests/git_hook_environment_test.sh
 ```
 
-It exercises real disposable Git commits with a controlled Gradle boundary,
-including full-build arguments, failed-verification rejection, staged/alternate
-index audits and foreign-repository isolation.
+It exercises disposable Git commits, including alternate indexes and paths with
+spaces, and verifies that the hook does not start Gradle.
 
 ### Optional architecture report
 

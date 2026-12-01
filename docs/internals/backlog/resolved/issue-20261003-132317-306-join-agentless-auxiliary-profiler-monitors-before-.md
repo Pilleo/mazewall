@@ -41,7 +41,7 @@ admission/cancellation-aware PID sends and join acknowledgments. Keep definition
 transport and enrichment leases alive through their final handoff. Retain resources
 on an unjoined callback under the remaining deadline; preserve default API behavior
 and native errors. See
-[`auxiliary-monitor-ownership.md`](../../../../experiments/hotspot-agentless/results/auxiliary-monitor-ownership.md).
+[`auxiliary-monitor-ownership.md`](../../../../profiler/experiments/hotspot-agentless/results/auxiliary-monitor-ownership.md).
 
 **Resolution evidence (2026-10-03):**
 The opt-in strict auxiliary scope seals admission, cancels independently of
@@ -57,7 +57,7 @@ definition8/5000 tails and event-retention gates pass. Final three1200-token
 strict repeats, unloading, genuine recovery and default legacy capture pass;
 merge/backlog checks pass. Complete loss and universal native FD retirement remain
 outside this resolved scope. See
-[`auxiliary-worker-retirement.md`](../../../../experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
+[`auxiliary-worker-retirement.md`](../../../../profiler/experiments/hotspot-agentless/results/auxiliary-worker-retirement.md).
 
 ---
 <!-- id: issue-20261003-132317-306-join-agentless-auxiliary-profiler-monitors-before-  file: issue-20261003-132317-306-join-agentless-auxiliary-profiler-monitors-before-.md -->

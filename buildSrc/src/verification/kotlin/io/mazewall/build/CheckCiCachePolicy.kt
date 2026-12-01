@@ -1,23 +1,18 @@
 package io.mazewall.build
 
-import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
-import org.gradle.work.DisableCachingByDefault
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.readText
 
 internal enum class CiCacheViolation(val explanation: String) {
-    PR_CACHE_WRITES("PR reruns must save merge-ref-scoped Gradle state"),
+    HOST_CACHE_WRITES("Host Gradle cache writes must use setup-gradle’s default-branch policy"),
     DEPENDENCY_CHECK_DATA("Only the explicit compatible completed-data cache may own Dependency-Check data"),
     SECURITY_LIFECYCLE("Independent security must restore owned data, update successfully, save completed data and always analyze unless cancelled"),
     HOST_DEPENDENCY_CHECK("Dependency-Check must use host Gradle User Home without configuration cache"),
     CONTAINER_DEPENDENCY_CHECK("Dependency-Check must not cross the host/container cache boundary"),
     IMMUTABLE_NVD_CACHE("An immutable daily NVD key can pin stale data"),
     CONTAINER_CACHE_IDENTITY("Both jobs must compute one tracked-input identity immediately after checkout and reuse its output"),
-    CONTAINER_CACHE_SAVE("Container cache saves must require successful identity computation"),
+    CONTAINER_CACHE_SAVE("Large container caches require a successful default-branch build and ownership verification"),
     CONTAINER_CACHE_REUSE("Main verification must try compatible optional PR caches before the broad main fallback"),
     CORE_COMPILATION_CACHE("Core PR reruns must overlay only the discovered container Gradle build-cache subtree after the whole-home restore"),
     CONFINED_CACHE("Confined Helper must reuse only recipe-specific images and allowlisted Gradle inputs saved after fresh verification"),
@@ -30,11 +25,14 @@ internal enum class CiCacheViolation(val explanation: String) {
     BUILD_LOGIC_VALIDATION("Independent read-only build logic must run with strict configuration cache, bounded resources and always-uploaded diagnostics"),
     GO_VALIDATION("Opt-in Go tests and pinned vulnerability scanning must stay flag-gated, bounded and fail closed for both modules"),
     REQUIRED_CHECK_JOIN("The unchanged required check must always evaluate and require core, mutation, security, build-logic, optional-integration, confined-helper and enabled Go validation success"),
-    PUBLISH_GRAPH("Publication must publish only verified :lockdown after core, mutation, security, build-logic, and confined-helper validations succeed on a default-branch push without coupling to optional integrations"),
+    PUBLISH_GRAPH("Publication must publish only verified :lockdown after the required verification gate succeeds on a default-branch push"),
     PREVIEW_PUBLICATION("Preview tags require the full quality gate, staged consumers, three explicit publications, and a separate read-only consumer check"),
     PACKAGE_WRITE_SCOPE("Only validated publication jobs may have package-write permission"),
     PR_RUN_CONCURRENCY("Only superseded PR runs may cancel; push runs need separate run-ID groups"),
 }
+
+private const val DEFAULT_BRANCH_CACHE_WRITE =
+    "success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch"
 
 internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
     val validationNames = listOf("Koog and Spring Integration Acceptance", "Core Quality and Kernel Validation", "Mutation Validation")
@@ -45,8 +43,9 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
     val join = workflowJob(workflow, "build-test-publish")
     return CiCacheViolation.entries.filter { violation ->
         when (violation) {
-            CiCacheViolation.PR_CACHE_WRITES -> "cache-read-only: false" !in workflow ||
-                (validationJobs + security).filter(String::isNotEmpty).any { "cache-read-only: false" !in workflowStep(it, "Setup Gradle") }
+            CiCacheViolation.HOST_CACHE_WRITES -> (validationJobs + security).any { job ->
+                "cache-read-only:" in workflowStep(job, "Setup Gradle")
+            }
             CiCacheViolation.DEPENDENCY_CHECK_DATA -> !hasExclusiveSecurityCache(workflow, security)
             CiCacheViolation.SECURITY_LIFECYCLE -> !hasCompletedSecurityLifecycle(security)
             CiCacheViolation.HOST_DEPENDENCY_CHECK -> workflowStep(security, "Run Security Check").lines().map(String::trim)
@@ -57,7 +56,10 @@ internal fun ciCachePolicyViolations(workflow: String): List<CiCacheViolation> {
                 !hasStableContainerIdentity(job, optional = index == 0)
             }
             CiCacheViolation.CONTAINER_CACHE_SAVE -> containerJobs.withIndex().any { (index, job) ->
-                "steps.container_cache_key.outcome == 'success'" !in containerSaveStep(job, optional = index == 0)
+                val optional = index == 0
+                val ownership = if (optional) "optional_ownership" else "core_ownership"
+                val expected = "if: $DEFAULT_BRANCH_CACHE_WRITE && steps.$ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'"
+                expected !in containerSaveStep(job, optional).lines().map(String::trim)
             }
             CiCacheViolation.CONTAINER_CACHE_REUSE -> {
                 val identity = "${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-"
@@ -170,7 +172,7 @@ private fun hasCoreCompilationCache(core: String): Boolean {
             restore-keys: |
                 core-integration-compile-${'$'}{{ runner.os }}-${'$'}{{ steps.container_cache_key.outputs.hash }}-
     """.trimIndent() && save == """
-        if: always() && github.event_name == 'pull_request' && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
+        if: success() && github.event_name == 'pull_request' && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
         uses: actions/cache/save@v4
         with:
             path: $path
@@ -184,14 +186,14 @@ private fun hasConfinedCache(job: String): Boolean {
     val imageKey = "confined-image-v1-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image_key.outputs.hash }}"
     val gradleHome = "${'$'}{{ env.CONFINED_GRADLE_HOME }}"
     val runnerIdentity = "${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image.outputs.id }}"
-    val dependenciesKey = "confined-dependencies-v1-$runnerIdentity-${'$'}{{ steps.confined_gradle_key.outputs.dependencies }}"
+    val dependenciesKey = "confined-dependencies-v2-${'$'}{{ runner.os }}-${'$'}{{ runner.arch }}-${'$'}{{ steps.confined_image_key.outputs.hash }}-${'$'}{{ steps.confined_gradle_key.outputs.dependencies }}"
     val outputsPrefix = "confined-task-outputs-v1-$runnerIdentity-${'$'}{{ steps.confined_gradle_key.outputs.hash }}-"
     val dependencyPaths = listOf(
         "path: |", "$gradleHome/wrapper/dists", "$gradleHome/caches/modules-2/files-2.1",
         "$gradleHome/caches/modules-2/metadata-*",
     )
     val outputPaths = listOf("path: $gradleHome/caches/build-cache-1")
-    val verified = "success() && steps.confined_tests.outcome == 'success'"
+    val verified = "$DEFAULT_BRANCH_CACHE_WRITE && steps.confined_tests.outcome == 'success'"
     val steps = listOf(
         "Restore confined runner image", "Load or build confined runner image", "Identify confined Gradle inputs",
         "Restore confined Gradle dependencies", "Restore confined Gradle task outputs",
@@ -238,7 +240,7 @@ private fun hasConfinedCache(job: String): Boolean {
         body("Export verified confined runner image").lineSequence().any {
             it == "if: $verified && steps.confined_image_cache.outputs.cache-hit != 'true'"
         } && body("Save confined runner image") == """
-            if: success() && steps.confined_image_export.outcome == 'success'
+            if: $DEFAULT_BRANCH_CACHE_WRITE && steps.confined_image_export.outcome == 'success'
             uses: actions/cache/save@v4
             with:
                 path: $imagePath
@@ -312,30 +314,8 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
             steps:
                 - name: Checkout Code
                   uses: actions/checkout@v6
-                - name: Check Internal HotSpot Bridge Changes
-                  id: hotspot_bridge_changes
-                  uses: dorny/paths-filter@v3
-                  with:
-                      filters: |
-                          sdk:
-                              - 'profiler/hotspot-agentless/internal/bridge/**'
-                              - 'profiler/hotspot-agentless/go.mod'
-                              - '.github/workflows/ci.yml'
-                - name: Set up Go for the Internal HotSpot Bridge
-                  if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-                  uses: actions/setup-go@v6
-                  with:
-                      go-version-file: profiler/hotspot-agentless/go.mod
-                      cache: false
-                - name: Test the Internal HotSpot Bridge
-                  if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-                  working-directory: profiler/hotspot-agentless
-                  env:
-                      GOWORK: 'off'
-                      GOPROXY: 'off'
-                      GOTOOLCHAIN: local
-                      GOFLAGS: -buildvcs=false
-                  run: go test -race ./internal/bridge/... -count=1
+                - name: Validate Workflow and Action YAML
+                  run: ruby scripts/check_ci_workflows.rb
                 - name: Set up JDK 25
                   uses: actions/setup-java@v5
                   with:
@@ -345,7 +325,6 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                   uses: gradle/actions/setup-gradle@v6
                   with:
                       cache-encryption-key: ${'$'}{{ secrets.GRADLE_ENCRYPTION_KEY }}
-                      cache-read-only: false
                 - name: Run Build Logic Verification
                   run: |
                       set -o pipefail
@@ -353,6 +332,8 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                       python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/build-logic.json -- ./gradlew :buildLogicCheck --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel 2>&1 | tee build/reports/ci-resources/build-logic.log
                 - name: Run Consumer Build Logic Regressions
                   run: ./gradlew :consumerBuildLogicTest --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel
+                - name: Run C ABI oracle cache regression
+                  run: bash scripts/tests/c_abi_oracle_cache_test.sh
                 - name: Upload Build Logic Diagnostics
                   if: always()
                   uses: actions/upload-artifact@v4
@@ -369,7 +350,8 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                           build/reports/tests/consumerBuildLogicTest/
                       if-no-files-found: ignore
     """.trimIndent()
-    return workflowJobBlock(workflow, "build-logic-validation").trimEnd().trimIndent() == expected
+    return workflowJobBlock(workflow, "build-logic-validation").trimEnd().trimIndent() == expected &&
+        "scripts/tests/c_abi_oracle_cache_test.sh" !in workflowJobBlock(workflow, "core-quality")
 }
 
 private fun hasGoValidation(workflow: String): Boolean {
@@ -398,7 +380,7 @@ private fun hasGoValidation(workflow: String): Boolean {
                       filters: |
                           go:
                               - 'profiler/hotspot-agentless/**'
-                              - 'experiments/hotspot-agentless/**'
+                              - 'profiler/experiments/hotspot-agentless/**'
                               - '.github/workflows/ci.yml'
                               - 'scripts/ci_resource_probe.py'
                 - name: Set up Go
@@ -408,7 +390,14 @@ private fun hasGoValidation(workflow: String): Boolean {
                       go-version-file: profiler/hotspot-agentless/go.mod
                       cache-dependency-path: |
                           profiler/hotspot-agentless/go.sum
-                          experiments/hotspot-agentless/go.sum
+                          profiler/experiments/hotspot-agentless/go.sum
+                - name: Test the Internal HotSpot Bridge
+                  if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
+                  working-directory: profiler/hotspot-agentless
+                  env:
+                      GOPROXY: 'off'
+                      GOFLAGS: -buildvcs=false
+                  run: go test -race ./internal/bridge/... -count=1
                 - name: Install Pinned Vulnerability Scanner
                   if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
                   run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -419,7 +408,7 @@ private fun hasGoValidation(workflow: String): Boolean {
                       mkdir -p build/reports/ci-resources
                       python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/go.json -- bash -euo pipefail -c '
                           result=0
-                          for module in profiler/hotspot-agentless experiments/hotspot-agentless; do
+                          for module in profiler/hotspot-agentless profiler/experiments/hotspot-agentless; do
                               if ! make -C "${'$'}module" unit; then result=1; fi
                               if ! make -C "${'$'}module" vuln; then result=1; fi
                           done
@@ -456,36 +445,19 @@ private fun hasOptionalDiagnostics(job: String): Boolean =
 
 private fun hasRequiredCheckJoin(join: String): Boolean {
     val headers = workflowHeaders(join)
-    val step = """
-        - name: Checkout Code
-          uses: actions/checkout@v6
-        - name: Require Core and Mutation Success
-          env:
-              CORE_QUALITY_RESULT: ${'$'}{{ needs.core-quality.result }}
-              MUTATION_TESTS_RESULT: ${'$'}{{ needs.mutation-tests.result }}
-              SECURITY_CHECK_RESULT: ${'$'}{{ needs.security-check.result }}
-              BUILD_LOGIC_VALIDATION_RESULT: ${'$'}{{ needs.build-logic-validation.result }}
-              GO_VALIDATION_RESULT: ${'$'}{{ needs.go-validation.result }}
-              OPTIONAL_INTEGRATIONS_RESULT: ${'$'}{{ needs.optional-integrations.result }}
-              CONFINED_HELPER_KERNEL_RESULT: ${'$'}{{ needs.confined-helper-kernel.result }}
-              GO_VARIABLE: ${'$'}{{ vars.ENABLE_GO_VALIDATION }}
-              GO_INPUT: ${'$'}{{ inputs.enable_go_validation }}
-          run: >-
-              python3 scripts/ci_required_gate.py
-              --core-quality="${'$'}CORE_QUALITY_RESULT"
-              --mutation-tests="${'$'}MUTATION_TESTS_RESULT"
-              --security-check="${'$'}SECURITY_CHECK_RESULT"
-              --build-logic-validation="${'$'}BUILD_LOGIC_VALIDATION_RESULT"
-              --go-validation="${'$'}GO_VALIDATION_RESULT"
-              --optional-integrations="${'$'}OPTIONAL_INTEGRATIONS_RESULT"
-              --confined-helper-kernel="${'$'}CONFINED_HELPER_KERNEL_RESULT"
-              --go-variable="${'$'}GO_VARIABLE"
-              --go-input="${'$'}GO_INPUT"
-    """.trimIndent()
+    val step = workflowStep(join, "Require Verification Success").lines().map(String::trim)
+    val lanes = setOf("core-quality", "mutation-tests", "security-check", "build-logic-validation",
+        "go-validation", "optional-integrations", "confined-helper-kernel")
+    val needs = headers.singleOrNull { it.startsWith("needs: [") }
+        ?.removePrefix("needs: [")?.removeSuffix("]")?.split(",")?.map(String::trim)
     return headers.filter { it.startsWith("name:") } == listOf("name: Build, Test, Security Scan & Publish") &&
-        headers.filter { it.startsWith("needs:") } == listOf("needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]") &&
+        needs?.size == lanes.size && needs.toSet() == lanes &&
         headers.filter { it.startsWith("if:") } == listOf("if: always()") &&
-        headers.none { it.startsWith("continue-on-error:") } && join.substringAfter("        steps:\n", "").trim() == step
+        "continue-on-error:" !in join && step.none { it.startsWith("if:") } &&
+        step.filter { it.startsWith("run:") } == listOf("run: python3 scripts/ci_required_gate.py") &&
+        "CI_NEEDS: ${'$'}{{ toJSON(needs) }}" in step &&
+        "GO_VARIABLE: ${'$'}{{ vars.ENABLE_GO_VALIDATION }}" in step &&
+        "GO_INPUT: ${'$'}{{ inputs.enable_go_validation }}" in step
 }
 
 private fun hasExclusiveSecurityCache(workflow: String, security: String): Boolean {
@@ -510,7 +482,7 @@ private fun hasCompletedSecurityLifecycle(security: String): Boolean {
             with:
                 prefix: ${'$'}{{ steps.security_metadata.outputs.prefix }}
                 destination: ${'$'}{{ steps.security_metadata.outputs.data_dir }}
-                wait-for-fresh: ${'$'}{{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'true' || 'false' }}
+                wait-for-fresh: 'true'
         """.trimIndent() &&
         scan.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" && "verifySecuritySnapshot dependencyCheckSdk" in scan &&
         reports.lines().map(String::trim).firstOrNull { it.startsWith("if:") } == "if: steps.filter.outputs.code == 'true'" &&
@@ -581,15 +553,15 @@ internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
 private fun hasGatedPublication(workflow: String, main: String, join: String): Boolean {
     val publish = workflowJob(workflow, "publish")
     val headers = publish.substringBefore("        steps:").lines().map(String::trim)
-    val expectedNeeds = "needs: [core-quality, mutation-tests, security-check, build-logic-validation, confined-helper-kernel]"
+    val expectedNeeds = "needs: [build-test-publish]"
     val verifyCommand = ":lockdown:verifyLockdownPublication"
     val publishCommand = ":lockdown:publishMavenJavaPublicationToGitHubPackagesRepository"
     val consumerCommand = ":lockdownConsumerCheck"
     val consumerIndex = publish.indexOf(consumerCommand)
     val consumerLine = publish.lines().firstOrNull { consumerCommand in it }.orEmpty()
-    val defaultPush = "if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')"
+    val defaultPush = "if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch"
     val restore = publish.substringAfter("- name: Restore Container Gradle Cache\n", "").substringBefore("\n- name: ")
-    val key = "key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.core-quality.outputs.container_cache_hash }}-${'$'}{{ github.sha }}"
+    val key = "key: container-gradle-${'$'}{{ runner.os }}-${'$'}{{ needs.build-test-publish.outputs.container_cache_hash }}-${'$'}{{ github.sha }}"
     val verifyIndex = publish.indexOf(verifyCommand)
     val publishIndex = publish.indexOf(publishCommand)
     return expectedNeeds in headers && defaultPush in headers &&
@@ -640,57 +612,24 @@ private fun hasStableContainerIdentity(job: String, optional: Boolean): Boolean 
         } && identity in restore.lines().map(String::trim)
 }
 
-/** Public task type is instantiated by Gradle scripts outside the buildSrc Kotlin module. */
-@DisableCachingByDefault(because = "A read-only verification with no generated output")
-abstract class CheckCiCachePolicy : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val workflow: RegularFileProperty
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securityUpdater: java.io.File get() = workflow.get().asFile.resolveSibling("security-data.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotRestore: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.resolve("actions/restore-security-snapshot/action.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotHelper: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/security_snapshot.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotTests: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/test_security_snapshot.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val codePaths: java.io.File get() = workflow.get().asFile.parentFile.parentFile.resolve("ci-code-paths.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val requiredGate: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/ci_required_gate.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val requiredGateTests: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/test_ci_required_gate.py")
-
-    @TaskAction
-    fun verify() {
-        if (!ciCodeFilterValid(codePaths.readText())) throw GradleException("CODE_CHANGE_FILTER: invalid shared code paths")
-        if (!securitySnapshotRestorePolicyValid(securitySnapshotRestore.readText())) {
-            throw GradleException("SECURITY_LIFECYCLE: invalid shared snapshot restore action")
-        }
-        val updaterFailures = securityUpdaterPolicyViolations(securityUpdater.readText())
-        if (updaterFailures.isNotEmpty()) throw GradleException("SECURITY_UPDATER: " + updaterFailures.joinToString())
-        val violations = ciCachePolicyViolations(workflow.get().asFile.readText())
-        if (violations.isNotEmpty()) {
-            throw GradleException(violations.joinToString("\n") { "${it.name}: ${it.explanation}" })
-        }
+internal fun verifyCiWorkflowPolicy(repository: Path) {
+    val github = repository.resolve(".github")
+    val workflows = github.resolve("workflows")
+    for (script in listOf("security_snapshot.py", "test_security_snapshot.py", "ci_required_gate.py", "test_ci_required_gate.py")) {
+        val input = repository.resolve("scripts").resolve(script)
+        check(Files.isRegularFile(input)) { "Missing CI policy input: $input" }
     }
+    check(ciCodeFilterValid(github.resolve("ci-code-paths.yml").readText())) { "CODE_CHANGE_FILTER: invalid shared code paths" }
+    check(securitySnapshotRestorePolicyValid(github.resolve("actions/restore-security-snapshot/action.yml").readText())) {
+        "SECURITY_LIFECYCLE: invalid shared snapshot restore action"
+    }
+    val updaterFailures = securityUpdaterPolicyViolations(workflows.resolve("security-data.yml").readText())
+    check(updaterFailures.isEmpty()) { "SECURITY_UPDATER: " + updaterFailures.joinToString() }
+    val violations = ciCachePolicyViolations(workflows.resolve("ci.yml").readText())
+    check(violations.isEmpty()) { violations.joinToString("\n") { "${it.name}: ${it.explanation}" } }
+}
+
+fun main(args: Array<String>) {
+    require(args.size == 1) { "Expected the repository root" }
+    verifyCiWorkflowPolicy(Path.of(args.single()))
 }

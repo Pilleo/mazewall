@@ -29,7 +29,7 @@ Flush, for ring and perf. Actual Gadget Close with a held datasource callback
 completes/joins its owner yet leaves all seven queued tail records unconsumed.
 Source-backed design specifies quiesce/flush/acknowledge/join ordering, separate
 stop/abort lifetimes, bounded failure and strict component/loss claim semantics.
-See [`queued-tail.md`](../../../experiments/hotspot-agentless/results/queued-tail.md)
+See [`queued-tail.md`](../../../profiler/experiments/hotspot-agentless/results/queued-tail.md)
 and the scoped design. Keep open for lifecycle implementation and independent
 verification of producer quiescence and final counter coverage.
 

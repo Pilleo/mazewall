@@ -316,8 +316,8 @@ a warm-cache speedup. PR-ref caches cannot seed the trusted default branch.
 CI computes `scripts/ci_cache_key.sh` once immediately after checkout in each
 container-owning validation job (`optional-integrations` and `core-quality`).
 Container Gradle restore/save keys share that immutable job output, retaining their
-OS prefixes, SHA suffixes and dedicated cache layout. Saves
-require successful key computation as well as their existing conditions.
+OS prefixes, SHA suffixes and dedicated cache layout. Large archives are saved by successful default-branch pushes after checking
+cache and workspace ownership. Host caching uses the Gradle action defaults.
 
 Core first searches its own container cache for the matching build identity, then
 for any prior Core archive. It falls back to Optional Integrations only when
@@ -335,10 +335,11 @@ Confined Helper uses its own minimal JDK 25 Docker recipe. Its exact image
 cache key covers the pinned Temurin digest, recipe and image helper. The helper
 checks the archive digest and loaded image ID before starting the test runner.
 The Gradle dependency cache stores wrapper distributions, dependency artifacts,
-and resolution metadata. Its key covers the Docker image ID, lockfiles, version
-catalogs, verification metadata, Gradle properties, and wrapper inputs. A separate
-archive stores Gradle task outputs and also keys on the broader build inputs.
-The job saves all three archives only after it verifies fresh kernel results.
+and resolution metadata. Its key covers the runner OS and architecture, pinned
+recipe, lockfiles, catalogs, verification metadata, Gradle properties, and wrapper
+inputs. A separate task-output archive keys on the actual Docker image ID and
+broader build inputs. Default-branch pushes save these archives after fresh
+kernel results and ownership pass verification.
 Update the pinned base digest to refresh the runner.
 
 The confined task runs with `--rerun` and Gradle task output caching disabled
@@ -350,6 +351,10 @@ The host Core gate executes `:unitCheck` and `:verifyGradleReproducibility` in
 one bounded Gradle invocation. Its configuration-cache proof primes and replays
 that same graph with `--dry-run`; no task action is re-executed by the proof, and
 the replay must report literal cache reuse in retained diagnostics.
+
+Enforcer's packaged unit-test fixture tracks runtime dependencies by filename
+and bytes across Gradle homes. A fresh launch still resolves the seven JARs to
+their canonical paths. The generated fixture JARs retain absolute path tracking.
 
 The helper hashes current bytes and NUL-delimited relative names of Git-tracked
 Gradle/Groovy/Kotlin build scripts, root/nested `gradle.properties` and
@@ -366,18 +371,12 @@ owned-Git fixtures and workflow-policy mutations. These checks also run in manda
 `verificationActionsTest`, whose inputs include the helper. The policy fixtures
 retain cache-identity/save/host-container regressions and reject serialized,
 skipped, unbounded or allowed-to-fail mutation lanes, missing diagnostics and
-unsafe required-check joins. The 625-result projection varies core, mutation, security and build-logic outcomes
-with Go, optional integration and confined-helper results fixed to success. Separate
-controls vary Go, optional-integration and confined-helper results with the other
-prerequisites successful. The typed evaluator in `scripts/ci_required_gate.py` requires
-success from every lane, except that Go may be skipped when both opt-in flags are
-disabled. It prints the result and decision for each lane before returning an
-aggregate exit status. Missing, failed, cancelled and unexpected results fail
-closed. These bounded projections are not an exhaustive seven-lane combination. Actual security metadata/eligibility/ownership/task shells,
-snapshot assertion and lifecycle conditions are exercised without scanner/network
-calls; simulated outcomes do not establish actual cache persistence. Cache identities are
-compatibility keys, not native protection attestations: cache isolation, ownership,
-required native freshness and publication gates are unchanged.
+unsafe required-check joins. The typed evaluator in `scripts/ci_required_gate.py`
+receives the complete Actions `needs` object over the environment. It reports
+every required lane and accepts skipped Go only when both opt-in flags are
+disabled. Missing, failed, cancelled and unexpected results fail closed.
+Build Logic parses workflow and composite action YAML before running Gradle.
+Native freshness and cache ownership have separate verification.
 
 The marker-producing build-tool verifier declares the actual CI workflow as a
 named relative-path-sensitive input, alongside `.github/ci-code-paths.yml`,
@@ -401,10 +400,12 @@ Dependency-Check, Detekt, and SpotBugs configuration. Changes to the shared filt
 also trigger these gates. Docs-only steps may skip while their jobs succeed.
 The required join always runs.
 
-Build Logic runs the internal HotSpot bridge race tests when the bridge sources,
-the collector Go version, or the CI workflow changes. These tests run offline
-with the collector's Go toolchain and workspaces disabled. The separate
-collector validation job remains opt-in.
+Build Logic owns workflow policy validation. Its verifier and mutation fixtures
+compile in the `buildSrc` verification source set, outside the classpath used
+by product tasks. Policy-only edits can therefore rerun the verification
+without invalidating cached product compilation. Run `./gradlew checkCiCachePolicy`
+for the policy check alone or `./gradlew -p buildSrc ciCachePolicyTest` for its
+regression suite.
 
 Core invokes the root `:unitCheck` explicitly, avoiding Gradle's recursive bare
 task-name selection of demo gates. Slow Gradle-backed consumer regressions are
@@ -448,15 +449,23 @@ preventing the inner fixture from confirming retirement. The original build-logi
 resource gate and reserve remain intact; consumer tests retain their former Core
 budgets. Diagnostics also retain their JUnit/HTML.
 
-Go validation installs Go from the canonical module's directive and pins
-`govulncheck` v1.9.0. Race tests and vulnerability scans run serially for both
-agentless modules when either tree, the CI workflow or resource wrapper changes.
-Unrelated changes skip those steps, not the required job. Both modules are checked
-even if one fails; any test, scanner, vulnerability or resource failure blocks the
-publication join. The job bounds Go concurrency/memory and uses the existing
+Go validation is opt-in through the `enable_go_validation` workflow input or the
+`ENABLE_GO_VALIDATION` repository variable. An opted-in job installs Go from the
+canonical module and runs its internal bridge race tests with `GOPROXY=off`.
+It also runs race tests and scans for both agentless modules with `govulncheck`
+v1.9.0. The repository variable limits work to changes in either tree, the CI
+workflow or the resource wrapper. Manual opt-in runs regardless of changed paths.
+The paired module checks collect failures from both modules. Any bridge test,
+module test, scanner, vulnerability or resource failure blocks the publication join.
+The job bounds Go concurrency/memory and uses the existing
 resource probe. `make unit` propagates the prepared modfile to capture-test child
 commands; `make vuln` scans that same graph. No vulnerability suppressions or
 report-only success fallback are configured.
+
+The Tier E C++ agent uses explicit Gradle tasks such as
+`:profiler:tierENativeBuild` and `:profiler:tierETrustworthyNativeBuild`.
+Routine verification does not select these tasks. Gradle can reuse the compiled
+artifacts when the native sources, build profile, and toolchain inputs match.
 
 Explicit HotSpot native acceptance starts a fixture-owned idle container, then
 supervises the actual collector with `docker exec -i`. Collector exit and joined
@@ -470,7 +479,7 @@ signals its container by identity; it does not signal a saved numeric host PID.
 
 ### Security snapshot trust and dependency analysis
 
-The security workflow separates NVD updates from mandatory analysis. The default-branch-only `security-data.yml` updater runs on a schedule or by manual dispatch and uses a non-cancelling publication group. It seeds updates from a matching security-data cache entry. On a cache miss, the updater uses the same retained-artifact selection and integrity checks as the scanner. The updater starts a cold refresh if no eligible artifact exists. A selected artifact that fails integrity checks fails the job. A database older than four hours can still seed a live update, and the refreshed database must pass the four-hour gate before publication. The scanner requires a fresh qualifying artifact.
+The security workflow separates NVD updates from mandatory analysis. The default-branch-only `security-data.yml` updater runs on a schedule or by manual dispatch and uses a non-cancelling publication group. It seeds updates from a matching security-data cache entry. On a cache miss, the updater uses the same retained-artifact selection and integrity checks as the scanner. The updater starts a cold refresh if no eligible artifact exists. A selected artifact that fails integrity checks fails the job. A database older than four hours can still seed a live update, and the refreshed database must pass the four-hour gate before publication. The scanner requires a fresh qualifying artifact. It waits up to five minutes only while a compatible trusted updater is active. When a refresh is needed it reports the latest updater run and a maintainer recovery command.
 
 The updater forces a live NVD check with Dependency-Check 13.0.0's `validForHours=0` and 500 results per page. It rejects logs containing `Failed to process CVE-`, verifies caller ownership and the actual database, then prepares and uploads the immutable 14-day snapshot. Upload, cache save, and exact cache lookup assertions run only after successful update, ownership, and H2 verification; a failed, cancelled, or incomplete update never publishes a snapshot. The artifact carries its compatibility key and file inventory, and publication retains the existing size, SHA-256, bounded ZIP, ownership, path, and no-overwrite protections. A completed producing attempt may remain eligible when a later unrelated job fails because its artifact was already guarded by successful update and verification.
 
@@ -549,21 +558,11 @@ collection. The workflow-policy regression rejects removal of failure-time uploa
 Both existing required check names remain: `Koog and Spring Integration Acceptance`
 and `Build, Test, Security Scan & Publish`. The latter is the `build-test-publish`
 join with `needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]`
-and `if: always()`. The fixed shell command passes results and Go opt-in flags
-through quoted environment variables to the typed evaluator. All required lanes
-must succeed; skipped Go is accepted only when both opt-in flags are disabled.
-Failure, cancellation, a skipped required lane or a missing result cannot turn
-the join green. It forwards
-`core-quality.outputs.container_cache_hash` unchanged.
-
-Publication remains a separate default-branch-push-only job with `needs` edges to
-`core-quality`, `mutation-tests`, `security-check`, `build-logic-validation` and
-`confined-helper-kernel`. Optional integrations and Go remain excluded from
-publication prerequisites. Its normal success condition prevents
-publication after a failed, skipped or cancelled prerequisite; PRs cannot publish.
-Only publication has package-write permission. It consumes the forwarded core
-cache identity and retains the same container runner, publication command and
-credential bindings; it does not rerun host quality checks as another gate.
+and `if: always()`. It evaluates the needs object and forwards the Core
+container cache identity. Automatic Lockdown snapshots publish after this
+required check succeeds on the default-branch push and the packaged Lockdown
+consumer check passes. Preview tags use the same required check and separate
+staged and remote consumer checks. Only the two publication jobs can write packages.
 
 Superseded PR runs cancel within their PR-specific concurrency group. Push events
 use unique run-ID groups and do not cancel or replace separate release runs.
@@ -683,7 +682,8 @@ match. Run `./gradlew :platform:verifyCAbi` to execute the current probe and pri
 its observations. Run independent Gradle invocations that share the Platform
 output directory serially. Concurrent invocations need separate checkout copies.
 
-The Core CI job runs `bash scripts/tests/c_abi_oracle_cache_test.sh`. The script
+The Build Logic Validation job runs `bash scripts/tests/c_abi_oracle_cache_test.sh`
+in parallel with Core. The script
 uses the real Platform tasks in a checkout copy and checks unchanged test reuse
 under Configuration Cache replay, header invalidation, compiler and probe
 failure, and the two Kotlin ABI test entry points.
@@ -756,10 +756,10 @@ this is a cooperative test harness, not an arbitrary-process containment boundar
 `unitCheck` is the fast host-safe development gate. `./gradlew build` is the full
 completion gate for included modules: formatting, lint/static analysis, tests,
 and configured coverage thresholds. Its task graph already selects kernel and
-fresh-JVM integration suites. On a Linux host without `CAP_CHECKPOINT_RESTORE`,
-run `./gradlew build` from the checkout root to run the baseline on the host and
-the confined tests through the project's rootful Docker runner. Flags may precede
-`build`. Both must pass. An explicit `-PmazewallKernelLane` selects just that
+fresh-JVM integration suites. Use `./scripts/run_local_build.sh` from the checkout
+root. On a Linux host without `CAP_CHECKPOINT_RESTORE`, it runs the baseline on the
+host and the confined tests through the project's rootful Docker runner. Both
+must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
 Gradle lane. An unset lane is `ALL`; if this host cannot open `/proc/self/map_files`,
 that lane fails before the confined-helper classes run. Select
 owning-module integration tasks for focused iteration, or use
