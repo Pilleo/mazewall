@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 object CiCachePolicyTest {
     @JvmStatic
     fun run() {
+        val repository = File(System.getProperty("user.dir")).let { if (it.name == "buildSrc") it.parentFile else it }
+        verifyCiWorkflowPolicy(repository.toPath())
         verifySharedCodeFilter()
         verifyDecoupledSecurityContract()
         verifyCoreIntegrationCompilationOverlay()
@@ -602,13 +604,6 @@ object CiCachePolicyTest {
             "timeout-minutes: 90" to "timeout-minutes: 180",
             "contents: read" to "contents: write",
             "pull-requests: read" to "pull-requests: write",
-            "- 'profiler/hotspot-agentless/internal/bridge/**'" to "- 'profiler/hotspot-agentless/**'",
-            "if: steps.hotspot_bridge_changes.outputs.sdk == 'true'" to "if: vars.ENABLE_GO_VALIDATION == 'true'",
-            "go-version-file: profiler/hotspot-agentless/go.mod" to "go-version-file: profiler/experiments/hotspot-agentless/go.mod",
-            "working-directory: profiler/hotspot-agentless" to "working-directory: profiler/experiments/hotspot-agentless",
-            "GOWORK: 'off'" to "GOWORK: auto",
-            "GOPROXY: 'off'" to "GOPROXY: direct",
-            "go test -race ./internal/bridge/... -count=1" to "go test ./... || true",
             "java-version: \"25\"" to "java-version: \"22\"",
             "gradle/actions/setup-gradle@v6" to "gradle/actions/setup-gradle@v5",
             "set -o pipefail" to "set +o pipefail",
@@ -617,6 +612,8 @@ object CiCachePolicyTest {
             "buildLogicCheck" to "check",
             ":consumerBuildLogicTest" to ":help",
             "Run Consumer Build Logic Regressions" to "Omitted Consumer Regressions",
+            "run: bash scripts/tests/c_abi_oracle_cache_test.sh" to "run: true",
+            "- name: Run C ABI oracle cache regression" to "- name: Run C ABI oracle cache regression\n              if: false",
             "--configuration-cache " to "",
             "--configuration-cache-problems=fail" to "--configuration-cache-problems=warn",
             "--no-daemon" to "",
@@ -639,6 +636,13 @@ object CiCachePolicyTest {
                 "Unsafe build-logic lane accepted: $from"
             }
         }
+        val core = job(workflow, "core-quality")
+        val duplicateAbiRegression = core.replaceFirst("        steps:\n", """        steps:
+            - name: Run C ABI oracle cache regression
+              run: bash scripts/tests/c_abi_oracle_cache_test.sh
+""")
+        check(duplicateAbiRegression != core && CiCacheViolation.BUILD_LOGIC_VALIDATION in
+            ciCachePolicyViolations(workflow.replace(core, duplicateAbiRegression))) { "Core must not repeat the C ABI regression" }
         println("Unsafe build-logic lanes rejected.")
     }
 
@@ -665,6 +669,9 @@ object CiCachePolicyTest {
             goStepGuard to "steps.go_changes.outputs.go == 'true'",
             "actions/setup-go@v6" to "actions/setup-go@v5",
             "go-version-file: profiler/hotspot-agentless/go.mod" to "go-version: stable",
+            "working-directory: profiler/hotspot-agentless" to "working-directory: profiler/experiments/hotspot-agentless",
+            "GOPROXY: 'off'" to "GOPROXY: direct",
+            "go test -race ./internal/bridge/... -count=1" to "go test ./... || true",
             "govulncheck@v1.9.0" to "govulncheck@latest",
             "GOMEMLIMIT: 4GiB" to "GOMEMLIMIT: 16GiB",
             "GOMAXPROCS: \"2\"" to "GOMAXPROCS: \"8\"",

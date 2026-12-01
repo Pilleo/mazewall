@@ -71,6 +71,7 @@ public final class CoreLaneFunctionalTest {
                 systemProperty("fixture.task", name)
             }
             tasks.register("buildLogicCheck")
+            tasks.register("checkCiCachePolicy")
             tasks.register("verifySupportedApiSurface") { doLast { println("API_SURFACE_OK") } }
             tasks.register("verifyPackageTopology") { doLast { println("PACKAGE_TOPOLOGY_OK") } }
             tasks.register("verifyGradleReproducibility") { doLast { println("REPRODUCIBILITY_OK") } }
@@ -91,6 +92,8 @@ public final class CoreLaneFunctionalTest {
                 """.formatted(tag, name));
         }
         BuildResult host = run(root, core);
+        require(host.task(":checkCiCachePolicy") == null && host.task(":buildLogicCheck") == null,
+            "Core must leave workflow policy verification to Build Logic");
         require(host.task(":verifyGradleReproducibility") != null && host.getOutput().contains("REPRODUCIBILITY_OK"), "Core must execute reproducibility verification with unitCheck");
         require(host.task(":verifySupportedApiSurface") != null && host.getOutput().contains("API_SURFACE_OK"), "Core must execute verifySupportedApiSurface via unitCheck");
         require(host.task(":verifyPackageTopology") != null && host.getOutput().contains("PACKAGE_TOPOLOGY_OK"), "Core must execute verifyPackageTopology via unitCheck");

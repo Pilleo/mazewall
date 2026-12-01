@@ -1,13 +1,8 @@
 package io.mazewall.build
 
-import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
-import org.gradle.work.DisableCachingByDefault
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.readText
 
 internal enum class CiCacheViolation(val explanation: String) {
     HOST_CACHE_WRITES("Host Gradle cache writes must use setup-gradle’s default-branch policy"),
@@ -321,30 +316,6 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                   uses: actions/checkout@v6
                 - name: Validate Workflow and Action YAML
                   run: ruby scripts/check_ci_workflows.rb
-                - name: Check Internal HotSpot Bridge Changes
-                  id: hotspot_bridge_changes
-                  uses: dorny/paths-filter@v3
-                  with:
-                      filters: |
-                          sdk:
-                              - 'profiler/hotspot-agentless/internal/bridge/**'
-                              - 'profiler/hotspot-agentless/go.mod'
-                              - '.github/workflows/ci.yml'
-                - name: Set up Go for the Internal HotSpot Bridge
-                  if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-                  uses: actions/setup-go@v6
-                  with:
-                      go-version-file: profiler/hotspot-agentless/go.mod
-                      cache: false
-                - name: Test the Internal HotSpot Bridge
-                  if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-                  working-directory: profiler/hotspot-agentless
-                  env:
-                      GOWORK: 'off'
-                      GOPROXY: 'off'
-                      GOTOOLCHAIN: local
-                      GOFLAGS: -buildvcs=false
-                  run: go test -race ./internal/bridge/... -count=1
                 - name: Set up JDK 25
                   uses: actions/setup-java@v5
                   with:
@@ -361,6 +332,8 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                       python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/build-logic.json -- ./gradlew :buildLogicCheck --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel 2>&1 | tee build/reports/ci-resources/build-logic.log
                 - name: Run Consumer Build Logic Regressions
                   run: ./gradlew :consumerBuildLogicTest --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel
+                - name: Run C ABI oracle cache regression
+                  run: bash scripts/tests/c_abi_oracle_cache_test.sh
                 - name: Upload Build Logic Diagnostics
                   if: always()
                   uses: actions/upload-artifact@v4
@@ -377,7 +350,8 @@ private fun hasBuildLogicValidation(workflow: String): Boolean {
                           build/reports/tests/consumerBuildLogicTest/
                       if-no-files-found: ignore
     """.trimIndent()
-    return workflowJobBlock(workflow, "build-logic-validation").trimEnd().trimIndent() == expected
+    return workflowJobBlock(workflow, "build-logic-validation").trimEnd().trimIndent() == expected &&
+        "scripts/tests/c_abi_oracle_cache_test.sh" !in workflowJobBlock(workflow, "core-quality")
 }
 
 private fun hasGoValidation(workflow: String): Boolean {
@@ -417,6 +391,13 @@ private fun hasGoValidation(workflow: String): Boolean {
                       cache-dependency-path: |
                           profiler/hotspot-agentless/go.sum
                           profiler/experiments/hotspot-agentless/go.sum
+                - name: Test the Internal HotSpot Bridge
+                  if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
+                  working-directory: profiler/hotspot-agentless
+                  env:
+                      GOPROXY: 'off'
+                      GOFLAGS: -buildvcs=false
+                  run: go test -race ./internal/bridge/... -count=1
                 - name: Install Pinned Vulnerability Scanner
                   if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
                   run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -631,57 +612,24 @@ private fun hasStableContainerIdentity(job: String, optional: Boolean): Boolean 
         } && identity in restore.lines().map(String::trim)
 }
 
-/** Public task type is instantiated by Gradle scripts outside the buildSrc Kotlin module. */
-@DisableCachingByDefault(because = "A read-only verification with no generated output")
-abstract class CheckCiCachePolicy : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val workflow: RegularFileProperty
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securityUpdater: java.io.File get() = workflow.get().asFile.resolveSibling("security-data.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotRestore: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.resolve("actions/restore-security-snapshot/action.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotHelper: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/security_snapshot.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val securitySnapshotTests: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/test_security_snapshot.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val codePaths: java.io.File get() = workflow.get().asFile.parentFile.parentFile.resolve("ci-code-paths.yml")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val requiredGate: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/ci_required_gate.py")
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val requiredGateTests: java.io.File
-        get() = workflow.get().asFile.parentFile.parentFile.parentFile.resolve("scripts/test_ci_required_gate.py")
-
-    @TaskAction
-    fun verify() {
-        if (!ciCodeFilterValid(codePaths.readText())) throw GradleException("CODE_CHANGE_FILTER: invalid shared code paths")
-        if (!securitySnapshotRestorePolicyValid(securitySnapshotRestore.readText())) {
-            throw GradleException("SECURITY_LIFECYCLE: invalid shared snapshot restore action")
-        }
-        val updaterFailures = securityUpdaterPolicyViolations(securityUpdater.readText())
-        if (updaterFailures.isNotEmpty()) throw GradleException("SECURITY_UPDATER: " + updaterFailures.joinToString())
-        val violations = ciCachePolicyViolations(workflow.get().asFile.readText())
-        if (violations.isNotEmpty()) {
-            throw GradleException(violations.joinToString("\n") { "${it.name}: ${it.explanation}" })
-        }
+internal fun verifyCiWorkflowPolicy(repository: Path) {
+    val github = repository.resolve(".github")
+    val workflows = github.resolve("workflows")
+    for (script in listOf("security_snapshot.py", "test_security_snapshot.py", "ci_required_gate.py", "test_ci_required_gate.py")) {
+        val input = repository.resolve("scripts").resolve(script)
+        check(Files.isRegularFile(input)) { "Missing CI policy input: $input" }
     }
+    check(ciCodeFilterValid(github.resolve("ci-code-paths.yml").readText())) { "CODE_CHANGE_FILTER: invalid shared code paths" }
+    check(securitySnapshotRestorePolicyValid(github.resolve("actions/restore-security-snapshot/action.yml").readText())) {
+        "SECURITY_LIFECYCLE: invalid shared snapshot restore action"
+    }
+    val updaterFailures = securityUpdaterPolicyViolations(workflows.resolve("security-data.yml").readText())
+    check(updaterFailures.isEmpty()) { "SECURITY_UPDATER: " + updaterFailures.joinToString() }
+    val violations = ciCachePolicyViolations(workflows.resolve("ci.yml").readText())
+    check(violations.isEmpty()) { violations.joinToString("\n") { "${it.name}: ${it.explanation}" } }
+}
+
+fun main(args: Array<String>) {
+    require(args.size == 1) { "Expected the repository root" }
+    verifyCiWorkflowPolicy(Path.of(args.single()))
 }

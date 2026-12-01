@@ -352,6 +352,10 @@ one bounded Gradle invocation. Its configuration-cache proof primes and replays
 that same graph with `--dry-run`; no task action is re-executed by the proof, and
 the replay must report literal cache reuse in retained diagnostics.
 
+Enforcer's packaged unit-test fixture tracks runtime dependencies by filename
+and bytes across Gradle homes. A fresh launch still resolves the seven JARs to
+their canonical paths. The generated fixture JARs retain absolute path tracking.
+
 The helper hashes current bytes and NUL-delimited relative names of Git-tracked
 Gradle/Groovy/Kotlin build scripts, root/nested `gradle.properties` and
 `gradle.lockfile`, the versions catalog, verification metadata, wrapper JAR/properties,
@@ -396,10 +400,12 @@ Dependency-Check, Detekt, and SpotBugs configuration. Changes to the shared filt
 also trigger these gates. Docs-only steps may skip while their jobs succeed.
 The required join always runs.
 
-Build Logic runs the internal HotSpot bridge race tests when the bridge sources,
-the collector Go version, or the CI workflow changes. These tests run offline
-with the collector's Go toolchain and workspaces disabled. The separate
-collector validation job remains opt-in.
+Build Logic owns workflow policy validation. Its verifier and mutation fixtures
+compile in the `buildSrc` verification source set, outside the classpath used
+by product tasks. Policy-only edits can therefore rerun the verification
+without invalidating cached product compilation. Run `./gradlew checkCiCachePolicy`
+for the policy check alone or `./gradlew -p buildSrc ciCachePolicyTest` for its
+regression suite.
 
 Core invokes the root `:unitCheck` explicitly, avoiding Gradle's recursive bare
 task-name selection of demo gates. Slow Gradle-backed consumer regressions are
@@ -443,15 +449,23 @@ preventing the inner fixture from confirming retirement. The original build-logi
 resource gate and reserve remain intact; consumer tests retain their former Core
 budgets. Diagnostics also retain their JUnit/HTML.
 
-Go validation installs Go from the canonical module's directive and pins
-`govulncheck` v1.9.0. Race tests and vulnerability scans run serially for both
-agentless modules when either tree, the CI workflow or resource wrapper changes.
-Unrelated changes skip those steps, not the required job. Both modules are checked
-even if one fails; any test, scanner, vulnerability or resource failure blocks the
-publication join. The job bounds Go concurrency/memory and uses the existing
+Go validation is opt-in through the `enable_go_validation` workflow input or the
+`ENABLE_GO_VALIDATION` repository variable. An opted-in job installs Go from the
+canonical module and runs its internal bridge race tests with `GOPROXY=off`.
+It also runs race tests and scans for both agentless modules with `govulncheck`
+v1.9.0. The repository variable limits work to changes in either tree, the CI
+workflow or the resource wrapper. Manual opt-in runs regardless of changed paths.
+The paired module checks collect failures from both modules. Any bridge test,
+module test, scanner, vulnerability or resource failure blocks the publication join.
+The job bounds Go concurrency/memory and uses the existing
 resource probe. `make unit` propagates the prepared modfile to capture-test child
 commands; `make vuln` scans that same graph. No vulnerability suppressions or
 report-only success fallback are configured.
+
+The Tier E C++ agent uses explicit Gradle tasks such as
+`:profiler:tierENativeBuild` and `:profiler:tierETrustworthyNativeBuild`.
+Routine verification does not select these tasks. Gradle can reuse the compiled
+artifacts when the native sources, build profile, and toolchain inputs match.
 
 Explicit HotSpot native acceptance starts a fixture-owned idle container, then
 supervises the actual collector with `docker exec -i`. Collector exit and joined
@@ -668,7 +682,8 @@ match. Run `./gradlew :platform:verifyCAbi` to execute the current probe and pri
 its observations. Run independent Gradle invocations that share the Platform
 output directory serially. Concurrent invocations need separate checkout copies.
 
-The Core CI job runs `bash scripts/tests/c_abi_oracle_cache_test.sh`. The script
+The Build Logic Validation job runs `bash scripts/tests/c_abi_oracle_cache_test.sh`
+in parallel with Core. The script
 uses the real Platform tasks in a checkout copy and checks unchanged test reuse
 under Configuration Cache replay, header invalidation, compiler and probe
 failure, and the two Kotlin ABI test entry points.

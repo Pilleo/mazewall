@@ -160,6 +160,14 @@ tasks.register<JavaExec>("ciCachePolicyTest") {
         layout.projectDirectory.file("../scripts/test_security_snapshot.py"),
     ).withPropertyName("securitySnapshotPolicyInputs").withPathSensitivity(PathSensitivity.RELATIVE)
 }
+tasks.register<JavaExec>("checkCiCachePolicy") {
+    group = "verification"
+    description = "Validates the repository workflows and their shared policy inputs."
+    dependsOn(tasks.named(verification.classesTaskName))
+    classpath = verification.runtimeClasspath
+    mainClass.set("io.mazewall.build.CheckCiCachePolicyKt")
+    args(layout.projectDirectory.dir("..").asFile.absolutePath)
+}
 tasks.register<JavaExec>("securitySnapshotVerificationTest") {
     dependsOn(tasks.named(verification.classesTaskName))
     classpath = verification.runtimeClasspath

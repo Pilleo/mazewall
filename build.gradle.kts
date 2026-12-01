@@ -186,13 +186,14 @@ tasks.named("check") {
     dependsOn(checkGradleLazyResolution)
 }
 
-tasks.register<io.mazewall.build.CheckCiCachePolicy>("checkCiCachePolicy") {
+tasks.register<GradleBuild>("checkCiCachePolicy") {
     group = "verification"
-    description = "Verifies host/container and mutable dependency-data cache ownership in CI."
-    workflow.set(layout.projectDirectory.file(".github/workflows/ci.yml"))
+    description = "Runs the workflow policy verifier from the build-logic verification sources."
+    setDir(layout.projectDirectory.dir("buildSrc").asFile)
+    setBuildName("ci-workflow-policy")
+    setTasks(listOf("checkCiCachePolicy"))
+    startParameter.maxWorkerCount = 1
 }
-
-tasks.named("check") { dependsOn("checkCiCachePolicy") }
 
 tasks.named<Test>("test") {
     inputs
@@ -949,7 +950,6 @@ tasks.register("unitCheck") {
                             "spotbugsMain",
                             "detektWarningRatchet",
                             "checkGradleLazyResolution",
-                            "checkCiCachePolicy",
                             "validateBacklogIndex",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",

@@ -172,8 +172,6 @@ jobs:
                   set -o pipefail
                   mkdir -p build/reports/ci-resources
                   ./gradlew :unitCheck :verifyGradleReproducibility --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/core-host.log
-            - name: Run C ABI oracle cache regression
-              run: bash scripts/tests/c_abi_oracle_cache_test.sh
             - name: Prove configuration-cache reuse
               run: |
                   set -o pipefail
@@ -318,30 +316,6 @@ jobs:
               uses: actions/checkout@v6
             - name: Validate Workflow and Action YAML
               run: ruby scripts/check_ci_workflows.rb
-            - name: Check Internal HotSpot Bridge Changes
-              id: hotspot_bridge_changes
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: |
-                      sdk:
-                          - 'profiler/hotspot-agentless/internal/bridge/**'
-                          - 'profiler/hotspot-agentless/go.mod'
-                          - '.github/workflows/ci.yml'
-            - name: Set up Go for the Internal HotSpot Bridge
-              if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-              uses: actions/setup-go@v6
-              with:
-                  go-version-file: profiler/hotspot-agentless/go.mod
-                  cache: false
-            - name: Test the Internal HotSpot Bridge
-              if: steps.hotspot_bridge_changes.outputs.sdk == 'true'
-              working-directory: profiler/hotspot-agentless
-              env:
-                  GOWORK: 'off'
-                  GOPROXY: 'off'
-                  GOTOOLCHAIN: local
-                  GOFLAGS: -buildvcs=false
-              run: go test -race ./internal/bridge/... -count=1
             - name: Set up JDK 25
               uses: actions/setup-java@v5
               with:
@@ -358,6 +332,8 @@ jobs:
                   python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/build-logic.json -- ./gradlew :buildLogicCheck --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel 2>&1 | tee build/reports/ci-resources/build-logic.log
             - name: Run Consumer Build Logic Regressions
               run: ./gradlew :consumerBuildLogicTest --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel
+            - name: Run C ABI oracle cache regression
+              run: bash scripts/tests/c_abi_oracle_cache_test.sh
             - name: Upload Build Logic Diagnostics
               if: always()
               uses: actions/upload-artifact@v4
@@ -571,6 +547,13 @@ jobs:
                   cache-dependency-path: |
                       profiler/hotspot-agentless/go.sum
                       profiler/experiments/hotspot-agentless/go.sum
+            - name: Test the Internal HotSpot Bridge
+              if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
+              working-directory: profiler/hotspot-agentless
+              env:
+                  GOPROXY: 'off'
+                  GOFLAGS: -buildvcs=false
+              run: go test -race ./internal/bridge/... -count=1
             - name: Install Pinned Vulnerability Scanner
               if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
               run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0

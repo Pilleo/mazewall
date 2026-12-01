@@ -24,7 +24,8 @@ public abstract class ManagedFixtureClasspathArgumentProvider implements Command
     @InputFile @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getFixtureJar();
 
-    @InputFiles @PathSensitive(PathSensitivity.ABSOLUTE)
+    // Dependency selection uses exact filenames. Resolve each launch path against the current Gradle home.
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract ConfigurableFileCollection getRuntimeFiles();
 
     @Override
