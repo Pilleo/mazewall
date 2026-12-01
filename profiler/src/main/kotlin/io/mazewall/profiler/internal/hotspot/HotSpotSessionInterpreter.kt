@@ -12,6 +12,7 @@ internal class HotSpotSessionInterpreter(
     limits: HotSpotReplayLimits,
     timing: HotSpotCollectorTiming,
     expectation: HotSpotCaptureExpectation = HotSpotCaptureExpectation.Strict,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     private val machine = HotSpotSessionMachine(timing.startupNanos, timing.sessionNanos, timing.stopNanos)
     private val current = AtomicReference<HotSpotSessionState>(HotSpotSessionState.Created)
@@ -25,7 +26,7 @@ internal class HotSpotSessionInterpreter(
 
     @Synchronized
     fun event(event: HotSpotSessionEvent): List<HotSpotSessionEffect> {
-        val transition = machine.evaluate(current.get(), event, System.nanoTime())
+        val transition = machine.evaluate(current.get(), event, nanoTime())
         current.set(transition.state)
         return transition.effects
     }

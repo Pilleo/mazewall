@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -279,19 +280,29 @@ class HotSpotSessionLifecycleTest {
                 return HeldStdoutProcess(child, entered, release)
             }
         }
+        val timing = HotSpotCollectorTiming(stopNanos = 100_000_000L)
+        val clock = AtomicReference<() -> Long>(System::nanoTime)
         val owner = HotSpotCollectorProcess.attach(
             argv,
             123,
             456uL,
             launcher,
-            HotSpotCollectorTiming(stopNanos = 100_000_000L),
+            timing,
+            nanoTime = { clock.get()() },
         )
+        val frozenAt = System.nanoTime()
+        clock.set { frozenAt }
+        val pool = Executors.newSingleThreadExecutor()
         var primaryError: Throwable? = null
         try {
-            val failure = org.junit.jupiter.api.Assertions.assertThrows(HotSpotSessionFailure::class.java) {
-                owner.finish()
+            val finish = pool.submit<HotSpotSessionFailure> {
+                assertFailsWith<HotSpotSessionFailure> { owner.finish() }
             }
-            assertTrue(entered.await(0, TimeUnit.SECONDS), "Actual stdout EOF gate must have been entered")
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "Actual stdout EOF gate must be entered before advancing time")
+            assertFalse(finish.isDone, "Finish must still be waiting while the clock is frozen")
+            val resumedAt = System.nanoTime()
+            clock.set { frozenAt + timing.stopNanos + (System.nanoTime() - resumedAt) }
+            val failure = finish.get(5, TimeUnit.SECONDS)
             assertTrue(failure.snapshot.pendingOwnership)
             assertIs<HotSpotSessionState.Failed>(failure.snapshot.state)
 
@@ -309,10 +320,12 @@ class HotSpotSessionLifecycleTest {
         } catch (t: Throwable) {
             primaryError = t
         } finally {
+            clock.set(System::nanoTime)
             cleanupSession(
                 release = release,
                 owner = owner,
                 childRef = childRef,
+                pool = pool,
                 primaryError = primaryError,
                 extraChecks = {
                     assertIs<HotSpotSessionState.Failed>(owner.snapshot().state)
