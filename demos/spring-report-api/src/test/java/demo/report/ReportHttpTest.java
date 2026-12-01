@@ -135,8 +135,9 @@ class ReportHttpTest {
         Path log = root.resolve("invalid-command.log");
         Process process = launch("serve", "0").redirectInput(command.toFile()).redirectOutput(log.toFile()).start();
         try {
-            assertTrue(process.waitFor(30, TimeUnit.SECONDS));
+            boolean exited = process.waitFor(30, TimeUnit.SECONDS);
             String output = Files.readString(log);
+            assertTrue(exited, () -> "Spring child did not exit within 30 seconds. Child log:\n" + output);
             assertNotEquals(0, process.exitValue(), output);
             assertTrue(output.contains("REPORT_READY port=") && output.contains("REPORT_RETIRED actualWorker="), output);
             assertEquals(1, output.lines().filter(line -> line.contains("java.lang.IllegalArgumentException: Send drain or stop on owned stdin")).count(), output);

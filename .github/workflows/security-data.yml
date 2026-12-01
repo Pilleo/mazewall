@@ -64,7 +64,7 @@ jobs:
             - name: Setup Gradle
               uses: gradle/actions/setup-gradle@v6
               with:
-                  cache-read-only: false
+                  cache-read-only: ${{ github.event_name == 'workflow_run' }}
                   gradle-home-cache-excludes: dependency-check-data
             - name: Compute Security Data Metadata
               id: security_metadata
@@ -135,14 +135,14 @@ jobs:
                   ARTIFACT_ID: ${{ steps.security_artifact_upload.outputs.artifact-id }}
               run: '[[ "${ARTIFACT_ID:-}" =~ ^[1-9][0-9]*$ ]]'
             - name: Save Completed Security Data
-              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
               uses: actions/cache/save@v4
               with:
                   path: ${{ steps.security_metadata.outputs.data_dir }}
                   key: ${{ steps.security_restore.outputs.cache-primary-key }}
             - name: Look Up Completed Security Snapshot
               id: security_snapshot_lookup
-              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
               uses: actions/cache/restore@v4
               with:
                   path: ${{ steps.security_metadata.outputs.data_dir }}
@@ -150,7 +150,7 @@ jobs:
                   lookup-only: true
                   fail-on-cache-miss: true
             - name: Require Completed Security Snapshot
-              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.security_update.outcome == 'success' && steps.updated_ownership.outcome == 'success' && steps.verified_snapshot.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
               env:
                   CACHE_HIT: ${{ steps.security_snapshot_lookup.outputs.cache-hit }}
               run: test "${CACHE_HIT:-}" = true
