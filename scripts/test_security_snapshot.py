@@ -48,7 +48,9 @@ class SnapshotControls(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.output = self.root / 'output'
-        self.env = dict(os.environ, GITHUB_OUTPUT=str(self.output), SNAPSHOT_PREFIX=PREFIX)
+        self.env = dict(os.environ, GITHUB_OUTPUT=str(self.output), SNAPSHOT_PREFIX=PREFIX,
+                        SNAPSHOT_DESTINATION=str(self.root / 'db'))
+        self.env.pop('SNAPSHOT_CHECK_ONLY', None)
         self.env.pop('SNAPSHOT_ALLOW_MISSING', None)
         self.env.pop('SNAPSHOT_WAIT_FOR_FRESH', None)
 
@@ -65,6 +67,10 @@ class SnapshotControls(unittest.TestCase):
 
     def test_trusted_updater_and_legacy_bootstrap(self):
         self.assertEqual(self.select(candidate()).returncode, 0)
+        automatic = candidate()
+        for part in ('run', 'attempt'):
+            automatic[part]['event'] = 'workflow_run'
+        self.assertEqual(self.select(automatic).returncode, 0)
         legacy = candidate()
         for part in ('run', 'attempt'):
             legacy[part].update(workflow_id=102, event='push')
@@ -106,15 +112,17 @@ class SnapshotControls(unittest.TestCase):
         harness = r"""
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const scenario = process.argv[2];
-const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}}};
+const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}},
+  eventName: scenario.startsWith('discovery') ? 'pull_request' : 'manual'};
 const github = {
   rest: {
     actions: {
       getWorkflow: async () => ({data: {id: 101}}),
       listWorkflowRuns: async () => ({data: {workflow_runs: [{
-        id: 64, workflow_id: 101, event: 'schedule', head_branch: 'master',
+        id: 64, workflow_id: 101, event: 'workflow_run', head_branch: 'master',
         repository: {id: 1}, head_repository: {id: 1}, head_sha: 'a'.repeat(40),
-        status: scenario === 'idle' ? 'completed' : 'in_progress',
+        status: scenario === 'idle' || scenario === 'discovery-timeout' ||
+          (scenario === 'discovery-recovered' && calls === 1) ? 'completed' : 'pending',
       }]}}),
     },
     repos: {
@@ -129,12 +137,15 @@ let waited = 0;
 const exec = {exec: async () => {
   calls++;
   if (scenario === 'error') return 1;
-  return scenario === 'recovered' && calls === 2 ? 0 : 75;
+  return (scenario === 'recovered' && calls === 2) ||
+    (scenario === 'discovery-recovered' && calls === 3) ? 0 : 75;
 }};
 Date.now = () => waited;
 const sleep = (resolve, milliseconds) => { waited += milliseconds; resolve(); };
 const expect = (succeeded) => {
   const expected = scenario === 'recovered' ? [true, 2, 30000]
+    : scenario === 'discovery-recovered' ? [true, 3, 60000]
+    : scenario === 'discovery-timeout' ? [false, 3, 60000]
     : scenario === 'timeout' ? [false, 11, 300000] : [false, 1, 0];
   if (succeeded !== expected[0] || calls !== expected[1] || waited !== expected[2]) process.exit(1);
 };
@@ -146,11 +157,44 @@ new AsyncFunction('require', 'context', 'github', 'exec', 'setTimeout', JSON.par
   });
 """
         env = dict(self.env, RUNNER_TEMP=str(self.root), SNAPSHOT_WAIT_FOR_FRESH='true')
-        for scenario in ('recovered', 'timeout', 'error', 'idle', 'incompatible'):
+        for scenario in ('recovered', 'timeout', 'error', 'idle', 'incompatible',
+                         'discovery-recovered', 'discovery-timeout'):
             with self.subTest(scenario=scenario):
                 result = subprocess.run(['node', '-e', harness, json.dumps(selection_script()), scenario],
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_check_only_requests_refresh_with_less_than_thirty_minutes_left(self):
+        harness = r"""
+const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+const {execFileSync} = require('node:child_process');
+const item = JSON.parse(process.argv[2]);
+const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}}};
+const github = {rest: {actions: {
+  getWorkflow: async ({workflow_id}) => ({data: {id: workflow_id === 'ci.yml' ? 102 : 101}}),
+  getWorkflowRun: async () => ({data: item.run}),
+  getWorkflowRunAttempt: async () => ({data: item.attempt}),
+}}, paginate: async () => item ? [item.artifact] : []};
+const exec = {exec: async (_, args) => {
+  try { execFileSync(process.env.TEST_PYTHON, args, {stdio: 'pipe'}); return 0; }
+  catch (error) { return error.status; }
+}};
+const core = {setOutput: (name, value) => console.log(name + '=' + value)};
+new AsyncFunction('require', 'context', 'github', 'exec', 'core', JSON.parse(process.argv[1]))(
+  require, context, github, exec, core).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        env = dict(self.env, RUNNER_TEMP=str(self.root), TEST_PYTHON=sys.executable,
+                   SNAPSHOT_CHECK_ONLY='true', SNAPSHOT_DESTINATION='')
+        for age, needed in ((None, True), (200, False), (220, True)):
+            with self.subTest(age=age):
+                item = candidate() if age is not None else None
+                if item:
+                    item['artifact']['created_at'] = (datetime.now(timezone.utc) - timedelta(minutes=age)).isoformat()
+                result = subprocess.run(['node', '-e', harness, json.dumps(selection_script()), json.dumps(item)],
+                                        env=env, cwd=SCRIPT.parent.parent, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), f'refresh-needed={str(needed).lower()}')
+        self.assertEqual(self.select(item).returncode, 0)
 
     def test_reject_untrusted_or_inconsistent_producers(self):
         changes = [

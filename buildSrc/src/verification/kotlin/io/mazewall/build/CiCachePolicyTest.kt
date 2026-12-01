@@ -758,7 +758,7 @@ object CiCachePolicyTest {
         }
         val restoreAction = repository.resolve(".github/actions/restore-security-snapshot/action.yml").readText()
         check(securitySnapshotRestorePolicyValid(restoreAction)) { "Valid snapshot restore action rejected" }
-        for (required in listOf("getWorkflowRunAttempt", "SNAPSHOT_DIGEST", "default: 'false'")) {
+        for (required in listOf("getWorkflowRunAttempt", "SNAPSHOT_DIGEST", "default: 'false'", "inputs.check-only != 'true'")) {
             check(!securitySnapshotRestorePolicyValid(restoreAction.replace(required, "removed-contract"))) {
                 "Snapshot restore policy accepted removal of $required"
             }
@@ -770,6 +770,8 @@ object CiCachePolicyTest {
         check(securityUpdaterPolicyViolations(updater).isEmpty()) { "Valid updater rejected" }
         for (required in listOf(
             "schedule:", "workflow_dispatch:", "github.event.repository.default_branch", "cancel-in-progress: false",
+            "queue: max", "types: [in_progress]", "github.event.workflow_run.repository.id", "github.event.workflow_run.path",
+            "ref: ${'$'}{{ github.sha }}", "check-only: 'true'", "needs.check-freshness.outputs.refresh-needed == 'true'",
             "steps.security_restore.outputs.cache-matched-key == ''", "allow-missing: 'true'",
             "-Pmazewall.securitySnapshotUpdate=true", "check-records security-update.log", "verifySecuritySnapshot",
             "!cancelled()", "steps.security_update.outcome == 'success'", "steps.updated_ownership.outcome == 'success'",

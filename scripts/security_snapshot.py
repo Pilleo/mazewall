@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import tomllib
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -68,6 +69,20 @@ def unpack(archive, destination, digest):
                         shutil.copyfileobj(incoming, outgoing, length=1048576)
 
 mode = sys.argv[1]
+if mode in ('prefix', 'metadata'):
+    with open('gradle/libs.versions.toml', 'rb') as catalog:
+        version = tomllib.load(catalog)['versions']['dependencyCheck']
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+(?:-[A-Za-z0-9.]+)?', version):
+        raise SystemExit('Unsafe Dependency-Check version')
+    prefix = f"dc-data-v1-{os.environ['RUNNER_OS']}-{os.environ['RUNNER_ARCH']}-dc{version}_"
+    if mode == 'metadata':
+        home = os.environ['GRADLE_USER_HOME']
+        if not Path(home).is_absolute() or any(char in home for char in '\r\n'):
+            raise SystemExit('Expected absolute GRADLE_USER_HOME')
+        print(f'data_dir={Path(home) / "dependency-check-data"}')
+        print(f"key={prefix}{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}")
+    print(f'prefix={prefix}')
+    raise SystemExit(0)
 if mode == 'check-records':
     with Path(sys.argv[2]).open(encoding='utf-8', errors='replace') as log:
         if any('Failed to process CVE-' in line for line in log):
@@ -112,7 +127,7 @@ if mode == 'select':
             continue
         if origin.get('id') != run_id or origin.get('repository_id') != repository_id or origin.get('head_repository_id') != repository_id or origin.get('head_sha') != run.get('head_sha') or origin.get('head_branch') != run.get('head_branch'):
             continue
-        trusted = ((workflow_ids.get('updater') is not None and run.get('workflow_id') == workflow_ids['updater'] and run.get('event') in ('schedule', 'workflow_dispatch')) or
+        trusted = ((workflow_ids.get('updater') is not None and run.get('workflow_id') == workflow_ids['updater'] and run.get('event') in ('schedule', 'workflow_dispatch', 'workflow_run')) or
                    (run.get('workflow_id') == workflow_ids['legacy_ci'] and run.get('event') == 'push'))
         if trusted:
             candidates.append((created, artifact['id'], name, run_id, artifact.get('digest'), artifact['size_in_bytes']))
