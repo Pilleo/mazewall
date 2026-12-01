@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 351 | *Total Resolved Issues:* 836
+*Total Active Issues:* 353 | *Total Resolved Issues:* 836
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -136,6 +136,8 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| [issue-20261201-233514-786](issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md) | Refuse portal worker spawn after this JVM applies a MazeWall filter | high | portal-runtime |
+| [issue-20261201-233548-428](issue-20261201-233548-428-state-the-security-primitives-portal-release-bound.md) | State the security-primitives portal release boundary | medium | portal-runtime |
 | Archived [issue-20261201-010421-898](resolved/issue-20261201-010421-898-make-the-hotspot-held-stdout-deadline-test-determi.md) | Make the HotSpot held stdout deadline test deterministic (resolved 2026-12-01) | high | profiler |
 | Archived [issue-20261126-172817-960](resolved/issue-20261126-172817-960-close-the-raw-memorysegment-escape-on-sock-filter-.md) | Close the raw MemorySegment escape on sock_filter so a widened k does not compile (resolved 2026-11-26) | high | core |
 | [issue-20261121-175747-959](issue-20261121-175747-959-add-oci-container-seccomp-profile-and-no-new-privs.md) | Add OCI container seccomp profile and no_new_privs matrix integration tests for mazewall-lockdown | high | core |

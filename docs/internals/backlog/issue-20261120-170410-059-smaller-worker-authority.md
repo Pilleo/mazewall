@@ -1,7 +1,7 @@
 ---
 title: "Smaller worker authority"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -15,6 +15,8 @@ open_questions: false
 
 **Context:**
 Allow workload-specific filesystem and network capabilities rather than one broad permission set; preserve legitimate operation through narrowly scoped grants. (Java4Shell-roadmap P2 #14)
+
+**Release boundary (2026-12-02):** Named per-workload sandbox presets are outside the security-primitives release. Workers keep the fixed baseline. See [issue-20261201-233548-428](issue-20261201-233548-428-state-the-security-primitives-portal-release-bound.md). Reopen this only when a workload cannot run on that baseline and a reviewed authority variant is designed.
 
 **Needed:**
 1. Define the workload-specific authority requirements for the intended Portal workload.
