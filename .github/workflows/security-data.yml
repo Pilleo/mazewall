@@ -4,20 +4,58 @@ on:
         - cron: '17 * * * *'
         - cron: '47 * * * *'
     workflow_dispatch:
+    workflow_run:
+        workflows: [CI]
+        types: [in_progress]
 concurrency:
     group: security-data-updater
     cancel-in-progress: false
+    queue: max
 permissions:
     contents: read
     actions: read
 jobs:
+    check-freshness:
+        if: >-
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+            github.event_name == 'workflow_run' &&
+            github.event.workflow_run.repository.id == github.event.repository.id &&
+            github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+            contains(fromJSON('["pull_request", "push", "workflow_dispatch"]'), github.event.workflow_run.event)
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        outputs:
+            refresh-needed: ${{ steps.snapshot.outputs.refresh-needed }}
+        steps:
+            - name: Checkout Default Branch Revision
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Compute Security Data Prefix
+              id: metadata
+              run: python3 scripts/security_snapshot.py prefix >> "$GITHUB_OUTPUT"
+            - name: Check Security Snapshot Freshness
+              id: snapshot
+              uses: ./.github/actions/restore-security-snapshot
+              with:
+                  prefix: ${{ steps.metadata.outputs.prefix }}
+                  check-only: 'true'
     update:
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        needs: [check-freshness]
+        if: >-
+            !cancelled() &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+            (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+             (needs.check-freshness.result == 'success' && needs.check-freshness.outputs.refresh-needed == 'true'))
         runs-on: ubuntu-26.04
         timeout-minutes: 180
         steps:
             - name: Checkout Code
               uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
             - name: Set up JDK 25
               uses: actions/setup-java@v5
               with:
@@ -30,27 +68,7 @@ jobs:
                   gradle-home-cache-excludes: dependency-check-data
             - name: Compute Security Data Metadata
               id: security_metadata
-              run: |
-                  python3 - <<'PY'
-                  import os
-                  import re
-                  import tomllib
-                  from pathlib import Path
-
-                  with open('gradle/libs.versions.toml', 'rb') as catalog:
-                      version = tomllib.load(catalog)['versions']['dependencyCheck']
-                  if not isinstance(version, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+(?:-[A-Za-z0-9.]+)?', version):
-                      raise SystemExit('Unsafe Dependency-Check version')
-                  home = os.environ['GRADLE_USER_HOME']
-                  if not Path(home).is_absolute() or any(char in home for char in '\r\n'):
-                      raise SystemExit('Expected absolute GRADLE_USER_HOME')
-                  prefix = f"dc-data-v1-{os.environ['RUNNER_OS']}-{os.environ['RUNNER_ARCH']}-dc{version}_"
-                  key = f"{prefix}{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-                  with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-                      print(f'data_dir={Path(home) / "dependency-check-data"}', file=output)
-                      print(f'prefix={prefix}', file=output)
-                      print(f'key={key}', file=output)
-                  PY
+              run: python3 scripts/security_snapshot.py metadata >> "$GITHUB_OUTPUT"
             - name: Restore Security Data
               id: security_restore
               uses: actions/cache/restore@v4

@@ -505,7 +505,7 @@ internal fun securitySnapshotRestorePolicyValid(action: String): Boolean {
     return "using: composite" in action && "continue-on-error:" !in action &&
         "default: 'false'" in action &&
         "SNAPSHOT_ALLOW_MISSING: ${'$'}{{ inputs.allow-missing }}" in selector &&
-        "if: steps.security_artifact.outputs.artifact_id != ''" in download &&
+        "if: inputs.check-only != 'true' && steps.security_artifact.outputs.artifact_id != ''" in download &&
         "if: steps.security_artifact_download.outcome == 'success'" in restore &&
         listOf("getWorkflow", "getWorkflowRunAttempt", "security-data.yml", "ci.yml", "error.status !== 404", "throw error", "scripts/security_snapshot.py", "origin.repository_id !== repositoryId", "origin.head_repository_id !== repositoryId", "origin.head_branch !== defaultBranch", "!trustedWorkflow", "run.head_sha !== origin.head_sha", "Number(match[2]) > run.run_attempt").all { it in selector } &&
         listOf("archiveSize > 2147483648", "bytes > archiveSize", "bytes !== archiveSize", "parseSuccessResponseBody: false", "flags: 'wx'").all { it in download } &&
@@ -515,10 +515,23 @@ internal fun securitySnapshotRestorePolicyValid(action: String): Boolean {
 internal fun securityUpdaterPolicyViolations(workflow: String): List<String> {
     val failures = mutableListOf<String>()
     fun require(condition: Boolean, reason: String) { if (!condition) failures.add(reason) }
-    require("schedule:" in workflow && "workflow_dispatch:" in workflow && "pull_request:" !in workflow, "events")
-    require("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in workflow, "default branch")
-    require("group: security-data-updater" in workflow && "cancel-in-progress: false" in workflow, "concurrency")
+    require("schedule:" in workflow && "workflow_dispatch:" in workflow && "pull_request:" !in workflow &&
+        "workflow_run:\n        workflows: [CI]\n        types: [in_progress]" in workflow, "events")
+    require("permissions:\n    contents: read\n    actions: read\njobs:" in workflow, "read-only permissions")
+    require("group: security-data-updater" in workflow && "cancel-in-progress: false" in workflow &&
+        "queue: max" in workflow, "concurrency")
+    val defaultBranch = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    val probe = workflowJob(workflow, "check-freshness")
+    require(listOf(defaultBranch, "github.event_name == 'workflow_run'",
+        "github.event.workflow_run.repository.id == github.event.repository.id",
+        "github.event.workflow_run.path == '.github/workflows/ci.yml'",
+        "check-only: 'true'").all { it in probe }, "trusted automatic freshness check")
     val job = workflowJob(workflow, "update")
+    require(listOf(defaultBranch, "needs: [check-freshness]", "needs.check-freshness.result == 'success'",
+        "needs.check-freshness.outputs.refresh-needed == 'true'").all { it in job }, "refresh eligibility")
+    for (checkout in listOf(workflowStep(probe, "Checkout Default Branch Revision"), workflowStep(job, "Checkout Code"))) {
+        require("ref: ${'$'}{{ github.sha }}" in checkout && "persist-credentials: false" in checkout, "trusted checkout")
+    }
     val restore = workflowStep(job, "Restore Security Data")
     val seed = workflowStep(job, "Seed Security Data from Retained Snapshot")
     require("id: security_restore" in restore && "uses: actions/cache/restore@" in restore, "cache restore")

@@ -6,13 +6,20 @@ inputs:
         required: true
     destination:
         description: Empty or absent Dependency-Check data directory
-        required: true
+        required: false
+    check-only:
+        description: Check snapshot metadata for a refresh due within 30 minutes without downloading data
+        default: 'false'
     allow-missing:
         description: Allow a cold update if there is no compatible trusted artifact
         default: 'false'
     wait-for-fresh:
-        description: Wait up to five minutes if a compatible trusted refresh is active
+        description: Wait up to five minutes for a compatible trusted refresh
         default: 'false'
+outputs:
+    refresh-needed:
+        description: Whether check-only mode found no compatible snapshot with 30 minutes of headroom
+        value: ${{ steps.security_artifact.outputs.refresh-needed }}
 runs:
     using: composite
     steps:
@@ -21,6 +28,8 @@ runs:
           uses: actions/github-script@v8
           env:
               SNAPSHOT_PREFIX: ${{ inputs.prefix }}
+              SNAPSHOT_DESTINATION: ${{ inputs.destination }}
+              SNAPSHOT_CHECK_ONLY: ${{ inputs.check-only }}
               SNAPSHOT_ALLOW_MISSING: ${{ inputs.allow-missing }}
               SNAPSHOT_WAIT_FOR_FRESH: ${{ inputs.wait-for-fresh }}
           with:
@@ -28,6 +37,12 @@ runs:
                   const fs = require('node:fs');
                   const path = require('node:path');
                   const {owner, repo} = context.repo;
+                  const checkOnly = process.env.SNAPSHOT_CHECK_ONLY === 'true';
+                  const waitForFresh = process.env.SNAPSHOT_WAIT_FOR_FRESH === 'true';
+                  if (checkOnly && (waitForFresh || process.env.SNAPSHOT_ALLOW_MISSING === 'true')) {
+                    throw new Error('Snapshot freshness checks cannot wait or allow missing data');
+                  }
+                  if (!checkOnly && !process.env.SNAPSHOT_DESTINATION) throw new Error('Snapshot destination is required');
                   const legacy = (await github.rest.actions.getWorkflow({owner, repo, workflow_id: 'ci.yml'})).data.id;
                   let updater;
                   try {
@@ -37,12 +52,15 @@ runs:
                     updater = null;
                   }
                   if (!Number.isSafeInteger(legacy) || legacy <= 0 || (updater !== null && (!Number.isSafeInteger(updater) || updater <= 0))) throw new Error('Invalid trusted workflow identity');
+                  const updaterEvents = ['schedule', 'workflow_dispatch', 'workflow_run'];
                   const prefix = 'security-snapshot-' + process.env.SNAPSHOT_PREFIX;
                   const select = async () => {
                     const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {owner, repo, per_page: 100});
+                    const refreshCutoff = Date.now() - 210 * 60 * 1000;
                     const candidates = [];
                     for (const artifact of artifacts) {
                       if (!artifact.name.startsWith(prefix) || artifact.expired || !Number.isSafeInteger(artifact.workflow_run?.id)) continue;
+                      if (checkOnly && !(Date.parse(artifact.created_at) > refreshCutoff)) continue;
                       const origin = artifact.workflow_run;
                       const runId = origin.id;
                       const repositoryId = context.payload.repository.id;
@@ -53,7 +71,7 @@ runs:
                       if (!match || Number(match[1]) !== runId || !Number.isSafeInteger(Number(match[2]))) continue;
                       const run = (await github.rest.actions.getWorkflowRun({owner, repo, run_id: runId})).data;
                       const trustedWorkflow = (run.workflow_id === legacy && run.event === 'push') ||
-                        (updater !== null && run.workflow_id === updater && ['schedule', 'workflow_dispatch'].includes(run.event));
+                        (updater !== null && run.workflow_id === updater && updaterEvents.includes(run.event));
                       if (!trustedWorkflow || run.id !== runId || run.repository?.id !== repositoryId ||
                           run.head_repository?.id !== repositoryId || run.head_branch !== defaultBranch ||
                           run.head_sha !== origin.head_sha || !Number.isSafeInteger(run.run_attempt) ||
@@ -77,10 +95,10 @@ runs:
                       Number.isSafeInteger(run.id) && run.id > 0 && run.workflow_id === updater &&
                       run.repository?.id === repositoryId && run.head_repository?.id === repositoryId &&
                       run.head_branch === branch && /^[a-f0-9]{40}$/.test(run.head_sha) &&
-                      ['schedule', 'workflow_dispatch'].includes(run.event));
+                      updaterEvents.includes(run.event));
                     const latest = trusted[0]?.id ?? 'unavailable';
                     for (const run of trusted) {
-                      if (!['in_progress', 'queued'].includes(run.status)) continue;
+                      if (!['in_progress', 'queued', 'pending', 'requested'].includes(run.status)) continue;
                       const {data: catalog} = await github.rest.repos.getContent({
                         owner, repo, ref: run.head_sha, path: 'gradle/libs.versions.toml',
                       });
@@ -93,25 +111,35 @@ runs:
                     }
                     return {latest, active: null};
                   };
-                  const waitForFresh = process.env.SNAPSHOT_WAIT_FOR_FRESH === 'true';
-                  const deadline = Date.now() + 5 * 60 * 1000;
+                  if (checkOnly) {
+                    const result = await select();
+                    if (result !== 0 && result !== 75) throw new Error('Trusted security snapshot validation failed');
+                    core.setOutput('refresh-needed', result === 75);
+                    return;
+                  }
+                  const started = Date.now();
+                  const deadline = started + 5 * 60 * 1000;
+                  const discoveryDeadline = started + 60_000;
                   while (true) {
                     const result = await select();
                     if (result === 0) break;
                     if (result !== 75) throw new Error('Trusted security snapshot validation failed');
                     const {latest, active} = await refreshStatus();
                     const recovery = 'Refresh with gh workflow run security-data.yml --ref ' + context.payload.repository.default_branch + ', then rerun the failed job.';
-                    if (!waitForFresh || active === null) {
+                    const discovering = updater !== null && ['pull_request', 'push', 'workflow_dispatch'].includes(context.eventName) &&
+                      Date.now() < discoveryDeadline;
+                    if (!waitForFresh || (active === null && !discovering)) {
                       throw new Error('No fresh trusted security snapshot or compatible refresh. Latest updater run: ' + latest + '. ' + recovery);
                     }
                     const remaining = deadline - Date.now();
                     if (remaining <= 0) throw new Error('No fresh security snapshot within five minutes. Updater run: ' + active + '. ' + recovery);
-                    console.log('Waiting for trusted Security Data run ' + active + ' to publish a verified snapshot');
+                    console.log(active === null ? 'Waiting for GitHub to start automatic Security Data recovery' :
+                      'Waiting for trusted Security Data run ' + active + ' to publish a verified snapshot');
                     await new Promise(resolve => setTimeout(resolve, Math.min(30_000, remaining)));
                   }
         - name: Download Retained Security Snapshot
           id: security_artifact_download
-          if: steps.security_artifact.outputs.artifact_id != ''
+          if: inputs.check-only != 'true' && steps.security_artifact.outputs.artifact_id != ''
           uses: actions/github-script@v8
           env:
               SNAPSHOT_ARTIFACT_ID: ${{ steps.security_artifact.outputs.artifact_id }}

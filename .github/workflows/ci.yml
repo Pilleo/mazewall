@@ -419,27 +419,7 @@ jobs:
                   gradle-home-cache-excludes: dependency-check-data
             - name: Compute Security Data Metadata
               id: security_metadata
-              run: |
-                  python3 - <<'PY'
-                  import os
-                  import re
-                  import tomllib
-                  from pathlib import Path
-
-                  with open('gradle/libs.versions.toml', 'rb') as catalog:
-                      version = tomllib.load(catalog)['versions']['dependencyCheck']
-                  if not isinstance(version, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+(?:-[A-Za-z0-9.]+)?', version):
-                      raise SystemExit('Unsafe Dependency-Check version')
-                  home = os.environ['GRADLE_USER_HOME']
-                  if not Path(home).is_absolute() or any(char in home for char in '\r\n'):
-                      raise SystemExit('Expected absolute GRADLE_USER_HOME')
-                  prefix = f"dc-data-v1-{os.environ['RUNNER_OS']}-{os.environ['RUNNER_ARCH']}-dc{version}_"
-                  key = f"{prefix}{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-                  with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-                      print(f'data_dir={Path(home) / "dependency-check-data"}', file=output)
-                      print(f'prefix={prefix}', file=output)
-                      print(f'key={key}', file=output)
-                  PY
+              run: python3 scripts/security_snapshot.py metadata >> "$GITHUB_OUTPUT"
             - name: Test Security Snapshot Controls
               if: steps.filter.outputs.code == 'true'
               run: python3 scripts/test_security_snapshot.py
