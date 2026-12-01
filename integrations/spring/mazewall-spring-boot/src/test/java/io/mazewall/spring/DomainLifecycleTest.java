@@ -10,8 +10,79 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeansException;
+import org.springframework.context.support.DefaultLifecycleProcessor;
+import org.springframework.context.support.GenericApplicationContext;
 
 class DomainLifecycleTest {
+    @Test void aThrowingStopLeavesCompletionOfThatRequestToSpring() {
+        var drains = new AtomicInteger();
+        var callbacks = new AtomicInteger();
+        var failure = new IllegalStateException("drain failed");
+        var lifecycle = DomainLifecycle.forTrustedHostCharacterization(
+                () -> body -> body.proceed(),
+                timeout -> {
+                    if (drains.incrementAndGet() == 1) throw failure;
+                    return DrainReport.Complete.INSTANCE;
+                },
+                Duration.ofMillis(50));
+        lifecycle.start();
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> lifecycle.stop(callbacks::incrementAndGet)));
+        lifecycle.stop();
+        assertSame(DrainReport.Complete.INSTANCE, lifecycle.lastDrain());
+        assertEquals(0, callbacks.get(), "Spring has already handled the failed stop request");
+    }
+
+    @Test void applicationCanStopAnUnstartedOwnerAfterSpringRefreshFails() {
+        var drains = new AtomicInteger();
+        var releases = new AtomicInteger();
+        var lifecycle = DomainLifecycle.forTrustedHostCharacterization(
+                () -> fail("refresh must not start an explicitly owned lifecycle"),
+                timeout -> { drains.incrementAndGet(); return DrainReport.Complete.INSTANCE; },
+                Duration.ofMillis(50));
+        try (var context = new GenericApplicationContext()) {
+            context.getBeanFactory().registerSingleton("protectedDomain", lifecycle);
+            context.registerBean("broken", Object.class, () -> { throw new IllegalStateException("refresh failure"); });
+            assertThrows(BeansException.class, context::refresh);
+        }
+        assertEquals(0, drains.get());
+        assertEquals(0, releases.get());
+        lifecycle.stop(releases::incrementAndGet);
+        assertEquals(1, drains.get());
+        assertEquals(1, releases.get());
+        assertFalse(lifecycle.isRunning());
+    }
+
+    @Test void springStillStopsAnExplicitlyDrainingLifecycleAndCallbackWaitsForRetirement() {
+        var drains = new AtomicInteger();
+        var callbacks = new AtomicInteger();
+        var lifecycle = DomainLifecycle.forTrustedHostCharacterization(
+                () -> body -> body.proceed(),
+                timeout -> drains.incrementAndGet() <= 2
+                        ? new DrainReport.Incomplete(1, 1, null) : DrainReport.Complete.INSTANCE,
+                Duration.ofMillis(50));
+        try (var context = new GenericApplicationContext()) {
+            var processor = new DefaultLifecycleProcessor();
+            processor.setTimeoutPerShutdownPhase(20);
+            context.registerBean("lifecycleProcessor", DefaultLifecycleProcessor.class, () -> processor);
+            context.getBeanFactory().registerSingleton("protectedDomain", lifecycle);
+            context.refresh();
+            lifecycle.start();
+            lifecycle.stop(callbacks::incrementAndGet);
+            assertInstanceOf(DrainReport.Incomplete.class, lifecycle.lastDrain());
+            assertEquals(0, callbacks.get(), "bounded drain must not acknowledge physical retirement");
+            assertThrows(DomainLifecycle.InactiveDomainException.class, lifecycle::dispatcher);
+            context.close();
+            assertEquals(2, drains.get(), "Spring must still see the explicitly draining lifecycle");
+            assertEquals(0, callbacks.get());
+            lifecycle.stop();
+            assertSame(DrainReport.Complete.INSTANCE, lifecycle.lastDrain());
+            assertEquals(1, callbacks.get());
+            lifecycle.stop();
+            assertEquals(1, callbacks.get());
+        }
+    }
+
     @Test void explicitPreparationAndIncompleteDrainRetainOwnerAndRejectNewAdmission() {
         AtomicInteger prepare = new AtomicInteger();
         AtomicInteger drains = new AtomicInteger();
@@ -26,7 +97,8 @@ class DomainLifecycleTest {
         assertEquals(ExecutionDiagnosticState.UNKNOWN, lifecycle.diagnostics().getState(),
                 "trusted uncontained characterization cannot invent protected readiness");
         lifecycle.stop();
-        assertFalse(lifecycle.isRunning());
+        assertTrue(lifecycle.isRunning());
+        assertFalse(lifecycle.isReady());
         assertInstanceOf(DrainReport.Incomplete.class, lifecycle.lastDrain());
         var pending = lifecycle.diagnostics();
         assertEquals(ExecutionDiagnosticState.DRAINING, pending.getState());

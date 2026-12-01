@@ -28,10 +28,31 @@ import java.util.jar.JarOutputStream;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.context.support.DefaultLifecycleProcessor;
 import org.springframework.context.support.GenericApplicationContext;
 
 class OwnerBoundDomainLifecycleTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
+
+    private static GenericApplicationContext contextWithBoundedShutdown(DomainLifecycle lifecycle) {
+        var context = new GenericApplicationContext();
+        context.registerBean("lifecycleProcessor", DefaultLifecycleProcessor.class, () -> {
+            var processor = new DefaultLifecycleProcessor();
+            processor.setTimeoutPerShutdownPhase(20);
+            return processor;
+        });
+        context.getBeanFactory().registerSingleton("lifecycle", lifecycle);
+        return context;
+    }
+
+    private static final class WorkerDependency implements DisposableBean {
+        private final AtomicBoolean destroyed = new AtomicBoolean();
+
+        void use() { assertFalse(destroyed.get(), "live worker lost its dependency"); }
+
+        @Override public void destroy() { assertTrue(destroyed.compareAndSet(false, true)); }
+    }
 
     @Test void rejectsMissingRuntimeBeforePreparation() {
         var owner = ManagedRuntimeAcquisitionOwner.create();
@@ -178,8 +199,7 @@ class OwnerBoundDomainLifecycleTest {
             assertFalse(lifecycle.isRunning());
             assertInstanceOf(ManagedRuntimeAcquisitionStatus.Active.class, owner.status());
             assertEquals(beforeFailedRefresh, closes.get());
-            var context = new GenericApplicationContext();
-            context.getBeanFactory().registerSingleton("lifecycle", lifecycle);
+            var context = contextWithBoundedShutdown(lifecycle);
             context.refresh();
             block.set(true);
             caller = Thread.ofPlatform().unstarted(() -> {
@@ -188,14 +208,17 @@ class OwnerBoundDomainLifecycleTest {
             });
             caller.start();
             assertTrue(reached.await(10, TimeUnit.SECONDS));
+            assertTrue(lifecycle.isRunning());
+            assertFalse(lifecycle.isReady());
             int beforeStopCloses = closes.get();
             var callbacks = new AtomicInteger();
             lifecycle.stop(callbacks::incrementAndGet);
-            assertEquals(1, callbacks.get());
+            assertEquals(0, callbacks.get());
             assertEquals(beforeStopCloses, closes.get());
             context.close();
             assertEquals(beforeStopCloses, closes.get());
-            assertFalse(lifecycle.isRunning());
+            assertTrue(lifecycle.isRunning());
+            assertFalse(lifecycle.isReady());
             assertThrows(DomainLifecycle.InactiveDomainException.class, lifecycle::dispatcher);
             assertEquals(DomainLifecycle.OwnerRetirementObservation.BeforeResult.IN_FLIGHT,
                     ((DomainLifecycle.OwnerRetirementObservation.Unobserved) lifecycle.retirement()).phase());
@@ -205,9 +228,11 @@ class OwnerBoundDomainLifecycleTest {
             assertTrue(returned.await(10, TimeUnit.SECONDS));
             assertNull(failure.get());
             assertTrue(caller.isAlive());
-            assertFalse(lifecycle.isRunning());
+            assertFalse(lifecycle.isReady());
             assertInstanceOf(ManagedRuntimeAcquisitionStatus.Complete.class,
                     ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) lifecycle.retryRetirement(TIMEOUT)).status());
+            assertEquals(1, callbacks.get());
+            assertFalse(lifecycle.isRunning());
             assertTrue(caller.isAlive());
 
             var secondOwner = ManagedRuntimeAcquisitionOwner.create();
@@ -216,6 +241,7 @@ class OwnerBoundDomainLifecycleTest {
             var workerRelease = new CountDownLatch(1);
             var workerThread = new AtomicReference<Thread>();
             var workerFailure = new AtomicReference<Throwable>();
+            var dependency = new WorkerDependency();
             Thread invocation = null;
             Thread retryCaller = null;
             try {
@@ -231,17 +257,21 @@ class OwnerBoundDomainLifecycleTest {
                 var secondRuntime = secondOwner.start(TIMEOUT, TIMEOUT);
                 var ready = new DomainLifecycle(secondRuntime, secondOwner, secondReviewed, new DomainLimits(1, 1),
                         secondResources, Duration.ofMillis(20), InvocationContextBridge.none());
-                var activeContext = new GenericApplicationContext();
-                activeContext.getBeanFactory().registerSingleton("lifecycle", ready);
+                var activeContext = contextWithBoundedShutdown(ready);
+                // Expose the application-owned dependency without registering Spring destruction.
+                activeContext.getBeanFactory().registerSingleton("workerDependency", dependency);
                 activeContext.refresh();
+                var workerDependency = activeContext.getBean(WorkerDependency.class);
                 ready.start();
                 assertTrue(ready.isRunning());
                 invocation = Thread.ofPlatform().unstarted(() -> {
                     try {
                         ready.dispatcher().call(() -> {
                             workerThread.set(Thread.currentThread());
+                            workerDependency.use();
                             workerEntered.countDown();
                             assertTrue(workerRelease.await(10, TimeUnit.SECONDS));
+                            workerDependency.use();
                             return null;
                         });
                     } catch (Throwable thrown) { workerFailure.set(thrown); }
@@ -250,11 +280,17 @@ class OwnerBoundDomainLifecycleTest {
                 assertTrue(workerEntered.await(10, TimeUnit.SECONDS));
                 activeContext.close();
                 assertFalse(activeContext.isActive());
-                assertFalse(ready.isRunning());
+                assertTrue(ready.isRunning());
+                assertFalse(ready.isReady());
+                assertThrows(DomainLifecycle.InactiveDomainException.class, ready::dispatcher);
+                assertFalse(dependency.destroyed.get());
                 assertNull(ready.lastDrain());
                 assertInstanceOf(ManagedRuntimeAcquisitionStatus.Pending.class,
                         ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) ready.retirement()).status());
                 assertTrue(workerThread.get().isAlive());
+                var completed = new AtomicInteger();
+                ready.stop(completed::incrementAndGet);
+                assertEquals(0, completed.get());
                 var retryResult = new AtomicReference<DomainLifecycle.OwnerRetirementObservation>();
                 var retryFailure = new AtomicReference<Throwable>();
                 retryCaller = Thread.ofPlatform().unstarted(() -> {
@@ -287,6 +323,10 @@ class OwnerBoundDomainLifecycleTest {
                         ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) retryResult.get()).status());
                 assertFalse(workerThread.get().isAlive());
                 assertTrue(ready.diagnostics().getRetirementComplete());
+                assertFalse(ready.isRunning());
+                assertEquals(1, completed.get());
+                dependency.destroy();
+                assertTrue(dependency.destroyed.get());
             } finally {
                 workerRelease.countDown();
                 if (invocation != null) invocation.join(15000);
@@ -353,7 +393,7 @@ class OwnerBoundDomainLifecycleTest {
                 timedCaller.join(5000);
                 assertFalse(timedCaller.isAlive());
                 assertInstanceOf(java.util.concurrent.TimeoutException.class, timedFailure.get());
-                assertFalse(timed.isRunning());
+                assertFalse(timed.isReady());
                 assertInstanceOf(ManagedRuntimeAcquisitionStatus.Pending.class,
                         ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) timed.retirement()).status(),
                         "owner result=" + timed.retirement() + "; startup=" + timedFailure.get());
@@ -420,7 +460,7 @@ class OwnerBoundDomainLifecycleTest {
                 assertTrue(externalReturned.await(10, TimeUnit.SECONDS));
                 assertInstanceOf(java.util.concurrent.RejectedExecutionException.class, externalFailure.get(),
                         "independent retirement must not produce normal READY");
-                assertFalse(externallyRetired.isRunning());
+                assertFalse(externallyRetired.isReady());
                 assertThrows(DomainLifecycle.InactiveDomainException.class, externallyRetired::dispatcher);
             } finally {
                 externalRelease.countDown();

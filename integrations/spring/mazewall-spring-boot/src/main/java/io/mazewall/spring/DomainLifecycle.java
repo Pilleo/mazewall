@@ -15,6 +15,8 @@ import io.mazewall.enforcer.api.execution.RuntimeAcquisitionPendingException;
 import io.mazewall.enforcer.api.execution.InProcessDomain;
 import io.mazewall.enforcer.api.execution.PreparedOperationResources;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -33,6 +35,7 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
     private final Duration timeout;
     private final ReviewedOperationArtifact artifact;
     private final PreparedOperationResources resources;
+    private final List<Runnable> stopCallbacks = new ArrayList<>();
     private volatile State state = State.NEW;
     private volatile InvocationDispatcher dispatcher;
     private volatile DrainReport lastDrain;
@@ -80,8 +83,8 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
 
     /**
      * Associates the original active owner and its exact runtime. The caller must retain this lifecycle,
-     * the original owner and the resolution owner after a pending stop callback until a real receipt
-     * or retained unknown outcome is available. Owner readiness is a snapshot, not a lease.
+     * the original owner, the resolution owner and worker dependencies through pending retirement.
+     * Release those dependencies only after confirmed retirement. Owner readiness is a snapshot, not a lease.
      */
     public DomainLifecycle(ManagedRuntime runtime, ManagedRuntimeAcquisitionOwner owner,
             ReviewedOperationArtifact artifact, DomainLimits limits, PreparedOperationResources resources,
@@ -176,6 +179,7 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
     @Override public void stop() {
         if (acquisitionOwner != null) { stopOwned(); return; }
         synchronized (this) { stopLegacy(); }
+        notifyStopCallbacks();
     }
 
     private void stopLegacy() {
@@ -314,6 +318,7 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
         if (retirementFailure != null) throw new IllegalStateException("Retirement outcome is opaque", retirementFailure);
         if (throwOnUnknown && result instanceof ManagedRuntimeAcquisitionStatus.Unknown unknown)
             throw new RuntimeAcquisitionUnknownException(unknown);
+        notifyStopCallbacks();
     }
 
     private void throwUnknown(ManagedRuntimeAcquisitionStatus.Unknown unknown) {
@@ -370,14 +375,50 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
         return retirement();
     }
 
-    /** The callback reports only that bounded stop returned, not physical retirement. */
+    /** Acknowledges Spring shutdown after physical retirement, including an explicit retry. */
     @Override public void stop(Runnable callback) {
+        Objects.requireNonNull(callback);
+        // Spring handles a thrown stop itself and does not wait for this callback.
         stop();
-        callback.run(); // A completed bounded stop is not a claim that live owners disappeared.
+        synchronized (this) {
+            if (state != State.CLOSED) {
+                stopCallbacks.add(callback);
+                return;
+            }
+        }
+        callback.run();
     }
-    @Override public synchronized boolean isRunning() { return state == State.READY; }
+
+    private void notifyStopCallbacks() {
+        List<Runnable> callbacks;
+        synchronized (this) {
+            if (state != State.CLOSED || stopCallbacks.isEmpty()) return;
+            callbacks = List.copyOf(stopCallbacks);
+            stopCallbacks.clear();
+        }
+        Throwable failure = null;
+        for (Runnable callback : callbacks) {
+            try { callback.run(); }
+            catch (RuntimeException | Error thrown) {
+                failure = failure == null ? thrown : retainCleanup(failure, thrown);
+            }
+        }
+        if (failure != null) throwExact(failure);
+    }
+
+    /** Whether Spring still needs to account for this lifecycle during shutdown. */
+    @Override public synchronized boolean isRunning() {
+        return switch (state) {
+            case NEW, CLOSED -> false;
+            case PREPARING, READY, DRAINING -> true;
+            case FAILED -> lastDrain != DrainReport.Complete.INSTANCE;
+        };
+    }
+
+    /** Whether the lifecycle currently admits new dispatches. */
+    public boolean isReady() { return state == State.READY; }
     @Override public boolean isAutoStartup() { return false; }
-    @Override public int getPhase() { return Integer.MAX_VALUE; }
+    @Override public int getPhase() { return SmartLifecycle.DEFAULT_PHASE; }
     /** Returns the legacy drain report; owner-bound instances return null. */
     public synchronized DrainReport lastDrain() { return lastDrain; }
 

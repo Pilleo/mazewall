@@ -356,7 +356,7 @@ so another restatement was deliberately not appended.
 | Replacement worker custody | Registered provisional owner until published or physically retired | [Replacement ownership](../backlog/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) |
 | Profiler ACK | `AwaitingAck(id,afterAck)` defers pass-through across socket reads | [ACK ordering](../backlog/resolved/issue-20261103-235247-255-keep-published-profiler-events-awaiting-ack-during.md) |
 | Listener readiness | Typed one-shot `Ready | Failed(cause)` before waiter wakeup | [Startup outcome](../backlog/resolved/issue-20261103-235247-666-propagate-profiler-listener-handshake-failure-befo.md) |
-| Spring shutdown | Framework callback does not replace physical runtime/dependency retention | [Framework retirement](../backlog/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) |
+| Spring shutdown | Framework callback does not replace physical runtime/dependency retention | [Framework retirement](../backlog/resolved/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) |
 
 Keep the existing successful exemplars: concrete BPF builder stages and immutable
 verified programs; closed BPF instructions; shared UNIX listen reducers; consume-once

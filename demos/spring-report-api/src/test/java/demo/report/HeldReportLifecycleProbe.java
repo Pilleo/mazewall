@@ -135,7 +135,7 @@ public final class HeldReportLifecycleProbe {
                                 && result.status() instanceof ManagedRuntimeAcquisitionStatus.Pending,
                                 "Held worker must retain actual owner Pending");
                         check(lifecycle.lastDrain() == null, "Owner mode must not invent a drain report");
-                        check(!lifecycle.isRunning() && !lifecycle.diagnostics().getRetirementComplete(), "Incomplete must refuse readiness");
+                        check(!lifecycle.isReady() && !lifecycle.diagnostics().getRetirementComplete(), "Incomplete must refuse readiness");
                         resources.validate();
                         check(receipt.transaction.get() == null, "Caller interruption is not a transaction completion receipt");
                         target.release.countDown();

@@ -8,8 +8,32 @@ Call `start()` explicitly before constructing the binder. It prepares through th
 public runtime API, never installs a process baseline or selects a fallback.
 `isAutoStartup()` is false. A failed or retired lifecycle requires a new explicit
 owner; an incomplete stop retains the old owner and exposes its `DrainReport` for
-subsequent draining. A stop callback means the bounded stop returned, not that
-unfinished executions physically ended.
+subsequent draining. Spring's `stop(Runnable)` acknowledges shutdown only after
+the lifecycle records complete retirement. During a pending drain, `isRunning()`
+keeps the lifecycle visible to Spring shutdown and `isReady()` is false. Use
+`isReady()` to sample admission readiness and the dispatch guard to enforce it.
+
+### Application-owned shutdown
+
+The application bootstrap owns the lifecycle, its original runtime and resolution
+owners, and every closeable dependency needed by work that can outlive Spring's
+shutdown timeout. For example, the
+[report application bootstrap](../../../demos/spring-report-api/src/main/java/demo/report/ReportBootstrap.java)
+exposes its application-owned JDBC objects as manually registered singletons.
+Keep destruction of these objects with the bootstrap. Spring may destroy its
+managed beans after the shutdown phase times out, or during a failed refresh.
+Bean dependency ordering alone cannot extend that lifetime.
+
+Retain the bootstrap when a bounded stop returns pending. After work can finish,
+retry through the original lifecycle with `retryRetirement(budget)` for the
+acquisition-owner constructor, or call `stop()` again for the direct-runtime
+constructor. Close worker dependencies only after a `Complete` owner result or
+`DrainReport.Complete`, respectively. Keep the owner and dependencies available for
+diagnosis if the outcome is unknown. The bootstrap must also explicitly stop an
+unstarted lifecycle when context creation or refresh fails. Context shutdown
+alone cannot retire an owner that Spring never started.
+
+### Dispatch binding
 
 An inactive readiness guard throws `DomainLifecycle.InactiveDomainException`, a
 typed `IllegalStateException` subtype. Callers may identify an admission refusal
@@ -93,8 +117,8 @@ finished JAR. The lifecycle calls `runtime.prepare(artifact, limits, resources)`
 that typed owner. Successful construction gives the lifecycle responsibility for an
 unclaimed owner; stop-before-start and preparation failure close it. Successful prepare
 transfers the owner once to the runtime. Caller close then cannot revoke live workers.
-Incomplete drain retains the runtime/owner and is retried explicitly; no physical-end
-claim is made from a caller result or bounded stop callback.
+Incomplete drain retains the runtime/owner and is retried explicitly. A caller
+result or a bounded `stop()` return supplies no physical retirement evidence.
 
 Production binding compares the selected actual Class/loader, finished-JAR digest and
 actual deployment generation, and checks effective member origin. Origin comparison

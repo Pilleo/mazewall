@@ -447,7 +447,7 @@ public final class ReportApplication {
         handle.bootstrap = bootstrap;
         handle.lifecycle = bootstrap.lifecycle;
         bootstrap.lifecycle.start();
-        if (!bootstrap.lifecycle.isRunning()) throw new IllegalStateException("Protected lifecycle did not become ready");
+        if (!bootstrap.lifecycle.isReady()) throw new IllegalStateException("Protected lifecycle did not become ready");
         return bootstrap;
     }
 
@@ -476,7 +476,7 @@ public final class ReportApplication {
             return;
         }
         if (handle.context != context) throw new IllegalStateException("Original application context changed");
-        if (!bootstrap.lifecycle.isRunning()) throw new IllegalStateException("Protected lifecycle retired before readiness");
+        if (!bootstrap.lifecycle.isReady()) throw new IllegalStateException("Protected lifecycle retired before readiness");
         var web = (org.springframework.boot.web.server.context.WebServerApplicationContext) context;
         System.out.println("REPORT_READY port=" + web.getWebServer().getPort());
         var commands = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));

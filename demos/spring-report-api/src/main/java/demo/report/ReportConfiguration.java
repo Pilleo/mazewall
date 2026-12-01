@@ -1,8 +1,12 @@
 package demo.report;
 
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.support.AbstractApplicationContext;
+import org.springframework.context.support.DefaultLifecycleProcessor;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.User;
@@ -26,6 +30,19 @@ public class ReportConfiguration {
                 : org.springframework.boot.health.contributor.Health.outOfService().build();
     }
     @Bean OrdinaryService ordinaryService() { return new OrdinaryService(); }
+    @Bean static BeanPostProcessor reportShutdownPhase() {
+        return new BeanPostProcessor() {
+            @Override public Object postProcessBeforeInitialization(Object bean, String beanName) {
+                if (AbstractApplicationContext.LIFECYCLE_PROCESSOR_BEAN_NAME.equals(beanName)
+                        && bean instanceof DefaultLifecycleProcessor processor) {
+                    // The bootstrap retains the JDBC resources and retries after context close.
+                    processor.setTimeoutForShutdownPhase(SmartLifecycle.DEFAULT_PHASE, 250);
+                }
+                return bean;
+            }
+        };
+    }
+
     @Bean UserDetailsService users() {
         return new InMemoryUserDetailsManager(User.withUsername("approver").password("{noop}" + password("approver")).roles("APPROVER").build(),
                 User.withUsername("reader").password("{noop}" + password("reader")).roles("READER").build());
