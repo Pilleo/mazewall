@@ -113,7 +113,8 @@ class SnapshotControls(unittest.TestCase):
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const scenario = process.argv[2];
 const context = {repo: {owner: 'o', repo: 'r'}, payload: {repository: {id: 1, default_branch: 'master'}},
-  eventName: scenario.startsWith('discovery') ? 'pull_request' : 'manual'};
+  eventName: scenario.startsWith('handoff') ? 'workflow_dispatch'
+    : scenario.startsWith('discovery') ? 'pull_request' : 'manual'};
 const github = {
   rest: {
     actions: {
@@ -122,6 +123,7 @@ const github = {
         id: 64, workflow_id: 101, event: 'workflow_run', head_branch: 'master',
         repository: {id: 1}, head_repository: {id: 1}, head_sha: 'a'.repeat(40),
         status: scenario === 'idle' || scenario === 'discovery-timeout' ||
+          (scenario.startsWith('handoff') && calls >= 2) ||
           (scenario === 'discovery-recovered' && calls === 1) ? 'completed' : 'pending',
       }]}}),
     },
@@ -136,29 +138,39 @@ let calls = 0;
 let waited = 0;
 const exec = {exec: async () => {
   calls++;
-  if (scenario === 'error') return 1;
+  if (scenario === 'handoff-deadline' && calls === 2) waited = 300000;
+  if (scenario === 'error' || (scenario === 'handoff-error' && calls === 3)) return 1;
   return (scenario === 'recovered' && calls === 2) ||
+    (scenario === 'handoff-recovered' && calls === 3) ||
     (scenario === 'discovery-recovered' && calls === 3) ? 0 : 75;
 }};
 Date.now = () => waited;
 const sleep = (resolve, milliseconds) => { waited += milliseconds; resolve(); };
 const expect = (succeeded) => {
-  const expected = scenario === 'recovered' ? [true, 2, 30000]
-    : scenario === 'discovery-recovered' ? [true, 3, 60000]
-    : scenario === 'discovery-timeout' ? [false, 3, 60000]
-    : scenario === 'timeout' ? [false, 11, 300000] : [false, 1, 0];
+  const expected = {
+    'recovered': [true, 2, 30000],
+    'handoff-recovered': [true, 3, 30000],
+    'handoff-deadline': [false, 2, 300000],
+    'handoff-missing': [false, 3, 30000],
+    'handoff-error': [false, 3, 30000],
+    'discovery-recovered': [true, 3, 60000],
+    'discovery-timeout': [false, 3, 60000],
+    'timeout': [false, 11, 300000],
+  }[scenario] ?? [false, 1, 0];
   if (succeeded !== expected[0] || calls !== expected[1] || waited !== expected[2]) process.exit(1);
 };
 new AsyncFunction('require', 'context', 'github', 'exec', 'setTimeout', JSON.parse(process.argv[1]))(
   require, context, github, exec, sleep).then(() => expect(true), (error) => {
-    if (['idle', 'incompatible'].includes(scenario) &&
+    if (['idle', 'incompatible', 'handoff-missing'].includes(scenario) &&
         (!error.message.includes('64') || !error.message.includes('gh workflow run security-data.yml'))) process.exit(1);
+    if (scenario === 'handoff-error' && error.message !== 'Trusted security snapshot validation failed') process.exit(1);
     expect(false);
   });
 """
         env = dict(self.env, RUNNER_TEMP=str(self.root), SNAPSHOT_WAIT_FOR_FRESH='true')
         for scenario in ('recovered', 'timeout', 'error', 'idle', 'incompatible',
-                         'discovery-recovered', 'discovery-timeout'):
+                         'discovery-recovered', 'discovery-timeout',
+                         'handoff-recovered', 'handoff-missing', 'handoff-error', 'handoff-deadline'):
             with self.subTest(scenario=scenario):
                 result = subprocess.run(['node', '-e', harness, json.dumps(selection_script()), scenario],
                                         env=env, capture_output=True, text=True)
