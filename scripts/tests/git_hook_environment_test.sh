@@ -53,4 +53,36 @@ test ! -e gradle-invoked
 grep -Fq 'Security violation in Safe File.kt' "$fixture/commit.log"
 test "$(git show ':Safe File.kt')" = 'val safe = 2'
 
-printf 'PASS: fast staged audit, alternate index, and filenames containing spaces\n'
+printf 'val existing = sun.misc.Unsafe\n' > 'Old Name.kt'
+for i in {1..20}; do printf '// stable line %s\n' "$i"; done >> 'Old Name.kt'
+git add -- 'Old Name.kt'
+git -c core.hooksPath=/dev/null commit -qm 'existing usage baseline'
+
+git mv -- 'Old Name.kt' 'New Name.kt'
+commit 'rename without new usage'
+
+printf 'val existing = sun.misc.Unsafe\n' > 'Notes.txt'
+git add -- 'Notes.txt'
+commit 'non-source baseline'
+git mv -- 'Notes.txt' 'Notes.java'
+if commit 'rename non-source into source'; then
+    echo 'Staged security violation accepted in a new source file' >&2
+    exit 1
+fi
+grep -Fq 'Security violation in Notes.java' "$fixture/commit.log"
+git mv -- 'Notes.java' 'Notes.txt'
+
+git mv -- 'New Name.kt' 'Other Name.kt'
+printf 'val additional = sun.misc.Unsafe\n' >> 'Other Name.kt'
+git add -- 'Other Name.kt'
+git diff --cached --name-status --find-renames > "$fixture/rename.log"
+grep -q '^R[0-9]' "$fixture/rename.log"
+if commit 'rename with new usage'; then
+    echo 'Staged security violation accepted during rename' >&2
+    exit 1
+fi
+grep -Fq 'Security violation in Other Name.kt' "$fixture/commit.log"
+grep -Fq 'Staged occurrences: 2, HEAD occurrences: 1' "$fixture/commit.log"
+test ! -e gradle-invoked
+
+printf 'PASS: fast staged audit, alternate index, spaces in filenames, and renames\n'

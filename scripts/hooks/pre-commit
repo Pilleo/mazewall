@@ -25,14 +25,24 @@ FORBIDDEN_PATTERNS=(
   "sun.misc.Unsafe"
 )
 
-git diff --cached --name-only --diff-filter=ACM -z | while IFS= read -r -d '' file; do
+git diff --cached --name-status --find-renames --diff-filter=ACMR -z | while IFS= read -r -d '' status; do
+    IFS= read -r -d '' file
+    head_file=$file
+    case "$status" in
+      C*|R*) IFS= read -r -d '' file ;;
+    esac
     case "$file" in
       *.kt|*.java) ;;
       *) continue ;;
     esac
+    staged_source=$(git show ":$file")
+    head_source=
+    case "$status:$head_file" in
+      M:*.kt|M:*.java|R*:*.kt|R*:*.java) head_source=$(git show "HEAD:$head_file") ;;
+    esac
     for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
-      staged_count=$(git show ":$file" 2>/dev/null | grep -cE "$pattern" || true)
-      head_count=$(git show "HEAD:$file" 2>/dev/null | grep -cE "$pattern" || true)
+      staged_count=$(grep -cE "$pattern" <<< "$staged_source" || true)
+      head_count=$(grep -cE "$pattern" <<< "$head_source" || true)
 
       if [ "$staged_count" -le "$head_count" ]; then
         continue  # no net-new occurrences: refactor/removal, not an introduction
