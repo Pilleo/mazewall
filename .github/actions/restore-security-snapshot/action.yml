@@ -83,7 +83,10 @@ runs:
                     fs.writeFileSync(input, JSON.stringify({repository_id: context.payload.repository.id,
                       default_branch: context.payload.repository.default_branch,
                       workflow_ids: {updater, legacy_ci: legacy}, candidates}));
-                    return await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input], {ignoreReturnCode: true});
+                    const result = await exec.exec('python3', ['scripts/security_snapshot.py', 'select', input], {ignoreReturnCode: true});
+                    if (result === 75) return false;
+                    if (result !== 0) throw new Error('Trusted security snapshot validation failed');
+                    return true;
                   };
                   const refreshStatus = async () => {
                     if (updater === null) return {latest: 'unavailable', active: null};
@@ -112,25 +115,27 @@ runs:
                     return {latest, active: null};
                   };
                   if (checkOnly) {
-                    const result = await select();
-                    if (result !== 0 && result !== 75) throw new Error('Trusted security snapshot validation failed');
-                    core.setOutput('refresh-needed', result === 75);
+                    core.setOutput('refresh-needed', !(await select()));
                     return;
                   }
                   const started = Date.now();
                   const deadline = started + 5 * 60 * 1000;
                   const discoveryDeadline = started + 60_000;
-                  while (true) {
-                    const result = await select();
-                    if (result === 0) break;
-                    if (result !== 75) throw new Error('Trusted security snapshot validation failed');
+                  let observedUpdater = null;
+                  while (!(await select())) {
                     const {latest, active} = await refreshStatus();
                     const recovery = 'Refresh with gh workflow run security-data.yml --ref ' + context.payload.repository.default_branch + ', then rerun the failed job.';
-                    const discovering = updater !== null && ['pull_request', 'push', 'workflow_dispatch'].includes(context.eventName) &&
+                    const discovering = observedUpdater === null && updater !== null && ['pull_request', 'push', 'workflow_dispatch'].includes(context.eventName) &&
                       Date.now() < discoveryDeadline;
                     if (!waitForFresh || (active === null && !discovering)) {
+                      // The updater can complete between selecting an artifact and checking its run status.
+                      if (waitForFresh && observedUpdater !== null && Date.now() < deadline) {
+                        console.log('Rechecking for a verified snapshot after trusted Security Data run ' + observedUpdater + ' stopped being active');
+                        if (await select()) break;
+                      }
                       throw new Error('No fresh trusted security snapshot or compatible refresh. Latest updater run: ' + latest + '. ' + recovery);
                     }
+                    if (active !== null) observedUpdater = active;
                     const remaining = deadline - Date.now();
                     if (remaining <= 0) throw new Error('No fresh security snapshot within five minutes. Updater run: ' + active + '. ' + recovery);
                     console.log(active === null ? 'Waiting for GitHub to start automatic Security Data recovery' :
