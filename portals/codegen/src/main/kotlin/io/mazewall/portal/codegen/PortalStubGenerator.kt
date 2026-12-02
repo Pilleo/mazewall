@@ -129,6 +129,8 @@ public object PortalStubGenerator {
         }
 
         val encodedParameters = method.parameters.filterNot { it.kind is BoundaryTypes.Kind.ReadFd }
+        val declaredExceptions = method.method.exceptionTypes
+        val encodedFlag = if (encodedParameters.isNotEmpty() && declaredExceptions.isNotEmpty()) names.newName("requestEncoded", HostLocal.Encoded) else null
         val granted =
             method.parameters
                 .filter { it.kind is BoundaryTypes.Kind.ReadFd }
@@ -153,11 +155,12 @@ public object PortalStubGenerator {
                     ),
                 )
             }
+            encodedFlag?.let { invocation.addStatement("%N = true", it) }
             invocation.unindent().add("}")
         }
         val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
-        val declaredExceptions = method.method.exceptionTypes
         val remoteName = names.newName("remote", method)
+        encodedFlag?.let { spec.addStatement("var %N = false", it) }
         if (declaredExceptions.isNotEmpty()) spec.beginControlFlow("try")
         addHostInvocationBody(
             spec = spec,
@@ -183,6 +186,7 @@ public object PortalStubGenerator {
                     }.add(")")
                     .build()
             spec.nextControlFlow("catch (%N: %T)", remoteName, remoteCallException)
+            encodedFlag?.let { spec.addStatement("if (!%N) throw %N", it, remoteName) }
             spec.addStatement("%T.rethrow(%N, %L)", declaredExceptionMapper, remoteName, allowed)
             spec.endControlFlow()
         }
@@ -986,7 +990,7 @@ public object PortalStubGenerator {
         val bindings: Map<KTypeParameter, KType>,
     )
 
-    private enum class HostLocal { Result, Reader, Decoded, Build, Writer }
+    private enum class HostLocal { Result, Reader, Decoded, Build, Writer, Encoded }
 
     private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 

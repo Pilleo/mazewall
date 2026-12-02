@@ -71,6 +71,25 @@ public class PortalRuntimeConfig(
     }
 
     public companion object {
+        private const val BASELINE_PROFILE = "portal-compute"
+
+        /** Resolves published services for the explicit fixed worker baseline and strict launch. */
+        @JvmStatic
+        @JvmOverloads
+        public fun loadBaseline(
+            loader: ClassLoader = defaultLoader(),
+            workerBundleCache: Path = defaultCacheDirectory(),
+            limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        ): PortalRuntimeConfig =
+            load(
+                loader = loader,
+                workerBundleCache = workerBundleCache,
+                workerProfiles = mapOf(BASELINE_PROFILE to PortalWorkerProfile()),
+                limits = limits,
+                launchProfiles = mapOf(BASELINE_PROFILE to PortalLaunchProfile.strict()),
+                requiredLaunchProfiles = setOf(BASELINE_PROFILE),
+            )
+
         /** Loads every generated manifest visible to the current application class loader. */
         @JvmStatic
         public fun load(

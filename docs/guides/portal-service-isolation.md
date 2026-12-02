@@ -54,6 +54,12 @@ constructs the implementation as a substitute.
 The generated `policyProfile` is a host-selected key. Pass a matching typed
 profile to `PortalRuntimeConfig`; unknown keys fail while opening the runtime.
 
+For services registered with `portal-compute`, call
+`PortalRuntimeConfig.loadBaseline()` to select the fixed worker policy and
+strict launch. The defaults are one worker per group, a 64 MiB JVM heap limit
+and 64 admissions. Configure cgroup limits explicitly when the deployment
+requires a kernel resource ceiling.
+
 ```kotlin
 val profiles = mapOf(
     "baseline" to PortalWorkerProfile(),

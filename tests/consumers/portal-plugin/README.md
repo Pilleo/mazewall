@@ -2,8 +2,8 @@
 
 This independent build applies the real `io.mazewall.portal.codegen` Maven
 plugin marker and stable Kotlin **2.4.21**, which the published plugin also brings
-onto its classpath. It generates and compiles a host stub and dedicated worker
-dispatcher for the Java contract, and compiles Java and Kotlin capacity consumers.
+onto its classpath. It generates and compiles host stubs and dedicated worker
+dispatchers for Java contracts and builds Java and Kotlin capacity consumers.
 MazeWall dependencies resolve exclusively from the supplied Maven repository;
 there is no plugin-classpath injection, included build or source substitution.
 
@@ -25,7 +25,17 @@ first `clean verifyPublishedPlugin --write-locks`, then
 `clean verifyPublishedPlugin` without lock rewriting. The task records actual
 plugin/worker defining JARs and dependency hashes, requires repository-local
 MazeWall artifacts, and checks generated host/worker classes. Compare both
-graphs and retain the unchanged lockfiles. No native guest is launched.
+graphs and retain the unchanged lockfiles. `verifyPublishedPlugin` only builds
+and verifies the artifacts.
+
+Run `verifyPublishedDigestWorker` in the same copied fixture with JDK 25 on
+supported Linux to check the native path. It launches the packaged Java and
+Kotlin hosts from fresh directories. Each host selects `portal-compute` and
+the strict launch profile, resolves the verified worker bundle, warms the group,
+and checks a SHA-256 response. The Java host also checks that a value beyond
+the 4 KiB input limit fails before dispatch. Both hosts check that the guest
+implementation is absent from the host classpath and that the acquired worker
+process has physically exited after close.
 
 Against the historical c049 repository the actual plugin request must fail
 with missing `io.mazewall:worker:0.1.0-candidate.c049dd3c`. A successful

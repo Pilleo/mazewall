@@ -215,6 +215,7 @@ class PortalStubGeneratorTest {
 
         assertTrue(stub.contains("catch (remote: PortalRemoteCallException)"), stub)
         assertTrue(stub.contains("PortalDeclaredExceptionMapper.rethrow(remote, arrayOf(InvalidDocument::class.java))"), stub)
+        assertTrue(stub.contains("if (!requestEncoded) throw remote"), stub)
     }
 
     @Test

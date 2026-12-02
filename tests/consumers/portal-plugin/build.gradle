@@ -40,8 +40,12 @@ dependencies {
     portalWorkerImplementation "io.mazewall:runtime:$version"
 }
 portalCodegen {
-    interfaces.set(['fixture.Echo'])
+    interfaces.set(['fixture.Echo', 'fixture.Digest'])
     workerSourceSet.set('portalWorker')
+    registrations.set([new io.mazewall.portal.codegen.PortalServiceRegistration(
+        'digest', 'fixture.Digest', 'fixture.DigestWorker', 'digest',
+        io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
+    )])
 }
 tasks.register('verifyPublishedPlugin') {
     dependsOn 'classes', 'portalWorkerClasses'
@@ -84,9 +88,13 @@ tasks.register('verifyPublishedPlugin') {
             loaded[name] = [path: f.path, sha256: sha(f), publishedPath: original.path,
                 publishedSha256: sha(original), gradleTransformCopy: f != original]
         }
-        def generated = fileTree(layout.buildDirectory).matching { include '**/EchoPortalStub.kt', '**/EchoPortalDispatcher.kt' }.files
-        assert generated.size() == 2
-        assert fileTree(layout.buildDirectory).matching { include '**/EchoPortalStub.class', '**/EchoPortalDispatcher.class' }.files.size() == 2
+        def generated = fileTree(layout.buildDirectory).matching {
+            include '**/EchoPortalStub.kt', '**/EchoPortalDispatcher.kt', '**/DigestPortalStub.kt', '**/DigestPortalDispatcher.kt'
+        }.files
+        assert generated.size() == 4
+        assert fileTree(layout.buildDirectory).matching {
+            include '**/EchoPortalStub.class', '**/EchoPortalDispatcher.class', '**/DigestPortalStub.class', '**/DigestPortalDispatcher.class'
+        }.files.size() == 4
         assert fileTree(layout.buildDirectory).matching { include '**/JavaCapacityConsumer.class', '**/KotlinCapacityConsumerKt.class' }.files.size() == 2
         def args = tasks.compileKotlin.compilerOptions.freeCompilerArgs.get()
         assert !args.any { it.contains('skip') || it.contains('prerelease') }
@@ -97,4 +105,19 @@ tasks.register('verifyPublishedPlugin') {
         ])) + '\n'
         println 'PUBLISHED_PORTAL_PLUGIN_OK'
     }
+}
+
+def digestChecks = [java: 'fixture.JavaDigestConsumer', kotlin: 'fixture.KotlinDigestConsumerKt'].collect { language, entryPoint ->
+    tasks.register("verify${language.capitalize()}DigestWorker", JavaExec) {
+        dependsOn tasks.jar
+        mainClass = entryPoint
+        classpath = files(tasks.jar) + configurations.runtimeClasspath
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        def nativeDirectory = new File(evidence, "native-$language")
+        doFirst { nativeDirectory.mkdirs() }
+        workingDir = nativeDirectory
+    }
+}
+tasks.register('verifyPublishedDigestWorker') {
+    dependsOn digestChecks
 }

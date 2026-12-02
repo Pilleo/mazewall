@@ -21,6 +21,16 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class PortalRuntimeTest {
+    @Test
+    fun `explicit baseline configuration selects only the strict portal compute profile`() {
+        val config = PortalRuntimeConfig.loadBaseline(javaClass.classLoader)
+        val launch = config.launchProfiles.getValue("portal-compute").contract()
+        assertEquals(mapOf("portal-compute" to PortalWorkerProfile()), config.workerProfiles)
+        assertEquals(setOf("portal-compute"), config.requiredLaunchProfiles)
+        assertEquals(true, launch.requiresStrictDescriptors)
+        assertEquals(PortalRuntimeLimits(), config.limits)
+    }
+
     interface MissingService
 
     interface OverloadedObjectService {
