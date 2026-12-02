@@ -295,6 +295,12 @@ tasks.withType<JavaExec>().matching { it.name in setOf("verificationActionsTest"
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
+tasks.withType<JavaExec>().matching { it.name in setOf("verificationActionsTest", "friendPathCacheTest") }.configureEach {
+    inputs.file(layout.projectDirectory.file("../tests/consumers/stage.init.gradle"))
+        .withPropertyName("consumerStagingScript")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 tasks.withType<JavaExec>().matching { it.name in setOf("verificationActionsTest", "btfRelocationTest") }.configureEach {
     inputs.files(
         layout.projectDirectory.file("../profiler/build.gradle.kts"),

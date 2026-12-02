@@ -34,7 +34,13 @@ class IndependentConsumerCacheTest {
             project.resolve("build.gradle"),
             """
             plugins { id 'java'; id 'maven-publish' }
+            group = 'io.mazewall'
             version = '0.1.0-SNAPSHOT'
+            publishing {
+                publications {
+                    mavenJava(MavenPublication) { from components.java }
+                }
+            }
             tasks.register('consumerNativeCheck') {
                 dependsOn tasks.jar
                 outputs.upToDateWhen { false }
@@ -52,7 +58,9 @@ class IndependentConsumerCacheTest {
         Files.createDirectories(source.parent)
         Files.writeString(source, "public class Entry {}\n")
         val evidence = Files.createDirectory(root.resolve("version-evidence"))
-        val properties = listOf("-PconsumerVersion=0.1.0-integration.fixture", "-PconsumerRepository=${root.resolve("repository")}")
+        val candidate = "0.1.0-integration.111111111111"
+        val repository = root.resolve("repository")
+        val properties = listOf("-PconsumerVersion=$candidate", "-PconsumerRepository=$repository")
         val staged = ConsumerFixture.command(
             listOf(
                 project.resolve("gradlew").toString(),
@@ -61,7 +69,7 @@ class IndependentConsumerCacheTest {
                 "--no-configuration-cache",
                 "--console=plain",
                 "--max-workers=1",
-                "jar",
+                "publishAllPublicationsToConsumerBaselineRepository",
             ) +
                 properties,
             project,
@@ -70,8 +78,22 @@ class IndependentConsumerCacheTest {
             Duration.ofMinutes(2),
         )
         assertEquals(0, staged.exitCode, staged.stdout + staged.stderr)
-        val jar = project.resolve("build/libs/staged-consumer-fixture-0.1.0-integration.fixture.jar")
+        val artifact = "staged-consumer-fixture"
+        val jar = project.resolve("build/libs/$artifact-0.1.0-SNAPSHOT.jar")
+        val published = repository.resolve("io/mazewall/$artifact/$candidate/$artifact-$candidate")
         val hash = BootFixture.hash(jar)
+        assertEquals(hash, BootFixture.hash(Path.of("$published.jar")))
+        val pom = Files.readString(Path.of("$published.pom"))
+        assertTrue("<artifactId>$artifact</artifactId>" in pom && "<version>$candidate</version>" in pom, pom)
+        val metadata = Json.parseToJsonElement(Files.readString(Path.of("$published.module"))).jsonObject
+        val component = metadata.getValue("component").jsonObject
+        assertEquals(candidate, component.getValue("version").jsonPrimitive.content)
+        for (variant in metadata.getValue("variants").jsonArray) {
+            val files = variant.jsonObject.getValue("files").jsonArray
+            val jarEntry = files.single().jsonObject
+            assertEquals("$artifact-$candidate.jar", jarEntry.getValue("url").jsonPrimitive.content)
+            assertEquals(hash, jarEntry.getValue("sha256").jsonPrimitive.content)
+        }
         val accepted = ConsumerFixture.command(ConsumerFixture.stagedGradle(project) + "consumerNativeCheck" + properties, project, evidence, "root-acceptance", Duration.ofMinutes(2))
         assertEquals(0, accepted.exitCode, accepted.stdout + accepted.stderr)
         assertTrue(":compileJava UP-TO-DATE" in accepted.stdout && ":jar UP-TO-DATE" in accepted.stdout, accepted.stdout)

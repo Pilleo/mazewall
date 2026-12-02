@@ -260,6 +260,12 @@ same-graph passes: prime post-build inputs and require literal configuration-cac
 reuse. This handles generated directories observed by PlantUML without rerunning
 tests or packaging merely to prove serialization. The proof log is always uploaded.
 
+Local consumer staging keeps the ordinary main JAR filenames while publishing
+under the exact candidate version. Kotlin includes relative friend-JAR paths
+in its compilation cache key, so a commit-derived filename would invalidate
+compilation even when the JAR bytes are unchanged. The staged project version,
+Maven coordinates, and producer receipts still identify the candidate revision.
+
 The runner-image cache uses the shared `podman-runner-v2` Containerfile identity.
 An exact hit must contain a nonempty, loadable runner archive; export failures or
 empty archives cannot be saved. Only the test runner is archived, not obsolete
