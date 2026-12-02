@@ -41,6 +41,30 @@ Use `-PportalConventions` on both invocations to test the opt-in named service a
 automatic API/worker wiring with the same published plugin, Java host, and Kotlin
 host. Use a separate copied fixture and fresh locks for this variant.
 
+## Opt-in Landlock audit probe
+
+On a JDK 25 Linux deployment with an operator-configured audit collector,
+create a fresh nonempty regular file outside the worker's allowed paths. Start
+the [collector](../../../portals/runtime/tools/README.md) before the probe.
+With the same staged consumer properties, add
+`-PportalAuditFixture=/absolute/path/to/file`,
+`-PportalAuditCollector=/absolute/path/to/collector.sock` and
+`verifyPublishedLandlockAuditProbe`. The fixture expects the collector to run
+as root. Production runtimes can select a dedicated collector account.
+
+The host reads the file successfully and prints `FIXTURE_WORKER_PID`. The
+fixture first verifies that a guest-thrown `AccessDeniedException` produces
+no observed event. It then verifies that a real Landlock denial produces
+worker-bound evidence even though the worker catches it and returns normally.
+With `-PportalAuditOutageMarker=/absolute/path/to/new-marker`, stop the test
+collector when the marker appears. The fixture checks that coverage is lost
+and that required observation rejects the next call before guest execution.
+Omit the collector and marker properties to verify the caught denial and
+worker shutdown with observation disabled.
+
+Run the ordinary published consumers on any supported Linux deployment. Only
+this optional audit qualification uses a collector configured by the operator.
+
 ## Matched digest comparison
 
 After generating and verifying the locks, run the opt-in task against the same

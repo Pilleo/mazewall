@@ -278,6 +278,16 @@ driver embeddings retire at their synchronous execution end. Receipt closure can
 undo installed Seccomp/Landlock, which remain for the OS process lifetime. No reconstructed
 receipt or parent-provided protection flag substitutes for actual installer evidence.
 
+Optional Landlock denial observation leaves the installation receipt and RPC
+outcome unchanged. The parent registers a worker with an authenticated local
+collector before authorizing startup. After validating the receipt and before
+guest construction, the worker attempts to open a broker-created canary in its
+private endpoint directory. The collector binds the resulting audit access
+record to a kernel domain allocation and the live worker's PID identity.
+The host can require this binding at startup and require active coverage before
+dispatch. Source loss and reader overflow are explicit gaps. Evidence belongs
+to the physical worker and carries no request or user identifier.
+
 Cached launch files are checked against per-entry SHA-256 values measured from the verified
 archive, including the complete expected file set and exact sorted `lib/*.jar` classpath.
 Stable extra, missing, replaced or symlinked cache entries reject before generation capture.

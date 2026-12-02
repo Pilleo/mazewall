@@ -283,6 +283,50 @@ duplicate map keys), unexpected capability counts, or trailing/unconsumed bytes
 fail before service entry and before host result delivery with
 `PortalMalformedPayloadException` (`UNKNOWN_COMPLETION`).
 
+## Optional worker denial evidence
+
+Portal enforcement works with the default `PortalRuntime.open(config)`.
+Operators who already use Linux Audit can opt into a separate stream of
+Landlock denial evidence:
+
+```kotlin
+val observation = PortalDenialObservation(
+    socket = Path.of("/run/mazewall/portal-audit.sock"),
+    collectorUser = "mazewall-audit",
+    required = false,
+)
+PortalRuntime.open(config, observation).use { runtime ->
+    runtime.warmUp()
+    val reader = runtime.denials
+    var cursor = reader.cursor()
+    // On each poll, read the next page and keep its cursor for the next poll.
+    val batch = reader.read(cursor)
+    cursor = batch.next
+}
+```
+
+In Java, use `PortalRuntime.open(config, observation)` and
+`runtime.getDenials()`. Applications can consume `Observed`,
+`CoverageChanged`, and `Gap` records in an exhaustive switch. An observed
+denial identifies a worker instance and isolation group, plus the operation
+and Linux Audit event ID. A worker can catch the denial and return a
+successful result. A guest exception by itself supplies no denial evidence.
+Use worker evidence for investigation and alerting. Decisions about an
+individual user require separately trusted request attribution.
+
+The stream covers observable Landlock denials from verified workers.
+It is asynchronous and bounded. `Gap` means the source disconnected or the
+reader fell behind. An empty page provides no assurance that no denial
+occurred. Best-effort observation lets calls proceed while coverage is
+unavailable. With `required = true`, unverified workers fail to start and
+coverage loss rejects new calls with `PortalInvocationEvidence.NOT_STARTED`
+once the runtime detects it. Calls already admitted keep their ordinary
+lifecycle.
+
+The [collector setup guide](../../portals/runtime/tools/README.md) lists the
+host prerequisites, account permissions, and recovery steps. The application
+and worker need no audit capabilities.
+
 ## Inspection
 
 Use `portalCheck` to validate generation and `portalDescribe` to print the

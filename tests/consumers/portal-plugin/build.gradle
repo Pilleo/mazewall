@@ -162,6 +162,19 @@ tasks.register('verifyPublishedDigestWorker') {
     dependsOn digestChecks
 }
 
+tasks.register('verifyPublishedLandlockAuditProbe', JavaExec) {
+    dependsOn tasks.jar
+    mainClass = 'fixture.PortalLandlockAuditConsumer'
+    classpath = files(tasks.jar) + configurations.runtimeClasspath
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+    args providers.gradleProperty('portalAuditFixture').orElse('').get()
+    providers.gradleProperty('portalAuditCollector').orNull?.with { socket -> args socket }
+    providers.gradleProperty('portalAuditOutageMarker').orNull?.with { marker -> args marker }
+    def nativeDirectory = new File(evidence, 'native-audit')
+    doFirst { nativeDirectory.mkdirs() }
+    workingDir = nativeDirectory
+}
+
 def digestComparisonDirectory = new File(evidence, 'digest-comparison')
 def digestComparisonForks = (1..3).collect { fork ->
     tasks.register("portalDigestComparisonFork${fork}", JavaExec) {

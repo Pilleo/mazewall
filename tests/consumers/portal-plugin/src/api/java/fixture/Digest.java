@@ -16,6 +16,10 @@ public interface Digest {
 
     void reject() throws IOException;
 
+    boolean canReadAuditFixture(String path) throws IOException;
+
+    void denyWithoutKernelAccess(String path) throws IOException;
+
     record Envelope(Payload payload) {}
 
     record Payload(byte[] content) {}

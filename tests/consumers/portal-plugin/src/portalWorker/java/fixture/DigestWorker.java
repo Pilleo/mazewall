@@ -2,6 +2,9 @@ package fixture;
 
 import io.mazewall.portal.Capability;
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
@@ -54,5 +57,20 @@ public final class DigestWorker implements Digest {
     @Override
     public void reject() throws IOException {
         throw new IOException("fixture rejection");
+    }
+
+    @Override
+    public void denyWithoutKernelAccess(String path) throws IOException {
+        throw new java.nio.file.AccessDeniedException(path);
+    }
+
+    @Override
+    public boolean canReadAuditFixture(String path) throws IOException {
+        try (var stream = Files.newInputStream(Path.of(path))) {
+            stream.read();
+            return true;
+        } catch (AccessDeniedException denied) {
+            return false;
+        }
     }
 }

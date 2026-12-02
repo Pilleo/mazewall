@@ -15,6 +15,9 @@ import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMethod
 import io.mazewall.portal.PortalPeerClosedException
 import io.mazewall.portal.PortalReadTimeoutException
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
@@ -59,6 +62,7 @@ public object PortalWorkerMain {
         var startup: RequiredStartup? = null
         val parentSession = args.indexOf("--parent-session").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
         val group = args.indexOf("--worker-group").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+        val auditCanary = args.indexOf("--audit-canary").takeIf { it >= 0 }?.let { Path.of(args[it + 1]) }
         runWorker(
             transport,
             receiptLifetime = receiptLifetime,
@@ -66,6 +70,7 @@ public object PortalWorkerMain {
             installContainment = { installWorkerContainment(args) },
             requiredPolicy = { if (parentSession != null) staticWorkerPolicy() else null },
             createDispatcher = {
+                auditCanary?.let(::verifyAuditCanary)
                 val builder = PortalDispatcherTable.Builder()
                 bootstrapWorkerDispatchers(
                     builder,
@@ -95,6 +100,15 @@ public object PortalWorkerMain {
                 }
             },
         )
+    }
+
+    private fun verifyAuditCanary(path: Path) {
+        try {
+            Files.newInputStream(path).use { it.read() }
+        } catch (_: AccessDeniedException) {
+            return
+        }
+        error("Portal audit canary unexpectedly readable")
     }
 
     private data class RequiredStartup(

@@ -17,6 +17,7 @@ public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
     private val restartBudget: PortalRestartBudget? = null,
     submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits(),
+    observation: PortalDenialObservation? = null,
 ) : AutoCloseable {
     init {
         config.validateProfiles()
@@ -27,6 +28,8 @@ public class PortalRuntime private constructor(
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
     private val requestBytes = PortalRequestByteBudget(submissionLimits)
+    public val denials: PortalDenialReader = PortalDenialReader(observation != null)
+    private val audit = observation?.let { PortalAuditMonitor(it, denials) }
 
     /** Binds a host mapping to one generated service and its owned process group. */
     public fun <S : Any, A, R> prepare(
@@ -189,7 +192,7 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group()),
+                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group(), audit),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                     limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )
@@ -203,11 +206,18 @@ public class PortalRuntime private constructor(
     }
 
     override fun close() {
+        audit?.closed()
         brokers.close()
         proxies.clear()
     }
 
     public companion object {
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            observation: PortalDenialObservation,
+        ): PortalRuntime = PortalRuntime(config, observation = observation)
+
         @JvmStatic
         public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
 
