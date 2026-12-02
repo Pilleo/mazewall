@@ -54,6 +54,8 @@ public data class PortalServiceManifest(
 }
 
 /** Stable explicit selector for an intentional implementation of a contract. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class PortalServiceId(
     public val value: String,

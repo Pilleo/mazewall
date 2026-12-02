@@ -32,6 +32,13 @@ import kotlin.io.path.createTempDirectory
 
 class PortalStubGeneratorTest {
     @Test
+    fun `host stubs expose typed operation descriptors alongside synchronous methods`() {
+        val stub = PortalStubGenerator.generate(SampleGreeter::class.java).first().toString()
+        assertTrue("PortalOperation<SampleGreeter, String, String>" in stub, stub)
+        assertTrue("GREET_OPERATION" in stub, stub)
+    }
+
+    @Test
     fun `nested services receive distinct loadable generated names`() {
         val first = PortalStubGenerator.generate(FirstOuter.NestedService::class.java)
         val second = PortalStubGenerator.generate(SecondOuter.NestedService::class.java)

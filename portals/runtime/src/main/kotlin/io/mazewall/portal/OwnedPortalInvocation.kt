@@ -11,7 +11,7 @@ import java.util.concurrent.CompletionStage
 internal class OwnedPortalInvocation<T>(
     private val owner: PortalOperationOwner,
     private val retirement: PortalInvocationRetirement,
-    private val action: Callable<T>,
+    private var action: Callable<T>? = null,
 ) : Runnable,
     InvocationHandle<T> {
     private sealed class State(
@@ -38,6 +38,11 @@ internal class OwnedPortalInvocation<T>(
     override fun result(): CompletionStage<T> = resultView
 
     override fun executionEnd(): CompletionStage<ExecutionEnd> = endView
+
+    fun setSnapshot(task: Callable<T>) {
+        check(action == null)
+        action = task
+    }
 
     override fun requestCancellation(): CancellationDisposition {
         val queued = synchronized(lock) {
@@ -82,6 +87,7 @@ internal class OwnedPortalInvocation<T>(
     }
 
     private fun finishNotStarted(failure: Throwable) {
+        action = null
         owner.finished(this)
         if (ended.complete(ExecutionEnd.NotStarted(failure))) owner.recordEnd()
         deliverFailure(failure)
@@ -93,14 +99,15 @@ internal class OwnedPortalInvocation<T>(
 
     @Suppress("TooGenericExceptionCaught") // Fatal host mapping failure still retains exact process retirement ownership.
     override fun run() {
-        synchronized(lock) {
+        val body = synchronized(lock) {
             if (state != State.Queued) return
             transition(PortalInvocationEvent.START, State.Running(Thread.currentThread()))
+            checkNotNull(action).also { action = null }
         }
         var failure: Throwable? = null
         try {
             check(retirement.deadline.remainingMillis() > 0) { "Portal operation expired before mapping began" }
-            val value = retirement.run(action)
+            val value = retirement.run(body)
             retirement.failure?.let { throw it }
             check(retirement.started) { "Portal operation mapping returned without invoking its prepared worker" }
             if (delivered.complete(value)) owner.recordDelivery()

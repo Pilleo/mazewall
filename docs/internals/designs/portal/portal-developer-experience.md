@@ -168,7 +168,7 @@ reservation to the encoded payload plus its frame and write copies. Worker dispa
 `PortalRequestWriter.forReply()`. The default ceilings are 64 MiB per group and 256 MiB across one
 runtime. `PortalRuntime.open(config, submissionLimits)` can set both. Compatibility calls which
 pass prebuilt bytes reserve their library-owned transport copies. Their caller-owned encoding
-is outside this reservation. The planned submit-time snapshots reuse the same writer and accounting.
+is outside this reservation. Submit-time snapshots reuse the same writer and accounting.
 Encoding runs in the host, so the child deadline cannot preempt a blocking getter. If encoding
 returns after expiry, the broker rejects the request before guest entry.
 
@@ -181,10 +181,10 @@ host application constructors remain outside those allocation guarantees.
 
 The generated path calls the exact bound broker through the same stateful gate
 and invocation-retirement context, with one encoding pass. Legacy `prepare`
-retains its documented caller-stability semantics. Add a Duration-bounded
-`PreparedPortalOperation.submit(arguments, timeout)` overload and a package-private
-`submitUntil(arguments, Deadline)` hook for the batch owner; clamp to configured
-limits and never renew an existing absolute deadline.
+retains its documented caller-stability semantics.
+`PreparedPortalOperation.submit(arguments, timeout)` clamps the caller's duration to
+the configured limit at millisecond precision. The planned batch owner needs an
+internal `submitUntil(arguments, Deadline)` hook to preserve an existing absolute deadline.
 
 ## 5. Warm-up, placement and state locality
 

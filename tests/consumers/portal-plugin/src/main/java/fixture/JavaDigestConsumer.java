@@ -5,8 +5,10 @@ import io.mazewall.portal.PortalInvocationEvidence;
 import io.mazewall.portal.PortalRuntime;
 import io.mazewall.portal.PortalRuntimeConfig;
 import io.mazewall.portal.PortalRuntimeLimits;
+import io.mazewall.portal.PortalServiceId;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.concurrent.TimeUnit;
 
@@ -21,6 +23,11 @@ public final class JavaDigestConsumer {
             var service = runtime.get(Digest.class);
             var digest = HexFormat.of().formatHex(service.sha256("abc".getBytes(StandardCharsets.US_ASCII)));
             if (!ABC_SHA256.equals(digest)) throw new AssertionError(digest);
+            var input = "abc".getBytes(StandardCharsets.US_ASCII);
+            var handle = runtime.bind(DigestPortalStub.SHA256_OPERATION, new PortalServiceId("digest")).submit(input, Duration.ofSeconds(5));
+            java.util.Arrays.fill(input, (byte) 0);
+            var snapshotDigest = HexFormat.of().formatHex(handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
+            if (!ABC_SHA256.equals(snapshotDigest)) throw new AssertionError(snapshotDigest);
             try {
                 service.sha256(new byte[MAX_INPUT_BYTES + 1]);
                 throw new AssertionError("oversized input entered the worker");

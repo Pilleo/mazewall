@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.execution.CancellationDisposition
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.platform.lifecycle.Deadline
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -17,6 +18,87 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class PreparedPortalOperationTest {
+    @Test
+    fun `queued snapshot retains copied bytes and releases admission when dispatched`() {
+        val identity = Any()
+        val owner = PortalOperationOwner(identity, PortalRuntimeLimits(workers = 1, maxAdmissions = 2))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val retired = AtomicBoolean()
+        try {
+            owner.submit(
+                Callable {
+                PortalInvocationRetirement.dispatched(identity)
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            },
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val input = byteArrayOf(42)
+            val invocation = owner.submitSnapshot({ AutoCloseable { retired.set(true) } }, Duration.ofSeconds(5)) {
+                val writer = PortalRequestWriter(maxBytes = 16)
+                writer.bytes(input)
+                val payload = writer.toByteArray()
+                Callable {
+                    PortalInvocationRetirement.dispatched(identity)
+                    PortalCodec
+                        .Reader(payload, "test")
+                        .bytes()
+                        .single()
+                        .toInt()
+                }
+            }
+            input[0] = 0
+            assertFalse(retired.get())
+            val attemptedReservation = AtomicBoolean()
+            val rejected = owner.submitSnapshot<Unit, AutoCloseable>({
+                attemptedReservation.set(true)
+                AutoCloseable {}
+            }) {
+                error("overloaded invocation must not encode")
+            }
+            assertIs<ExecutionEnd.NotStarted>(rejected.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertFalse(attemptedReservation.get())
+            release.countDown()
+            assertEquals(42, invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertTrue(retired.get())
+        } finally {
+            release.countDown()
+            owner.stop()
+            assertTrue(owner.await(Deadline.afterMillis(5_000)))
+        }
+    }
+
+    @Test
+    fun `closing retains a blocked snapshot until it returns and prevents dispatch`() {
+        val owner = PortalOperationOwner(Any(), PortalRuntimeLimits(maxAdmissions = 1))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val retired = AtomicBoolean()
+        val submitted = CompletableFuture.supplyAsync {
+            owner.submitSnapshot({ AutoCloseable { retired.set(true) } }) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                Callable<Unit> { error("cancelled snapshot was dispatched") }
+            }
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            owner.stop()
+            assertFalse(owner.await(Deadline.afterMillis(25)))
+            assertEquals(1, owner.unfinishedInvocations())
+            assertFalse(retired.get())
+        } finally {
+            release.countDown()
+            owner.stop()
+        }
+        val handle = submitted.get(5, TimeUnit.SECONDS)
+        assertIs<ExecutionEnd.NotStarted>(handle.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+        assertTrue(owner.await(Deadline.afterMillis(5_000)))
+        assertTrue(retired.get())
+    }
+
     @Test
     fun `cancellation transitions never erase running body or pending retirement`() {
         assertEquals(PortalInvocationPhase.ENDED, PortalInvocationLifecycle.evaluate(PortalInvocationPhase.QUEUED, PortalInvocationEvent.CANCEL))

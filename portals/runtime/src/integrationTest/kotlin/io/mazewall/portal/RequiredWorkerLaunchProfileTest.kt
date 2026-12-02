@@ -450,7 +450,7 @@ class RequiredWorkerLaunchProfileTest {
             broker.start() // Validates the worker's independent membership in ACK and format-2 readiness.
             assertTrue(checkedBeforePermit)
             assertEquals(1, broker.spawnedWorkers())
-            assertEquals(requireNotNull(attached).toString(), broker.cgroupUsage().single().directory)
+            assertEquals(requireNotNull(attached).toString(), broker.cgroupUsage.single().directory)
             assertEquals("GUEST_ENTERED:approved:null", broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList()).toString(Charsets.UTF_8))
             println("CGROUP_READY_AND_GUEST pid=${requireNotNull(receipts.child).pid()} resources=${PortalParentResources.measure(requireNotNull(receipts.child).pid(), true)}")
         }

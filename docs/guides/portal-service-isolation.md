@@ -115,10 +115,32 @@ all profiles; readable-path and syscall differences are not profile features.
   and values. Neither admission counts nor encoded frame limits bound objects the
   application keeps reachable after completion.
 
-The [proposed safeguards and delivery plan](../internals/designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards)
-describe generated snapshots and runnable qualification cases.
-Those additions remain planned. Existing `prepare` requires arguments to remain
-stable until mapping/encoding ends.
+### Submit a generated value operation
+
+For a contract method such as `Digest.sha256(byte[])`, bind its generated
+operation once and reuse the binding.
+
+```kotlin
+val digest = runtime.bind(DigestPortalStub.SHA256_OPERATION)
+val call = digest.submit(input, java.time.Duration.ofSeconds(2))
+```
+
+When several implementations share a contract, pass its `PortalServiceId`
+as the second argument to `bind`. Both overloads are callable from Java.
+`submit` copies the supported request values before it returns. Keep the input
+stable during that call. The shorter of the supplied timeout and the runtime
+limit covers copying, queueing, and delivery. A blocked application getter can
+outlast that deadline or delay shutdown. Once it returns, an expired or closed
+operation cannot dispatch to the worker.
+
+The runtime reserves both an admission slot and request buffer capacity before
+reading arguments. `PortalSubmissionLimits` bounds these library-owned bytes per
+group and across the runtime. Caller-owned DTOs and completed results have their
+own application lifetime. Bindings expose broker counters through `diagnostics()`.
+Generated value operations cover copied arguments. Methods taking a read-only
+descriptor or an annotated input stream remain available through the synchronous
+stub. Existing `prepare` mappings require stable arguments through mapping and
+encoding.
 
 ## Host termination under systemd
 

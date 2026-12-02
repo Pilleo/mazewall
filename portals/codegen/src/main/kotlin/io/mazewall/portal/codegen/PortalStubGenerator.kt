@@ -93,9 +93,14 @@ public object PortalStubGenerator {
                         .build(),
                 )
         val companion = TypeSpec.companionObjectBuilder()
+        val schemaId = PortalWireSchema.fingerprint(schema)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
+            if (method.parameters.none { it.kind is BoundaryTypes.Kind.ReadFd || it.kind is BoundaryTypes.Kind.InputSnapshot }) {
+                val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
+                companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
+            }
         }
         type.addType(companion.build())
         return FileSpec.builder(service.packageName, stubName).addType(type.build()).build()
@@ -419,7 +424,7 @@ public object PortalStubGenerator {
         id: Int,
     ): PropertySpec = PropertySpec.builder(name, Int::class, KModifier.PRIVATE, KModifier.CONST).initializer("%L", id).build()
 
-    private fun typeName(
+    internal fun typeName(
         type: Type,
         kotlinType: KType? = null,
         bindings: Map<KTypeParameter, KType> = emptyMap(),
@@ -456,7 +461,7 @@ public object PortalStubGenerator {
         }
     }
 
-    private fun resolveMethodKotlinTypes(
+    internal fun resolveMethodKotlinTypes(
         service: Class<*>,
         method: Method,
     ): MethodKotlinTypes {
@@ -530,7 +535,7 @@ public object PortalStubGenerator {
             else -> type.asTypeName()
         }
 
-    private fun writeEncoded(
+    internal fun writeEncoded(
         kind: BoundaryTypes.Kind,
         writer: CodeBlock,
         expression: CodeBlock,
@@ -715,7 +720,7 @@ public object PortalStubGenerator {
             is BoundaryTypes.Kind.Reader.Method -> CodeBlock.of("%L.%N()", receiver, component.reader.name)
         }
 
-    private fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
+    internal fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
         when (kind) {
             is BoundaryTypes.Kind.RecordT -> true
             is BoundaryTypes.Kind.ListT -> containsRecord(kind.element)
@@ -745,7 +750,7 @@ public object PortalStubGenerator {
      * construction into a zero-arg closure so wire validation errors always win over host
      * constructor validation and healthy workers are released before DTO construction runs.
      */
-    private fun decodeDeferred(
+    internal fun decodeDeferred(
         kind: BoundaryTypes.Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
@@ -886,7 +891,7 @@ public object PortalStubGenerator {
             .build()
     }
 
-    private fun decode(
+    internal fun decode(
         kind: BoundaryTypes.Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
@@ -984,7 +989,7 @@ public object PortalStubGenerator {
             -> error("non-scalar portal boundary kind: $kind")
         }
 
-    private data class MethodKotlinTypes(
+    internal data class MethodKotlinTypes(
         val parameters: List<KType?>,
         val returnType: KType?,
         val bindings: Map<KTypeParameter, KType>,

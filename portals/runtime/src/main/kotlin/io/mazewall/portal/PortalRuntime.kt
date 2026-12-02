@@ -36,13 +36,39 @@ public class PortalRuntime private constructor(
     ): PreparedPortalOperation<A, R> {
         val service = get(type, id)
         val broker = brokerFor(registry.resolve(type, id))
-        return PreparedPortalOperation({ arguments ->
+        return PreparedPortalOperation({ arguments, timeout ->
             broker.operations.submit(
                 java.util.concurrent.Callable {
                 ensureOpen()
                 call.invoke(service, arguments)
             },
+                timeout,
             )
+        }, broker::diagnostics)
+    }
+
+    /** Binds a generated operation to the only registered implementation of its contract. */
+    public fun <S : Any, A, R> bind(operation: PortalOperation<S, A, R>): PreparedPortalOperation<A, R> {
+        ensureOpen()
+        return bind(operation, registry.resolve(operation.contract).serviceId)
+    }
+
+    /** Binds a generated operation to a specific registered implementation. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun <S : Any, A, R> bind(
+        operation: PortalOperation<S, A, R>,
+        id: PortalServiceId,
+    ): PreparedPortalOperation<A, R> {
+        ensureOpen()
+        val manifest = registry.resolve(operation.contract, id)
+        operation.validate(manifest)
+        val broker = brokerFor(manifest)
+        return PreparedPortalOperation({ arguments, timeout ->
+            broker.submitEncoded(operation, arguments, timeout) { call ->
+                ensureOpen()
+                statefulGate.invoke(manifest, call)
+            }
         }, broker::diagnostics)
     }
 

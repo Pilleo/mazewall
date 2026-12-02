@@ -225,6 +225,30 @@ public class ProcessBroker internal constructor(
             }
         }
 
+    internal fun <A, R> submitEncoded(
+        operation: PortalOperation<*, A, R>,
+        arguments: A,
+        timeout: java.time.Duration?,
+        invoke: (() -> R) -> R,
+    ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
+        operations.submitSnapshot({ policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes) }, timeout) { reservation ->
+            val writer = newRequestWriter()
+            operation.encode(writer, arguments)
+            val payload = writer.toByteArray()
+            reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+            java.util.concurrent.Callable {
+                invoke {
+                    val deadline = checkNotNull(PortalInvocationRetirement.deadline(this))
+                    val build = try {
+                        callAdmitted(operation.method, payload, emptyList(), operation.decode, deadline)
+                    } catch (remote: PortalRemoteCallException) {
+                        operation.rethrow(remote)
+                    }
+                    build()
+                }
+            }
+        }
+
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
@@ -266,7 +290,7 @@ public class ProcessBroker internal constructor(
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
         baseline.copy(
-        cgroupUsage = cgroupUsage(),
+        cgroupUsage = cgroupUsage,
         lastWorkerLifecycle = mostRecentWorkerLifecycle,
         workerPids = workerPids,
         lastInvocation = mostRecentInvocation,
@@ -291,7 +315,8 @@ public class ProcessBroker internal constructor(
         )
     }
 
-    internal fun cgroupUsage(): List<PortalCgroupUsage> = trackedSlots.mapNotNull { slot -> slot.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
+    internal val cgroupUsage: List<PortalCgroupUsage>
+        get() = trackedSlots.mapNotNull { slot -> slot.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
 
     internal fun crashIdleWorkerProcess() {
         val slot =
