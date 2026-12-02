@@ -211,7 +211,7 @@ they are not additional newly scaffolded findings in this register.
   Landlock ordering/native-envelope qualification. **BUILD-PROVENANCE** is included
   in that exact-input contract and [ARCH-04/issue560](../backlog/issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md)'s
   promotion acceptance.
-- [P03 generated operations](../backlog/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md)
+- [P03 generated operations](../backlog/resolved/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md)
   consumes PRT-05/PCG-10 helper corrections and ARCH-02 compatibility evidence alongside CG04–06.
 - [P09 replacement budgets](../backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md)
   consumes PRT-02's continuous replacement ownership before lifecycle qualification.

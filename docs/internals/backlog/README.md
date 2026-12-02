@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 350 | *Total Resolved Issues:* 840
+*Total Active Issues:* 349 | *Total Resolved Issues:* 841
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -260,7 +260,6 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-095309-827](resolved/issue-20261103-095309-827-reject-overlapping-portal-generated-output-destina.md) | Reject overlapping Portal generated-output destinations before publication (resolved 2026-11-21) | high | portal-codegen |
 | [issue-20261103-085927-123](issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md) | Compare warm Portal calls with executor and persistent HTTP baselines | high | benchmarks |
 | [issue-20261103-090025-581](issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | Simplify Portal registration and single-project worker packaging | high | portal-codegen |
-| [issue-20261103-090025-757](issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md) | Generate typed Portal operations with bounded submit-time snapshots | high | portal-runtime |
 | [issue-20261103-090025-919](issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) | Expose cancellation-aware coroutine awaits for owned invocation handles | high | core |
 | [issue-20261103-090026-112](issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | Add explicit Portal warm-up through existing group lifecycle owners | high | portal-runtime |
 | [issue-20261103-090026-291](issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md) | Provide bounded Portal batching over explicit batch contracts | medium | portal-runtime |

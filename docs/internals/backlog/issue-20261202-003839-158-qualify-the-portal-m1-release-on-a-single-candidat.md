@@ -35,6 +35,16 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
+## Process and thread policy observation
+
+The published-artifact fixture checks the worker PID and parent after readiness.
+From the host, it reads status for the worker leader and every thread that
+remains present during inspection. Each observed thread has no-new-privileges
+set, Seccomp filter mode, and the same filter depth. The depth is greater than
+the host's. The same worker completes an ordinary operation and the test checks
+its exit after runtime close. These observations apply to the tested deployment.
+The process-isolation gate remains open for target-deployment isolation evidence.
+
 ## Verified checkpoint `89ced5bd6` on 2026-12-02
 
 OpenJDK 25.0.5.1 on Linux `7.3.6-x64v3-xanmod1` passed the host build on

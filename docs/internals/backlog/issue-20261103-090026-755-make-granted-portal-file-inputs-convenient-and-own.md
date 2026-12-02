@@ -57,5 +57,22 @@ Portal developer-experience plan P08: use the existing broker-to-worker read-onl
 - Run capability/grant unit regressions and `./gradlew :portals:runtime:integrationTest --tests '*PortalFileInputIntegrationTest'`, including real close-after-submit and cleanup-retry cases.
 - Run P01 byte-copy/file comparisons, `./gradlew build`, backlog validation and whitespace checks. Read the module/FFM ownership guidance before native acquisition work.
 
+## Implementation and JDK 25 evidence
+
+The runtime exposes boxed service and root selectors for regular-file grants.
+Generated operations duplicate direct inbound grants before queueing and use the
+existing descriptor transfer. Partial acquisition or execution failure retains
+the duplicates under the invocation owner. Count and byte reservations remain
+held when a close fails before native dispatch. Execution end stays pending
+until the retry releases the duplicate.
+
+The staged consumer queued a 256 KiB grant behind a held dispatcher, closed the
+original, and verified the digest from the separate worker. It also cancelled
+a queued grant and read from the caller-owned original. A focused test injected
+a pre-native close failure on a real duplicate and observed one native retry,
+the final not-started result, and release of the original admission capacity.
+The [comparative measurements](issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md)
+remain open.
+
 ---
 <!-- id: issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own  file: issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md -->

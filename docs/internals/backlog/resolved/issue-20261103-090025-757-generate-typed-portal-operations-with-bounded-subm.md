@@ -1,7 +1,7 @@
 ---
 title: "Generate typed Portal operations with bounded submit-time snapshots"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo"
@@ -53,9 +53,9 @@ Portal developer-experience plan P03: make a generated operation bind directly t
 3. Preserve existing stubs, IDs, prepare semantics and default bridges. Add duration-bounded submission, Java-boxed selectors and diagnostics for contracts whose new async binding is not yet supported.
 
 **Plan and dependencies:**
-- [Implementation plan P03](../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [snapshot/admission contract](../designs/portal/portal-developer-experience.md#4-submit-time-copying-deadlines-and-admission).
+- [Implementation plan P03](../../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [snapshot/admission contract](../../designs/portal/portal-developer-experience.md#4-submit-time-copying-deadlines-and-admission).
 - Follows P02's packaged consumers. Direct inbound FDs are qualified by P08; existing annotated stream adapters retain their synchronous path.
-- Reuse CG04/CG05/CG06 from the [codegen hardening review](../reviews/2026-11-03-portal-codegen-hardening.md): strict decoding, validation-owned checkout and the shared bounded writer. P03 owns submit-time admission/ownership, not a competing encoder.
+- Reuse CG04/CG05/CG06 from the [codegen hardening review](../../reviews/2026-11-03-portal-codegen-hardening.md): strict decoding, validation-owned checkout and the shared bounded writer. P03 owns submit-time admission/ownership, not a competing encoder.
 
 **Acceptance:**
 - Caller mutation after successful submit cannot change queued bytes, including nested supported values. Concurrent mutation during submit remains unsupported and documented.
@@ -67,7 +67,7 @@ Portal developer-experience plan P03: make a generated operation bind directly t
 - Guidance and fixtures distinguish bounded library request buffers from caller inputs, host DTO code and retained decoded results. Consume results through a finite window; completion may leave a large result reachable from the caller's future after admission is released.
 
 **Verification:**
-- [Junior implementation walkthrough: P03](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p03--generated-submissions-and-byte-ownership) gives deterministic mutation/blocked-encoder tests, reservation ownership paths and focused commands.
+- [Junior implementation walkthrough: P03](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p03--generated-submissions-and-byte-ownership) gives deterministic mutation/blocked-encoder tests, reservation ownership paths and focused commands.
 - Run focused `PortalSubmission*Test`, `PortalOperationGeneratorTest`, existing prepared-operation lifecycle/visibility tests and a generated packaged-consumer native round trip.
 - Run `./gradlew build`, backlog validation and whitespace checks. Require real worker identity, mutation isolation and physical-retirement evidence before closure.
 
@@ -88,20 +88,23 @@ Both hosts observed worker exit after close.
 
 The staged plugin fixture checks the host and worker JAR entries separately,
 including the host operation stub, worker dispatcher, guest class, and metadata.
-Keep the issue open for the remaining typed-descriptor edge cases in the
-acceptance list. Asynchronous ownership of file grants is tracked under
-[#755](issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
+The descriptor tests reject a mismatched overload, unknown method, or stale
+schema. The staged Java consumer verifies the exact checked exception from a
+zero-argument operation. The staged Kotlin consumer submits a nested record,
+mutates its byte array behind a held dispatcher, and gets the original digest.
+Asynchronous ownership of file grants is tracked under
+[#755](../issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
 
 ## Repository review acceptance links — 2026-11-04 (P03)
 
 P03 must consume the shared helper corrections owned by
-[PRT-05](resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md)
-and [PCG-10](resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md):
+[PRT-05](issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md)
+and [PCG-10](issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md):
 legal Object-name overloads dispatch to the guest, while declared-exception constructor
 Errors retain exact fatal identity through generated/stateful paths. Require real
 generated Java/Kotlin call and dispatch/non-reuse controls alongside existing CG04–06
 acceptance. Preserve original Object-method behavior and default bridges; coordinate
-with [ARCH-02](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
+with [ARCH-02](../issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
 for unchanged compiled consumers. These are acceptance prerequisites, not duplicate
 helper implementations or permission to widen P03.
 
