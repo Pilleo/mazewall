@@ -3,6 +3,7 @@
 package io.mazewall.portal
 
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,6 +22,7 @@ public class PortalRuntime private constructor(
 ) : AutoCloseable {
     init {
         config.validateProfiles()
+        config.grantRoots.validateRecipients(config.manifests)
     }
 
     private val registry = PortalServiceRegistry(config.manifests)
@@ -28,6 +30,7 @@ public class PortalRuntime private constructor(
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
     private val requestBytes = PortalRequestByteBudget(submissionLimits)
+    private val grantIssuer = PortalGrantIssuer()
     public val denials: PortalDenialReader = PortalDenialReader(observation != null)
     private val audit = observation?.let { PortalAuditMonitor(it, denials) }
 
@@ -65,12 +68,13 @@ public class PortalRuntime private constructor(
     ): PreparedPortalOperation<A, R> {
         ensureOpen()
         val manifest = registry.resolve(operation.contract, id)
-        operation.validate(manifest)
+        val method = operation.validate(manifest)
+        val transfer = PortalGrantTransfer.forMethod(grantIssuer, id, operation.contract, method)
         val broker = brokerFor(manifest)
         return PreparedPortalOperation({ arguments, timeout ->
             broker.submitEncoded(operation, arguments, timeout) { call ->
                 ensureOpen()
-                statefulGate.invoke(manifest, call)
+                statefulGate.invoke(manifest) { transfer.run(call) }
             }
         }, broker::diagnostics)
     }
@@ -101,11 +105,29 @@ public class PortalRuntime private constructor(
         serviceId: PortalServiceId,
         rootId: PortalGrantRootId,
         relative: String,
+    ): Capability.ReadFd = openGrant(serviceId, rootId, relative, scoped = false)
+
+    /** Opens a grant for a generated operation root under explicit scoped host configuration. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun <R : Any> openReadOnly(
+        serviceId: PortalServiceId,
+        root: PortalReadRoot<R>,
+        relative: String,
+    ): PortalReadGrant<R> = PortalReadGrant(openGrant(serviceId, root.id, relative, scoped = true))
+
+    private fun openGrant(
+        serviceId: PortalServiceId,
+        rootId: PortalGrantRootId,
+        relative: String,
+        scoped: Boolean,
     ): Capability.ReadFd {
         ensureOpen()
         val service = registry.resolve(serviceId)
         config.grantRoots.directory(rootId)
-        return brokerFor(service).openReadOnly(rootId, relative)
+        val provenance = config.grantRoots.provenance(grantIssuer, rootId, serviceId)
+        require(!scoped || provenance != null) { "Portal typed grants require scoped root configuration" }
+        return brokerFor(service).openReadOnly(rootId, relative, provenance)
     }
 
     public fun <T : Any> get(
@@ -129,8 +151,9 @@ public class PortalRuntime private constructor(
         type: Class<T>,
         manifest: PortalServiceManifest,
         delegate: T,
-    ): T =
-        type.cast(
+    ): T {
+        val transfers = ConcurrentHashMap<Method, PortalGrantTransfer>()
+        return type.cast(
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { proxy, method, arguments ->
                 when {
                     method.name == "equals" &&
@@ -141,15 +164,19 @@ public class PortalRuntime private constructor(
                     else ->
                         statefulGate.invoke(manifest) {
                             ensureOpen()
-                            try {
-                                method.invoke(delegate, *(arguments ?: emptyArray()))
-                            } catch (wrapped: InvocationTargetException) {
-                                throw (wrapped.targetException ?: wrapped)
+                            val transfer = transfers.computeIfAbsent(method) { PortalGrantTransfer.forMethod(grantIssuer, manifest.serviceId, type, it) }
+                            transfer.run {
+                                try {
+                                    method.invoke(delegate, *(arguments ?: emptyArray()))
+                                } catch (wrapped: InvocationTargetException) {
+                                    throw (wrapped.targetException ?: wrapped)
+                                }
                             }
                         }
                 }
             },
         )
+    }
 
     /** Starts every configured isolation group and returns local health after readiness. */
     public fun warmUp(): List<PortalServiceHealth> = warmUpGroups(config.manifests)
@@ -206,7 +233,7 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group(), audit),
+                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group(), audit, grantIssuer),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                     limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )

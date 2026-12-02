@@ -162,6 +162,16 @@ tasks.register('verifyPublishedDigestWorker') {
     dependsOn digestChecks
 }
 
+tasks.register('verifyPublishedScopedGrant', JavaExec) {
+    dependsOn tasks.jar
+    mainClass = 'fixture.ScopedPortalGrantConsumerKt'
+    classpath = files(tasks.jar) + configurations.runtimeClasspath
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+    def nativeDirectory = new File(evidence, 'native-scoped-grant')
+    doFirst { nativeDirectory.mkdirs() }
+    workingDir = nativeDirectory
+}
+
 tasks.register('verifyPublishedLandlockAuditProbe', JavaExec) {
     dependsOn tasks.jar
     mainClass = 'fixture.PortalLandlockAuditConsumer'

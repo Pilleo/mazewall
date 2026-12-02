@@ -41,6 +41,11 @@ Use `-PportalConventions` on both invocations to test the opt-in named service a
 automatic API/worker wiring with the same published plugin, Java host, and Kotlin
 host. Use a separate copied fixture and fresh locks for this variant.
 
+With the same named-service fixture and JDK 25, add `-PportalMemoryMatrix` and
+run `verifyPublishedScopedGrant`. It exercises transfer with a matching grant
+through both legacy and typed generated calls and checks pre-dispatch rejection
+of wrong-root, wrong-recipient, foreign-runtime, and unscoped descriptors.
+
 ## Opt-in Landlock audit probe
 
 On a JDK 25 Linux deployment with an operator-configured audit collector,

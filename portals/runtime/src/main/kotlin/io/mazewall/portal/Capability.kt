@@ -27,7 +27,10 @@ public class Capability private constructor() {
      */
     public class ReadFd internal constructor(
         private val fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>,
+        internal val provenance: PortalGrantProvenance?,
     ) : AutoCloseable {
+        internal constructor(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>) : this(fd, null)
+
         private val lock = ReentrantLock()
         private var closed = false
         private var retired = false
@@ -59,7 +62,8 @@ public class Capability private constructor() {
             cancelled: () -> Boolean,
         ): ReadFd =
             borrowUntil(deadline, cancelled) { source ->
-                ReadFd(LinuxNative.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted))
+                val duplicate = LinuxNative.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
+                ReadFd(duplicate, provenance)
             }
 
         /** Reads at the shared file offset. Returns zero at EOF. Use a buffer of at most 64 KiB. */

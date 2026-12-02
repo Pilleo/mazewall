@@ -1,7 +1,7 @@
 ---
 title: "Bind inbound portal grants to declared roots"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -37,3 +37,9 @@ Not an M1 gate. The broker must still check grant identity and the permitted rec
 - Wrong-root, wrong-recipient, foreign-runtime and unscoped grants fail before transfer, including when submitted through an unchecked or legacy call. Rejection preserves caller ownership and retires any invocation-owned duplicates.
 - A matching grant works after duplication; a Java or Kotlin typed call with the wrong grant type fails to compile.
 - No claim that the type parameter isolates services that share a worker process.
+
+## Resolution
+
+- Scoped root configuration authorizes minting per service. The owning descriptor and any submit-time duplicate carry the issuing runtime, root, and recipient.
+- Generated operations use a distinct typed grant for each declared root. Both synchronous and queued calls check the concrete service, wire method, and roots before descriptor transfer.
+- JDK 25 tests cover compile-time rejection in Java and Kotlin, provenance through descriptor duplication, and matching and rejected calls across a real worker using staged Maven artifacts. The published fixture also verifies caller ownership and worker retirement.

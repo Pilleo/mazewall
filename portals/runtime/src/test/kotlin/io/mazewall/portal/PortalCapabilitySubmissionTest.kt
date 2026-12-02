@@ -23,6 +23,49 @@ import kotlin.test.assertTrue
 
 class PortalCapabilitySubmissionTest {
     @Test
+    fun `scoped grants preserve issuer root and recipient through duplication`(
+        @TempDir dir: Path,
+    ) {
+        Files.writeString(dir.resolve("input"), "abc")
+        val documents = PortalGrantRootId("documents")
+        val otherRoot = PortalGrantRootId("other")
+        val digest = PortalServiceId("digest")
+        val otherService = PortalServiceId("other")
+        val issuer = PortalGrantIssuer()
+        val foreign = PortalGrantIssuer()
+        val method = PortalMethod.Generated(1_234)
+        val selected = PortalGrantTransfer(issuer, digest, method, listOf(documents))
+        val rejected = listOf(
+            PortalGrantProvenance(issuer, otherRoot, digest),
+            PortalGrantProvenance(issuer, documents, otherService),
+            PortalGrantProvenance(foreign, documents, digest),
+            null,
+        )
+        for (provenance in rejected) {
+            openGrantedRead(dir, "input", provenance).use { grant ->
+                val failure = assertFailsWith<PortalCallException> {
+                    selected.run { PortalGrantTransfer.verify(issuer, method, listOf(grant)) }
+                }
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
+                assertEquals(3, grant.read(ByteArray(3)))
+            }
+        }
+
+        val matching = PortalGrantProvenance(issuer, documents, digest)
+        val duplicate = openGrantedRead(dir, "input", matching).use { grant ->
+            grant.duplicateUntil(Deadline.afterMillis(5_000)) { false }
+        }
+        duplicate.use { grant ->
+            assertFailsWith<PortalCallException> { PortalGrantTransfer.verify(null, method, listOf(grant)) }
+            assertFailsWith<PortalCallException> {
+                selected.run { PortalGrantTransfer.verify(issuer, PortalMethod.Echo, listOf(grant)) }
+            }
+            selected.run { PortalGrantTransfer.verify(issuer, method, listOf(grant)) }
+            assertEquals(3, grant.read(ByteArray(3)))
+        }
+    }
+
+    @Test
     fun `a duplicated grant remains usable after the original closes`(
         @TempDir dir: Path,
     ) {

@@ -46,6 +46,16 @@ public final class DigestWorker implements Digest {
         return digest.digest();
     }
 
+    @Override
+    public byte[] sha256ScopedFile(Capability.ReadFd input) {
+        return sha256File(input);
+    }
+
+    @Override
+    public byte[] sha256ArchiveFile(Capability.ReadFd input) {
+        return sha256File(input);
+    }
+
     private static MessageDigest digest() {
         try {
             return MessageDigest.getInstance("SHA-256");

@@ -209,6 +209,7 @@ private fun raisePortalFailure(failure: Throwable): Nothing = throw failure
 internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
+    provenance: PortalGrantProvenance? = null,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }
@@ -249,7 +250,7 @@ internal fun openGrantedRead(
 
                 is LinuxNative.SyscallResult.Success -> {
                     val granted = opened.getFdOrThrow("open grant", FileDescriptorRole.Granted)
-                    return Capability.ReadFd(granted).requireRegularFile(relative)
+                    return Capability.ReadFd(granted, provenance).requireRegularFile(relative)
                 }
             }
         } finally {

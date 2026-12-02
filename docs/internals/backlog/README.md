@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 351 | *Total Resolved Issues:* 846
+*Total Active Issues:* 350 | *Total Resolved Issues:* 847
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -141,7 +141,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261202-214752-615](issue-20261202-214752-615-mint-optional-host-side-portal-result-evidence.md) | Mint optional host-side portal result evidence | medium | portal-runtime |
 | [issue-20261202-214752-274](issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md) | Restrict portal reconstruction to passive Java records | medium | portal-codegen |
 | Archived [issue-20261202-214751-884](resolved/issue-20261202-214751-884-fail-the-build-on-prohibited-host-portal-calls.md) | Fail the build on prohibited host portal calls (resolved 2026-12-02) | high | portal-codegen |
-| [issue-20261202-214751-519](issue-20261202-214751-519-bind-inbound-portal-grants-to-declared-roots.md) | Bind inbound portal grants to declared roots | medium | portal-runtime |
+| Archived [issue-20261202-214751-519](resolved/issue-20261202-214751-519-bind-inbound-portal-grants-to-declared-roots.md) | Bind inbound portal grants to declared roots (resolved 2026-12-03) | medium | portal-runtime |
 | Archived [issue-20261202-214751-132](resolved/issue-20261202-214751-132-generate-typed-portal-isolation-group-selectors.md) | Generate typed portal isolation-group selectors (resolved 2026-12-02) | high | portal-codegen |
 | [issue-20261202-003839-158](issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat.md) | Qualify the Portal M1 release on a single candidate revision | high | portal-runtime |
 | Archived [issue-20261201-233514-786](resolved/issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md) | Refuse portal worker spawn after this JVM applies a MazeWall filter (resolved 2026-12-02) | high | portal-runtime |

@@ -296,6 +296,16 @@ file contents. Examples use a fresh grant per call or positional reads and descr
 mutable-file semantics. Returned values remain copied data. FD ownership continues
 only broker-to-worker, with neither host paths nor worker-provided FDs as shortcuts.
 
+For a parameter declared with `@PortalGrantFrom`, codegen binds the host
+submission type to the root. Trusted runtime configuration authorizes each
+root and recipient pair. The runtime stamps the issuing runtime, root, and
+recipient on the descriptor owner, and duplication copies that provenance.
+Direct and queued dispatch bind the resolved service and method. The broker
+checks the actual wire method and the descriptor provenance against that binding
+before worker checkout or transfer, including when a legacy stub carries a raw
+descriptor. The worker receives only the owned descriptor. Services that must be
+isolated from one another's grants need separate worker processes.
+
 P11 compares copied bytes with granted regular files, then conditionally prototypes
 an immutable broker-created bulk input. Require a reproducible copy-cost crossover
 before introducing production shared buffers. Any later production design must

@@ -1,6 +1,7 @@
 package fixture;
 
 import io.mazewall.portal.Capability;
+import io.mazewall.portal.PortalGrantFrom;
 import java.io.IOException;
 
 public interface Digest {
@@ -13,6 +14,10 @@ public interface Digest {
     long warmCache(byte[] seed);
 
     byte[] sha256File(Capability.ReadFd input);
+
+    byte[] sha256ScopedFile(@PortalGrantFrom(root = "inputs") Capability.ReadFd input);
+
+    byte[] sha256ArchiveFile(@PortalGrantFrom(root = "archive") Capability.ReadFd input);
 
     void reject() throws IOException;
 

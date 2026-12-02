@@ -272,12 +272,18 @@ public class ProcessBroker internal constructor(
     public fun openReadOnly(
         rootId: PortalGrantRootId,
         relative: String,
+    ): Capability.ReadFd = openReadOnly(rootId, relative, null)
+
+    internal fun openReadOnly(
+        rootId: PortalGrantRootId,
+        relative: String,
+        provenance: PortalGrantProvenance?,
     ): Capability.ReadFd {
         val root = grantRoots.directory(rootId)
         check(lifecycle == ProcessBrokerLifecycle.New || lifecycle == ProcessBrokerLifecycle.Running) {
             "broker is not accepting grants: $lifecycle"
         }
-        return openGrantedRead(root, relative)
+        return openGrantedRead(root, relative, provenance)
     }
 
     internal fun sleep(millis: Int) {
@@ -359,12 +365,13 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> T,
         deadline: Deadline,
     ): T {
+        PortalGrantTransfer.verify(policy.grantIssuer, method, fds)
         val admittedAt = System.nanoTime()
         val slot = checkoutWorker(deadline)
         try {
             policy.audit?.requireCoverage()
         } catch (unavailable: PortalCallException) {
-            if (slot.process.isAlive) returnToPoolOrDestroy(slot) else workerOwnership.scheduleRecycle(slot)
+            if (slot.process.isAlive) workerOwnership.returnToPoolOrDestroy(slot) else workerOwnership.scheduleRecycle(slot)
             raiseBrokerFailure(unavailable)
         }
         val dispatchedAt = System.nanoTime()
@@ -391,13 +398,13 @@ public class ProcessBroker internal constructor(
                         currentState = { callState },
                         onStateChange = { next -> callState = next },
                         releaseWorker = {
-                            returnToPoolOrDestroy(slot)
+                            workerOwnership.returnToPoolOrDestroy(slot)
                             returnedToPool = true
                         },
                     )
                 },
                 onRemoteError = { failure ->
-                    returnToPoolOrDestroy(slot)
+                    workerOwnership.returnToPoolOrDestroy(slot)
                     returnedToPool = true
                     throw PortalRemoteCallException(failure.type, failure.message)
                 },
@@ -603,6 +610,19 @@ public class ProcessBroker internal constructor(
             idle.add(slot)
         }
 
+        /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
+        fun returnToPoolOrDestroy(slot: WorkerSlot) {
+            val pooled = synchronized(lifecycleGate) {
+                if (lifecycle == ProcessBrokerLifecycle.Running) {
+                    idle.put(slot)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!pooled) destroySlot(slot)
+        }
+
         fun retireHandoff(handoff: AcceptedSocketHandoff) {
             val failure = runCatching { handoff.cancel() }.exceptionOrNull()
             failure?.let {
@@ -650,19 +670,6 @@ public class ProcessBroker internal constructor(
             closeOperation = operation
             ClosePreparation.Execute(operation, startupCompletion)
         }
-
-    /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
-    private fun returnToPoolOrDestroy(slot: WorkerSlot) {
-        val pooled = synchronized(lifecycleGate) {
-            if (lifecycle == ProcessBrokerLifecycle.Running) {
-                idle.put(slot)
-                true
-            } else {
-                false
-            }
-        }
-        if (!pooled) destroySlot(slot)
-    }
 
     @Suppress("TooGenericExceptionCaught") // Provisional ownership must roll back on every startup failure.
     private fun spawnWorker(

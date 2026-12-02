@@ -30,23 +30,27 @@ public class PortalOperation<S : Any, A, R>
             rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
         ) : this(contract, signature, schemaId, method, encode, decode, rethrow, null)
 
-        internal fun validate(manifest: PortalServiceManifest) {
+        internal fun validate(manifest: PortalServiceManifest): Method {
             require(manifest.schemaId == schemaId) { "Portal operation schema does not match ${manifest.serviceId.value}" }
-            require(
-                contract.isInterface &&
-                contract.methods.any {
-                !it.isBridge && !it.isSynthetic && !Modifier.isStatic(it.modifiers) && methodSignature(it) == signature
-            } &&
-                method.generatedWire == methodId(contract.name + "#" + signature),
-            ) { "Invalid Portal operation method for ${manifest.serviceId.value}" }
-        }
-
-        private companion object {
-            private const val ID_MODULUS = 1_000_000_000
-            private const val ID_OFFSET = 1_000
-
-            fun methodSignature(method: Method): String = method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
-
-            fun methodId(signature: String): Int = ((signature.hashCode() and Int.MAX_VALUE) % ID_MODULUS) + ID_OFFSET
+            val declared = contract.methods.firstOrNull {
+                !it.isBridge && !it.isSynthetic && !Modifier.isStatic(it.modifiers) && portalMethodSignature(it) == signature
+            }
+            require(contract.isInterface && declared != null && method == generatedPortalMethod(contract, declared)) {
+                "Invalid Portal operation method for ${manifest.serviceId.value}"
+            }
+            return declared
         }
     }
+
+private const val ID_MODULUS = 1_000_000_000
+private const val ID_OFFSET = 1_000
+
+internal fun portalMethodSignature(method: Method): String = method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
+
+internal fun generatedPortalMethod(
+    contract: Class<*>,
+    method: Method,
+): PortalMethod.Generated {
+    val signature = contract.name + "#" + portalMethodSignature(method)
+    return PortalMethod.Generated(((signature.hashCode() and Int.MAX_VALUE) % ID_MODULUS) + ID_OFFSET)
+}

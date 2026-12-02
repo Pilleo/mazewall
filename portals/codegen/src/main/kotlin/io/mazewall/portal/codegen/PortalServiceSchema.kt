@@ -2,6 +2,9 @@
 
 package io.mazewall.portal.codegen
 
+import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalGrantFrom
+import io.mazewall.portal.PortalGrantRootId
 import java.lang.reflect.GenericArrayType
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
@@ -32,8 +35,13 @@ internal data class PortalServiceSchema(
                         .isStatic(it.modifiers)
                     }.filterNot { it.declaringClass == Any::class.java }
                     .groupBy(::signature)
-                    .map { (signature, candidates) -> resolveOverride(service, signature, candidates) }
-                    .sortedBy(::signature)
+                    .map { (signature, candidates) ->
+                        val rootDeclarations = candidates.map { candidate ->
+                            candidate.parameters.map { parameter -> parameter.getAnnotation(PortalGrantFrom::class.java)?.root }
+                        }
+                        require(rootDeclarations.distinct().size == 1) { "portal grant roots conflict on ${service.name}.$signature" }
+                        resolveOverride(service, signature, candidates)
+                    }.sortedBy(::signature)
 
             val seenIds = linkedMapOf<Int, java.lang.reflect.Method>()
             val methods =
@@ -48,18 +56,31 @@ internal data class PortalServiceSchema(
                     }
                     val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
                     val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
+                    val parameters = method.parameters.mapIndexed { index, parameter ->
+                        val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
+                        val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
+                        val kind = BoundaryTypes.kindOfParameter(resolvedTypes.parameters[index], context, snapshot)
+                        val nullable = nullability?.parameters?.get(index) ?: false
+                        val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
+                        if (root != null) {
+                            PortalGrantRootId(root)
+                            require(kind is BoundaryTypes.Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
+                                "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
+                            }
+                        }
+                        PortalParameterSchema(parameter.name, resolvedTypes.parameters[index], kind, nullable, root)
+                    }
+                    if (parameters.any { it.grantRoot != null }) {
+                        require(
+                            parameters.withIndex().all { (index, parameter) ->
+                            parameter.kind !is BoundaryTypes.Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
+                        },
+                        ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
+                    }
                     PortalMethodSchema(
                         method = method,
                         id = id,
-                        parameters =
-                            java.util.List.copyOf(
-                                method.parameters.mapIndexed { index, parameter ->
-                                    val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
-                                    val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
-                                    val kind = BoundaryTypes.kindOfParameter(resolvedTypes.parameters[index], context, snapshot)
-                                    PortalParameterSchema(parameter.name, resolvedTypes.parameters[index], kind, nullability?.parameters?.get(index) ?: false)
-                                },
-                            ),
+                        parameters = java.util.List.copyOf(parameters),
                         returnType = resolvedTypes.returnType,
                         returnKind = returnKind,
                         returnNullable = nullability?.returnNullable ?: false,
@@ -243,6 +264,7 @@ internal data class PortalParameterSchema(
     val type: java.lang.reflect.Type,
     val kind: BoundaryTypes.Kind.Parameter,
     val nullable: Boolean,
+    val grantRoot: String? = null,
 )
 
 private data class MethodNullability(

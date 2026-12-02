@@ -63,6 +63,70 @@ class PortalConventionsFunctionalTest {
     }
 
     @Test
+    fun `generated operations accept only their configured grant root type`() {
+        writeFixture()
+        write(
+            "src/portalApi/java/fixture/Digest.java",
+            """
+            package fixture;
+            import io.mazewall.portal.Capability;
+            import io.mazewall.portal.PortalGrantFrom;
+            public interface Digest {
+                Result digest(@PortalGrantFrom(root = "documents") Capability.ReadFd document);
+                Result archive(@PortalGrantFrom(root = "archive") Capability.ReadFd document);
+            }
+            """.trimIndent(),
+        )
+        write(
+            "src/portalWorker/java/fixture/DigestWorker.java",
+            """
+            package fixture;
+            import io.mazewall.portal.Capability;
+            public final class DigestWorker implements Digest {
+                public Result digest(Capability.ReadFd input) { return new Result(input.read(new byte[8])); }
+                public Result archive(Capability.ReadFd input) { return digest(input); }
+            }
+            """.trimIndent(),
+        )
+        val javaSource = """
+            package fixture;
+            import io.mazewall.portal.PortalRuntime;
+            import io.mazewall.portal.PortalServiceId;
+            public class ScopedHost {
+                public void submit(PortalRuntime runtime) {
+                    try (var grant = runtime.openReadOnly(new PortalServiceId("digest"), DigestPortalStub.GRANT_ROOT_DOCUMENTS, "file")) {
+                        runtime.bind(DigestPortalStub.DIGEST_OPERATION).submit(grant);
+                    }
+                }
+            }
+        """.trimIndent()
+        val kotlinSource = """
+            package fixture
+            import io.mazewall.portal.PortalRuntime
+            import io.mazewall.portal.PortalServiceId
+            fun submit(runtime: PortalRuntime) {
+                runtime.openReadOnly(PortalServiceId("digest"), DigestPortalStub.GRANT_ROOT_DOCUMENTS, "file").use {
+                    runtime.bind(DigestPortalStub.DIGEST_OPERATION).submit(it)
+                }
+            }
+        """.trimIndent()
+        write("src/main/java/fixture/ScopedHost.java", javaSource)
+        write("src/main/kotlin/fixture/ScopedHost.kt", kotlinSource)
+        runner("build").build()
+
+        write("src/main/java/fixture/ScopedHost.java", javaSource.replace("GRANT_ROOT_DOCUMENTS", "GRANT_ROOT_ARCHIVE"))
+        val wrongJava = runner("compileJava").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, wrongJava.task(":compileJava")?.outcome, wrongJava.output)
+        assertTrue(wrongJava.output.contains("incompatible"), wrongJava.output)
+
+        write("src/main/java/fixture/ScopedHost.java", javaSource)
+        write("src/main/kotlin/fixture/ScopedHost.kt", kotlinSource.replace("GRANT_ROOT_DOCUMENTS", "GRANT_ROOT_ARCHIVE"))
+        val wrongKotlin = runner("compileKotlin").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, wrongKotlin.task(":compileKotlin")?.outcome, wrongKotlin.output)
+        assertTrue(wrongKotlin.output.contains("Argument type mismatch"), wrongKotlin.output)
+    }
+
+    @Test
     fun `optional host call check reports exact direct invocations from Java and Kotlin`() {
         writeFixture(
             """

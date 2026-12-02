@@ -100,6 +100,7 @@ public object PortalStubGenerator {
                         .build(),
                 )
         val companion = TypeSpec.companionObjectBuilder()
+        PortalOperationGenerator.addGrantRoots(schema, type, companion)
         val schemaId = PortalWireSchema.fingerprint(schema)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))

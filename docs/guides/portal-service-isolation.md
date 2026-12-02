@@ -266,6 +266,39 @@ requires consistent input. The guest can read it in chunks with
 `Capability.ReadFd.read(buffer)`, which returns zero at EOF and accepts buffers
 of up to 64 KiB.
 
+To restrict a parameter to a declared root, annotate it on the service contract.
+The worker and synchronous stub still receive an owned `Capability.ReadFd`.
+
+```kotlin
+fun sha256ScopedFile(@PortalGrantFrom("inputs") input: Capability.ReadFd): ByteArray
+```
+
+In the trusted host configuration, pass the roots and their allowed recipients as
+the `grantRoots` runtime setting. A root can have more than one explicit recipient.
+
+```kotlin
+val service = PortalServiceId("digest")
+val inputs = PortalGrantRootId("inputs")
+val grantRoots = PortalGrantRoots.scoped(
+    listOf(PortalGrantRoot(inputs, inputDirectory)),
+    listOf(PortalGrantRecipient(inputs, service)),
+)
+
+// After opening a runtime with grantRoots:
+val operation = runtime.bind(DigestPortalStub.SHA256SCOPEDFILE_OPERATION)
+val call = runtime.openReadOnly(service, DigestPortalStub.GRANT_ROOT_INPUTS, "document").use {
+    operation.submit(it)
+}
+```
+
+Java and Kotlin typed submissions check the declared root at compile time. The
+broker also checks the actual issuing runtime, service, method, and root before
+descriptor transfer, including for synchronous stubs and unchecked callers.
+Unscoped grants from `PortalGrantRoots.of` can still serve ordinary parameters.
+A scoped parameter requires a grant minted under `PortalGrantRoots.scoped`.
+Services that must be isolated from one another's grants need separate worker
+processes, since services in the same worker share its process authority.
+
 ## Host termination under systemd
 
 If the host is killed while a guest call, background thread, or shutdown hook
