@@ -1,5 +1,9 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalWorkerArtifact
+import io.mazewall.portal.WorkerBundleMaterializer
+import io.mazewall.portal.worker.verifyGeneratedWorkerConfiguration
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
@@ -10,13 +14,44 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
+import java.net.URLClassLoader
+import java.nio.file.Files
 
-/** Completion marker for portal generation and configured worker-artifact validation. */
-@DisableCachingByDefault(because = "The task is only a dependency-driven validation marker.")
+/** Validates configured service bindings against the same bundle used at launch. */
+@DisableCachingByDefault(because = "The task reports validation failures and has no reusable outputs.")
 public open class PortalCheckTask : DefaultTask() {
+    @get:Input
+    public val serviceIds: ListProperty<String> = project.objects.listProperty(String::class.java).convention(emptyList())
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    public val workerArchive: RegularFileProperty = project.objects.fileProperty()
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    public val workerDigest: RegularFileProperty = project.objects.fileProperty()
+
     @TaskAction
+    @OptIn(MazewallInternal::class)
     public fun verify() {
-        // Dependencies perform validation without loading or constructing guest code.
+        val configured = serviceIds.get()
+        if (configured.isEmpty()) return
+        val archive = workerArchive.get().asFile.toPath()
+        val digest = workerDigest
+            .get()
+            .asFile
+            .readText()
+            .trim()
+        val scratch = Files.createTempDirectory(temporaryDir.toPath(), "preflight-")
+        AutoCloseable { check(scratch.toFile().deleteRecursively()) { "failed to retire portal preflight directory $scratch" } }.use { _ ->
+            val bundle = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(archive, digest), scratch)
+            val classpath = bundle.classpath.map { it.toUri().toURL() }.toTypedArray()
+            URLClassLoader(classpath, ClassLoader.getPlatformClassLoader()).use { loader ->
+                verifyGeneratedWorkerConfiguration(loader, configured.toSet())
+            }
+        }
     }
 }
 

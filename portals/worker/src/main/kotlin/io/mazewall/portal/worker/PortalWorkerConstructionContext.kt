@@ -16,18 +16,45 @@ public class PortalWorkerConstructionContext internal constructor(
 
     public fun construct(type: Class<*>): Any =
         instances.getOrPut(type) {
-            require(constructing.add(type)) {
-                "portal worker constructor cycle: ${(constructing + type).joinToString(" -> ") { it.name }}"
-            }
-            try {
+            onPath(constructing, type) {
                 val constructor = constructorFor(type)
                 val arguments = constructor.parameterTypes.map(::construct).toTypedArray()
                 @Suppress("SpreadOperator") // java.lang.reflect.Constructor exposes only the vararg invocation API.
                 constructor.newInstance(*arguments)
-            } finally {
-                check(constructing.removeLast() == type)
             }
         }
+
+    internal fun validate(type: Class<*>) {
+        validate(type, ArrayDeque(), mutableSetOf())
+    }
+
+    private fun validate(
+        type: Class<*>,
+        path: ArrayDeque<Class<*>>,
+        completed: MutableSet<Class<*>>,
+    ) {
+        if (type in completed) return
+        onPath(path, type) {
+            constructorFor(type).parameterTypes.forEach { dependency -> validate(dependency, path, completed) }
+        }
+        completed.add(type)
+    }
+
+    private inline fun <T> onPath(
+        path: ArrayDeque<Class<*>>,
+        type: Class<*>,
+        action: () -> T,
+    ): T {
+        require(type !in path) {
+            "portal worker constructor cycle: ${(path + type).joinToString(" -> ") { it.name }}"
+        }
+        path.addLast(type)
+        try {
+            return action()
+        } finally {
+            path.removeLast()
+        }
+    }
 
     private fun loadClass(name: String): Class<*> =
         try {
@@ -44,10 +71,12 @@ public class PortalWorkerConstructionContext internal constructor(
             "portal worker refuses to auto-construct platform collaborator ${type.name}; configure a worker factory"
         }
         val constructors = type.constructors.filter { Modifier.isPublic(it.modifiers) }
-        return constructors.singleOrNull()
+        val constructor = constructors.singleOrNull()
             ?: throw IllegalArgumentException(
                 "portal worker collaborator ${type.name} needs exactly one public constructor; configure a worker factory",
             )
+        require(constructor.canAccess(null)) { "portal worker cannot access the public constructor of ${type.name}" }
+        return constructor
     }
 }
 

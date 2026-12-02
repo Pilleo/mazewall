@@ -127,7 +127,11 @@ resource/launch profiles continue through `load` and existing constructors; no
 unknown profile is silently replaced. Preserve every published constructor,
 method and Kotlin default bridge when adding configuration overloads.
 
-`portalCheck` validates build metadata and bundles. `portalDescribe` reports
+`portalCheck` validates build metadata and bundles. For a packaged service
+registration it checks that the implementation is assignable to the contract
+and that its constructor graph can be resolved using the worker's rules.
+Class resolution uses the packaged classpath and leaves guest initialization
+to the contained worker. `portalDescribe` reports
 resolved registrations, groups, boundary support and generated-operation names.
 Runtime warm-up validates actual containment/readiness. Errors identify service,
 group, artifact and failure stage, preserving the cause and bounded child output;

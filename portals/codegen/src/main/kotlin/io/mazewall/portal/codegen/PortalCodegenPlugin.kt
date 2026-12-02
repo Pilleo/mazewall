@@ -504,7 +504,13 @@ public class PortalCodegenPlugin : Plugin<Project> {
                     .getByName("main")
                     .resources
                     .srcDir(publishWorkerArtifactMetadata.map { metadataTask -> metadataTask.outputDirectory })
-                project.tasks.named("portalCheck").configure { task -> task.dependsOn(publishWorkerArtifactMetadata) }
+                project.tasks.named("portalCheck", PortalCheckTask::class.java).configure { task ->
+                    task.dependsOn(publishWorkerArtifactMetadata)
+                    task.serviceIds.set(registrations.map { bindings -> bindings.map { it.serviceId } })
+                    task.workerArchive.set(workerBundle.flatMap { it.archiveFile })
+                    task.workerDigest.set(workerBundle.flatMap { it.digestFile })
+                }
+                project.tasks.named("check").configure { task -> task.dependsOn("portalCheck") }
                 project.tasks.named("assemble").configure { task -> task.dependsOn(publishWorkerArtifactMetadata) }
             }
     }

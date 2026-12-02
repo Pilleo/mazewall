@@ -296,6 +296,68 @@ class PortalCodegenFunctionalTest {
     }
 
     @Test
+    fun `portal check rejects broken service bindings without initializing guest classes`() {
+        projectDir.resolve("settings.gradle.kts").writeText("rootProject.name = \"worker-preflight\"\n")
+        val dependencies = listOf("portalJar", "platformJar", "enforcerJar")
+            .joinToString(", ") { "\"${System.getProperty("portal.codegen.$it")}\"" }
+        projectDir.resolve("build.gradle.kts").writeText(
+            """
+            plugins {
+                java
+                id("io.mazewall.portal.codegen")
+            }
+            repositories { mavenCentral() }
+            portalCodegen {
+                services.register("echo") {
+                    contractName.set("fixture.Echo")
+                    implementationName.set("fixture.EchoWorker")
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set("portal-compute")
+                }
+            }
+            dependencies.add("portalApiImplementation", files($dependencies))
+            """.trimIndent(),
+        )
+        val api = projectDir.resolve("src/portalApi/java/fixture").createDirectories()
+        api.resolve("Echo.java").writeText("package fixture; public interface Echo { String echo(String value); }")
+        val directory = projectDir.resolve("src/portalWorker/java/fixture").createDirectories()
+        val implementation = directory.resolve("EchoWorker.java")
+        val missing = runner("portalCheck").buildAndFail()
+        assertTrue(missing.output.contains("portal service echo worker configuration"), missing.output)
+        assertTrue(missing.output.contains("fixture.EchoWorker"), missing.output)
+
+        implementation.writeText(
+            """
+            package fixture;
+            public final class EchoWorker implements Echo {
+                public EchoWorker(EchoWorker self) {}
+                public String echo(String value) { return value; }
+            }
+            """.trimIndent(),
+        )
+        val cycle = runner("check").buildAndFail()
+        assertTrue(cycle.output.contains("constructor cycle: fixture.EchoWorker -> fixture.EchoWorker"), cycle.output)
+
+        implementation.writeText(
+            """
+            package fixture;
+            public final class EchoWorker implements Echo {
+                static { if (true) throw new AssertionError("Guest initializer must not run"); }
+                public EchoWorker(Collaborator collaborator) {
+                    throw new AssertionError("Guest constructor must not run");
+                }
+                public String echo(String value) { return value; }
+                public static final class Collaborator {
+                    public Collaborator() { throw new AssertionError("Collaborator constructor must not run"); }
+                }
+            }
+            """.trimIndent(),
+        )
+        val valid = runner("portalCheck", "--configuration-cache").build()
+        assertBuilt(valid, ":portalCheck")
+    }
+
+    @Test
     fun `main source set cannot be selected as worker output`() {
         val apiJar = compileApiJar(projectDir)
         writeFixture(apiJar, listOf("fixture.A"), workerSourceSet = "main")

@@ -56,10 +56,18 @@ dependencies stay on the host. The registration name becomes the service ID and
 its default isolation group. Set `isolationGroup` explicitly when services
 should share a worker pool.
 
-`build` also compiles the worker. Use `portalCheck` to validate the generated
-metadata and worker bundle, and `portalDescribe` for validated method IDs,
-boundary field paths, format versions, and artifact roles. Runtime-selected
-limits are shown as unresolved until the application supplies its profile.
+`build` compiles the worker and runs `portalCheck`. Run `portalCheck` directly
+to validate a configured worker bundle before deployment. It checks generated
+manifests and dispatcher descriptors, verifies that each registered
+implementation is present and implements its contract, and checks public
+constructor dependencies for missing bindings and cycles. It resolves classes
+from the worker bundle without initializing them or running constructors.
+Launch and readiness still verify runtime-selected profiles, kernel support,
+and deployment configuration.
+
+Use `portalDescribe` for validated method IDs, boundary field paths, format
+versions, and artifact roles. Runtime-selected limits are shown as unresolved
+until the application supplies its profile.
 Existing projects can still configure `interfaces`, `registrations`, and
 `workerSourceSet` manually. Select either named services or manual
 registrations and worker source sets per project.

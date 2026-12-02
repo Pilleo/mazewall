@@ -87,22 +87,25 @@ class PortalConventionsFunctionalTest {
             """
             afterEvaluate {
                 tasks.named<io.mazewall.portal.codegen.PortalWorkerBundleTask>("portalWorkerBundle") {
-                    workerJars.setFrom(fileTree("bundle-inputs"))
+                    workerJars.from(fileTree("bundle-inputs"))
                 }
             }
             """.trimIndent(),
         )
         val inputs = projectDir.resolve("bundle-inputs").createDirectories()
-        for (index in 1..256) {
+        val bundle = projectDir.resolve("build/libs/consumer-portal-worker.zip")
+        runner("portalWorkerBundle").build()
+        val dependencyCount = ZipFile(bundle.toFile()).use { it.size() }
+        val fillerCount = 256 - dependencyCount
+        for (index in 1..fillerCount) {
             writeJar(inputs, index)
         }
         runner("portalCheck").build()
-        val bundle = projectDir.resolve("build/libs/consumer-portal-worker.zip")
         val digest = bundle.resolveSibling("${bundle.fileName}.sha256").readText().trim()
         val materialized = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(bundle, digest), projectDir.resolve("cache"))
         assertEquals(256, materialized.classpath.size)
 
-        writeJar(inputs, 257)
+        writeJar(inputs, fillerCount + 1)
         val failed = runner("portalCheck").buildAndFail()
         assertTrue(failed.output.contains("worker bundle contains more than 256 entries"), failed.output)
         assertEquals(digest, bundle.resolveSibling("${bundle.fileName}.sha256").readText().trim())
