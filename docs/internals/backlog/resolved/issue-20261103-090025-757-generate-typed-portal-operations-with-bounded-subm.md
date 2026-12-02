@@ -93,7 +93,7 @@ schema. The staged Java consumer verifies the exact checked exception from a
 zero-argument operation. The staged Kotlin consumer submits a nested record,
 mutates its byte array behind a held dispatcher, and gets the original digest.
 Asynchronous ownership of file grants is tracked under
-[#755](../issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
+[#755](issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
 
 ## Repository review acceptance links — 2026-11-04 (P03)
 

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 349 | *Total Resolved Issues:* 841
+*Total Active Issues:* 348 | *Total Resolved Issues:* 842
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -264,7 +264,6 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261103-090026-112](issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | Add explicit Portal warm-up through existing group lifecycle owners | high | portal-runtime |
 | [issue-20261103-090026-291](issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md) | Provide bounded Portal batching over explicit batch contracts | medium | portal-runtime |
 | [issue-20261103-090026-517](issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | Qualify actor-style stateful Portal bindings on the existing queue | medium | portal-runtime |
-| [issue-20261103-090026-755](issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md) | Make granted Portal file inputs convenient and owned across async submission | medium | portal-runtime |
 | [issue-20261103-090026-932](issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md) | Bound stateless Portal worker replacement with an explicit restart budget | medium | portal-runtime |
 | [issue-20261103-090027-201](issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea.md) | Reduce measured Portal codec and transport overhead without changing wire semantics | medium | portal-runtime |
 | [issue-20261103-090027-452](issue-20261103-090027-452-evaluate-an-optional-immutable-bulk-input-transpor.md) | Evaluate an optional immutable bulk-input transport for Portals | low | benchmarks |

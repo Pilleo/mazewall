@@ -37,6 +37,35 @@ the 4 KiB input limit fails before dispatch. Both hosts check that the guest
 implementation is absent from the host classpath and that the acquired worker
 process has physically exited after close.
 
+## Matched digest comparison
+
+After generating and verifying the locks, run the opt-in task against the same
+staged repository and version on JDK 25. It stays outside the normal consumer
+verification tasks.
+
+```bash
+./gradlew --offline -p "$fixture" \
+  "-PconsumerRepository=$repository" "-PconsumerVersion=$version" \
+  "-PconsumerEvidence=$evidence" portalDigestComparison
+```
+
+The task runs three fresh host JVMs with one warmed worker per fork. For both
+64-byte and 4 KiB payloads it warms 40 pairs and records 200 pairs per fork.
+Each pair alternates its route order. Both routes use identical data and must
+match an independent SHA-256 calculation. The timed interval starts before
+submission and ends after delivery and physical invocation cleanup. File
+measurements include opening the grant, duplicating it during submission, and
+closing it. The input file and byte array already exist before timing.
+
+Each successful run writes `samples.csv` and `environment.txt` under
+`$evidence/digest-comparison/run-*`. Use `graph.json` in the same evidence
+directory for the staged artifact hashes. The CSV's allocation column is for
+the calling host thread only. Blank means its allocation counter was
+unavailable. Worker and dispatcher allocation, cold start, and sustained
+offered load are outside this comparison. The input sizes fit the copied
+request budget, and the samples support descriptive warm latency comparisons
+on the measured machine.
+
 Against the historical c049 repository the actual plugin request must fail
 with missing `io.mazewall:worker:0.1.0-candidate.c049dd3c`. A successful
 checking-coordinate run is a publication regression check, not final-candidate

@@ -1,7 +1,7 @@
 ---
 title: "Make granted Portal file inputs convenient and owned across async submission"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies:
   - "issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis"
@@ -42,7 +42,7 @@ Portal developer-experience plan P08: use the existing broker-to-worker read-onl
 3. Extend existing invocation retirement to own partial submit-time acquisitions and queued cancellation, as well as dispatched requests. Qualify a large-file consumer and measurement path.
 
 **Plan and dependencies:**
-- [Implementation plan P08](../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [file ownership contract](../designs/portal/portal-developer-experience.md#7-file-capabilities-and-possible-bulk-buffers).
+- [Implementation plan P08](../../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [file ownership contract](../../designs/portal/portal-developer-experience.md#7-file-capabilities-and-possible-bulk-buffers).
 - Requires P03 submission ownership and P01 comparison. Reuse platform's existing fcntl acquisition receipts; no new syscall or raw FD adoption is planned.
 
 **Acceptance:**
@@ -53,7 +53,7 @@ Portal developer-experience plan P08: use the existing broker-to-worker read-onl
 - Explain shared open-file-description offsets and live mutable contents; duplication is not a content snapshot. Examples use fresh grants or positional reads.
 
 **Verification:**
-- [Junior implementation walkthrough: P08](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p08--acquired-file-capabilities-through-submission) details real acquisition, partial-failure cleanup, close-after-submit and shared-offset limits.
+- [Junior implementation walkthrough: P08](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p08--acquired-file-capabilities-through-submission) details real acquisition, partial-failure cleanup, close-after-submit and shared-offset limits.
 - Run capability/grant unit regressions and `./gradlew :portals:runtime:integrationTest --tests '*PortalFileInputIntegrationTest'`, including real close-after-submit and cleanup-retry cases.
 - Run P01 byte-copy/file comparisons, `./gradlew build`, backlog validation and whitespace checks. Read the module/FFM ownership guidance before native acquisition work.
 
@@ -71,8 +71,11 @@ original, and verified the digest from the separate worker. It also cancelled
 a queued grant and read from the caller-owned original. A focused test injected
 a pre-native close failure on a real duplicate and observed one native retry,
 the final not-started result, and release of the original admission capacity.
-The [comparative measurements](issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md)
-remain open.
+The staged digest comparison under
+[#123](../issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md)
+passed three JDK 25 forks with 600 samples per route and size. It checks matching
+64-byte and 4 KiB digests through fresh grants and copied bytes, with grant
+acquisition and cleanup in the measured interval.
 
 ---
 <!-- id: issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own  file: issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md -->

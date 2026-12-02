@@ -163,7 +163,7 @@ stateless-broker fault control. Preserve separate delivery and physical end.
 
 **Invocation end excludes a failed received-capability retirement.** Child ID:
 C1a-02. Owner: [prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md),
-coordinated with [P08](../backlog/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
+coordinated with [P08](../backlog/resolved/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
 
 `R/PortalChannel.kt:119–123` transfers received descriptors to the broker. A pre-native
 close failure leaves one exact capability in global retained custody
