@@ -1,8 +1,9 @@
 # Published Portal plugin regression
 
 This independent build applies the real `io.mazewall.portal.codegen` Maven
-plugin marker and stable Kotlin **2.4.20**. It generates and compiles both a host
-stub and a dedicated worker dispatcher for the small Java consumer contract.
+plugin marker and stable Kotlin **2.4.21**, which the published plugin also brings
+onto its classpath. It generates and compiles a host stub and dedicated worker
+dispatcher for the Java contract, and compiles Java and Kotlin capacity consumers.
 MazeWall dependencies resolve exclusively from the supplied Maven repository;
 there is no plugin-classpath injection, included build or source substitution.
 

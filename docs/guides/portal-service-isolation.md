@@ -106,9 +106,15 @@ all profiles; readable-path and syscall differences are not profile features.
   application keeps reachable after completion.
 
 The [proposed safeguards and delivery plan](../internals/designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards)
-add generated snapshots, aggregate capacity checks and runnable qualification cases.
-Those additions remain planned; existing `prepare` requires arguments to remain
+describe generated snapshots and runnable qualification cases.
+Those additions remain planned. Existing `prepare` requires arguments to remain
 stable until mapping/encoding ends.
+
+Use `config.capacityPlan()` to report the process count and configured cgroup memory
+ceilings of all isolation groups, including lazy groups. Pass a `PortalCapacityBudget`
+to `PortalRuntime.open` to reject a deployment that exceeds its per-runtime process
+or memory budget before startup. A finite memory budget requires a finite memory
+ceiling for every group.
 
 ## Memory cost
 
@@ -130,7 +136,7 @@ may coexist. More groups/workers and queued/retained results multiply these cost
 Use small measured pools, bounded result windows, compact DTOs and worker-local
 intermediate computation. RSS sums can double-count shared pages; report PSS and
 cgroup usage with their scope. See the [memory model and measurement plan](../internals/designs/portal/portal-developer-experience.md#11-memory-model-and-aggregate-capacity)
-for the proposed capacity checks and explicit measurement limits.
+for the capacity contract and measurement limits.
 
 ## Lifecycle and failure semantics
 

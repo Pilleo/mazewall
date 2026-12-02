@@ -12,9 +12,46 @@ import java.nio.file.Files
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PortalCgroupControllerTest {
+    @Test
+    fun `I O readback requires one matching row per device and every requested rate`() {
+        val first = PortalBlockIoLimit(8, 0, readBytesPerSecond = 4096, writeOperationsPerSecond = 32)
+        val second = PortalBlockIoLimit(8, 16, readOperationsPerSecond = 16)
+        val firstRow = "8:0 rbps=4096 wbps=max riops=max wiops=32"
+        val secondRow = "8:16 rbps=max wbps=max riops=16 wiops=max"
+
+        assertTrue(first.isApplied(listOf(secondRow, firstRow)))
+        assertTrue(second.isApplied(listOf(firstRow, secondRow)))
+        assertFalse(first.isApplied(listOf(secondRow)))
+        assertFalse(first.isApplied(listOf(firstRow.replace("wiops=32", "wiops=64"))))
+        assertFalse(first.isApplied(listOf(firstRow, firstRow)))
+    }
+
+    @Test
+    fun `block I O profile writes the requested device and rate keys before attachment`() {
+        val root = cgroupRoot("io")
+        val profile = blockIoProfile()
+
+        val child = checkNotNull(RealPortalCgroupController.createAndAttach(root, 4242L, profile))
+
+        assertEquals("8:0 rbps=4096 wiops=32", Files.readString(child.directory.resolve("io.max")).trim())
+        assertEquals("4242", Files.readString(child.directory.resolve("cgroup.procs")).trim())
+    }
+
+    @Test
+    fun `disabled I O controller rejects before creating a worker group`() {
+        val root = cgroupRoot("pids")
+        val failure = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createAndAttach(root, 4242L, blockIoProfile())
+        }
+
+        assertTrue(failure.message.orEmpty().contains("io controller"))
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { Files.isDirectory(it) } })
+    }
+
     @Test
     fun `task limit configures a dedicated cgroup without requiring other controllers`() {
         val root = cgroupRoot("pids")
@@ -123,6 +160,9 @@ class PortalCgroupControllerTest {
             Files.writeString(root.resolve("memory.max"), "max")
             Files.writeString(root.resolve("cpu.max"), "max 100000")
         }
+
+    private fun blockIoProfile(): PortalWorkerProfile =
+        PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = listOf(PortalBlockIoLimit(8, 0, readBytesPerSecond = 4096, writeOperationsPerSecond = 32))))
 
     private companion object {
         const val MIB: Long = 1024L * 1024L

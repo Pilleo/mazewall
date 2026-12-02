@@ -428,7 +428,7 @@ memory. Multiple runtimes/groups multiply budgets. Use a small measured worker p
 bounded submissions/results, compact DTOs, worker-local intermediate computation,
 and file grants for appropriate large inputs. Never merge trust groups automatically.
 
-### P12 proposed capacity contract
+### P12 capacity contract
 
 Add a pure `PortalRuntimeConfig.capacityPlan(): PortalCapacityPlan` and an additive
 Java-static `PortalRuntime.open(config, budget: PortalCapacityBudget)` overload.

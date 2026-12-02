@@ -584,7 +584,7 @@ qualified result; a noisy or slower run is not permission to remove validation.
 
 **Read first:** `PortalRuntimeConfig.kt`, `PortalServiceRegistry.kt`,
 `PortalWorkerProfile.kt`, singleton sizing in `PortalRuntime.brokerFor`, and
-[P12 issue](../../internals/backlog/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md).
+[P12 issue](../../internals/backlog/resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md).
 Do this without P02's future `loadBaseline()` or convention DSL.
 
 ### P12.1 — Separate three questions

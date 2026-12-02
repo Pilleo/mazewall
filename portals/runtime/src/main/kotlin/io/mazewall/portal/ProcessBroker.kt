@@ -637,9 +637,10 @@ public class ProcessBroker internal constructor(
             JvmChildSpec(
                 mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
                 mainArgs =
-                    listOf(ep.path, "--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
-                        generationArgs +
-                        if (workerProfile.requiresCgroup) listOf("--require-cgroup") else emptyList(),
+                    listOf(ep.path) +
+                        workerProfile.resourceArguments() +
+                        listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                        generationArgs,
                 maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
                 javaAgents = JavaAgentSelection.None,
                 classpath = classpath,
@@ -667,7 +668,7 @@ public class ProcessBroker internal constructor(
             check(active()) { "portal worker acquisition cancelled before parent authorization" }
             launchContract.checkDescriptors(process.pid())
             launchContract.checkStdio(process.pid())
-            val resources = PortalParentResources.measure(process.pid(), workerProfile.requiresCgroup)
+            val resources = PortalParentResources.measure(process.pid(), workerProfile.requiresCgroup, workerProfile.resources.maxOpenFiles)
             PortalMeasurementBudget(deadline, active).check()
             channel.sendControl(PortalParentAuthorization(parentSession, process.pid(), launchContract.identity, resources).frame(), deadline)
             PortalParentAuthorization.acceptAcknowledgement(channel.receiveControl(deadline), parentSession, process.pid(), launchContract.identity, resources)

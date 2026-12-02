@@ -152,7 +152,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261120-170351-749-harden-worker-artifacts](issue-20261120-170351-749-harden-worker-artifacts.md) | Harden worker artifacts | high | portal-runtime |
 | [issue-20261120-170351-396-controlled-worker-spawning](issue-20261120-170351-396-controlled-worker-spawning.md) | Controlled worker spawning | high | portal-runtime |
 | [issue-20261120-170351-066-secure-crash-recovery](issue-20261120-170351-066-secure-crash-recovery.md) | Secure crash recovery | high | portal-runtime |
-| [issue-20261120-170350-698-resource-containment](issue-20261120-170350-698-resource-containment.md) | Resource containment | high | portal-runtime |
+| Archived [issue-20261120-170350-698-resource-containment](resolved/issue-20261120-170350-698-resource-containment.md) | Resource containment (resolved 2026-12-02) | high | portal-runtime |
 | [issue-20261120-170350-203-restrict-inherited-file-descriptors](issue-20261120-170350-203-restrict-inherited-file-descriptors.md) | Restrict inherited file descriptors | high | portal-runtime |
 | [issue-20261120-170313-809-secure-portal-ipc](issue-20261120-170313-809-secure-portal-ipc.md) | Secure Portal IPC | high | portal-runtime |
 | [issue-20261120-170313-531-prevent-secret-inheritance](issue-20261120-170313-531-prevent-secret-inheritance.md) | Prevent secret inheritance | high | portal-runtime |
@@ -248,7 +248,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-113514-264](resolved/issue-20261103-113514-264-make-bpf-verification-proof-immutable-and-enforce-.md) | Make BPF verification proof immutable and enforce kernel instruction semantics (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-113654-623](resolved/issue-20261103-113654-623-reject-x32-syscall-numbers-before-native-seccomp-p.md) | Reject x32 syscall numbers before native seccomp policy dispatch (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-115030-497](resolved/issue-20261103-115030-497-preserve-safe-prctl-argument-allowances-under-expl.md) | Preserve safe prctl argument allowances under explicit syscall denial (resolved 2026-11-21) | high | core |
-| [issue-20261103-101536-305](issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Expose and validate aggregate Portal capacity before worker startup | high | portal-runtime |
+| Archived [issue-20261103-101536-305](resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Expose and validate aggregate Portal capacity before worker startup (resolved 2026-12-02) | high | portal-runtime |
 | [issue-20261103-101536-562](issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md) | Qualify Portal process-boundary usage safeguards with real consumers | high | portal-runtime |
 | Archived [issue-20261103-101247-569](resolved/issue-20261103-101247-569-add-a-standalone-ordinary-jvm-hotspot-observation-.md) | Add a standalone ordinary-JVM HotSpot observation example | high | core |
 | Archived [issue-20261103-095305-625](resolved/issue-20261103-095305-625-make-accepted-portal-byte-array-and-list-contracts.md) | Make accepted Portal byte-array and list contracts generate compilable Kotlin (resolved 2026-11-21) | high | portal-codegen |

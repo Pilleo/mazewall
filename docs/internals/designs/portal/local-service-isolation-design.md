@@ -58,7 +58,13 @@ cgroup v2 task maximum (`maxTasks`). The task limit counts Linux tasks,
 including JVM platform threads. A memory-limited profile must reserve at least
 32 MiB above its heap maximum for JVM non-heap memory.
 
-Every manifest profile must resolve. A profile with CPU, memory, or task limits also
+The profile can also declare per-device block I/O rates and a process open-file ceiling
+through `PortalWorkerResourceLimits`. Block-I/O rates apply to the supplied Linux
+major/minor devices. The kernel throttles accounted operations and permits temporary
+bursts. Mount and filesystem configuration controls writeback attribution. Socket
+traffic is governed by the IPC and network policies.
+
+Every manifest profile must resolve. A profile with CPU, memory, task, or block I/O limits also
 requires an application-supplied delegated cgroup v2 root. Portal validates the
 requested controllers, creates a runtime-owned child cgroup, writes limits,
 and attaches the worker PID before it can publish READY or construct guest
@@ -70,6 +76,18 @@ immediately after attachment and rejects over-limit launches before authorizatio
 The deployment's parent cgroup governs JVM bootstrap before attachment.
 Missing delegation, unsupported controllers, or cgroup write failure
 are startup failures; Portal never falls back to an unbounded worker.
+
+For an open-file ceiling, the trusted worker bootstrap lowers both soft and hard
+`RLIMIT_NOFILE` without increasing either inherited limit. The broker and worker
+check the applied ceilings, descriptor numbers and absence of permitted
+`CAP_SYS_RESOURCE`. Both sides bind the observed ceilings to the same parent
+authorization and readiness identity. The deployment supplies any limit needed
+before the JVM reaches worker bootstrap.
+
+For aggregate admission within one runtime, `PortalRuntime.open(config, budget)`
+rejects a process or configured-memory budget violation before any broker is acquired.
+`config.capacityPlan()` counts all configured groups, including lazy ones. Use
+parent cgroup limits for budgets shared across runtimes and for bootstrap charges.
 
 The parent session/PID acknowledgement is distinct from final readiness. The host captures
 the verified artifact and actual ordered classpath-content generation, exact isolation-group

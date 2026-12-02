@@ -35,6 +35,11 @@ public class PortalRuntimeConfig(
     public val launchProfiles: Map<String, PortalLaunchProfile> = java.util.Map.copyOf(launchProfiles)
     public val requiredLaunchProfiles: Set<String> = java.util.Set.copyOf(requiredLaunchProfiles)
 
+    /** Computes configured capacity without resolving artifacts or opening workers. */
+    public fun capacityPlan(): PortalCapacityPlan = PortalCapacityPlan.from(this)
+
+    internal fun workerProcesses(manifest: PortalServiceManifest): Int = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) 1 else limits.workers
+
     /** An unnamed profile retains inherited deployment behavior and the required resource contract. */
     internal fun launchProfile(manifest: PortalServiceManifest): PortalLaunchProfile =
         launchProfiles[manifest.policyProfile]

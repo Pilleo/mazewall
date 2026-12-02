@@ -32,6 +32,9 @@ root=/sys/fs/cgroup${membership%/runner}
 test ! -s "$root/cgroup.procs" || test -z "$(cat "$root/cgroup.procs")"
 printf '+cpu +memory +pids\n' > "$root/cgroup.subtree_control"
 export MAZEWALL_TEST_DELEGATED_CGROUP_ROOT="$root"
+# For the io.max case, enable +io in the owned root and set this to a whole
+# block device's major:minor from /sys/block/<device>/dev.
+# export MAZEWALL_TEST_BLOCK_IO_DEVICE=<major:minor>
 export JAVA_HOME=/home/leanid/.sdkman/candidates/java/25.4.4+1-graal
 export PATH="$JAVA_HOME/bin:$PATH"
 # Use the established Gradle cache; set GRADLE_USER_HOME at the owning command.
@@ -58,6 +61,9 @@ ACK/readiness membership validation and a real generated guest dispatch, then
 asserts reap, pump end, exact socket retirement, endpoint and worker cgroup removal.
 A second case sets `pids.max=1` once the child JVM is waiting for authorization
 and verifies that an over-limit task count rejects startup and the cgroup is removed.
+When the operator supplies `MAZEWALL_TEST_BLOCK_IO_DEVICE`, the test also checks
+kernel-reported read bandwidth and write IOPS before authorization and verifies
+that a nonexistent block device aborts startup and cleans up the child.
 The Gradle single-use daemon/compiler/test JVMs stay in the owned service; no global
 tool configuration is changed. This is local native fixture evidence, not production
 launch approval, a CPU/RAM exhaustion test, or generalized descendant containment.

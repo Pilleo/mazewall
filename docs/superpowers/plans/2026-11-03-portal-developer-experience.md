@@ -100,7 +100,7 @@ responsibility matches; do not split unrelated code or edit generated output.
 | P09 | [Bounded stateless supervision](../../internals/backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md) | P05 for warm-up/close qualification; reducer can be developed against current lifecycle |
 | P10 | [Measured codec/transport optimization](../../internals/backlog/issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea.md) | P01, P03, P06 |
 | P11 | [Bulk-input transport evaluation](../../internals/backlog/issue-20261103-090027-452-evaluate-an-optional-immutable-bulk-input-transpor.md) | P01, P08, P10 |
-| P12 | [Aggregate capacity report and pre-launch budget](../../internals/backlog/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Current validated runtime configuration |
+| P12 | [Aggregate capacity report and pre-launch budget](../../internals/backlog/resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Current validated runtime configuration |
 | P13 | [Process-boundary usage qualification](../../internals/backlog/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md) | P06, P07, P08, P09, P12 |
 
 Reuse these existing work items without reopening or replacing their ownership:

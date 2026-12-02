@@ -322,7 +322,8 @@ class RequiredWorkerLaunchProfileTest {
                 assertTrue(Files.readString(group.resolve("pids.current")).trim().toInt() in 1..512)
                 assertEquals(listOf(pid.toString()), Files.readAllLines(group.resolve("cgroup.procs")))
                 val membership = Files.readString(Path.of("/proc/$pid/cgroup"))
-                assertEquals("0::/${Path.of("/sys/fs/cgroup").relativize(group)}\n", membership)
+                val parent = workerTestMembership().parent
+                assertEquals("0::${parent.resolve(group.fileName)}\n", membership)
                 checkedBeforePermit = true
                 println("CGROUP_BEFORE_PERMIT pid=$pid directory=$group memory.max=268435456 cpu.max=50000,100000 pids.max=512 membership=${membership.trim()}")
                 return receipts.sockets.accept(serverFd)
@@ -387,10 +388,13 @@ class RequiredWorkerLaunchProfileTest {
         assumeTrue(supplied != null, "PREREQUISITE: fresh owned delegated cgroup v2 unit with cpu, memory, and pids controllers")
         val root = Path.of(requireNotNull(supplied))
         assertEquals("cgroup2", Files.getFileStore(root).type(), "explicit required root must be genuine cgroup v2")
-        val hostMembership = Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::")
-        assertEquals(root.resolve("runner"), Path.of("/sys/fs/cgroup$hostMembership"), "test JVM must belong to the supplied owned unit's runner subgroup")
+        assertEquals("runner", workerTestMembership().fileName.toString())
+        val runnerPids = Files.readAllLines(root.resolve("runner/cgroup.procs"))
+        assertTrue(ProcessHandle.current().pid().toString() in runnerPids, "test JVM must belong to the supplied owned unit's runner subgroup")
         return root
     }
+
+    private fun workerTestMembership(): Path = Path.of(Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::"))
 
     private fun awaitPendingAuthorization(child: Process) {
         try {
@@ -403,6 +407,127 @@ class RequiredWorkerLaunchProfileTest {
             assertTrue(child.waitFor(5, TimeUnit.SECONDS))
             throw failure
         }
+    }
+
+    @Test
+    fun `worker open file cap applies both limits before parent authorization without cgroup delegation`() {
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val sockets = object : SocketManager by receipts.sockets {
+            override fun accept(
+                serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                val pid = requireNotNull(receipts.child).pid()
+                val row = Files.readAllLines(Path.of("/proc/$pid/limits")).single { it.startsWith("Max open files") }
+                val limits = row
+                    .removePrefix("Max open files")
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .take(2)
+                assertTrue(limits.size == 2 && limits.all { (it.toIntOrNull() ?: 0) in 1..256 }, row)
+                return receipts.sockets.accept(serverFd)
+            }
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = sockets,
+            workerClasspath = fixture(),
+            launchProfile = selectedProfile(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 256)),
+        ).use { broker ->
+            broker.start()
+            assertEquals(1, broker.spawnedWorkers())
+            assertEquals("alive", broker.echo("alive"))
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `missing worker file cap cannot authorize a worker`() {
+        val receipts = Receipts { args, preparation ->
+            val altered = args.toMutableList()
+            val cap = altered.indexOf("--worker-max-open-files")
+            if (cap >= 0) {
+                repeat(2) { altered.removeAt(cap) }
+            }
+            altered to preparation
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 1)),
+        ).use { broker ->
+            val failure = assertFailsWith<Exception> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("open-file limit"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `worker file cap too small for startup fails closed and reaps child`() {
+        val receipts = Receipts()
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 1)),
+        ).use { broker ->
+            assertFailsWith<Exception> { broker.start() }
+            assertEquals(0, broker.spawnedWorkers())
+            assertEquals(0, broker.provisionalWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `delegated block device rates are visible before permit and a nonexistent device rejects startup`() {
+        val root = delegatedCgroupRoot()
+        val device = System.getenv("MAZEWALL_TEST_BLOCK_IO_DEVICE")
+        assumeTrue(device != null, "PREREQUISITE: whole block device for native io.max verification")
+        val identity = requireNotNull(device).split(':').map(String::toInt)
+        val requested = PortalBlockIoLimit(identity[0], identity[1], readBytesPerSecond = 1024L * 1024L, writeOperationsPerSecond = 128)
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val sockets = object : SocketManager by receipts.sockets {
+            override fun accept(
+                serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                val pid = requireNotNull(receipts.child).pid()
+                val matching = Files.list(root).use { paths -> paths.filter { it.fileName.toString().startsWith("portal-$pid-") }.toList().single() }
+                val rates = Files.readAllLines(matching.resolve("io.max"))
+                assertTrue(rates.any { it.startsWith("$device ") && "rbps=1048576" in it && "wiops=128" in it }, rates.toString())
+                return receipts.sockets.accept(serverFd)
+            }
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = listOf(requested))),
+        ).use { broker ->
+            broker.start()
+            assertEquals("alive", broker.echo("alive"))
+        }
+        receipts.assertRetired()
+
+        assertFalse(Files.exists(Path.of("/sys/dev/block/4095:1048575")))
+        val rejected = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val nonexistent = PortalBlockIoLimit(4095, 1048575, readBytesPerSecond = 4096)
+        ProcessBroker(
+            launcher = rejected,
+            sockets = rejected.sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = listOf(nonexistent))),
+        ).use { broker ->
+            val failure = assertFailsWith<PortalCgroupUnavailableException> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("create or attach worker cgroup"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        rejected.assertRetired()
+        val prefix = "portal-${requireNotNull(rejected.child).pid()}-"
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { it.fileName.toString().startsWith(prefix) } })
     }
 
     @Test

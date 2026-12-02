@@ -60,6 +60,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
             profile.memoryMaxBytes?.let { write(directory.resolve("memory.max"), it.toString()) }
             profile.cpuLimit?.let { write(directory.resolve("cpu.max"), it.cpuMaxValue()) }
             profile.maxTasks?.let { write(directory.resolve("pids.max"), it.toString()) }
+            applyBlockIo(directory, profile.resources.blockIo)
             write(directory.resolve("cgroup.procs"), pid.toString())
             return PortalCgroupHandle(directory)
         } catch (failure: IOException) {
@@ -71,6 +72,21 @@ internal object RealPortalCgroupController : PortalCgroupController {
                 unavailable.addSuppressed(cleanupFailure)
             }
             throw unavailable
+        }
+    }
+
+    private fun applyBlockIo(
+        directory: Path,
+        limits: List<PortalBlockIoLimit>,
+    ) {
+        if (limits.isEmpty()) return
+        val control = directory.resolve("io.max")
+        limits.forEach { write(control, it.ioMaxCommand()) }
+        val actual = Files.readAllLines(control, StandardCharsets.UTF_8)
+        limits.forEach { limit ->
+            if (!limit.isApplied(actual)) {
+                throw IOException("could not verify io.max rates for block device ${limit.device}")
+            }
         }
     }
 
@@ -144,6 +160,9 @@ internal object RealPortalCgroupController : PortalCgroupController {
         }
         if (profile.maxTasks != null && "pids" !in enabledControllers) {
             unavailable("delegated root does not enable the pids controller for child groups")
+        }
+        if (profile.resources.blockIo.isNotEmpty() && "io" !in enabledControllers) {
+            unavailable("delegated root does not enable the io controller for child groups")
         }
     }
 

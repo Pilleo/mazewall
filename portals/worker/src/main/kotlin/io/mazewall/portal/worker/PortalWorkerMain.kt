@@ -45,6 +45,7 @@ public object PortalWorkerMain {
             .getProperty("io.mazewall.portal.worker.idleTimeoutMs")
             ?.toLongOrNull() ?: 30_000L
         require(idleTimeoutMs > 0) { "portal worker idle timeout must be positive" }
+        val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
         val receiptLifetime = PortalWorkerProcessReceiptLifetime()
         val sockets = RealSocketManager
         val connected = sockets.connect(args[0])
@@ -61,7 +62,7 @@ public object PortalWorkerMain {
         runWorker(
             transport,
             receiptLifetime = receiptLifetime,
-            authorizeParent = { startup = authorizeRequiredStartup(args, group, channel) },
+            authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles) },
             installContainment = { installWorkerContainment(args) },
             requiredPolicy = { if (parentSession != null) staticWorkerPolicy() else null },
             createDispatcher = {
@@ -105,6 +106,7 @@ public object PortalWorkerMain {
         args: Array<String>,
         group: String?,
         channel: PortalChannel,
+        maxOpenFiles: Int?,
     ): RequiredStartup? {
         val sessionIndex = args.indexOf("--parent-session")
         if (sessionIndex < 0) return null
@@ -130,7 +132,7 @@ public object PortalWorkerMain {
         require(args.count { it == "--require-cgroup" } <= 1) { "duplicate required cgroup selector" }
         val authorization = channel.receiveControl(deadline)
         val resources = io.mazewall.portal.PortalParentResources
-            .measure(pid, "--require-cgroup" in args)
+            .measure(pid, "--require-cgroup" in args, maxOpenFiles)
         val permit = io.mazewall.portal.PortalParentAuthorization
             .accept(authorization, session, pid, launch.identity, resources)
         channel.sendControl(permit.acknowledgement(), deadline)

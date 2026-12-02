@@ -162,7 +162,9 @@ identity alongside the genuine installation receipt. Required cgroup setup addit
 rejects ordinary filesystems, attaches using the existing controller before permit, and binds
 independently measured `/proc/<pid>/cgroup` membership in authorization and readiness.
 The worker measures membership after receiving the frame, so it cannot race ahead of parent
-attachment. An unbounded resource profile explicitly records `resources=none`; an unavailable
+attachment. When a file cap is requested, the broker and worker bind the procfs-observed
+soft and hard open-file limits into the same resource identity. The worker installs those
+limits before connecting. A profile without required measurements records `resources=none`; an unavailable
 required cgroup has no weaker fallback. Positive delegated-cgroup attachment/retirement and
 production launch review require actual operator authority; filesystem fixtures are not that proof.
 

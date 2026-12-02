@@ -92,15 +92,22 @@ internal object PortalParentResources {
     fun measure(
         pid: Long,
         required: Boolean,
+        maxOpenFiles: Int? = null,
     ): String {
-        if (!required) return "none"
+        val membership = if (required) membership(pid) else ""
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verify(pid, it) }
+        if (files == null) return if (required) launchDigest(membership) else "none"
+        return launchDigest("${membership}nofile=${files.soft}:${files.hard}\n")
+    }
+
+    private fun membership(pid: Long): String {
         val actual = java.nio.file.Files
             .readString(
                 java.nio.file.Path
                 .of("/proc/$pid/cgroup"),
             )
         require(actual.lineSequence().any { it.startsWith("0::/") && it != "0::/" }) { "required worker cgroup v2 membership is absent" }
-        return launchDigest(actual)
+        return actual
     }
 }
 

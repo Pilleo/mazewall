@@ -123,7 +123,7 @@ public class PortalRuntime private constructor(
                     grantRoots = config.grantRoots,
                     supervision = PortalWorkerSupervision(manifest.instanceMode, restartBudget),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
-                    limits = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) config.limits.copy(workers = 1) else config.limits,
+                    limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )
             }) { it.start() }
     } catch (closed: PortalRuntimeClosedException) {
@@ -142,6 +142,16 @@ public class PortalRuntime private constructor(
     public companion object {
         @JvmStatic
         public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+
+        /** Validates the configured capacity of every group before acquiring any broker. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            budget: PortalCapacityBudget,
+        ): PortalRuntime {
+            budget.check(config.capacityPlan())
+            return PortalRuntime(config)
+        }
 
         /** Gives each stateless isolation group an independent replacement budget. */
         @JvmStatic
