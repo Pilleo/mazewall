@@ -33,9 +33,11 @@ import kotlin.io.path.createTempDirectory
 class PortalStubGeneratorTest {
     @Test
     fun `host stubs expose typed operation descriptors alongside synchronous methods`() {
-        val stub = PortalStubGenerator.generate(SampleGreeter::class.java).first().toString()
+        val sources = PortalStubGenerator.generate(ResolvedPortalContract.compile(SampleGreeter::class.java))
+        val stub = sources.hostStub.toString()
         assertTrue("PortalOperation<SampleGreeter, String, String>" in stub, stub)
         assertTrue("GREET_OPERATION" in stub, stub)
+        assertFalse("GREET_OPERATION" in sources.workerDispatcher.toString(), sources.workerDispatcher.toString())
     }
 
     @Test
@@ -233,6 +235,8 @@ class PortalStubGeneratorTest {
 
         assertTrue(stub.contains("override fun echo(s: String)"), stub)
         assertTrue(stub.contains("override fun echo(n: Int)"), stub)
+        assertTrue("PortalOperation<Overloads, String, String>" in stub, stub)
+        assertTrue("PortalOperation<Overloads, Int, String>" in stub, stub)
         assertTrue(dispatcher.contains("ECHO_METHOD_ID"), dispatcher)
         assertTrue(dispatcher.contains("ECHO_METHOD_ID_"), dispatcher)
     }

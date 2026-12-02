@@ -42,7 +42,7 @@ public final class JavaDigestConsumer {
     static PortalRuntimeConfig configuration() {
         return PortalRuntimeConfig.loadBaseline(
             Digest.class.getClassLoader(), Path.of("worker-cache"),
-            new PortalRuntimeLimits(1, 2, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 0)
+            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 0)
         );
     }
 

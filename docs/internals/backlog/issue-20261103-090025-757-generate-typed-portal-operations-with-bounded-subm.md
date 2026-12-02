@@ -71,6 +71,27 @@ Portal developer-experience plan P03: make a generated operation bind directly t
 - Run focused `PortalSubmission*Test`, `PortalOperationGeneratorTest`, existing prepared-operation lifecycle/visibility tests and a generated packaged-consumer native round trip.
 - Run `./gradlew build`, backlog validation and whitespace checks. Require real worker identity, mutation isolation and physical-retirement evidence before closure.
 
+## JDK 25 checkpoint
+
+`89ced5bd6` adds generated value-operation binding and shares the existing broker
+admission, bounded writer and physical retirement. The focused run passed the
+prepared-operation, visibility, native integration and code generator suites.
+It verified that a blocked encoder retains its slot and lease through close,
+that overload rejects before reservation or encoding, and that mutation after
+submit cannot change queued bytes.
+
+The staged Java and Kotlin digest consumers passed against those publications.
+The Kotlin fixture held the only dispatcher during a second check, changed the
+submitted array, and observed the original digest from the separate worker.
+It also observed `NotStarted` for a queued call whose shorter deadline expired.
+Both hosts observed worker exit after close.
+
+The staged plugin fixture checks the host and worker JAR entries separately,
+including the host operation stub, worker dispatcher, guest class, and metadata.
+Keep the issue open for the remaining typed-descriptor edge cases in the
+acceptance list. Asynchronous ownership of file grants is tracked under
+[#755](issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
+
 ## Repository review acceptance links — 2026-11-04 (P03)
 
 P03 must consume the shared helper corrections owned by

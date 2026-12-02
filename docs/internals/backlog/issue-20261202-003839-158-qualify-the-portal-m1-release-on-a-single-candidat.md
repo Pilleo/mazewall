@@ -35,6 +35,29 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
+## Verified checkpoint `89ced5bd6` on 2026-12-02
+
+OpenJDK 25.0.5.1 on Linux `7.3.6-x64v3-xanmod1` passed the host build on
+`89ced5bd6a1ff980587e5979422e3f24f21ad8e9`. The Portal host results covered
+192 runtime unit tests, 63 runtime integration tests, 70 codegen tests and
+54 worker tests. Four integration cases were skipped in that lane because they
+require a supervisor or delegated cgroup. The warning ratchet passed.
+
+The dedicated supervisor run passed all six systemd cases. The rootful Docker
+29.10.1 lane passed all 16 resource-launch cases with delegated cgroup v2 CPU,
+memory, task, and block I/O controllers. There were no skips in either run.
+The delegated lane used the test-runner image
+`sha256:82fa48e778116bb6504c564f1a8bb2ffce7735ffaa8fc0afa295882960701f3a`.
+
+The staged Java and Kotlin digest consumers passed. A held-dispatcher fixture
+confirmed that a queued generated call uses bytes copied at submit time, a
+shorter deadline can expire before dispatch, and the separate worker exits
+after runtime close. This adds host request ownership evidence to the
+resources and lifecycle gates.
+
+The release verdict remains open pending deployment-specific process isolation
+and a complete signed-off matrix on a single release revision.
+
 ## Verified checkpoint `b8caba84a` on 2026-12-02
 
 OpenJDK 25.0.5.1 on Linux `7.3.6-x64v3-xanmod1` passed the following lanes

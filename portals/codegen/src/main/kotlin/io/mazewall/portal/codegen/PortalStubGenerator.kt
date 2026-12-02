@@ -33,6 +33,11 @@ import kotlin.reflect.KType
 import kotlin.reflect.KTypeParameter
 import kotlin.reflect.jvm.kotlinFunction
 
+internal data class PortalGeneratedSources(
+    val hostStub: FileSpec,
+    val workerDispatcher: FileSpec,
+)
+
 public object PortalStubGenerator {
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
@@ -47,19 +52,21 @@ public object PortalStubGenerator {
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
 
-    public fun generate(service: Class<*>): List<FileSpec> = generate(ResolvedPortalContract.compile(service))
+    public fun generate(service: Class<*>): List<FileSpec> {
+        val sources = generate(ResolvedPortalContract.compile(service))
+        return listOf(sources.hostStub, sources.workerDispatcher)
+    }
 
-    internal fun generate(schema: PortalServiceSchema): List<FileSpec> = listOf(hostStub(schema), dispatcher(schema))
+    internal fun generate(schema: PortalServiceSchema): PortalGeneratedSources = PortalGeneratedSources(hostStub(schema), dispatcher(schema))
 
     public fun write(
         service: Class<*>,
         stubDir: File,
         dispatcherDir: File,
     ) {
-        generate(service).forEach { spec ->
-            val destination = if (spec.name.endsWith("PortalDispatcher")) dispatcherDir else stubDir
-            spec.writeTo(destination)
-        }
+        val sources = generate(ResolvedPortalContract.compile(service))
+        sources.hostStub.writeTo(stubDir)
+        sources.workerDispatcher.writeTo(dispatcherDir)
     }
 
     internal fun methodId(

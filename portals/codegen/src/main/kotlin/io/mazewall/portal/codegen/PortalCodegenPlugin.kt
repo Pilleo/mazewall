@@ -126,11 +126,10 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         dispatchers: Path,
         resources: Path,
     ) {
-        PortalStubGenerator.generate(schema).forEach { spec ->
-            val dispatcher = spec.name.endsWith("PortalDispatcher")
-            if (!dispatcher || generateWorker.get()) spec.writeTo(if (dispatcher) dispatchers else stubs)
-        }
+        val sources = PortalStubGenerator.generate(schema)
+        sources.hostStub.writeTo(stubs)
         if (generateWorker.get()) {
+            sources.workerDispatcher.writeTo(dispatchers)
             val type = schema.service
             val descriptor = resources.resolve("META-INF/mazewall/portal/${type.name}")
             Files.createDirectories(descriptor.parent)

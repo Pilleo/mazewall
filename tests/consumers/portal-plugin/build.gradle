@@ -48,7 +48,7 @@ portalCodegen {
     )])
 }
 tasks.register('verifyPublishedPlugin') {
-    dependsOn 'classes', 'portalWorkerClasses'
+    dependsOn 'jar', 'portalWorkerJar'
     doLast {
         def sha = { File f -> MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
         def graphs = [:]
@@ -96,6 +96,19 @@ tasks.register('verifyPublishedPlugin') {
             include '**/EchoPortalStub.class', '**/EchoPortalDispatcher.class', '**/DigestPortalStub.class', '**/DigestPortalDispatcher.class'
         }.files.size() == 4
         assert fileTree(layout.buildDirectory).matching { include '**/JavaCapacityConsumer.class', '**/KotlinCapacityConsumerKt.class' }.files.size() == 2
+        def verifyJarRoles = { String task, List<String> present, List<String> absent ->
+            new java.util.zip.ZipFile(tasks.named(task, Jar).get().archiveFile.get().asFile).withCloseable { jar ->
+                present.each { entry -> assert jar.getEntry(entry) != null : "$task must contain $entry" }
+                absent.each { entry -> assert jar.getEntry(entry) == null : "$task must exclude $entry" }
+            }
+        }
+        def hostStub = 'fixture/DigestPortalStub.class'
+        def dispatcher = 'fixture/DigestPortalDispatcher.class'
+        def guest = 'fixture/DigestWorker.class'
+        def dispatcherMetadata = 'META-INF/mazewall/portal/fixture.Digest'
+        def serviceMetadata = 'META-INF/mazewall/portal/services/digest'
+        verifyJarRoles('jar', [hostStub, serviceMetadata], [dispatcher, guest, dispatcherMetadata])
+        verifyJarRoles('portalWorkerJar', [dispatcher, guest, dispatcherMetadata, serviceMetadata], [hostStub])
         def args = tasks.compileKotlin.compilerOptions.freeCompilerArgs.get()
         assert !args.any { it.contains('skip') || it.contains('prerelease') }
         evidence.mkdirs()
