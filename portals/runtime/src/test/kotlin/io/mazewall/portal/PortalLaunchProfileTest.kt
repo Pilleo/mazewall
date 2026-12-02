@@ -9,6 +9,24 @@ import kotlin.test.assertFailsWith
 
 class PortalLaunchProfileTest {
     @Test
+    fun `strict profile constructs only approved entries and uses typed JVM options`() {
+        val markers = mutableMapOf(PortalLaunchMarker.APPROVED to "approved")
+        val profile = PortalLaunchProfile.strict(markers, activeProcessorCount = 2)
+        markers.clear()
+        val builder = ProcessBuilder("/bin/cat")
+        builder.environment()["MAZEWALL_SYNTHETIC_UNRELATED"] = "host-only"
+
+        checkNotNull(profile.preparation).prepare(builder)
+
+        assertEquals(mapOf(PortalLaunchMarker.APPROVED.environmentName to "approved"), builder.environment())
+        assertEquals(listOf("-XX:ActiveProcessorCount=2"), profile.jvmArgs)
+        val strict = profile.contract()
+        assertEquals(strict.identity, PortalLaunchContract.fromArgument(strict.argument()).identity)
+        assertFailsWith<IllegalArgumentException> { PortalLaunchProfile.strict(activeProcessorCount = 0) }
+        assertFailsWith<IllegalArgumentException> { PortalLaunchProfile.strict(mapOf(PortalLaunchMarker.HOST_ONLY to "unapproved")) }
+    }
+
+    @Test
     fun `actual stdio must be the selected merged JDK pipes`() {
         val contract = PortalLaunchProfile().contract()
         for (merged in listOf(false, true)) {

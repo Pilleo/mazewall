@@ -135,6 +135,7 @@ public object PortalWorkerMain {
             .measure(pid, "--require-cgroup" in args, maxOpenFiles)
         val permit = io.mazewall.portal.PortalParentAuthorization
             .accept(authorization, session, pid, launch.identity, resources)
+        channel.checkStartupDescriptors(launch)
         channel.sendControl(permit.acknowledgement(), deadline)
         val generation = captureRequiredGeneration(args, group)
         return RequiredStartup(io.mazewall.portal.PortalWorkerReady(session, pid, generation, launch.identity, resources), deadline)

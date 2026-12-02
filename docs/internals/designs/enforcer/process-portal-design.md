@@ -118,7 +118,7 @@ The existing three JVM option-injector exclusions remain unchanged. Merged JDK p
 owned RPC socket and no launch-time application-FD transfer remain required. Existing
 resource-profile APIs and original public entry/default bridges stay unchanged.
 
-Environment preparation belongs to an explicit trusted operator `JvmLaunchPreparation`
+The compatibility launch can use an explicit trusted operator `JvmLaunchPreparation`
 callback supplied in the profile, before the library acquires the child. The library never
 selects, replaces, enumerates or attests arbitrary environment entries or credential values.
 There is no credential discovery, sanitizer, automatic export or total-environment secrecy
@@ -141,14 +141,29 @@ operator callback sets only `MAZEWALL_APPROVED_MARKER` and removes only the know
 `PortalLaunchProfile.jvmArgs` snapshots explicit JVM arguments at the same launch owner;
 command/generation/runtime checks and the required static baseline still apply.
 
+`PortalLaunchProfile.strict()` constructs a fresh child environment from the
+selected noncredential settings and supports one typed optional JVM processor
+count. It includes a distinct preparation mode in the canonical launch contract.
+The worker checks the selected entries and the exact entry count before acknowledging
+authorization. Unexpected entries reject without being named or logged.
+
+Before acknowledging authorization, the strict worker also checks its live descriptor
+inventory. It permits the three expected standard I/O pipes, the exact owned Unix control
+socket, and one read-only descriptor per identity for its JVM runtime image, regular
+files in its launch classpath, and the two JVM entropy character devices. Other live
+descriptors reject startup. Startup does not
+accept request capabilities. The broker grants capabilities over the authenticated
+channel for individual requests after readiness. The inventory measures the pre-guest
+descriptor table. It cannot determine the history of a descriptor of the same identity
+and access mode, or constrain files opened later by the verified worker baseline.
+
 `PortalDescriptorIdentity.measure` reads device/inode from an operator-acquired resource;
 it is an observation, never a closeable FD token. The operator retains that resource through
 startup to prevent identity reuse. The profile's forbidden-resource set is checked against
 actual child descriptors by the parent before permit and independently by the worker before
 containment/guest construction. Both sides also check actual FD 0/1/2 are merged pipes.
-These are declared resource exclusions, not an inventory-wide FD allowlist or revocation
-of descriptors opened later. JDK exec closure alone is not the negative control: the native
-fixture opens a canary in the child, proves that same resource observable from both processes,
+The compatibility constructors retain the declared resource exclusions. The native fixture
+opens a canary in the child, proves that same resource observable from both processes,
 and then reaches real required rejection with no guest entry. A separate disposable host
 probe proves operator preparation of the known synthetic marker while preserving the
 inherited deployment marker. Real-guest public constructor/load controls exercise both the

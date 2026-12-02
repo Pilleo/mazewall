@@ -60,6 +60,10 @@ internal class PortalChannel(
         require(capabilityLimit in 0..PortalFrame.MAX_FDS)
     }
 
+    internal fun checkStartupDescriptors(launch: PortalLaunchContract) {
+        if (launch.requiresStrictDescriptors) PortalStartupDescriptors.check(socket)
+    }
+
     /**
      * Sends a frame without `SCM_RIGHTS`. Worker replies use this path.
      * Capability grants go through [sendCapabilities] (broker → worker only).

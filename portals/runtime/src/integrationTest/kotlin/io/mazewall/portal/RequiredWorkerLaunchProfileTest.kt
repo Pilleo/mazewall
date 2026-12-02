@@ -1,10 +1,15 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
@@ -142,6 +147,105 @@ class RequiredWorkerLaunchProfileTest {
             assertTrue(process.waitFor(5, TimeUnit.SECONDS))
         }
     }
+
+    @Test
+    fun `strict launch allows only selected nonsecret settings and refuses unexpected environment before guest entry`() {
+        val worker = fixture()
+        val profile = PortalLaunchProfile.strict(mapOf(PortalLaunchMarker.APPROVED to "approved"), activeProcessorCount = 2)
+        for (introduceAfterPreparation in listOf(false, true)) {
+            val receipts = Receipts { args, preparation ->
+                args to JvmLaunchPreparation { builder ->
+                    builder.environment()[HOST] = "synthetic-host-only"
+                    preparation.prepare(builder)
+                    if (introduceAfterPreparation) builder.environment()["MAZEWALL_UNEXPECTED_TEST_ENTRY"] = "synthetic-extra"
+                }
+            }
+            ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = profile).use { broker ->
+                if (introduceAfterPreparation) {
+                    val failure = assertFailsWith<Exception> { broker.start() }
+                    val diagnostics = failure.stackTraceToString()
+                    assertTrue("strict worker environment contains unexpected entries" in diagnostics, diagnostics)
+                    assertFalse("GUEST_ENTERED" in diagnostics)
+                    assertEquals(0, broker.spawnedWorkers())
+                } else {
+                    broker.start()
+                    val reply = broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList())
+                    assertEquals("GUEST_ENTERED:approved:null", reply.toString(Charsets.UTF_8))
+                }
+            }
+            receipts.assertRetired()
+        }
+    }
+
+    @Test
+    fun `strict worker starts with a genuinely open non cloexec descriptor in the launcher`() {
+        val worker = fixture()
+        val file = Files.writeString(directory.resolve("host-descriptor"), "owned launcher resource")
+        val identity = PortalDescriptorIdentity.measure(file)
+        val descriptor = NativeArena.ofConfined().use { arena ->
+            LinuxNative.fileSystem.open(arena.allocateFrom(file.toString()), OpenFlags(NativeConstants.O_RDONLY)).getFdOrThrow("open launcher canary")
+        }
+        try {
+            val flags = Files.readAllLines(Path.of("/proc/self/fdinfo/${descriptor.value}")).single { it.startsWith("flags:") }
+            assertEquals(0, flags.substringAfter(':').trim().toInt(8) and NativeConstants.O_CLOEXEC)
+            assertEquals(identity, PortalDescriptorIdentity.measure(Path.of("/proc/self/fd/${descriptor.value}")))
+            val receipts = Receipts()
+            receipts.beforeReturn = { child ->
+                val reader = child.inputStream.bufferedReader()
+                assertEquals("MAZEWALL_PORTAL_PARENT_AUTH_PENDING", CompletableFuture.supplyAsync(reader::readLine).get(5, TimeUnit.SECONDS))
+                assertFalse(childHasDescriptor(child, identity))
+            }
+            ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = PortalLaunchProfile.strict()).use { broker ->
+                broker.start()
+                assertEquals("alive", broker.echo("alive"))
+            }
+            receipts.assertRetired()
+        } finally {
+            RealSocketManager.close(descriptor)
+        }
+    }
+
+    @Test
+    fun `strict launch rejects an undeclared open startup descriptor before guest entry`() {
+        val worker = fixture()
+        val canary = Files.writeString(directory.resolve("startup-canary"), "owned startup resource")
+        val identity = PortalDescriptorIdentity.measure(canary)
+        val receipts = Receipts { args, preparation ->
+            val altered = args.toMutableList()
+            altered[altered.indexOf("io.mazewall.portal.worker.PortalWorkerMain")] = "fixture.LaunchFixture"
+            altered.add(1, "-Dfixture.canary=$canary")
+            altered to preparation
+        }
+        receipts.beforeReturn = { child ->
+            val reader = child.inputStream.bufferedReader()
+            assertEquals("CANARY_OBSERVABLE", CompletableFuture.supplyAsync(reader::readLine).get(5, TimeUnit.SECONDS))
+            assertTrue(childHasDescriptor(child, identity))
+            child.outputStream.write(1)
+            child.outputStream.flush()
+        }
+        ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = PortalLaunchProfile.strict()).use { broker ->
+            val failure = assertFailsWith<Exception> { broker.start() }
+            val diagnostics = failure.stackTraceToString()
+            assertTrue("strict worker descriptor inventory rejected" in diagnostics, diagnostics)
+            assertFalse("GUEST_ENTERED" in diagnostics)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    private fun childHasDescriptor(
+        child: Process,
+        identity: PortalDescriptorIdentity,
+    ): Boolean =
+        Files.newDirectoryStream(Path.of("/proc/${child.pid()}/fd")).use { entries ->
+            entries.any { path ->
+                try {
+                    PortalDescriptorIdentity.measure(path) == identity
+                } catch (_: java.nio.file.NoSuchFileException) {
+                    false
+                }
+            }
+        }
 
     @Test
     fun `selected synthetic environment and acquired forbidden resource permit genuine worker and guest`() {

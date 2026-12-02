@@ -35,10 +35,28 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
-**Local evidence (2026-12-02):**
-The working candidate is based on `40c39960d` and was tested with OpenJDK
-25.0.5.1 on Linux `7.3.6-x64v3-xanmod1`. Record a single committed candidate
-revision before assigning a release verdict.
+**Candidate baseline (2026-12-02):**
+`6a8969fd6` pins the previously verified #698 worker resource limits and
+#305 capacity admission. Its source passed the JDK 25 split build, 42 confined
+Docker tests, all 13 resource-launch tests in a dedicated cgroup with real
+CPU, memory, tasks and block I/O controllers, and the staged Java and Kotlin
+consumer checks. These receipts cover the resource controls, profile compatibility
+and capacity admission. The complete matrix must run on the eventual release SHA.
+
+**Strict launch evidence (2026-12-02):**
+OpenJDK 25 passed all nine `PortalLaunchProfileTest` tests. The owned Docker
+cgroup ran all 16 `RequiredWorkerLaunchProfileTest` tests with CPU, memory,
+tasks and block I/O delegation. Tests exercised an allowed environment and
+request, an unexpected environment entry, a live parent descriptor without
+close-on-exec, and an undeclared descriptor actually present in the child.
+The strict worker refused the unexpected entry and the live extra descriptor
+before guest construction. The tested launcher left the parent's descriptor
+behind and the strict worker completed the request using the authorized control
+socket. Tests checked process, socket and endpoint retirement.
+
+**Earlier local evidence (2026-12-02):**
+The working candidate based on `40c39960d` was tested with OpenJDK 25.0.5.1
+on Linux `7.3.6-x64v3-xanmod1`.
 
 The split JDK 25 build exited successfully. The host build ran 341 Portal
 tests successfully and skipped the delegated-cgroup case in that lane. The named
@@ -65,8 +83,12 @@ namespace, ownership and result freshness.
 - `PortalReplacementMachineTest` and the broker crash-loop regression verify
   a rolling budget, exact retirement, and terminal admission. Abrupt host
   death under a non-returning guest remains open under #562.
-- Hard PID/thread and FD caps and aggregate host request-byte admission remain
-  open under #698 and #757.
+- The candidate baseline adds the hard task and open-file caps and block I/O
+  limits. Aggregate host request-byte admission remains open under #757.
+- Qualify abrupt host death under a systemd service with the Java host as
+  `MainPID`, `Type=exec`, `ExitType=main`, `KillMode=control-group`,
+  `TimeoutStopSec=5s`, and `Restart=no`. The external controller must observe
+  retirement without rescue. Record where the supervisor owns that guarantee.
 
 ---
 <!-- id: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat  file: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat.md -->
