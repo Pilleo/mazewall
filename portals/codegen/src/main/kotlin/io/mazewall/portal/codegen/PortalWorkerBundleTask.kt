@@ -7,8 +7,10 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.CacheableTask
-import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,7 +24,9 @@ import java.util.zip.ZipOutputStream
 /** Packages the curated worker runtime as a deterministic ZIP consumed by the portal runtime. */
 @CacheableTask
 public abstract class PortalWorkerBundleTask : DefaultTask() {
-    @get:Classpath
+    // Archive entries embed each JAR's basename and exact bytes.
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract val workerJars: ConfigurableFileCollection
 
     @get:OutputFile

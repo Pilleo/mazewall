@@ -1,15 +1,17 @@
 ---
 title: "Publish portable verified worker resources with independent dependency closure"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
 target_modules: ["portals:runtime", "portals:codegen"]
 target_files: 
   - "portals/runtime/src/main/kotlin/io/mazewall/portal/PortalWorkerArtifactCatalog.kt"
+  - "portals/codegen/src/main/kotlin/io/mazewall/portal/codegen/PortalWorkerBundleTask.kt"
 target_symbols: 
   - "PortalWorkerArtifactCatalog"
+  - "PortalWorkerBundleTask"
 open_questions: false
 ---
 
@@ -32,13 +34,25 @@ Approved P4 requires packaged host artifacts to resolve opaque verified worker b
 ---
 ## Repository-review expansion — 2026-11-04
 
-[PCG-08](../reviews/2026-11-04-repository-review-findings.md#pcg-08) adds a concrete
+[PCG-08](../../reviews/2026-11-04-repository-review-findings.md#pcg-08) adds a concrete
 cache-contract defect: workerJars uses @Classpath while the action observes raw ZIP bytes and
 basenames. Renaming/repacking equivalent classpath JARs changed actual bundle output. Use raw,
 basename-sensitive input normalization; preserve relocation and signed bytes. Real TestKit
 rename/repack/relocation checks must prove invalidation and byte-identical restoration; the
 review invoked the actual action but did not execute a Gradle cache hit. Coordinate PCG-09/P02
 producer entry/byte limits with the runtime's unchanged intrinsic bounds.
+
+**Resolution evidence**
+
+- `PortalWorkerBundleTask` now tracks raw JAR contents and basenames. Input
+  paths can relocate without affecting the cache key.
+- JDK 25 TestKit reproduced the wrong `UP-TO-DATE` result for a timestamp-only
+  repack. With the fix, rename and repack rebuild the bundle and preserve the
+  input JAR bytes exactly. An independent project directory restores the
+  resulting ZIP and SHA-256 sidecar byte for byte with `FROM-CACHE`.
+- The existing relocated Portal consumer still reused compiled outputs and
+  the worker bundle. Changing guest bytes rebuilt the bundle. Named services,
+  configuration-cache reuse, and archive entry-limit checks also passed.
 
 ---
 <!-- id: issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in  file: issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md -->

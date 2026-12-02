@@ -77,11 +77,12 @@ ran both Gradle paths from pinned Maven artifacts, verified worker startup and
 shutdown from Java and Kotlin hosts, and preserved the generated dependency locks
 on the second clean build.
 
-Final release qualification remains open until the
-[raw bundle cache-input contract](issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md)
-and [Portal ABI gate](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
-are integrated with the packaged consumer. Profiler-free worker packaging remains
-tracked separately by #061.
+The [raw bundle cache-input contract](resolved/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md)
+now verifies byte-identical restoration across relocated builds. Final release
+qualification still requires the
+[Portal ABI gate](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
+for the packaged consumer. Profiler-free worker packaging remains tracked
+separately by #061.
 
 ---
 ## Repository-review acceptance expansion — 2026-11-04
