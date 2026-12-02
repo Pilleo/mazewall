@@ -1,7 +1,7 @@
 ---
 title: "Generate typed portal isolation-group selectors"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-codegen"
@@ -38,3 +38,9 @@ Generate one application-owned group catalog from the configuration used to prod
 - Java and Kotlin fixtures compile same-group lookups and reject typed cross-group lookups. A raw or unchecked mismatch fails at runtime.
 - Mixed launch shapes remain the existing registry failure. This issue does not move that check into generation.
 - No new manifest field, wire kind or process-separation claim.
+
+**Resolution evidence**
+
+- The application catalog generates invariant `PortalGroup<G>` and `PortalServiceRef<G, S>` values from generated manifests. Typed `PortalRuntime.get` checks the selected group and the loaded service registry.
+- JDK 25 TestKit compiles same-group Java and Kotlin calls, rejects different group types in both compilers and rejects raw and mismatched manifest bindings before launch.
+- A separate producer, application catalog and downstream caller use the same compiled group markers in the cross-project fixture.

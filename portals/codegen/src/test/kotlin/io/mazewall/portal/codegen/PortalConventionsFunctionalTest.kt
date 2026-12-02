@@ -63,6 +63,176 @@ class PortalConventionsFunctionalTest {
     }
 
     @Test
+    fun `optional host call check reports exact direct invocations from Java and Kotlin`() {
+        writeFixture(
+            """
+            portalHostCalls {
+                enabled.set(providers.gradleProperty("scanHost").map { true }.orElse(false))
+                rules.add(io.mazewall.portal.codegen.PortalHostCallRule(
+                    io.mazewall.portal.codegen.PortalJvmMethod("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I"),
+                    "digest",
+                    listOf(io.mazewall.portal.codegen.PortalJvmMethod("fixture/JavaHost", "allowed", "()I"))
+                ))
+            }
+            """.trimIndent(),
+        )
+        write(
+            "src/main/java/fixture/JavaHost.java",
+            """
+            package fixture;
+            public class JavaHost {
+                public int forbidden() { return Integer.parseInt("1"); }
+                public int allowed() { return Integer.parseInt("2"); }
+                public int otherOverload() { return Integer.parseInt("11", 2); }
+            }
+        """.trimIndent(),
+        )
+        write("src/main/kotlin/fixture/KotlinHost.kt", "package fixture; fun forbidden() = Integer.parseInt(\"1\")")
+        write(
+            "src/portalWorker/java/fixture/DigestWorker.java",
+            """
+            package fixture;
+            public final class DigestWorker implements Digest {
+                public Result digest(byte[] input) { return new Result(Integer.parseInt("2")); }
+            }
+        """.trimIndent(),
+        )
+
+        assertEquals(null, runner("build", "portalCheck").build().task(":portalHostCallCheck"))
+        val failed = runner("build", "-PscanHost").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, failed.task(":portalHostCallCheck")?.outcome, failed.output)
+        assertTrue(failed.output.contains("fixture/JavaHost.forbidden()I -> java/lang/Integer.parseInt(Ljava/lang/String;)I"), failed.output)
+        assertTrue(failed.output.contains("fixture/KotlinHostKt.forbidden()I -> java/lang/Integer.parseInt(Ljava/lang/String;)I"), failed.output)
+        assertTrue(failed.output.contains("Portal entry: digest"), failed.output)
+
+        write("src/main/kotlin/fixture/KotlinHost.kt", "package fixture; fun permitted() = Integer.parseInt(\"11\", 2)")
+        val javaSource = projectDir.resolve("src/main/java/fixture/JavaHost.java")
+        javaSource.writeText(javaSource.readText().replace("""return Integer.parseInt("1");""", "return 1;"))
+        val allowed = runner("build", "-PscanHost").build()
+        assertEquals(TaskOutcome.SUCCESS, allowed.task(":portalHostCallCheck")?.outcome, allowed.output)
+    }
+
+    @Test
+    fun `typed group catalog accepts same-group calls and rejects mismatches in both languages and at runtime`() {
+        writeFixture(
+            """
+            portalGroupCatalog.packageName.set("fixture.catalog")
+            portalCodegen.services.register("other") {
+                contractName.set("fixture.Digest")
+                implementationName.set("fixture.DigestWorker")
+                instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                policyProfile.set("portal-compute")
+            }
+            tasks.register<JavaExec>("checkRawGroup") {
+                classpath = sourceSets.main.get().runtimeClasspath
+                mainClass.set("fixture.JavaHost")
+            }
+            """.trimIndent(),
+        )
+        val javaSource = """
+            package fixture;
+            import fixture.catalog.PortalGroups;
+            import io.mazewall.portal.PortalRuntime;
+            import io.mazewall.portal.PortalRuntimeConfig;
+            import io.mazewall.portal.PortalGroup;
+            import io.mazewall.portal.PortalServiceRef;
+            public class JavaHost {
+                public Digest sameGroup(PortalRuntime runtime) {
+                    return runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST);
+                }
+                @SuppressWarnings({"rawtypes", "unchecked"})
+                public static void main(String[] args) {
+                    try (var runtime = PortalRuntime.open(PortalRuntimeConfig.loadBaseline())) {
+                        try {
+                            runtime.get((PortalGroup) PortalGroups.GROUP_OTHER, PortalGroups.SERVICE_DIGEST);
+                            throw new AssertionError("Raw wrong-group lookup succeeded");
+                        } catch (IllegalArgumentException expected) {
+                            if (!expected.getMessage().contains("isolation group")) throw expected;
+                        }
+                        try {
+                            runtime.get(PortalGroups.GROUP_OTHER, new PortalServiceRef<>("other", "digest", Digest.class));
+                            throw new AssertionError("Mismatched registry binding succeeded");
+                        } catch (IllegalArgumentException expected) {
+                            if (!expected.getMessage().contains("registered digest")) throw expected;
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+        val kotlinSource = """
+            package fixture
+            import fixture.catalog.PortalGroups
+            import io.mazewall.portal.PortalRuntime
+            fun sameGroup(runtime: PortalRuntime): Digest = runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST)
+        """.trimIndent()
+        write("src/main/java/fixture/JavaHost.java", javaSource)
+        write("src/main/kotlin/fixture/KotlinHost.kt", kotlinSource)
+        runner("checkRawGroup").build()
+
+        write("src/main/java/fixture/JavaHost.java", javaSource.replace("runtime.get(PortalGroups.GROUP_DIGEST", "runtime.get(PortalGroups.GROUP_OTHER"))
+        val wrongJava = runner("compileJava").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, wrongJava.task(":compileJava")?.outcome, wrongJava.output)
+        assertTrue(wrongJava.output.contains("incompatible"), wrongJava.output)
+
+        write("src/main/java/fixture/JavaHost.java", javaSource)
+        write("src/main/kotlin/fixture/KotlinHost.kt", kotlinSource.replace("PortalGroups.GROUP_DIGEST", "PortalGroups.GROUP_OTHER"))
+        val wrongKotlin = runner("compileKotlin").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, wrongKotlin.task(":compileKotlin")?.outcome, wrongKotlin.output)
+        assertTrue(wrongKotlin.output.contains("Argument type mismatch"), wrongKotlin.output)
+    }
+
+    @Test
+    fun `application catalog consumes producer manifests and shares its markers with callers`() {
+        writeFixture()
+        projectDir.resolve("settings.gradle.kts").toFile().appendText("\ninclude(\"catalog\", \"client\")\n")
+        val runtime = System.getProperty("portal.codegen.portalJar")
+        val platform = System.getProperty("portal.codegen.platformJar")
+        write(
+            "catalog/build.gradle.kts",
+            """
+            plugins {
+                `java-library`
+                id("io.mazewall.portal.codegen")
+            }
+            repositories { mavenCentral() }
+            val producer = rootProject.tasks.named<Jar>("jar").flatMap { it.archiveFile }
+            val apiJar = rootProject.tasks.named<Jar>("portalApiJar").flatMap { it.archiveFile }
+            dependencies { api(files(apiJar, "$runtime", "$platform")) }
+            portalGroupCatalog {
+                packageName.set("application.catalog")
+                manifests.from(producer)
+            }
+            """.trimIndent(),
+        )
+        write(
+            "client/build.gradle.kts",
+            """
+            plugins { java }
+            repositories { mavenCentral() }
+            dependencies { implementation(project(":catalog")) }
+            """.trimIndent(),
+        )
+        write(
+            "client/src/main/java/client/Host.java",
+            """
+            package client;
+            import application.catalog.PortalGroups;
+            import fixture.Digest;
+            import io.mazewall.portal.PortalRuntime;
+            public class Host {
+                public Digest bind(PortalRuntime runtime) {
+                    return runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST);
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = runner(":client:compileJava").build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":client:compileJava")?.outcome, result.output)
+        assertTrue(projectDir.resolve("catalog/build/generated/portal-stubs/application/catalog/PortalGroups.kt").exists())
+        assertFalse(projectDir.resolve("build/generated/portal-stubs/application/catalog/PortalGroups.kt").exists())
+    }
+
+    @Test
     fun `Kotlin source sets build identically after relocation and remove deleted bindings`() {
         val root = projectDir
         val archives = listOf("first", "relocated").map { directory ->

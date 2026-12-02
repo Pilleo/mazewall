@@ -137,6 +137,18 @@ Runtime warm-up validates actual containment/readiness. Errors identify service,
 group, artifact and failure stage, preserving the cause and bounded child output;
 they do not enumerate deployment environment or credential values.
 
+Applications can generate one typed isolation-group catalog from the same
+manifest metadata used by the runtime. Invariant group markers carry the
+selected group through Java and Kotlin compilation. The runtime verifies group
+membership before lookup can start a worker. Manifest format and process
+topology stay independent of these selectors.
+
+The optional `portalHostCallCheck` scans direct invoke instructions in main
+host classes against application-supplied JVM method symbols. It runs separately
+from worker preflight. Explicit caller-method exceptions apply to individual
+rules. This detects direct calls at build time within the declared class output
+and leaves indirect calls and deployment enforcement outside the check.
+
 ## 4. Submit-time copying, deadlines and admission
 
 For generated value operations, successful `submit(arguments)` takes its encoded

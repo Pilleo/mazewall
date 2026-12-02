@@ -1,7 +1,7 @@
 ---
 title: "Fail the build on prohibited host portal calls"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-codegen"
@@ -32,3 +32,8 @@ Moving Jackson, Tika or a decoder into a worker does not stop a later host call 
 - Java and Kotlin fixture host calls to a configured method fail `portalHostCallCheck`. The same call in worker output, a different unlisted overload and an explicitly excepted host call pass.
 - Leaving the task disabled leaves `portalCheck` and current builds unchanged.
 - The guide shows how to enable `portalHostCallCheck` in CI and distinguishes it from `portalCheck` and from compile-classpath separation.
+
+**Resolution evidence**
+
+- The opt-in `portalHostCallCheck` scans main host class output for exact JVM invocation symbols and reports each caller, target and intended Portal entry.
+- JDK 25 TestKit verifies Java and Kotlin violations, an allowed overload, a caller exception and unchanged worker behavior. Opting out schedules no host scan, and the guide defines the direct-invocation scope.

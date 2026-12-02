@@ -72,6 +72,63 @@ Existing projects can still configure `interfaces`, `registrations`, and
 `workerSourceSet` manually. Select either named services or manual
 registrations and worker source sets per project.
 
+### Typed isolation-group selection
+
+Generate one catalog in the application-owned project and share that project's
+compiled catalog with its callers. Registrations generated locally are included.
+For services from other projects, add the producer artifacts containing their
+generated manifests. Their shared contract classes must be available to the
+catalog project.
+
+```kotlin
+portalGroupCatalog {
+    packageName.set("example.portal")
+    // For separately built services, include the producer artifact.
+    // manifests.from(configurations.named("portalCatalogInputs"))
+}
+```
+
+For the `digest` registration using its default isolation group, Java and
+Kotlin use `runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST)`.
+Mixed group types fail compilation. The runtime verifies both IDs against the
+loaded service registry, including for raw Java references and unchecked casts.
+Generated names uppercase IDs and replace punctuation with underscores. A
+collision fails generation with both original names. A group shares its
+configured trust, state and failure scope.
+
+### Optional host call check
+
+Keep worker-only libraries off the host compile classpath. If an API must remain
+available to host code, opt into `portalHostCallCheck` and name the exact
+prohibited overload and its intended Portal entry. An optional exception names
+an exact host caller method for that rule.
+
+```kotlin
+import io.mazewall.portal.codegen.PortalHostCallRule
+import io.mazewall.portal.codegen.PortalJvmMethod
+
+portalHostCalls {
+    enabled.set(true)
+    rules.add(
+        PortalHostCallRule(
+            PortalJvmMethod("example/Decoder", "parse", "([B)Lexample/Document;"),
+            "document-parser",
+            listOf(PortalJvmMethod("example/Diagnostics", "probe", "()V")),
+        ),
+    )
+}
+```
+
+Enabling this wires the task into Gradle `check` and `build`. CI can run
+`./gradlew portalHostCallCheck` directly with the same configured rules.
+`portalCheck` remains the worker bundle preflight. The host scan covers compiled
+Java and Kotlin in the main host source set and matches the symbolic target of
+direct invoke instructions. Worker output is outside the scan. Dynamic dispatch
+resolution, reflection, method handles, `invokedynamic`, JNI, agents and code
+loaded later are outside its scope.
+
+### Generated worker bundles
+
 The plugin generates host stubs, worker dispatchers, immutable service manifests,
 and a `portalWorkerBundle` ZIP with its SHA-256 sidecar. Configured generated
 output directories must be pairwise disjoint

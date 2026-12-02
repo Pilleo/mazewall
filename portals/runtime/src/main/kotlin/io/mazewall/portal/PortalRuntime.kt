@@ -80,6 +80,20 @@ public class PortalRuntime private constructor(
         return get(type, registry.resolve(type).serviceId)
     }
 
+    /** Resolves a generated service reference within its application-configured group. */
+    public fun <G : Any, S : Any> get(
+        group: PortalGroup<G>,
+        service: PortalServiceRef<G, S>,
+    ): S {
+        ensureOpen()
+        val manifest = registry.resolve(service.contract, service.id)
+        require(group.id == service.groupId && group.id == manifest.isolationGroup) {
+            "portal isolation group mismatch for ${service.id.value}: " +
+                "selected ${group.id}, reference ${service.groupId}, registered ${manifest.isolationGroup}"
+        }
+        return get(service.contract, service.id)
+    }
+
     /** Opens a read-only regular file from a configured root for the selected service group. */
     @OptIn(ExperimentalStdlibApi::class)
     @JvmExposeBoxed

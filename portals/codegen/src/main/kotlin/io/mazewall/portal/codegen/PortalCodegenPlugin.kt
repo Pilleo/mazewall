@@ -89,6 +89,13 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
     @get:Classpath
     public abstract val classpath: ConfigurableFileCollection
 
+    @get:Input
+    @get:Optional
+    public abstract val groupCatalogPackage: Property<String>
+
+    @get:Classpath
+    public abstract val groupCatalogManifests: ConfigurableFileCollection
+
     @get:OutputDirectory
     public abstract val stubOutputDir: DirectoryProperty
 
@@ -143,6 +150,9 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
                     if (configuredRegistrations.isNotEmpty()) {
                         writeManifestIndex(configuredRegistrations, stagedManifests)
                         writeManifestIndex(configuredRegistrations, stagedResources)
+                    }
+                    groupCatalogPackage.orNull?.let { packageName ->
+                        PortalGroupCatalog(packageName).write(stagedStubs, stagedManifests, groupCatalogManifests.files, loader)
                     }
                     stagedDiagnostics?.let { directory ->
                         Files.writeString(
@@ -368,6 +378,8 @@ internal object GeneratedOutputPublisher {
 
 public class PortalCodegenPlugin : Plugin<Project> {
     override fun apply(project: Project) {
+        configurePortalHostCallCheck(project)
+        val groupCatalog = project.extensions.create("portalGroupCatalog", PortalGroupCatalogExtension::class.java)
         val extension =
             project.extensions.create(
                 PortalCodegenConventionsExtension::class.java,
@@ -388,6 +400,8 @@ public class PortalCodegenPlugin : Plugin<Project> {
                 task.description = "Generate process-portal host stubs and worker dispatchers"
                 task.interfaceNames.set(extension.interfaces)
                 task.registrations.set(extension.registrations)
+                task.groupCatalogPackage.set(groupCatalog.packageName)
+                task.groupCatalogManifests.from(groupCatalog.manifests)
                 task.generateWorker.set(extension.workerSourceSet.map { it.isNotBlank() }.orElse(false))
                 task.stubOutputDir.set(project.layout.buildDirectory.dir("generated/portal-stubs"))
                 task.dispatcherOutputDir.set(project.layout.buildDirectory.dir("generated/portal-dispatchers"))
