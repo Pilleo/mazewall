@@ -29,32 +29,50 @@ dependencyLocking {
     lockAllConfigurations()
     lockMode = LockMode.STRICT
 }
-sourceSets { api; portalWorker }
-def apiJar = tasks.register('apiJar', Jar) {
-    from sourceSets.api.output
-    archiveBaseName = 'consumer-api'
+def conventions = providers.gradleProperty('portalConventions').isPresent()
+def digestServices = ['digest']
+if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
+    digestServices.add('digest-secondary')
 }
-dependencies {
-    apiImplementation "io.mazewall:runtime:$version"
-    implementation files(apiJar)
-    implementation "io.mazewall:runtime:$version"
-    portalWorkerImplementation files(apiJar)
-    portalWorkerImplementation "io.mazewall:runtime:$version"
-}
-portalCodegen {
-    interfaces.set(['fixture.Echo', 'fixture.Digest'])
-    workerSourceSet.set('portalWorker')
-    def services = [new io.mazewall.portal.codegen.PortalServiceRegistration(
-        'digest', 'fixture.Digest', 'fixture.DigestWorker', 'digest',
-        io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
-    )]
-    if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
-        services.add(new io.mazewall.portal.codegen.PortalServiceRegistration(
-            'digest-secondary', 'fixture.Digest', 'fixture.DigestWorker', 'digest-secondary',
-            io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
-        ))
+if (conventions) {
+    portalCodegen {
+        interfaces.set(['fixture.Echo'])
+        services {
+            digestServices.each { serviceId ->
+                register(serviceId) {
+                    contractName.set('fixture.Digest')
+                    implementationName.set('fixture.DigestWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set('portal-compute')
+                }
+            }
+        }
     }
-    registrations.set(services)
+    sourceSets.portalApi.java.srcDir('src/api/java')
+    dependencies {
+        portalApiImplementation "io.mazewall:runtime:$version"
+    }
+} else {
+    sourceSets { api; portalWorker }
+    def apiJar = tasks.register('apiJar', Jar) {
+        from sourceSets.api.output
+        archiveBaseName = 'consumer-api'
+    }
+    dependencies {
+        apiImplementation "io.mazewall:runtime:$version"
+        implementation files(apiJar)
+        implementation "io.mazewall:runtime:$version"
+        portalWorkerImplementation files(apiJar)
+        portalWorkerImplementation "io.mazewall:runtime:$version"
+    }
+    portalCodegen {
+        interfaces.set(['fixture.Echo', 'fixture.Digest'])
+        workerSourceSet.set('portalWorker')
+        registrations.set(digestServices.collect { serviceId -> new io.mazewall.portal.codegen.PortalServiceRegistration(
+            serviceId, 'fixture.Digest', 'fixture.DigestWorker', serviceId,
+            io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
+        ) })
+    }
 }
 tasks.register('verifyPublishedPlugin') {
     dependsOn 'jar', 'portalWorkerJar'

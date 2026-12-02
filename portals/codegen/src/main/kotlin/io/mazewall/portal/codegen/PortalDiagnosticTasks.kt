@@ -1,8 +1,13 @@
 package io.mazewall.portal.codegen
 
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 
@@ -21,6 +26,11 @@ public abstract class PortalDescribeTask : DefaultTask() {
     @get:Input
     public abstract val registrations: ListProperty<PortalServiceRegistration>
 
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    public abstract val schemaDescription: RegularFileProperty
+
     @TaskAction
     public fun describe() {
         registrations
@@ -30,8 +40,10 @@ public abstract class PortalDescribeTask : DefaultTask() {
                 logger.lifecycle(
                     "portal service=${registration.serviceId} contract=${registration.contractName} " +
                         "implementation=${registration.implementationName} group=${registration.isolationGroup} " +
-                        "mode=${registration.instanceMode} profile=${registration.policyProfile} artifact=${registration.workerArtifact}",
+                        "mode=${registration.instanceMode} profile=${registration.policyProfile} " +
+                        "workerBundle=${registration.workerArtifact} runtimeLimits=unresolved",
                 )
             }
+        schemaDescription.orNull?.asFile?.forEachLine { line -> logger.lifecycle(line) }
     }
 }

@@ -61,9 +61,27 @@ Portal developer-experience plan P02: infer mechanical registration fields and c
 launch. The independent published-plugin fixture built and ran Java and Kotlin
 digest hosts on JDK 25. Both obtained the expected result from a verified
 worker bundle and observed physical worker exit. The Java host rejected an
-over-limit request before dispatch. The named services container, automatic
-API/worker source-set conventions and separate profiler-free worker packaging
-remain open.
+over-limit request before dispatch.
+
+**Single-project conventions checkpoint**
+
+The named services container wires `portalApi` and `portalWorker` without
+handwritten JAR dependencies. `portalDescribe` uses the resolved schema and
+`portalCheck` validates the worker archive against the runtime format bounds.
+On JDK 25, TestKit covered Java and Kotlin sources, relocated bundle identity,
+configuration-cache reuse, deleted registrations, host/worker classpath
+separation, and a guest compilation failure. A 256-entry archive materialized
+successfully. A 257th distinct entry failed `portalCheck` before publication.
+The [published consumer](../../../tests/consumers/portal-plugin/README.md)
+ran both Gradle paths from pinned Maven artifacts, verified worker startup and
+shutdown from Java and Kotlin hosts, and preserved the generated dependency locks
+on the second clean build.
+
+Final release qualification remains open until the
+[raw bundle cache-input contract](issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md)
+and [Portal ABI gate](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
+are integrated with the packaged consumer. Profiler-free worker packaging remains
+tracked separately by #061.
 
 ---
 ## Repository-review acceptance expansion — 2026-11-04

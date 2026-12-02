@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.portal
 
 import java.nio.file.AtomicMoveNotSupportedException
@@ -10,8 +12,6 @@ import java.util.zip.ZipFile
 
 /** Verifies and extracts a worker artifact into a digest-addressed cache entry. */
 public object WorkerBundleMaterializer {
-    private const val maximumEntryCount: Int = 256
-    private const val maximumUncompressedBytes: Long = 64L * 1024L * 1024L
     private const val completionMarker: String = ".mazewall-worker-bundle"
 
     @JvmStatic
@@ -57,7 +57,7 @@ public object WorkerBundleMaterializer {
         if (Files.isSymbolicLink(source) || !Files.isRegularFile(source) || !Files.isReadable(source)) {
             throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
         }
-        require(Files.size(source) <= maximumUncompressedBytes) { "worker artifact exceeds compressed byte bound" }
+        PortalWorkerBundleFormat.requireCompressedSize(Files.size(source))
         val digest = MessageDigest.getInstance("SHA-256")
         budget.file(source) { stream ->
             val buffer = ByteArray(8_192)
@@ -126,12 +126,10 @@ public object WorkerBundleMaterializer {
             var entryCount = 0
             var extractedBytes = 0L
             zip.entries().asSequence().forEach { entry ->
-                require(++entryCount <= maximumEntryCount) { "worker bundle contains more than $maximumEntryCount entries" }
+                PortalWorkerBundleFormat.requireEntryCount(++entryCount)
                 val output = safeOutput(staging, entry)
                 extractedBytes += copyEntry(zip, entry, output)
-                require(extractedBytes <= maximumUncompressedBytes) {
-                    "worker bundle expands beyond $maximumUncompressedBytes bytes"
-                }
+                PortalWorkerBundleFormat.requireExpandedSize(extractedBytes)
             }
         }
     }
@@ -164,9 +162,7 @@ public object WorkerBundleMaterializer {
                     val read = input.read(buffer)
                     if (read < 0) break
                     written += read
-                    require(written <= maximumUncompressedBytes) {
-                        "worker bundle expands beyond $maximumUncompressedBytes bytes"
-                    }
+                    PortalWorkerBundleFormat.requireExpandedSize(written)
                     outputStream.write(buffer, 0, read)
                 }
             }
@@ -191,8 +187,9 @@ public object WorkerBundleMaterializer {
     private fun classpathEntries(bundle: Path): List<Path> {
         val libraryDirectory = bundle.resolve("lib")
         require(Files.isDirectory(libraryDirectory)) { "worker bundle does not contain a lib directory: $bundle" }
-        val contents = Files.list(libraryDirectory).use { it.limit((maximumEntryCount + 1).toLong()).toList() }
-        require(contents.size <= maximumEntryCount) { "worker cache contains too many library entries" }
+        val maximumEntries = PortalWorkerBundleFormat.MAX_ENTRIES
+        val contents = Files.list(libraryDirectory).use { it.limit((maximumEntries + 1).toLong()).toList() }
+        require(contents.size <= maximumEntries) { "worker cache contains too many library entries" }
         val libraries = contents.filter { !Files.isSymbolicLink(it) && Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }.sorted()
         require(libraries.isNotEmpty()) { "worker bundle does not contain any worker jars: $bundle" }
         return libraries

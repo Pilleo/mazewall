@@ -2,6 +2,7 @@ package io.mazewall.portal.codegen
 
 import io.mazewall.portal.PortalCodec
 import io.mazewall.portal.PortalFrame
+import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.PortalRequestWriter
 import io.mazewall.portal.codegen.BoundaryTypes.Kind
 import java.security.MessageDigest
@@ -11,6 +12,60 @@ internal object PortalWireSchema {
     // Schema version governs this representation. Codec version governs wire encoding rules.
     private const val SCHEMA_VERSION = "portal-schema-1"
     private const val CODEC_VERSION = "portal-codec-1"
+
+    fun describe(
+        schema: PortalServiceSchema,
+        workerEnabled: Boolean,
+    ): String =
+        buildString {
+            val service = schema.service
+            appendLine(
+                "portal contract=${service.name} schema=$SCHEMA_VERSION codec=$CODEC_VERSION fingerprint=${fingerprint(schema)}",
+            )
+            appendLine("  hostStub=${PortalGeneratedNames.stubBinaryName(service)}")
+            if (workerEnabled) appendLine("  workerDispatcher=${PortalGeneratedNames.dispatcherBinaryName(service)}")
+            appendLine(
+                "  maxFramePayloadBytes=${PortalFrame.MAX_PAYLOAD} maxFrameFds=${PortalFrame.MAX_FDS} " +
+                    "maxCollectionElements=${PortalCodec.MAX_COLLECTION_ELEMENTS} " +
+                    "defaultMaxTotalElements=${PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS}",
+            )
+            schema.methods.forEach { method ->
+                appendLine("  method=${method.method.name} id=${method.id}")
+                method.parameters.forEach { parameter ->
+                    describeShape("parameter.${parameter.sourceName}", parameter.kind, parameter.nullable)
+                }
+                describeShape("return", method.returnKind, method.returnNullable)
+            }
+        }
+
+    private fun StringBuilder.describeShape(
+        path: String,
+        kind: Kind,
+        nullable: Boolean = false,
+    ) {
+        val field = "    $path shape=${kind::class.java.simpleName} nullable=$nullable"
+        when (kind) {
+            is Kind.EnumT -> appendLine("$field enum=${kind.typeName.canonicalName}")
+            is Kind.InputSnapshot -> appendLine("$field maxBytes=${kind.maximumBytes}")
+            is Kind.RecordT -> {
+                appendLine("$field record=${kind.typeName.canonicalName}")
+                kind.components.forEach { component -> describeShape("$path.${component.name}", component.kind) }
+            }
+            is Kind.ListT -> {
+                appendLine(field)
+                describeShape("$path[]", kind.element)
+            }
+            is Kind.MapT -> {
+                appendLine(field)
+                describeShape("$path{key}", kind.key)
+                describeShape("$path{value}", kind.value)
+            }
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT, Kind.ReadFd, Kind.UnitT,
+            -> appendLine(field)
+        }
+    }
 
     fun fingerprint(schema: PortalServiceSchema): String {
         val canonical = buildString {

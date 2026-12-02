@@ -24,13 +24,53 @@ operator-selected directory and owns/deletes its spill data.
 
 ## Build and launch inputs
 
-Apply the portal codegen plugin and choose a dedicated worker source set. It
-generates host stubs, worker dispatchers, immutable service manifests, and a
-`portalWorkerBundle` ZIP with its SHA-256 sidecar. Configured stub, dispatcher,
-manifest, and worker-resource output directories must be pairwise disjoint
+For a single-project Gradle build, apply the portal codegen plugin alongside
+`java` or `org.jetbrains.kotlin.jvm`, then opt in with `portalCodegen.services`.
+Put contracts and DTOs in `src/portalApi/java` or `src/portalApi/kotlin`, worker
+implementations in `src/portalWorker/java` or `src/portalWorker/kotlin`, and the
+application in `src/main`.
+
+```kotlin
+import io.mazewall.portal.PortalInstanceMode
+
+portalCodegen {
+    services {
+        register("digest") {
+            contractName.set("example.Digest")
+            implementationName.set("example.DigestWorker")
+            instanceMode.set(PortalInstanceMode.STATELESS)
+            policyProfile.set("portal-compute")
+        }
+    }
+}
+
+dependencies {
+    add("portalApiImplementation", "io.mazewall:runtime:$mazewallVersion")
+}
+```
+
+Declare shared dependencies on `portalApiImplementation` and worker-only
+dependencies on `portalWorkerImplementation`. The plugin packages the shared API
+and puts it on both classpaths. Host `implementation` and `runtimeOnly`
+dependencies stay on the host. The registration name becomes the service ID and
+its default isolation group. Set `isolationGroup` explicitly when services
+should share a worker pool.
+
+`build` also compiles the worker. Use `portalCheck` to validate the generated
+metadata and worker bundle, and `portalDescribe` for validated method IDs,
+boundary field paths, format versions, and artifact roles. Runtime-selected
+limits are shown as unresolved until the application supplies its profile.
+Existing projects can still configure `interfaces`, `registrations`, and
+`workerSourceSet` manually. Select either named services or manual
+registrations and worker source sets per project.
+
+The plugin generates host stubs, worker dispatchers, immutable service manifests,
+and a `portalWorkerBundle` ZIP with its SHA-256 sidecar. Configured generated
+output directories must be pairwise disjoint
 non-overlapping trees (including relative/symlinked aliases); overlapping
 publication plans fail before modifying prior generated files. The bundle
-contains only JARs under `lib/`.
+contains only JARs under `lib/`, with a maximum of 256 entries and separate
+64 MiB limits on archive bytes and expanded JAR bytes.
 
 For a generated Gradle build, `publishPortalWorkerArtifactMetadata` publishes
 opaque bundle bytes and digest-addressed resource metadata in the host artifact.

@@ -37,6 +37,10 @@ the 4 KiB input limit fails before dispatch. Both hosts check that the guest
 implementation is absent from the host classpath and that the acquired worker
 process has physically exited after close.
 
+Use `-PportalConventions` on both invocations to test the opt-in named service and
+automatic API/worker wiring with the same published plugin, Java host, and Kotlin
+host. Use a separate copied fixture and fresh locks for this variant.
+
 ## Matched digest comparison
 
 After generating and verifying the locks, run the opt-in task against the same

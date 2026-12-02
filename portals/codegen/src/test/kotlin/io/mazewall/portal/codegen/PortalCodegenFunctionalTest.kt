@@ -119,8 +119,11 @@ class PortalCodegenFunctionalTest {
             throw AssertionError((failure as org.gradle.testkit.runner.UnexpectedBuildFailure).buildResult.output, failure)
         }
         assertEquals(null, result.task(":portalWorkerJar"))
-        assertTrue(generatedContents().keys.all { it.name.endsWith("PortalStub.kt") })
-        assertFalse(generatedContents().isEmpty())
+        val generated = generatedContents()
+        assertEquals(setOf("APortalStub.kt", "schema.txt"), generated.keys.map { it.name }.toSet())
+        val schemaReport = generated.getValue(projectDir.resolve("build/generated/portal-diagnostics/schema.txt"))
+        assertTrue(schemaReport.contains("hostStub=fixture.APortalStub"))
+        assertFalse(schemaReport.contains("workerDispatcher="))
     }
 
     @Test
@@ -1747,10 +1750,19 @@ class PortalCodegenFunctionalTest {
             .joinToString("") { "%02x".format(it) }
 
     private fun assertGeneratedServices(expected: Set<String>) {
-        val files = generatedContents().keys.map { it.name }.toSet()
-        val expectedFiles = expected.flatMap { listOf("${it}PortalStub.kt", "${it}PortalDispatcher.kt", "fixture.$it") }.toSet()
+        val generated = generatedContents()
+        val files = generated.keys.map { it.name }.toSet()
+        val expectedFiles = expected.flatMap { listOf("${it}PortalStub.kt", "${it}PortalDispatcher.kt", "fixture.$it") }.toSet() + "schema.txt"
         assertEquals(expectedFiles, files)
         assertFalse(files.any { it.contains("Missing") })
+        val schemaReport = generated.getValue(projectDir.resolve("build/generated/portal-diagnostics/schema.txt"))
+        val describedContracts =
+            schemaReport
+                .lineSequence()
+                .filter { it.startsWith("portal contract=fixture.") }
+                .map { it.substringAfter("portal contract=fixture.").substringBefore(' ') }
+                .toSet()
+        assertEquals(expected, describedContracts)
     }
 
     private fun generatedContents(): Map<Path, String> {
