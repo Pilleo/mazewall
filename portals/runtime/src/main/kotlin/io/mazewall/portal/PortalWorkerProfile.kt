@@ -6,14 +6,25 @@ import java.time.Duration
  * Host-owned resource contract for one generated portal policy profile.
  *
  * The worker keeps the fixed fail-closed Landlock/Seccomp baseline. Profiles
- * intentionally control only JVM heap, cgroup memory, and cgroup CPU limits.
+ * control JVM heap, cgroup memory and CPU, and Linux tasks (including JVM platform threads).
  */
 public data class PortalWorkerProfile(
     public val maxHeapBytes: Long? = null,
     public val memoryMaxBytes: Long? = null,
     public val cpuLimit: PortalCpuLimit? = null,
+    public val maxTasks: Int?,
 ) {
+    /** Retains the original constructor and Kotlin default-argument bridge. */
+    public constructor(
+        maxHeapBytes: Long? = null,
+        memoryMaxBytes: Long? = null,
+        cpuLimit: PortalCpuLimit? = null,
+    ) : this(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks = null)
+
+    public constructor() : this(maxTasks = null)
+
     init {
+        require(maxTasks == null || maxTasks > 0) { "portal worker maxTasks must be positive" }
         require((maxHeapBytes == null) == (memoryMaxBytes == null)) {
             "portal worker heap and memory limits must be configured together"
         }
@@ -28,7 +39,14 @@ public data class PortalWorkerProfile(
     }
 
     public val requiresCgroup: Boolean
-        get() = memoryMaxBytes != null || cpuLimit != null
+        get() = memoryMaxBytes != null || cpuLimit != null || maxTasks != null
+
+    /** Retains the original copy signature and preserves any configured task limit. */
+    public fun copy(
+        maxHeapBytes: Long? = this.maxHeapBytes,
+        memoryMaxBytes: Long? = this.memoryMaxBytes,
+        cpuLimit: PortalCpuLimit? = this.cpuLimit,
+    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks)
 
     internal fun jvmMaxHeapArgument(): String? = maxHeapBytes?.let { "-Xmx$it" }
 

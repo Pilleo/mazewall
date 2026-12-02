@@ -651,8 +651,7 @@ public class ProcessBroker internal constructor(
                     JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
                 }
             synchronized(attempt) { attempt.process = process }
-            val cgroup = cgroupController.attachRequired(cgroupRoot, process.pid(), workerProfile)
-            synchronized(attempt) { attempt.cgroup = cgroup }
+            val cgroup = attempt.attachCgroup(cgroupController, cgroupRoot, process.pid(), workerProfile)
             check(active()) { "portal worker acquisition cancelled" }
             val pump = PortalWorkerOutput(process.inputStream)
             synchronized(attempt) { attempt.pump = pump }
@@ -1068,6 +1067,7 @@ public class ProcessBroker internal constructor(
         var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var process: Process? = null
         var cgroup: PortalCgroupHandle? = null
+            private set
         var pump: PortalWorkerOutput? = null
         var peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var channel: PortalChannel? = null
@@ -1091,6 +1091,19 @@ public class ProcessBroker internal constructor(
                     cgroupRetired &&
                     pumpRetired &&
                     endpointRetired
+
+        fun attachCgroup(
+            controller: PortalCgroupController,
+            root: java.nio.file.Path?,
+            pid: Long,
+            profile: PortalWorkerProfile,
+        ): PortalCgroupHandle? {
+            val attached = controller.attachRequired(root, pid, profile)
+            // Retain ownership before verification so rejection can reap the worker and remove its group.
+            synchronized(this) { cgroup = attached }
+            profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
+            return attached
+        }
     }
 }
 

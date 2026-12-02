@@ -53,17 +53,22 @@ symbolic links; an application-controlled redirect is a startup failure.
 
 `policyProfile` is resolved by the host's `PortalRuntimeConfig.workerProfiles`
 registry before any worker is spawned. A profile may declare an explicit JVM
-heap maximum, a cgroup v2 memory maximum, and a cgroup v2 CPU quota/period. A
-memory-limited profile must reserve at least 32 MiB above its heap maximum for
-JVM non-heap memory.
+heap maximum, a cgroup v2 memory maximum, a cgroup v2 CPU quota/period, and a
+cgroup v2 task maximum (`maxTasks`). The task limit counts Linux tasks,
+including JVM platform threads. A memory-limited profile must reserve at least
+32 MiB above its heap maximum for JVM non-heap memory.
 
-Every manifest profile must resolve. A profile with CPU or memory limits also
+Every manifest profile must resolve. A profile with CPU, memory, or task limits also
 requires an application-supplied delegated cgroup v2 root. Portal validates the
 requested controllers, creates a runtime-owned child cgroup, writes limits,
 and attaches the worker PID before it can publish READY or construct guest
 services. Broker launches carry a required session/PID parent authorization frame;
 the child waits for it before containment and guest initialization. The parent sends
-it only after cgroup setup succeeds. Missing delegation, unsupported controllers, or cgroup write failure
+it only after cgroup setup succeeds. Linux allows migration into a cgroup even if
+the resulting task count exceeds `pids.max`, so the broker checks `pids.current`
+immediately after attachment and rejects over-limit launches before authorization.
+The deployment's parent cgroup governs JVM bootstrap before attachment.
+Missing delegation, unsupported controllers, or cgroup write failure
 are startup failures; Portal never falls back to an unbounded worker.
 
 The parent session/PID acknowledgement is distinct from final readiness. The host captures

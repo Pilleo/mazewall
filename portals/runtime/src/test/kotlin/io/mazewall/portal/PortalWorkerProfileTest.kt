@@ -16,6 +16,23 @@ import kotlin.test.assertTrue
 
 class PortalWorkerProfileTest {
     @Test
+    fun `task-only profile requires delegation and retains limit when copying existing fields`() {
+        val profile = PortalWorkerProfile(maxTasks = 64)
+
+        assertTrue(profile.requiresCgroup)
+        assertEquals(64, profile.copy(cpuLimit = null).maxTasks)
+        assertEquals(32, profile.copy(maxTasks = 32).maxTasks)
+        assertEquals(null, PortalWorkerProfile().maxTasks)
+    }
+
+    @Test
+    fun `task limit rejects zero and negative values`() {
+        for (limit in listOf(0, -1)) {
+            assertFailsWith<IllegalArgumentException> { PortalWorkerProfile(maxTasks = limit) }
+        }
+    }
+
+    @Test
     fun `heap headroom comparison cannot overflow`() {
         assertFailsWith<IllegalArgumentException> {
             PortalWorkerProfile(maxHeapBytes = Long.MAX_VALUE, memoryMaxBytes = Long.MAX_VALUE)

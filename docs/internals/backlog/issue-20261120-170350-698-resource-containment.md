@@ -19,8 +19,10 @@ Enforce worker CPU, memory, process/thread and other relevant resource limits th
 **Progress (2026-12-02):**
 Heap headroom validation rejects overflowing profiles. Required CPU and memory
 profiles verify the delegated root has enabled those controllers for child groups
-before allocating a worker cgroup. Hard PID/thread and FD caps and aggregate host
-admission limits remain open.
+before allocating a worker cgroup. An optional Linux task cap applies to each
+worker cgroup, including JVM platform threads. An over-limit post-attachment
+task count aborts startup before authorization. FD caps, I/O bounds, and
+aggregate host admission limits remain open.
 
 **Needed:**
 1. Enumerate the resource classes to contain: CPU, memory, process/thread counts, file descriptors, I/O.

@@ -304,27 +304,10 @@ class RequiredWorkerLaunchProfileTest {
 
     @Test
     fun `owned delegated cgroup applies finite controls before permit and retires real guest`() {
-        val supplied = System.getenv("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
-        assumeTrue(supplied != null, "PREREQUISITE: fresh owned delegated cgroup v2 unit with cpu and memory controllers")
-        val root = Path.of(requireNotNull(supplied))
-        assertEquals("cgroup2", Files.getFileStore(root).type(), "explicit required root must be genuine cgroup v2")
-        val hostMembership = Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::")
-        assertEquals(root.resolve("runner"), Path.of("/sys/fs/cgroup$hostMembership"), "test JVM must belong to the supplied owned unit's runner subgroup")
-        val receipts = Receipts()
+        val root = delegatedCgroupRoot()
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
         var attached: Path? = null
         var checkedBeforePermit = false
-        receipts.beforeReturn = { child ->
-            try {
-                assertEquals(
-                    "MAZEWALL_PORTAL_PARENT_AUTH_PENDING",
-                    CompletableFuture.supplyAsync { child.inputStream.bufferedReader().readLine() }.get(5, TimeUnit.SECONDS),
-                )
-            } catch (failure: Throwable) {
-                child.destroyForcibly()
-                assertTrue(child.waitFor(5, TimeUnit.SECONDS))
-                throw failure
-            }
-        }
         val sockets = object : SocketManager by receipts.sockets {
             override fun accept(
                 serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -335,11 +318,13 @@ class RequiredWorkerLaunchProfileTest {
                 attached = group
                 assertEquals("268435456", Files.readString(group.resolve("memory.max")).trim())
                 assertEquals("50000 100000", Files.readString(group.resolve("cpu.max")).trim())
+                assertEquals("512", Files.readString(group.resolve("pids.max")).trim())
+                assertTrue(Files.readString(group.resolve("pids.current")).trim().toInt() in 1..512)
                 assertEquals(listOf(pid.toString()), Files.readAllLines(group.resolve("cgroup.procs")))
                 val membership = Files.readString(Path.of("/proc/$pid/cgroup"))
                 assertEquals("0::/${Path.of("/sys/fs/cgroup").relativize(group)}\n", membership)
                 checkedBeforePermit = true
-                println("CGROUP_BEFORE_PERMIT pid=$pid directory=$group memory.max=268435456 cpu.max=50000,100000 membership=${membership.trim()}")
+                println("CGROUP_BEFORE_PERMIT pid=$pid directory=$group memory.max=268435456 cpu.max=50000,100000 pids.max=512 membership=${membership.trim()}")
                 return receipts.sockets.accept(serverFd)
             }
         }
@@ -353,6 +338,7 @@ class RequiredWorkerLaunchProfileTest {
                 maxHeapBytes = 64L * 1024 * 1024,
                 memoryMaxBytes = 256L * 1024 * 1024,
                 cpuLimit = PortalCpuLimit(java.time.Duration.ofMillis(50), java.time.Duration.ofMillis(100)),
+                maxTasks = 512,
             ),
         )
         broker.use {
@@ -373,6 +359,50 @@ class RequiredWorkerLaunchProfileTest {
                 receipts.child,
             ).pid()} childExit=${requireNotNull(receipts.child).exitValue()} sockets=${receipts.retired.size} pump=ended endpoint=deleted cgroup=deleted",
         )
+    }
+
+    @Test
+    fun `task cap below live JVM thread count rejects before permit and removes child cgroup`() {
+        val root = delegatedCgroupRoot()
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(maxTasks = 1),
+        ).use { broker ->
+            val failure = assertFailsWith<PortalCgroupUnavailableException> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("exceeds pids.max=1"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+            assertEquals(0, broker.provisionalWorkers())
+        }
+        receipts.assertRetired()
+        val prefix = "portal-${requireNotNull(receipts.child).pid()}-"
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { it.fileName.toString().startsWith(prefix) } })
+    }
+
+    private fun delegatedCgroupRoot(): Path {
+        val supplied = System.getenv("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+        assumeTrue(supplied != null, "PREREQUISITE: fresh owned delegated cgroup v2 unit with cpu, memory, and pids controllers")
+        val root = Path.of(requireNotNull(supplied))
+        assertEquals("cgroup2", Files.getFileStore(root).type(), "explicit required root must be genuine cgroup v2")
+        val hostMembership = Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::")
+        assertEquals(root.resolve("runner"), Path.of("/sys/fs/cgroup$hostMembership"), "test JVM must belong to the supplied owned unit's runner subgroup")
+        return root
+    }
+
+    private fun awaitPendingAuthorization(child: Process) {
+        try {
+            assertEquals(
+                "MAZEWALL_PORTAL_PARENT_AUTH_PENDING",
+                CompletableFuture.supplyAsync { child.inputStream.bufferedReader().readLine() }.get(5, TimeUnit.SECONDS),
+            )
+        } catch (failure: Throwable) {
+            child.destroyForcibly()
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS))
+            throw failure
+        }
     }
 
     @Test

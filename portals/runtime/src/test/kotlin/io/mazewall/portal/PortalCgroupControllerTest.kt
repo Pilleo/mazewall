@@ -16,6 +16,60 @@ import kotlin.test.assertTrue
 
 class PortalCgroupControllerTest {
     @Test
+    fun `task limit configures a dedicated cgroup without requiring other controllers`() {
+        val root = cgroupRoot("pids")
+        val child = checkNotNull(RealPortalCgroupController.createAndAttach(root, 4242L, PortalWorkerProfile(maxTasks = 64)))
+
+        assertEquals("64", Files.readString(child.directory.resolve("pids.max")).trim())
+        assertEquals("4242", Files.readString(child.directory.resolve("cgroup.procs")).trim())
+    }
+
+    @Test
+    fun `disabled task controller prevents cgroup creation`() {
+        val root = cgroupRoot("memory pids")
+        Files.writeString(root.resolve("cgroup.subtree_control"), "memory\n")
+
+        val failure = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createAndAttach(root, 4242L, PortalWorkerProfile(maxTasks = 64))
+        }
+        assertTrue(failure.message.orEmpty().contains("pids"))
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { Files.isDirectory(it) } })
+    }
+
+    @Test
+    fun `task count equal to the configured cap is admitted`() {
+        val group = PortalCgroupHandle(Files.createTempDirectory("portal-task-count"))
+        Files.writeString(group.directory.resolve("pids.current"), "64\n")
+
+        RealPortalCgroupController.verifyTaskCount(group, 64)
+    }
+
+    @Test
+    fun `unreadable task count fails closed`() {
+        val group = PortalCgroupHandle(Files.createTempDirectory("portal-task-count"))
+
+        val failure = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.verifyTaskCount(group, 64)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("could not read worker pids.current"))
+    }
+
+    @Test
+    fun `invalid or empty cgroup task count fails closed`() {
+        val group = PortalCgroupHandle(Files.createTempDirectory("portal-task-count"))
+        for (invalidCount in listOf("0", "-1", "unknown", "")) {
+            Files.writeString(group.directory.resolve("pids.current"), "$invalidCount\n")
+
+            val failure = assertFailsWith<PortalCgroupUnavailableException> {
+                RealPortalCgroupController.verifyTaskCount(group, 64)
+            }
+
+            assertTrue(failure.message.orEmpty().contains("not a positive task count"), failure.message)
+        }
+    }
+
+    @Test
     fun `applies limits before attaching worker pid`() {
         val root = cgroupRoot("memory cpu")
         val profile = PortalWorkerProfile(64L * MIB, 128L * MIB, PortalCpuLimit(Duration.ofMillis(50), Duration.ofMillis(100)))

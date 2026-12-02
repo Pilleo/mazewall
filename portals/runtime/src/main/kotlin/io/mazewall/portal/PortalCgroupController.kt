@@ -21,6 +21,11 @@ internal interface PortalCgroupController {
         profile: PortalWorkerProfile,
     ): PortalCgroupHandle?
 
+    fun verifyTaskCount(
+        handle: PortalCgroupHandle,
+        maxTasks: Int,
+    )
+
     fun release(handle: PortalCgroupHandle)
 
     fun sample(handle: PortalCgroupHandle): PortalCgroupUsage
@@ -54,6 +59,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
             Files.createDirectory(directory)
             profile.memoryMaxBytes?.let { write(directory.resolve("memory.max"), it.toString()) }
             profile.cpuLimit?.let { write(directory.resolve("cpu.max"), it.cpuMaxValue()) }
+            profile.maxTasks?.let { write(directory.resolve("pids.max"), it.toString()) }
             write(directory.resolve("cgroup.procs"), pid.toString())
             return PortalCgroupHandle(directory)
         } catch (failure: IOException) {
@@ -65,6 +71,24 @@ internal object RealPortalCgroupController : PortalCgroupController {
                 unavailable.addSuppressed(cleanupFailure)
             }
             throw unavailable
+        }
+    }
+
+    override fun verifyTaskCount(
+        handle: PortalCgroupHandle,
+        maxTasks: Int,
+    ) {
+        val rawCount = try {
+            Files.readString(handle.directory.resolve("pids.current"), StandardCharsets.UTF_8).trim()
+        } catch (failure: IOException) {
+            val unavailable = PortalCgroupUnavailableException("could not read worker pids.current: ${failure.message}")
+            unavailable.addSuppressed(failure)
+            throw unavailable
+        }
+        val current = rawCount.toIntOrNull()?.takeIf { it > 0 }
+            ?: unavailable("worker pids.current is not a positive task count")
+        if (current > maxTasks) {
+            unavailable("worker pids.current=$current exceeds pids.max=$maxTasks after attachment")
         }
     }
 
@@ -117,6 +141,9 @@ internal object RealPortalCgroupController : PortalCgroupController {
         }
         if (profile.cpuLimit != null && "cpu" !in enabledControllers) {
             unavailable("delegated root does not enable the cpu controller for child groups")
+        }
+        if (profile.maxTasks != null && "pids" !in enabledControllers) {
+            unavailable("delegated root does not enable the pids controller for child groups")
         }
     }
 
