@@ -49,22 +49,29 @@ verification tasks.
   "-PconsumerEvidence=$evidence" portalDigestComparison
 ```
 
-The task runs three fresh host JVMs with one warmed worker per fork. For both
-64-byte and 4 KiB payloads it warms 40 pairs and records 200 pairs per fork.
-Each pair alternates its route order. Both routes use identical data and must
-match an independent SHA-256 calculation. The timed interval starts before
-submission and ends after delivery and physical invocation cleanup. File
-measurements include opening the grant, duplicating it during submission, and
-closing it. The input file and byte array already exist before timing.
+The task runs three fresh host JVMs with one warmed Portal worker and one
+prestarted executor thread per fork. The four routes are a direct digest call,
+submission to the in-process executor, copied Portal input, and a Portal file
+grant. For both 64-byte and 4 KiB payloads it warms 40 rounds and records 200
+rounds per fork. Each round runs all four routes on identical data and rotates
+their order. Every result must match an independent SHA-256 calculation.
+
+The direct interval covers the digest call. The executor interval includes
+submission and waiting for the result. The Portal interval includes submission,
+delivery, and physical invocation cleanup. The file route includes opening
+the grant, duplicating it during submission, and closing it. The input file
+and byte array already exist before timing. The direct and executor routes
+run in the host JVM and share its permissions.
 
 Each successful run writes `samples.csv` and `environment.txt` under
 `$evidence/digest-comparison/run-*`. Use `graph.json` in the same evidence
-directory for the staged artifact hashes. The CSV's allocation column is for
-the calling host thread only. Blank means its allocation counter was
-unavailable. Worker and dispatcher allocation, cold start, and sustained
-offered load are outside this comparison. The input sizes fit the copied
-request budget, and the samples support descriptive warm latency comparisons
-on the measured machine.
+directory for the staged artifact hashes. The CSV records allocation deltas
+for the caller on each route and for the executor thread on the executor route.
+Blank means the counter was unavailable or the column did not apply. Portal
+worker and dispatcher allocation, cold start, and sustained offered load are
+outside this comparison. The input sizes fit the copied request budget, and
+the samples support descriptive warm latency comparisons on the measured
+machine.
 
 Against the historical c049 repository the actual plugin request must fail
 with missing `io.mazewall:worker:0.1.0-candidate.c049dd3c`. A successful

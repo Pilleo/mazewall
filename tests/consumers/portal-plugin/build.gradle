@@ -156,6 +156,6 @@ digestComparisonForks.eachWithIndex { fork, index ->
 }
 tasks.register('portalDigestComparison') {
     group = 'verification'
-    description = 'Compare copied and granted digest inputs in three fresh staged-consumer JVMs.'
+    description = 'Compare local and Portal digest routes in three fresh staged-consumer JVMs.'
     dependsOn digestComparisonForks
 }

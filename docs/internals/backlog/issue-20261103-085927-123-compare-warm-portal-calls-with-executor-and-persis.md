@@ -41,10 +41,12 @@ Portal developer-experience plan P01: establish comparable cold and warm latency
 
 **Matched Portal digest slice:**
 The [staged consumer task](../../../tests/consumers/portal-plugin/README.md#matched-digest-comparison)
-compares copied bytes and fresh read-only grants for identical warmed SHA-256
-work. It includes grant acquisition in the end-to-end interval and retains
-raw latency and caller-thread allocation samples. The wider executor and HTTP
-comparison, allocation and memory scope, and load matrix remain open.
+compares direct calls, a prestarted single-thread executor, copied Portal
+input, and fresh read-only grants for identical warmed SHA-256 work. It
+includes grant acquisition in the end-to-end interval and retains raw latency
+and per-thread allocation samples for the calling and executor threads.
+The persistent HTTP comparison, cold-start and offered-load measurements,
+and whole-deployment memory remain open.
 
 **Verification:**
 - [Junior implementation walkthrough: P01](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p01--fair-performance-and-whole-deployment-memory-measurements) defines timing boundaries, conservation accounting, memory units/scopes, future task commands and required raw evidence. Start timestamps precede submit-time snapshots; completion timestamps do not depend on a serial result collector.
