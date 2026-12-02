@@ -1,7 +1,7 @@
 ---
 title: "Compare warm Portal calls with executor and persistent HTTP baselines"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "benchmarks"
@@ -26,8 +26,8 @@ Portal developer-experience plan P01: establish comparable cold and warm latency
 4. Add a separate memory pass for host-only baseline, cold/warm idle, busy/queued work, consumed versus retained results, worker-cache replication and replacement/close. Sweep one/two/four total workers and one/multiple groups without multiplying the whole latency matrix.
 
 **Plan and dependencies:**
-- [Implementation plan P01](../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [measurement contract](../designs/portal/portal-developer-experience.md#9-evidence-and-optimization-policy).
-- Starts from the current runtime. Reuse the [representative adoption issue](issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md) for external-app SLOs and integration effort; this issue owns the controlled comparison.
+- [Implementation plan P01](../../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [measurement contract](../../designs/portal/portal-developer-experience.md#9-evidence-and-optimization-policy).
+- Starts from the current runtime. Reuse the [representative adoption issue](../issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md) for external-app SLOs and integration effort; this issue owns the controlled comparison.
 
 **Acceptance:**
 - All modes pass an independent output oracle; corrupt output fails the run. Portal and HTTP work execute in observed child PIDs, with no guest implementation loaded into the host.
@@ -39,17 +39,19 @@ Portal developer-experience plan P01: establish comparable cold and warm latency
 - Include DTO decode expansion, caller result retention, duplicate worker caches and configured heap/cgroup/request limits. Equal-work HTTP comparisons include its JVM too; no heap-cap-to-RSS or thread-equivalent footprint claim is allowed.
 - Memory/NMT diagnostic sampling is outside the principal latency pass. NMT coverage/overhead and containment-related attach unavailability are explicit; policy is not weakened for measurement.
 
-**Matched Portal digest slice:**
-The [staged consumer task](../../../tests/consumers/portal-plugin/README.md#matched-digest-comparison)
-compares direct calls, a prestarted single-thread executor, copied Portal
-input, fresh read-only grants, and persistent loopback HTTP for identical
-warmed SHA-256 work. The HTTP route verifies the child and reused connection.
-It includes grant acquisition in the end-to-end interval and retains raw latency
-and allocation samples for the calling and executor threads. Cold-start,
-offered-load, and whole-deployment memory measurements remain open.
+**Completed comparison:**
+The [independent benchmark runner](../../../../benchmarks/portal-comparison/README.md)
+stages locked publications and verifies five equal-work digest routes. It records
+startup, first-call and warmed latency, then fixed offered load at two arrival
+rates and two client concurrency windows. Each offered request has one recorded
+outcome. The separate memory pass covers five worker/group shapes, exact child
+exit, one observed replacement, replicated caches, and consumed versus retained
+nested results. It retains raw process and cgroup observations and labels missing
+readings. This run size supports descriptive medians and p95 for short load
+cohorts. No p99 or universal performance ranking is reported.
 
 **Verification:**
-- [Junior implementation walkthrough: P01](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p01--fair-performance-and-whole-deployment-memory-measurements) defines timing boundaries, conservation accounting, memory units/scopes, future task commands and required raw evidence. Start timestamps precede submit-time snapshots; completion timestamps do not depend on a serial result collector.
+- [Junior implementation walkthrough: P01](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p01--fair-performance-and-whole-deployment-memory-measurements) defines timing boundaries, conservation accounting, memory units/scopes, future task commands and required raw evidence. Start timestamps precede submit-time snapshots; completion timestamps do not depend on a serial result collector.
 - Run the new `portalComparisonSelfCheck` and `portalComparison` tasks against staged pinned artifacts; document their exact commands in the new build's README. Use JDK HTTP facilities and Kotlin checks without a new third-party dependency.
 - Run `./gradlew build`, `./scripts/adkw check-backlog` and `git diff --check` at implementation completion; the independent comparison is an additional gate, not selected by the root build.
 

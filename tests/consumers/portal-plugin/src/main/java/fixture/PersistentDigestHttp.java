@@ -35,14 +35,12 @@ final class PersistentDigestHttp implements AutoCloseable {
         Path ready = directory.resolve("http-ready");
         String route = "/digest/" + UUID.randomUUID();
         var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "-Xmx128m", "-cp", System.getProperty("java.class.path"),
+            "-Xmx64m", "-cp", System.getProperty("java.class.path"),
             PersistentDigestHttp.class.getName(), ready.toString(), route)
             .redirectErrorStream(true).redirectOutput(directory.resolve("http-child.log").toFile()).start();
         try {
             int port = awaitPort(child, ready);
-            var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                .proxy(HttpClient.Builder.NO_PROXY).connectTimeout(REQUEST_TIMEOUT).build();
-            return new PersistentDigestHttp(child, client, URI.create("http://127.0.0.1:" + port + route));
+            return new PersistentDigestHttp(child, newClient(), URI.create("http://127.0.0.1:" + port + route));
         } catch (Exception | Error failure) {
             try {
                 retire(child);
@@ -63,20 +61,34 @@ final class PersistentDigestHttp implements AutoCloseable {
     }
 
     byte[] digest(byte[] input) throws IOException, InterruptedException {
+        var response = send(client, input);
+        String peer = response.headers().firstValue("X-Digest-Peer-Port")
+            .orElseThrow(() -> new IOException("missing HTTP digest connection identity"));
+        if (connection == null) connection = peer;
+        if (!connection.equals(peer)) throw new IOException("HTTP digest client did not reuse its connection");
+        return response.body();
+    }
+
+    static HttpClient newClient() {
+        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .proxy(HttpClient.Builder.NO_PROXY).connectTimeout(REQUEST_TIMEOUT).build();
+    }
+
+    byte[] digest(HttpClient pooledClient, byte[] input) throws IOException, InterruptedException {
+        return send(pooledClient, input).body();
+    }
+
+    private HttpResponse<byte[]> send(HttpClient transport, byte[] input) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
             .header("Content-Type", "application/octet-stream")
             .POST(HttpRequest.BodyPublishers.ofByteArray(input)).build();
-        var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        var response = transport.send(request, HttpResponse.BodyHandlers.ofByteArray());
         var headers = response.headers();
         if (response.statusCode() != 200 || response.version() != HttpClient.Version.HTTP_1_1
             || !headers.firstValue("X-Digest-Pid").orElse("").equals(Long.toString(child.pid()))) {
             throw new IOException("invalid HTTP digest child reply");
         }
-        String peer = headers.firstValue("X-Digest-Peer-Port")
-            .orElseThrow(() -> new IOException("missing HTTP digest connection identity"));
-        if (connection == null) connection = peer;
-        if (!connection.equals(peer)) throw new IOException("HTTP digest client did not reuse its connection");
-        return response.body();
+        return response;
     }
 
     long pid() {

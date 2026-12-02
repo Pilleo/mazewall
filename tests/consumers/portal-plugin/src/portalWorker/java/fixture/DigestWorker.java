@@ -6,6 +6,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 public final class DigestWorker implements Digest {
+    private static final int BENCHMARK_CACHE_BYTES = 256 * 1024;
+    private byte[] benchmarkCache;
     @Override
     public byte[] sha256(byte[] input) {
         return digest().digest(input);
@@ -14,6 +16,21 @@ public final class DigestWorker implements Digest {
     @Override
     public byte[] sha256Nested(Envelope input) {
         return sha256(input.payload().content());
+    }
+
+    @Override
+    public Envelope echoNested(Envelope input) {
+        return input;
+    }
+
+    @Override
+    public long warmCache(byte[] seed) {
+        if (seed.length == 0) throw new IllegalArgumentException("cache seed must not be empty");
+        if (benchmarkCache == null) {
+            benchmarkCache = new byte[BENCHMARK_CACHE_BYTES];
+            for (int i = 0; i < benchmarkCache.length; i++) benchmarkCache[i] = seed[i % seed.length];
+        }
+        return ProcessHandle.current().pid();
     }
 
     @Override

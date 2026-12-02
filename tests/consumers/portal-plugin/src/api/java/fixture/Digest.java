@@ -8,6 +8,10 @@ public interface Digest {
 
     byte[] sha256Nested(Envelope input);
 
+    Envelope echoNested(Envelope input);
+
+    long warmCache(byte[] seed);
+
     byte[] sha256File(Capability.ReadFd input);
 
     void reject() throws IOException;

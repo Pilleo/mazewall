@@ -64,8 +64,12 @@ public final class JavaDigestConsumer {
     }
 
     static PortalRuntimeConfig withGrants(Path directory) {
+        return withGrants(directory, Path.of("worker-cache"));
+    }
+
+    static PortalRuntimeConfig withGrants(Path directory, Path cache) {
         return PortalRuntimeConfig.loadBaseline(
-            Digest.class.getClassLoader(), Path.of("worker-cache"),
+            Digest.class.getClassLoader(), cache,
             new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 1),
             PortalGrantRoots.of(new PortalGrantRoot(INPUTS, directory))
         );

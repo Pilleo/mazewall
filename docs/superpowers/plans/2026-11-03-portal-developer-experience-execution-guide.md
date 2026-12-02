@@ -450,7 +450,7 @@ the original/fatal error across cleanup. Do not test against real application tr
 
 **Read first:** The plan's P01 file inventory, the historical
 [benchmark README](../../../benchmarks/integration-boundaries/README.md), and
-[P01 issue](../../internals/backlog/issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md).
+[P01 issue](../../internals/backlog/resolved/issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md).
 Create `benchmarks/portal-comparison`; do not rewrite the historical harness/data.
 
 ### P01.1 — Build a correct comparison before collecting timings

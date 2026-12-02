@@ -44,10 +44,17 @@ dependencies {
 portalCodegen {
     interfaces.set(['fixture.Echo', 'fixture.Digest'])
     workerSourceSet.set('portalWorker')
-    registrations.set([new io.mazewall.portal.codegen.PortalServiceRegistration(
+    def services = [new io.mazewall.portal.codegen.PortalServiceRegistration(
         'digest', 'fixture.Digest', 'fixture.DigestWorker', 'digest',
         io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
-    )])
+    )]
+    if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
+        services.add(new io.mazewall.portal.codegen.PortalServiceRegistration(
+            'digest-secondary', 'fixture.Digest', 'fixture.DigestWorker', 'digest-secondary',
+            io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
+        ))
+    }
+    registrations.set(services)
 }
 tasks.register('verifyPublishedPlugin') {
     dependsOn 'jar', 'portalWorkerJar'
@@ -158,4 +165,31 @@ tasks.register('portalDigestComparison') {
     group = 'verification'
     description = 'Compare local and Portal digest routes in three fresh staged-consumer JVMs.'
     dependsOn digestComparisonForks
+}
+
+def digestMemoryCases = [[1, 1], [2, 1], [4, 1], [1, 2], [2, 2]].collect { dimensions ->
+    tasks.register("portalDigestMemory${dimensions[0]}x${dimensions[1]}", JavaExec) {
+        dependsOn tasks.named('verifyPublishedPlugin')
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        mainClass = 'fixture.PortalDigestMemoryKt'
+        classpath = files(tasks.jar) + configurations.runtimeClasspath
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        args evidence.absolutePath, version, *dimensions.collect { it.toString() }
+        timeout = Duration.ofMinutes(3)
+    }
+}
+digestMemoryCases.eachWithIndex { run, index ->
+    if (index > 0) run.configure { mustRunAfter digestMemoryCases[index - 1] }
+}
+tasks.register('portalDigestMemory') {
+    group = 'verification'
+    description = 'Sample five deployment shapes in separate host JVMs.'
+    dependsOn digestMemoryCases
+}
+
+tasks.register('portalComparisonSelfCheck') {
+    dependsOn tasks.named('verifyPublishedPlugin'), tasks.named('verifyPublishedDigestWorker')
+}
+tasks.register('portalComparison') {
+    dependsOn tasks.named('portalDigestComparison')
 }

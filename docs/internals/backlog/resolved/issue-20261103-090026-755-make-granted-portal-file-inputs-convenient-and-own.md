@@ -72,7 +72,7 @@ a queued grant and read from the caller-owned original. A focused test injected
 a pre-native close failure on a real duplicate and observed one native retry,
 the final not-started result, and release of the original admission capacity.
 The staged digest comparison under
-[#123](../issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md)
+[#123](issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md)
 passed three JDK 25 forks with 600 samples per route and size. It checks matching
 64-byte and 4 KiB digests through fresh grants and copied bytes, with grant
 acquisition and cleanup in the measured interval.
