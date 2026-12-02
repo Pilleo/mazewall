@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
+    private val restartBudget: PortalRestartBudget? = null,
 ) : AutoCloseable {
     init {
         config.validateProfiles()
@@ -120,7 +121,7 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    instanceMode = manifest.instanceMode,
+                    supervision = PortalWorkerSupervision(manifest.instanceMode, restartBudget),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                     limits = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) config.limits.copy(workers = 1) else config.limits,
                 )
@@ -141,5 +142,12 @@ public class PortalRuntime private constructor(
     public companion object {
         @JvmStatic
         public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+
+        /** Gives each stateless isolation group an independent replacement budget. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            restartBudget: PortalRestartBudget,
+        ): PortalRuntime = PortalRuntime(config, restartBudget)
     }
 }

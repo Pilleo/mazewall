@@ -78,6 +78,15 @@ public final class io/mazewall/enforcer/api/ContainedExecutors {
 	public final fun installOnProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
+public final class io/mazewall/enforcer/api/ContainmentChildLaunch {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/ContainmentChildLaunch;
+	public final fun requireUnfiltered (Ljava/lang/String;)V
+	public final fun startUnfiltered (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Process;
+}
+
+public final class io/mazewall/enforcer/api/ContainmentChildLaunch$Refused : java/lang/IllegalStateException {
+}
+
 public final class io/mazewall/enforcer/api/ContainmentViolationEvidence : java/lang/Enum {
 	public static final field INFERRED_PERMISSION_FAILURE Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
 	public static final field OBSERVED_POLICY_DENIAL Lio/mazewall/enforcer/api/ContainmentViolationEvidence;

@@ -95,8 +95,10 @@ threads under its budget and retains ownership while either remains alive.
 
 Profiles do not vary the process sandbox in this release. Every worker retains
 the existing fail-closed JVM filesystem allowlist, process-creation denial, and
-network denial. Per-profile readable paths and arbitrary syscall policies remain
-deferred.
+network denial, and cross-process inspection denial. See the
+[Portal launch and worker baseline](../enforcer/process-portal-design.md)
+for the release boundary. Per-profile readable paths and arbitrary syscall
+policies remain deferred.
 
 ## Diagnostics and failure evidence
 

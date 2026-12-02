@@ -16,7 +16,7 @@ open_questions: false
 **Context:**
 Resolve the conflict between the broker's no-exec policy and its need to replace workers; consider a dedicated, narrowly authorized launcher rather than weakening the entire broker. (Java4Shell-roadmap P1 #10)
 
-**Release boundary (2026-12-02):** This release does not build the launcher. Worker acquisition fails closed once this JVM has applied a MazeWall filter. See [issue-20261201-233514-786](issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md). Reopen this only with a new design for a launcher that exists before the host filter.
+**Release boundary (2026-12-02):** This release does not build the launcher. Worker acquisition fails closed once this JVM has applied a MazeWall filter. See [issue-20261201-233514-786](resolved/issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md). Reopen this only with a new design for a launcher that exists before the host filter.
 
 **Needed:**
 1. Map the broker no-exec policy vs. worker replacement spawn paths.

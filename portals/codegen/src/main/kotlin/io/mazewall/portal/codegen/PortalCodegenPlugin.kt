@@ -87,12 +87,12 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
                         .sorted()
                         .map { name -> Class.forName(name, false, loader) }
                     PortalGeneratedNames.requireUnique(services)
-                    services.forEach { type ->
-                        writeService(type, stagedStubs, stagedDispatchers, stagedResources)
+                    val schemas = services.associate { it.name to ResolvedPortalContract.compile(it) }
+                    schemas.values.forEach { schema ->
+                        writeService(schema, stagedStubs, stagedDispatchers, stagedResources)
                     }
-                    val servicesByName = services.associateBy { it.name }
                     configuredRegistrations.sortedBy { it.serviceId }.forEach { registration ->
-                        val manifest = PortalManifestGenerator.generate(servicesByName.getValue(registration.contractName), registration)
+                        val manifest = PortalManifestGenerator.generate(schemas.getValue(registration.contractName), registration)
                         writeManifest(manifest, stagedManifests)
                         writeManifest(manifest, stagedResources)
                     }
@@ -121,16 +121,17 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
     }
 
     private fun writeService(
-        type: Class<*>,
+        schema: PortalServiceSchema,
         stubs: Path,
         dispatchers: Path,
         resources: Path,
     ) {
-        PortalStubGenerator.generate(type).forEach { spec ->
+        PortalStubGenerator.generate(schema).forEach { spec ->
             val dispatcher = spec.name.endsWith("PortalDispatcher")
             if (!dispatcher || generateWorker.get()) spec.writeTo(if (dispatcher) dispatchers else stubs)
         }
         if (generateWorker.get()) {
+            val type = schema.service
             val descriptor = resources.resolve("META-INF/mazewall/portal/${type.name}")
             Files.createDirectories(descriptor.parent)
             val dispatcherName = PortalGeneratedNames.dispatcherBinaryName(type)

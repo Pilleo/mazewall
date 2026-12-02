@@ -52,6 +52,19 @@ class StableWorkerCacheGenerationTest {
         val cp = first.classpath.joinToString(java.io.File.pathSeparator)
         assertEquals(listOf(manifest), PortalWorkerGeneration.readManifests(cp))
         WorkerBundleMaterializer.verifyLaunch(artifact, cp, PortalMeasurementBudget())
+
+        ProcessBroker(workerClasspath = cp, workerLaunch = PortalWorkerLaunch(listOf(manifest), artifact)).use { broker ->
+            broker.start()
+            assertEquals("verified worker", broker.echo("verified worker"))
+        }
+        val differentSchema = manifest.copy(schemaId = "different-wire-schema")
+        ProcessBroker(workerClasspath = cp, workerLaunch = PortalWorkerLaunch(listOf(differentSchema), artifact)).use { broker ->
+            assertThrows(PortalPeerClosedException::class.java) { broker.start() }
+            assertEquals(0, broker.trackedWorkers())
+            assertEquals(0, broker.provisionalWorkers())
+            assertEquals(io.mazewall.enforcer.api.execution.ExecutionGeneration.Unavailable, broker.diagnostics().generation)
+        }
+
         val cachedImplementation = first.classpath.single { it.fileName.toString().endsWith("owned-echo-fixture.jar") }
         Files.copy(replacement, cachedImplementation, StandardCopyOption.REPLACE_EXISTING)
         assertEquals(listOf(manifest), PortalWorkerGeneration.readManifests(cp), "valid service metadata and schema are unchanged")

@@ -93,6 +93,7 @@ public object PortalCodec {
         ) {
         private var pos: Int = 0
         private var currentContext: String? = context
+        private var remainingCollectionElements = PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS
 
         public fun <T> inContext(
             segment: String,
@@ -218,6 +219,10 @@ public object PortalCodec {
             if (count !in 0..MAX_COLLECTION_ELEMENTS) {
                 throw malformed("portal collection count $count exceeds $MAX_COLLECTION_ELEMENTS")
             }
+            if (count > remainingCollectionElements) {
+                throw malformed("portal aggregate collection count exceeds ${PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS}")
+            }
+            remainingCollectionElements -= count
             return count
         }
 

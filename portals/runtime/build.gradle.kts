@@ -86,6 +86,9 @@ val integrationTest =
     tasks.register<Test>("integrationTest") {
         group = "verification"
         description = "Process-portal kernel tests (spawn worker JVM)"
+        val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+        inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
+        delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
         testClassesDirs = sourceSets["integrationTest"].output.classesDirs
         classpath = sourceSets["integrationTest"].runtimeClasspath
         useJUnitPlatform()

@@ -285,8 +285,9 @@ adopt shared mutable heaps, bidirectional capabilities or shared result buffers.
 
 ## 8. Bounded supervision
 
-Offer opt-in `PortalRestartBudget(maxRestarts: Int, window: Duration)`, counting
-replacement attempts per stateless group under a monotonic clock. `maxRestarts`
+Pass `PortalRestartBudget(maxRestarts, window)` to `PortalRuntime.open(config, budget)`.
+For example, `PortalRestartBudget(3, Duration.ofMinutes(1))` allows three
+replacement attempts per stateless group in a rolling minute. `maxRestarts`
 may be zero; the window must be positive. Absence retains current replacement
 behavior. Budget enforcement and lifecycle decisions are pure; process work stays
 in the existing maintenance owner. Always retire the exact failed worker before
@@ -346,7 +347,7 @@ business idempotency, callback purity or the absence of application state leaks.
 | Host crash or SIGKILL is assumed to run close and stop all workers | P13 qualifies abrupt host death during startup, idle, hung calls and guest background work; observe actual worker death and name any required deployment supervisor |
 | Host code synchronously waits on work queued behind itself | No host callbacks across the contract; avoid blocking mappings/completion callbacks or holding application locks while waiting; no arbitrary deadlock-detection promise; P03/P13 |
 | Dependencies assume sockets, writable paths, temp extraction or subprocesses | Curated worker dependencies and actual workload startup/denial fixtures under the fixed policy; file inputs use granted FDs; P02/P05/P08/P13 |
-| Host containment is installed before worker startup, or later prevents replacement | Qualify the entire spawn/replacement lifecycle under the chosen host policy; warming first does not authorize future spawns; P05/P09/P13 |
+| Host containment is installed before worker startup, or later prevents replacement | Spawn before MazeWall seccomp is applied in the broker JVM. The same guard refuses replacement after installation. See P05/P09/P13. |
 | Kernel/JDK/container support or cgroup delegation is missing | Static `portalCheck`, real startup/readiness, then an explicit side-effect-free representative workload check if needed; preserve fail-closed errors; P02/P05/P13 |
 | Many groups, workers, queued arguments or retained results exhaust memory | P12 aggregate capacity budget, P03 byte admission, P06 finite result window, CG06 early encoding bounds, and P01 whole-deployment memory evidence |
 | A granted FD is treated as immutable bytes | Duplication shares file offset/live contents; fresh grants or positional reads, explicit close and mutation semantics; P08 |

@@ -47,10 +47,9 @@ public object PortalStubGenerator {
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
 
-    public fun generate(service: Class<*>): List<FileSpec> {
-        val schema = ResolvedPortalContract.compile(service)
-        return listOf(hostStub(schema), dispatcher(schema))
-    }
+    public fun generate(service: Class<*>): List<FileSpec> = generate(ResolvedPortalContract.compile(service))
+
+    internal fun generate(schema: PortalServiceSchema): List<FileSpec> = listOf(hostStub(schema), dispatcher(schema))
 
     public fun write(
         service: Class<*>,

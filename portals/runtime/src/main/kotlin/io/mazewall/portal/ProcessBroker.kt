@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
@@ -24,6 +25,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -49,14 +51,14 @@ public class ProcessBroker internal constructor(
     private val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
     private val cgroupRoot: java.nio.file.Path? = null,
     private val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-    private val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
+    private val supervision: PortalWorkerSupervision = PortalWorkerSupervision(),
     private val workerLaunch: PortalWorkerLaunch? = null,
     private val launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
 ) : AutoCloseable {
     private val launchContract = launchProfile.contract()
 
     init {
-        require(instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
+        require(supervision.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -81,11 +83,8 @@ public class ProcessBroker internal constructor(
     private val nextId = AtomicInteger(1)
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
     private val admission = PortalCallAdmission(limits)
-    internal val operations = PortalOperationOwner(this, limits, admission)
+    internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
     private val spawned = AtomicInteger(0)
-    private val maintenance = Executors.newSingleThreadExecutor(
-        Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
-    )
 
     /**
      * Every live slot (idle AND checked-out), so [close] can destroy workers that are
@@ -287,6 +286,7 @@ public class ProcessBroker internal constructor(
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
     ): T {
+        rejectFailedAdmission()
         check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
         return if (PortalInvocationRetirement.deadline(this) == null) {
             admission.enter(payload.size, fds.size).use { callAdmitted(method, payload, fds, decodeReply) }
@@ -344,7 +344,7 @@ public class ProcessBroker internal constructor(
         } catch (e: PortalCallException) {
             if (!returnedToPool) {
                 PortalInvocationRetirement.retain(slot.retired, e)
-                scheduleRecycle(slot)
+                workerOwnership.scheduleRecycle(slot)
             }
             raiseBrokerFailure(e)
         } catch (interrupted: InterruptedException) {
@@ -352,7 +352,7 @@ public class ProcessBroker internal constructor(
                 onCleanup = {
                     if (!returnedToPool) {
                         PortalInvocationRetirement.retain(slot.retired, interrupted)
-                        scheduleRecycle(slot)
+                        workerOwnership.scheduleRecycle(slot)
                     }
                 },
                 interrupted = interrupted,
@@ -362,7 +362,7 @@ public class ProcessBroker internal constructor(
             check(transportFailure.state == PortalBrokerCallState.Failed)
             if (!returnedToPool) {
                 PortalInvocationRetirement.retain(slot.retired, expectedRpcFailure)
-                scheduleRecycle(slot)
+                workerOwnership.scheduleRecycle(slot)
             }
             throw PortalCallException("portal RPC failed", cause = expectedRpcFailure)
         } catch (fatal: Error) {
@@ -370,7 +370,7 @@ public class ProcessBroker internal constructor(
                 PortalInvocationRetirement.retain(slot.retired, fatal)
                 val cleanup = runCatching { destroySlot(slot) }.exceptionOrNull()
                 cleanup?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
-                runCatching { scheduleRecycle(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
+                runCatching { workerOwnership.scheduleRecycle(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
             }
             raiseBrokerFailure(fatal)
         } finally {
@@ -386,9 +386,14 @@ public class ProcessBroker internal constructor(
 
     private fun checkoutWorker(deadline: Deadline): WorkerSlot =
         try {
-        if (deadline.remainingMillis() <= 0) raiseBrokerFailure(PortalCallException("Portal deadline expired before worker checkout", PortalInvocationEvidence.NOT_STARTED))
-        idle.poll(deadline.remainingMillis().toLong(), TimeUnit.MILLISECONDS)
-            ?: throw PortalCallException("timed out waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED)
+        var acquired: WorkerSlot? = null
+        var remaining = deadline.remainingMillis()
+        while (acquired == null && remaining > 0) {
+            rejectFailedAdmission()
+            acquired = idle.poll(minOf(remaining.toLong(), LIFECYCLE_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
+            remaining = deadline.remainingMillis()
+        }
+        acquired ?: throw PortalCallException("timed out waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED)
     } catch (interrupted: InterruptedException) {
         Thread.currentThread().interrupt()
         throw PortalCallException("interrupted while waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED, interrupted)
@@ -447,9 +452,9 @@ public class ProcessBroker internal constructor(
         deadline: Deadline,
     ): Boolean {
         cleanup.attempt("operation dispatch shutdown") { operations.stop() }
-        cleanup.attempt("maintenance shutdown") { maintenance.shutdownNow() }
+        cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
-        val maintenanceStopped = awaitMaintenance(maintenance, logger, deadline)
+        val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)
         retireRetainedCapabilities(retainedCapabilities, cleanup)
         workerOwnership.retireHandoffs(cleanup)
         if (startupToJoin?.count == 1L) {
@@ -470,6 +475,66 @@ public class ProcessBroker internal constructor(
     }
 
     private inner class WorkerOwnership {
+        val maintenance: ExecutorService = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
+        )
+        private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
+
+        fun scheduleRecycle(dead: WorkerSlot) {
+            if (supervision.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
+                stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
+            }
+            try {
+                maintenance.execute {
+                    runCatching {
+                        check(destroySlot(dead)) { "failed to retire dead portal worker" }
+                        if (lifecycle != ProcessBrokerLifecycle.Running || !consumeReplacementAttempt()) return@runCatching
+                        val fresh = spawnWorker()
+                        synchronized(lifecycleGate) {
+                            if (lifecycle == ProcessBrokerLifecycle.Running) {
+                                publishSlot(fresh)
+                            }
+                        }
+                        // On rejection the provisional owner stays registered for close to retire.
+                    }.exceptionOrNull()?.let { failure ->
+                        if (failure is ContainmentChildLaunch.Refused) {
+                            stopAdmissionAfterWorkerLoss(requireNotNull(failure.message))
+                        }
+                        logger.log(Level.WARNING, "failed to replenish portal worker", failure)
+                    }
+                }
+            } catch (closed: java.util.concurrent.RejectedExecutionException) {
+                logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
+                runCatching { destroySlot(dead) }.exceptionOrNull()?.let { failure ->
+                    logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
+                }
+            }
+        }
+
+        private fun consumeReplacementAttempt(): Boolean {
+            val budget = supervision.restartBudget ?: return true
+            return when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, System.nanoTime())) {
+                is PortalReplacementDecision.Allowed -> {
+                    replacementAttempts = decision.attempts
+                    true
+                }
+                PortalReplacementDecision.Exhausted -> {
+                    stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
+                    false
+                }
+            }
+        }
+
+        private fun stopAdmissionAfterWorkerLoss(reason: String) {
+            synchronized(lifecycleGate) {
+                if (lifecycle == ProcessBrokerLifecycle.Running) {
+                    lifecycle = ProcessBrokerLifecycleMachine
+                        .evaluate(lifecycle, ProcessBrokerLifecycleEvent.WorkerLost(reason))
+                        .state
+                }
+            }
+        }
+
         /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
         fun publishSlot(slot: WorkerSlot) {
             trackedSlots.add(slot)
@@ -543,6 +608,7 @@ public class ProcessBroker internal constructor(
         deadline: Deadline = Deadline.afterMillis(limits.startupTimeoutMs),
         active: () -> Boolean = { lifecycle == ProcessBrokerLifecycle.Running },
     ): WorkerSlot {
+        ContainmentChildLaunch.requireUnfiltered("Portal worker")
         val ep = PrivateUnixEndpoint.create(launcher, "mazewall-portal-", "portal.sock")
         val attempt = StartupAttempt(ep)
         provisionalAttempts.add(attempt)
@@ -579,8 +645,11 @@ public class ProcessBroker internal constructor(
                 classpath = classpath,
                 extraJvmArgs = launchProfile.jvmArgs,
             )
-            PortalMeasurementBudget(deadline, active).check()
-            val process = JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+            val process =
+                ContainmentChildLaunch.startUnfiltered("Portal worker") {
+                    PortalMeasurementBudget(deadline, active).check()
+                    JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+                }
             synchronized(attempt) { attempt.process = process }
             val cgroup = cgroupController.attachRequired(cgroupRoot, process.pid(), workerProfile)
             synchronized(attempt) { attempt.cgroup = cgroup }
@@ -748,36 +817,11 @@ public class ProcessBroker internal constructor(
         }
     }
 
-    private fun scheduleRecycle(dead: WorkerSlot) {
-        synchronized(lifecycleGate) {
-            if (instanceMode == PortalInstanceMode.STATEFUL_SINGLETON && lifecycle == ProcessBrokerLifecycle.Running) {
-                lifecycle = ProcessBrokerLifecycleMachine
-                    .evaluate(lifecycle, ProcessBrokerLifecycleEvent.WorkerLost("stateful portal worker lost; guest state cannot be recreated"))
-                    .state
-            }
-        }
-        try {
-            maintenance.execute {
-                runCatching {
-                    check(destroySlot(dead)) { "failed to retire dead portal worker" }
-                    if (lifecycle != ProcessBrokerLifecycle.Running) return@runCatching
-                    val fresh = spawnWorker()
-                    synchronized(lifecycleGate) {
-                        if (lifecycle == ProcessBrokerLifecycle.Running) {
-                            workerOwnership.publishSlot(fresh)
-                        }
-                    }
-                    // On rejection the provisional owner stays registered for close to retire.
-                }.exceptionOrNull()?.let { failure ->
-                    logger.log(Level.WARNING, "failed to replenish portal worker", failure)
-                }
-            }
-        } catch (closed: java.util.concurrent.RejectedExecutionException) {
-            logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
-            runCatching { destroySlot(dead) }.exceptionOrNull()?.let { failure ->
-                logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
-            }
-        }
+    private fun rejectFailedAdmission() {
+        // The runtime's stateful gate owns the public state-loss outcome.
+        if (supervision.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
+        val failed = lifecycle as? ProcessBrokerLifecycle.Failed ?: return
+        throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
     }
 
     // Each throw records an independent close result while preserving terminal native-close

@@ -107,6 +107,17 @@ class PortalCodecTest {
     }
 
     @Test
+    fun `reader rejects aggregate collection count before another allocation`() {
+        val maxCollection = PortalCodec.MAX_COLLECTION_ELEMENTS
+        val fullCollections = PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS / maxCollection
+        val counts = List(fullCollections) { PortalCodec.encodeInt(maxCollection) }
+        val reader = PortalCodec.Reader(PortalCodec.concat(counts + listOf(PortalCodec.encodeInt(1))))
+        repeat(fullCollections) { assertEquals(maxCollection, reader.collectionCount()) }
+        val failure = assertThrows(PortalMalformedPayloadException::class.java) { reader.collectionCount() }
+        assertTrue(failure.message.orEmpty().contains("aggregate collection count"))
+    }
+
+    @Test
     fun `reader rejects duplicate map keys and unconsumed trailing bytes`() {
         val duplicateMapBytes =
             PortalCodec.concat(

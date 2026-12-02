@@ -18,7 +18,7 @@ internal data class PortalWorkerReady(
         "format=2\nsession=$session\nchildPid=$childPid\ninputs=${generation.inputs}\nmanifests=${generation.manifests}\nruntime=${generation.runtime}\nlaunch=$launch\nresources=$resources\npolicy=$BASELINE\nprocessWide=1\nseccomp=1\nfilesystem=1\n"
 
     companion object {
-        const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-v1"
+        const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-v2"
         val METHOD = PortalMethod.Generated(Int.MIN_VALUE + 1)
         private const val FIELD_COUNT = 12
         private const val ASCII_LF = 10

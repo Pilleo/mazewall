@@ -80,6 +80,7 @@ internal object BoundaryTypes {
 
         data class EnumT(
             val typeName: ClassName,
+            val wireNames: List<String>,
         ) : Value
 
         data object ReadFd : Parameter
@@ -257,7 +258,13 @@ internal object BoundaryTypes {
         }
         scalarValueKinds[type]?.let { return it }
         return when {
-            type.isEnum -> Kind.EnumT(type.asClassName())
+            type.isEnum -> Kind.EnumT(
+                type.asClassName(),
+                type.declaredFields
+                .filter { it.isEnumConstant }
+                .map { it.name }
+                .sorted(),
+            )
             else -> structuredKind(type, context, stack)
         }
     }

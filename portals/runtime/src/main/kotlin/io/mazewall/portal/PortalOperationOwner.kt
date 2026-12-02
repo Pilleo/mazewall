@@ -15,6 +15,7 @@ internal class PortalOperationOwner(
     private val identity: Any,
     private val limits: PortalRuntimeLimits,
     private val admission: PortalCallAdmission = PortalCallAdmission(limits),
+    private val checkAdmission: () -> Unit = {},
 ) {
     private val lock = Any()
     private var accepting = true
@@ -43,6 +44,7 @@ internal class PortalOperationOwner(
         try {
             synchronized(lock) {
                 if (!accepting) throw PortalCallException("Portal operation admission is closed", PortalInvocationEvidence.NOT_STARTED)
+                checkAdmission()
                 live[invocation] = admission.enter(0, 0)
                 admitted.incrementAndGet()
             }

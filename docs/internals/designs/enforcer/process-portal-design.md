@@ -230,12 +230,23 @@ app → generated stub
                                    openat/connect blocked; uses granted FDs
 ```
 
-Spawn workers **before** the broker calls `installOnProcess`. Children inherit seccomp; `SupervisorDaemonManager.refuseSpawnIfParentIsFiltered()` already encodes this.
+This release keeps one fixed worker baseline. `PortalWorkerProfile` configures JVM
+heap and cgroup resources. Named sandbox presets, general per-workload policy
+configuration, and an adaptive worker pool are deferred.
+
+Spawn workers **before** the broker JVM applies a MazeWall seccomp filter. Children
+inherit seccomp. This rule covers startup and replacement, and an outer OCI
+seccomp filter alone does not trigger the MazeWall spawn guard. Once the guard
+refuses acquisition, the Portal fails closed without executing the call in the
+broker or launching via a separate supervisor.
+[Release launch rule](../../backlog/resolved/issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md)
 
 After IPC connection and channel initialization, the worker installs one permanent baseline
 through `ContainedExecutors.installOnDedicatedProcess`: the classpath/`java.home` filesystem
-allowlist plus `denyProcessCreation` and `denyNetwork`. This internal entry requires Landlock
-TSYNC (ABI 8+) and rejects fallback configuration. The ordinary installer applies Landlock
+allowlist, process-creation and network denials, and explicit denials for
+cross-process memory access, tracing, and descriptor acquisition. The internal
+installer requires Landlock TSYNC (ABI 8+) and rejects fallback configuration.
+The ordinary installer applies Landlock
 before Seccomp, records each irreversible stage, and synchronizes both across existing JVM
 threads. Older kernels fail worker startup; there is no thread-only worker baseline.
 Dispatcher validation and guest construction follow containment. Any initialization or readiness
@@ -440,6 +451,14 @@ only after every configured interface validates and every file is generated, rep
 with atomic same-filesystem moves. A removed interface therefore removes its old generated files;
 a validation or generation failure leaves all previously published trees intact. Generated wire
 IDs and frame bytes are unaffected.
+
+The versioned schema fingerprint covers the same resolved model used to generate
+codecs. It includes nested component order and scalar kinds, method nullability,
+snapshot and collection limits, enum wire names, and the declared exception name
+set. Enum declaration order and exception declaration order do not affect the
+fingerprint. Regenerate and deploy the broker and worker artifacts together when
+migrating from the method-signature fingerprint. Mixed schema identities fail
+required generation validation before guest dispatch.
 
 Hand-written stub must work before KotlinPoet so protocol bugs are not hidden in generated code.
 

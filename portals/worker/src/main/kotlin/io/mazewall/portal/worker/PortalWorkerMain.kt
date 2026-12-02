@@ -2,8 +2,12 @@ package io.mazewall.portal.worker
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationReceipt
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.ProcessPolicies
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalChannel
@@ -15,7 +19,7 @@ import kotlin.system.exitProcess
 
 /**
  * Placement worker: process-wide policy then RPC. Not USER_NOTIF.
- * Default install is the static fail-closed trio.
+ * The default is the fixed fail-closed worker baseline.
  * Pass `--complete-profile <profile-document.json>` to install
  * [io.mazewall.profiler.api.ProfilingResult.dedicatedWorkerPoliciesFromDocument] instead.
  * The file must contain versioned measured complete coverage; plain SBoB and legacy completion
@@ -209,15 +213,11 @@ public object PortalWorkerMain {
 
     internal fun publishDispatcherTable(raw: String?): PortalDispatcherPublication = PortalDispatcherRegistry.publishStrict(raw)
 
-    @Suppress("SpreadOperator") // The profile decoder deliberately owns the one array forwarded to the vararg installation API.
+    @Suppress("SpreadOperator") // Each policy source produces the array consumed by the containment installer.
     internal fun installWorkerContainment(args: Array<String>): InstallationReceipt {
         val profile = completeProfilePath(args)
         if (profile == null) {
-            return ContainedExecutors.installOnDedicatedProcess(
-                ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
-                ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
-                ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
-            )
+            return ContainedExecutors.installOnDedicatedProcess(*staticWorkerPolicies())
         }
         val json = java.nio.file.Files
             .readString(profile)
@@ -227,11 +227,23 @@ public object PortalWorkerMain {
         )
     }
 
-    private fun staticWorkerPolicy(): io.mazewall.enforcer.api.PolicyDefinition<*> =
-        io.mazewall.enforcer.api.PolicyDefinition.combine(
-            ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT).definition,
-            ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT).definition,
-            ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT).definition,
+    @Suppress("SpreadOperator") // Derive the readiness expectation from the same immutable policy inputs used for installation.
+    internal fun staticWorkerPolicy(): PolicyDefinition<*> =
+        PolicyDefinition.combine(*staticWorkerPolicies().map { it.definition }.toTypedArray())
+
+    private fun staticWorkerPolicies(): Array<Policy<*, Uncompiled>> =
+        arrayOf(
+            ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
+            ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
+            ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .block(
+                    io.mazewall.platform.syscall.Syscall.PTRACE,
+                    io.mazewall.platform.syscall.Syscall.PROCESS_VM_READV,
+                    io.mazewall.platform.syscall.Syscall.PROCESS_VM_WRITEV,
+                    io.mazewall.platform.syscall.Syscall.PIDFD_GETFD,
+                ).build(),
         )
 
     private fun captureRequiredGeneration(
