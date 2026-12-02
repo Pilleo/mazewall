@@ -92,6 +92,11 @@ val integrationTest =
         val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
         inputs.property("ioTestDevice", ioTestDevice.orElse(""))
         ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
+        val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
+        inputs.property("supervisorQualification", supervisorQualification)
+        environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
+        outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
+        outputs.upToDateWhen { supervisorQualification != "1" }
         testClassesDirs = sourceSets["integrationTest"].output.classesDirs
         classpath = sourceSets["integrationTest"].runtimeClasspath
         useJUnitPlatform()

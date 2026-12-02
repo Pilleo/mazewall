@@ -114,6 +114,24 @@ describe generated snapshots and runnable qualification cases.
 Those additions remain planned. Existing `prepare` requires arguments to remain
 stable until mapping/encoding ends.
 
+## Host termination under systemd
+
+If the host is killed while a guest call, background thread, or shutdown hook
+is blocked, use an external service manager for the host and its workers. The
+qualified systemd profile starts Java directly as `MainPID` and sets `Type=exec`,
+`ExitType=main`, `KillMode=control-group`, `TimeoutStopSec=5s`, and `Restart=no`.
+Keep the workers in that service's control group. Systemd owns cleanup on
+abrupt host termination in this deployment.
+
+Run the opt-in qualification with JDK 25 from a Linux host with a working
+systemd user manager. The test starts its own transient units and verifies
+physical process exit and cgroup removal from outside each unit.
+
+```bash
+MAZEWALL_QUALIFY_PORTAL_SUPERVISOR=1 ./gradlew :portals:runtime:integrationTest \
+  --tests '*PortalHostDeathIntegrationTest'
+```
+
 Use `config.capacityPlan()` to report the process count and configured cgroup memory
 ceilings of all isolation groups, including lazy groups. Pass a `PortalCapacityBudget`
 to `PortalRuntime.open` to reject a deployment that exceeds its per-runtime process

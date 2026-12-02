@@ -58,6 +58,16 @@ Portal developer-experience plan P13: executor-like syntax can hide copied value
 - Run `PortalUsageSafeguardsIntegrationTest`, relevant generated-source cases and strict packaged Java/Kotlin consumers. Retain real child identity, physical close, abrupt-host-death and required-denial evidence, including the controller's final rescue/cleanup outcome.
 - Run `./gradlew build`, backlog/reference and whitespace checks at implementation completion; do not close native qualification on mocked or skipped controls.
 
+**Qualified systemd lane (2026-12-02):**
+`PortalHostDeathIntegrationTest` passed all six cases on OpenJDK 25 and systemd
+259. The external controller verified the transient unit properties, its Java
+main process and the acquired worker identity before each signal. Startup,
+idle, held call, lingering thread and stalled shutdown hook all physically
+retired the worker within ten seconds of observed host death. The stalled hook
+took approximately five seconds. The controller observed cgroup removal in all
+cases without rescue, including the graceful control. The wider consumer and
+usage safeguards in this issue still need qualification.
+
 ## Repository review acceptance links — 2026-11-04 (P13)
 
 Join the existing owners' real qualification rather than duplicate their fixes:

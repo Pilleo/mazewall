@@ -60,6 +60,11 @@ observed rejection without starting a second encoder, then verified that
 the reservation became available. Submit-time ownership for queued typed
 operations remains open under #757.
 
+The systemd user-unit proof under #562 passed the graceful control and all five
+abrupt-host-death cases with the strict launch profile and no controller rescue.
+Its external controller verified host and worker identity, actual SIGKILL status,
+physical process exit and cgroup removal. Qualify again on the final candidate.
+
 **Earlier local evidence (2026-12-02):**
 The working candidate based on `40c39960d` was tested with OpenJDK 25.0.5.1
 on Linux `7.3.6-x64v3-xanmod1`.
@@ -87,8 +92,7 @@ namespace, ownership and result freshness.
   FD controls cover the selected launch profile. Compatibility launch still
   inherits the operator's deployment environment.
 - `PortalReplacementMachineTest` and the broker crash-loop regression verify
-  a rolling budget, exact retirement, and terminal admission. Abrupt host
-  death under a non-returning guest remains open under #562.
+  a rolling budget, exact retirement, and terminal admission.
 - The candidate baseline adds the hard task and open-file caps and block I/O
   limits. Aggregate host request-byte admission remains open under #757.
 - Qualify abrupt host death under a systemd service with the Java host as

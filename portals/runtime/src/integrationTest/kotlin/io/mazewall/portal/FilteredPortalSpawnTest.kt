@@ -33,12 +33,13 @@ class FilteredPortalSpawnTest {
             val sockets = object : SocketManager by RealSocketManager {
                 override fun createUnixServer(socketPath: String) = RealSocketManager.createUnixServer(socketPath).also { listenerCount.incrementAndGet() }
             }
-            ProcessBroker(sockets = sockets).use { broker ->
+            val launch = PortalLaunchProfile.strict()
+            ProcessBroker(sockets = sockets, launchProfile = launch).use { broker ->
                 broker.start()
                 assertEquals("healthy", broker.echo("healthy"))
                 val original = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
                 ContainedExecutors.installOnProcess(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)).use {
-                    ProcessBroker(sockets = sockets).use { filtered ->
+                    ProcessBroker(sockets = sockets, launchProfile = launch).use { filtered ->
                         val refused = assertFailsWith<IllegalStateException> { filtered.start() }
                         assertTrue(refused.message.orEmpty().contains("mazewall seccomp"))
                     }
