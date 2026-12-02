@@ -21,7 +21,7 @@ public data class PortalWorkerProfile(
             require(heap > 0) { "portal worker maxHeapBytes must be positive" }
             val memory = checkNotNull(memoryMaxBytes)
             require(memory > 0) { "portal worker memoryMaxBytes must be positive" }
-            require(memory >= heap + MINIMUM_NON_HEAP_HEADROOM_BYTES) {
+            require(memory - heap >= MINIMUM_NON_HEAP_HEADROOM_BYTES) {
                 "portal worker memoryMaxBytes must leave ${MINIMUM_NON_HEAP_HEADROOM_BYTES} bytes of non-heap headroom"
             }
         }

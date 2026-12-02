@@ -108,15 +108,15 @@ internal object RealPortalCgroupController : PortalCgroupController {
         if (Files.isSymbolicLink(root) || !Files.isDirectory(root, NOFOLLOW_LINKS)) {
             unavailable("delegated root must be a real directory")
         }
-        val controllers =
-            runCatching { Files.readString(root.resolve("cgroup.controllers"), StandardCharsets.UTF_8).trim().split(Regex("\\s+")) }
-                .getOrElse { unavailable("delegated root has no readable cgroup.controllers") }
+        val enabledControllers =
+            runCatching { Files.readString(root.resolve("cgroup.subtree_control"), StandardCharsets.UTF_8).trim().split(Regex("\\s+")) }
+                .getOrElse { unavailable("delegated root has no readable cgroup.subtree_control") }
                 .toSet()
-        if (profile.memoryMaxBytes != null && "memory" !in controllers) {
-            unavailable("delegated root does not provide the memory controller")
+        if (profile.memoryMaxBytes != null && "memory" !in enabledControllers) {
+            unavailable("delegated root does not enable the memory controller for child groups")
         }
-        if (profile.cpuLimit != null && "cpu" !in controllers) {
-            unavailable("delegated root does not provide the cpu controller")
+        if (profile.cpuLimit != null && "cpu" !in enabledControllers) {
+            unavailable("delegated root does not enable the cpu controller for child groups")
         }
     }
 

@@ -42,16 +42,30 @@ class PortalCgroupControllerTest {
     }
 
     @Test
+    fun `available but disabled controller rejects before creating a worker cgroup`() {
+        val root = cgroupRoot("memory cpu")
+        val profile = PortalWorkerProfile(64L * MIB, 128L * MIB)
+        Files.writeString(root.resolve("cgroup.subtree_control"), "cpu\n")
+
+        val failure = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createAndAttach(root, 4242L, profile)
+        }
+        assertTrue(failure.message.orEmpty().contains("memory"))
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { Files.isDirectory(it) } })
+    }
+
+    @Test
     fun `unbounded profile does not create a cgroup`() {
         val root = cgroupRoot("memory cpu")
 
         assertEquals(null, RealPortalCgroupController.createAndAttach(root, 4242L, PortalWorkerProfile()))
-        assertEquals(3, Files.list(root).use { it.count() })
+        assertEquals(4, Files.list(root).use { it.count() })
     }
 
     private fun cgroupRoot(controllers: String) =
         Files.createTempDirectory("portal-cgroup").also { root ->
             Files.writeString(root.resolve("cgroup.controllers"), controllers)
+            Files.writeString(root.resolve("cgroup.subtree_control"), controllers)
             Files.writeString(root.resolve("memory.max"), "max")
             Files.writeString(root.resolve("cpu.max"), "max 100000")
         }

@@ -16,6 +16,13 @@ import kotlin.test.assertTrue
 
 class PortalWorkerProfileTest {
     @Test
+    fun `heap headroom comparison cannot overflow`() {
+        assertFailsWith<IllegalArgumentException> {
+            PortalWorkerProfile(maxHeapBytes = Long.MAX_VALUE, memoryMaxBytes = Long.MAX_VALUE)
+        }
+    }
+
+    @Test
     fun `limited profile requires fixed JVM headroom`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             PortalWorkerProfile(
