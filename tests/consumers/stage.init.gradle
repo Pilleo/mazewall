@@ -1,7 +1,14 @@
 // Stage real Maven publications without changing configured remote repositories.
 allprojects {
     afterEvaluate {
+        def localArchiveVersion = version.toString()
         version = rootProject.providers.gradleProperty('consumerVersion').get()
+        plugins.withId('java') {
+            tasks.named('jar', Jar) {
+                // Kotlin fingerprints relative friend-JAR paths. Only publishing needs the candidate filename.
+                archiveVersion.set(localArchiveVersion)
+            }
+        }
         plugins.withId('maven-publish') {
             publishing {
                 publications.withType(MavenPublication).configureEach {
