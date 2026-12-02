@@ -49,4 +49,6 @@ public class PortalServiceRegistry(
     }
 
     public fun all(): List<PortalServiceManifest> = byId.values.sortedBy { it.serviceId.value }
+
+    internal fun resolve(id: PortalServiceId): PortalServiceManifest = byId[id] ?: throw PortalIsolationException("no portal service manifest with ID ${id.value}")
 }

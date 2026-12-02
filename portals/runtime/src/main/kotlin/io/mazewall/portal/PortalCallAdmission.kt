@@ -1,13 +1,31 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.Deadline
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Logical admission spans checkout and RPC delivery; physical worker retirement stays broker-owned. */
 internal class PortalCallAdmission(
     private val limits: PortalRuntimeLimits,
+    private val checkBroker: () -> Unit = {},
 ) {
     private val capacity = Semaphore(limits.maxAdmissions)
+
+    fun <T> withAdmission(
+        payloadBytes: Int,
+        capabilities: Int,
+        ownedDeadline: Deadline?,
+        action: (Deadline) -> T,
+    ): T {
+        val deadline = ownedDeadline ?: Deadline.afterMillis(limits.callTimeoutMs)
+        checkBroker()
+        return if (ownedDeadline == null) {
+            enter(payloadBytes, capabilities).use { action(deadline) }
+        } else {
+            validate(payloadBytes, capabilities)
+            action(deadline)
+        }
+    }
 
     fun enter(
         payloadBytes: Int,

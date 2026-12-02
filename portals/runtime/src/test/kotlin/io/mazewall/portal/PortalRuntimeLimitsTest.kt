@@ -6,6 +6,23 @@ import kotlin.test.assertFailsWith
 
 class PortalRuntimeLimitsTest {
     @Test
+    fun `group reservations share a finite runtime ceiling and resize without early release`() {
+        val budget = PortalRequestByteBudget(PortalSubmissionLimits(maxRetainedRequestBytes = 8, maxRuntimeRequestBytes = 10))
+        val first = budget.group()
+        val second = budget.group()
+        val active = first.reserve(8)
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertFailsWith<PortalCallException> { first.reserve(1) }.evidence)
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertFailsWith<PortalCallException> { second.reserve(3) }.evidence)
+        active.shrinkTo(2)
+        second.reserve(8).use {
+            assertFailsWith<PortalCallException> { first.reserve(1) }
+        }
+        active.close()
+        active.close()
+        first.reserve(8).close()
+    }
+
+    @Test
     fun `finite admission remains held until its lease ends`() {
         val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, maxRequestBytes = 16, maxResponseBytes = 16, maxCapabilities = 1)
         val admission = PortalCallAdmission(limits)

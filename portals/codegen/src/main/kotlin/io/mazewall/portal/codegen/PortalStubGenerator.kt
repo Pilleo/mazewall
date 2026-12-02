@@ -112,7 +112,6 @@ public object PortalStubGenerator {
         val names = NameAllocator()
         val parameterNames =
             method.parameters.associateWith { parameter -> names.newName(parameter.sourceName, parameter) }
-        val payloadName = names.newName("payload", HostLocal.Payload)
         val resultName = names.newName("result", HostLocal.Result)
         val readerName = names.newName("reader", HostLocal.Reader)
         val decodedName = names.newName("decoded", HostLocal.Decoded)
@@ -134,13 +133,16 @@ public object PortalStubGenerator {
             method.parameters
                 .filter { it.kind is BoundaryTypes.Kind.ReadFd }
                 .map { CodeBlock.of("%N", parameterNames.getValue(it)) }
-        if (encodedParameters.isEmpty()) {
-            spec.addStatement("val %N = ByteArray(0)", payloadName)
-        } else {
+        val invocation = CodeBlock.builder()
+        val entryPoint = if (encodedParameters.isEmpty()) "invokeValidated" else "invokeEncoded"
+        invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entryPoint, portalMethod, companionClass, constantName)
+        if (encodedParameters.isEmpty()) invocation.add(", ByteArray(0)")
+        granted.forEach { invocation.add(", %L", it) }
+        if (encodedParameters.isNotEmpty()) {
             val writerName = names.newName("writer", HostLocal.Writer)
-            spec.addStatement("val %N = this.%N.newRequestWriter()", writerName, brokerName)
+            invocation.add(", encode = { %N ->\n", writerName).indent()
             encodedParameters.forEach { parameter ->
-                spec.addCode(
+                invocation.add(
                     writeEncoded(
                         kind = parameter.kind,
                         writer = CodeBlock.of("%N", writerName),
@@ -151,15 +153,9 @@ public object PortalStubGenerator {
                     ),
                 )
             }
-            spec.addStatement("val %N = %N.toByteArray()", payloadName, writerName)
+            invocation.unindent().add("}")
         }
-        val invocationHeader =
-            CodeBlock
-                .builder()
-                .add("this.%N.invokeValidated(%T.Generated(%T.%N), %N", brokerName, portalMethod, companionClass, constantName, payloadName)
-                .apply { granted.forEach { add(", %L", it) } }
-                .add(") { %N ->\n", resultName)
-                .build()
+        val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
         val declaredExceptions = method.method.exceptionTypes
         val remoteName = names.newName("remote", method)
         if (declaredExceptions.isNotEmpty()) spec.beginControlFlow("try")
@@ -990,7 +986,7 @@ public object PortalStubGenerator {
         val bindings: Map<KTypeParameter, KType>,
     )
 
-    private enum class HostLocal { Payload, Result, Reader, Decoded, Build, Writer }
+    private enum class HostLocal { Result, Reader, Decoded, Build, Writer }
 
     private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 

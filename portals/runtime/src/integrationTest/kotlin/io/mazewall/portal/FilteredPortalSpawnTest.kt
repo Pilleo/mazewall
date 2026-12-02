@@ -36,7 +36,7 @@ class FilteredPortalSpawnTest {
             ProcessBroker(sockets = sockets).use { broker ->
                 broker.start()
                 assertEquals("healthy", broker.echo("healthy"))
-                val original = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+                val original = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
                 ContainedExecutors.installOnProcess(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)).use {
                     ProcessBroker(sockets = sockets).use { filtered ->
                         val refused = assertFailsWith<IllegalStateException> { filtered.start() }

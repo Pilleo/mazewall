@@ -97,7 +97,8 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("ProcessBroker"))
         assertTrue(stub.contains("broker.invoke"))
         assertTrue(stub.contains("PortalMethod.Generated"))
-        assertTrue(stub.contains("broker.newRequestWriter()"), stub)
+        assertTrue(stub.contains("broker.invokeEncoded("), stub)
+        assertFalse(stub.contains("broker.newRequestWriter()"), stub)
         assertTrue(stub.contains("writer.string("), stub)
         assertFalse(stub.contains("PortalCodec.concat("), stub)
         assertTrue(stub.contains("GREET_METHOD_ID"))
@@ -146,7 +147,7 @@ class PortalStubGeneratorTest {
         val files = PortalStubGenerator.generate(SampleGeom::class.java)
         val stub = files.single { it.name == "SampleGeomPortalStub" }.toString()
         assertTrue(stub.contains("p.x") || stub.contains("writer.int("))
-        assertTrue(stub.contains("broker.newRequestWriter()"))
+        assertTrue(stub.contains("broker.invokeEncoded("), stub)
         assertFalse(stub.contains("PortalCodec.concat("))
     }
 
@@ -260,7 +261,7 @@ class PortalStubGeneratorTest {
                 .generate(InheritedService::class.java)
                 .single { it.name == "InheritedServicePortalStub" }
                 .toString()
-        assertTrue(stub.contains("val payload_"), stub)
+        assertTrue(stub.contains("writer.string(payload)"), stub)
         assertTrue(stub.contains("val reader_"), stub)
         assertTrue(stub.contains("result_ ->"), stub)
     }

@@ -17,9 +17,10 @@ public data class PortalRestartBudget(
     internal val windowNanos: Long = window.toNanos()
 }
 
-internal data class PortalWorkerSupervision(
+internal data class PortalBrokerPolicy(
     val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
     val restartBudget: PortalRestartBudget? = null,
+    val requestBytes: PortalRequestByteBudget.Group = PortalRequestByteBudget().group(),
 )
 
 internal sealed interface PortalReplacementDecision {

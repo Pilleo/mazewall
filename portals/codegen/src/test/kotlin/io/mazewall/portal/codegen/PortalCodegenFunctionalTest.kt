@@ -6,6 +6,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBrokerPolicy
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalChannel
 import io.mazewall.portal.PortalCodec
@@ -25,7 +26,6 @@ import io.mazewall.portal.PortalWorkerArtifact
 import io.mazewall.portal.PortalWorkerGeneration
 import io.mazewall.portal.PortalWorkerLaunch
 import io.mazewall.portal.PortalWorkerReady
-import io.mazewall.portal.PortalWorkerSupervision
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.ProcessBrokerLifecycle
 import io.mazewall.portal.WorkerBundleMaterializer
@@ -767,7 +767,7 @@ class PortalCodegenFunctionalTest {
                     ProcessBroker(
                         launcher = launcher,
                         workerClasspath = projectDir.toString(),
-                        supervision = PortalWorkerSupervision(PortalInstanceMode.STATEFUL_SINGLETON),
+                        policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON),
                         workerLaunch = PortalWorkerLaunch(emptyList(), PortalWorkerArtifact(dummyBundle, "0".repeat(64)), PortalGenerationMeasurement { _, _, _ -> generation }),
                         limits = PortalRuntimeLimits(workers = 1, startupTimeoutMs = 5_000, callTimeoutMs = 5_000, closeTimeoutMs = 2_000),
                     )

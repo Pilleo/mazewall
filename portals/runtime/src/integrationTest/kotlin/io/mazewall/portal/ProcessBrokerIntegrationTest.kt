@@ -36,6 +36,36 @@ class ProcessBrokerIntegrationTest {
         val FIXTURE_ROOT = PortalGrantRootId("fixture")
     }
 
+    @Test
+    fun `request budget rejects before a second encoder starts and returns after the first exits`() {
+        val budget = PortalRequestByteBudget(PortalSubmissionLimits(maxRetainedRequestBytes = 64, maxRuntimeRequestBytes = 64))
+        val decode: (ByteArray) -> Int = { PortalCodec.Reader(it).int() }
+        ProcessBroker(limits = PortalRuntimeLimits(maxRequestBytes = 16), policy = PortalBrokerPolicy(requestBytes = budget.group())).use { broker ->
+            broker.start()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val first = CompletableFuture.supplyAsync {
+                broker.invokeEncoded(PortalMethod.Echo, encode = { writer ->
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    writer.int(42)
+                }, decodeReply = decode)
+            }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val denied = assertThrows(PortalCallException::class.java) {
+                    broker.invokeEncoded(PortalMethod.Echo, encode = { error("unadmitted encoder started") }, decodeReply = decode)
+                }
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, denied.evidence)
+                assertTrue(denied.message.orEmpty().contains("request byte budget exhausted"))
+            } finally {
+                release.countDown()
+            }
+            assertEquals(42, first.get(5, TimeUnit.SECONDS))
+            assertEquals(7, broker.invokeEncoded(PortalMethod.Echo, encode = { it.int(7) }, decodeReply = decode))
+        }
+    }
+
     private class ChildReceipts : ProcessLauncher by RealProcessLauncher {
         val children = java.util.concurrent.CopyOnWriteArrayList<Process>()
 
@@ -884,9 +914,9 @@ class ProcessBrokerIntegrationTest {
     @Test
     fun `stateful timeout retires worker without recreating guest state`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), supervision = PortalWorkerSupervision(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->
             broker.start()
-            val child = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+            val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
             val failed = assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
             assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, failed.evidence)
             awaitCondition(java.time.Duration.ofSeconds(5), "stateful worker retirement") { broker.trackedWorkers() == 0 }
@@ -902,10 +932,10 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `stateful crash preserves lifetime spawn count captured before loss through joined close`() {
-        ProcessBroker(supervision = PortalWorkerSupervision(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->
+        ProcessBroker(policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->
             broker.start()
             assertEquals("before-crash", broker.echo("before-crash"))
-            val original = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+            val original = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
             val beforeCrash = broker.spawnedWorkers()
             assertEquals(1, beforeCrash)
             broker.crashIdleWorkerProcess()
@@ -943,8 +973,8 @@ class ProcessBrokerIntegrationTest {
     @Test
     fun `exhausted restart budget physically retires the last worker and stops admission`() {
         val receipts = ChildReceipts()
-        val supervision = PortalWorkerSupervision(restartBudget = PortalRestartBudget(1, java.time.Duration.ofMinutes(1)))
-        ProcessBroker(launcher = receipts, supervision = supervision).use { broker ->
+        val policy = PortalBrokerPolicy(restartBudget = PortalRestartBudget(1, java.time.Duration.ofMinutes(1)))
+        ProcessBroker(launcher = receipts, policy = policy).use { broker ->
             broker.start()
             broker.crashIdleWorkerProcess()
             assertThrows(PortalCallException::class.java) { broker.echo("first crash") }
@@ -1268,7 +1298,7 @@ class ProcessBrokerIntegrationTest {
             launcher = receipts,
             sockets = socketReceipts,
             workerClasspath = fixture.brokerClasspath,
-            supervision = PortalWorkerSupervision(PortalInstanceMode.STATEFUL_SINGLETON),
+            policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON),
             workerLaunch = fixture.workerLaunch,
             limits = PortalRuntimeLimits(workers = 1, callTimeoutMs = 10_000),
         ).use { broker ->

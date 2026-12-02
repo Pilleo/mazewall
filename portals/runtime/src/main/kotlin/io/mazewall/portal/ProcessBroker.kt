@@ -51,14 +51,14 @@ public class ProcessBroker internal constructor(
     private val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
     private val cgroupRoot: java.nio.file.Path? = null,
     private val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-    private val supervision: PortalWorkerSupervision = PortalWorkerSupervision(),
+    private val policy: PortalBrokerPolicy = PortalBrokerPolicy(),
     private val workerLaunch: PortalWorkerLaunch? = null,
     private val launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
 ) : AutoCloseable {
     private val launchContract = launchProfile.contract()
 
     init {
-        require(supervision.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
+        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -67,6 +67,9 @@ public class ProcessBroker internal constructor(
     public companion object {
         private const val LIFECYCLE_POLL_SLICE_MS = 50
         private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+
+        // The encoded value, immutable frame storage, write copy and native write buffer.
+        private const val OWNED_WIRE_COPIES = 4L
 
         /** Legacy system-property injection is test-only and cannot affect production resolution. */
         private fun defaultWorkerClasspath(): String =
@@ -82,7 +85,10 @@ public class ProcessBroker internal constructor(
 
     private val nextId = AtomicInteger(1)
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
-    private val admission = PortalCallAdmission(limits)
+    private val admission = PortalCallAdmission(limits) {
+        rejectFailedAdmission()
+        check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
+    }
     internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
     private val spawned = AtomicInteger(0)
 
@@ -199,6 +205,26 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> T,
     ): T = call(method, payload, granted.toList(), decodeReply)
 
+    /** Generated stub entry point. Admission precedes application getters and encoder allocation. */
+    public fun <T> invokeEncoded(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T =
+        admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this)) { deadline ->
+            policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
+                val writer = newRequestWriter()
+                encode(writer)
+                if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
+                    throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
+                }
+                val payload = writer.toByteArray()
+                reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                callAdmitted(method, payload, granted.toList(), decodeReply, deadline)
+            }
+        }
+
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
@@ -235,13 +261,14 @@ public class ProcessBroker internal constructor(
     internal fun spawnedWorkers(): Int = spawned.get()
 
     /** Broker-owned diagnostics; these do not contact, alter, or revive a worker. */
-    internal fun workerPids(): List<Long> = trackedSlots.mapNotNull { slot -> slot.process.takeIf(Process::isAlive)?.pid() }.sorted()
+    internal val workerPids: List<Long>
+        get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(Process::isAlive)?.pid() }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
         baseline.copy(
         cgroupUsage = cgroupUsage(),
         lastWorkerLifecycle = mostRecentWorkerLifecycle,
-        workerPids = workerPids(),
+        workerPids = workerPids,
         lastInvocation = mostRecentInvocation,
     )
 
@@ -285,16 +312,12 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
-    ): T {
-        rejectFailedAdmission()
-        check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
-        return if (PortalInvocationRetirement.deadline(this) == null) {
-            admission.enter(payload.size, fds.size).use { callAdmitted(method, payload, fds, decodeReply) }
-        } else {
-            admission.validate(payload.size, fds.size)
-            callAdmitted(method, payload, fds, decodeReply)
+    ): T =
+        admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this)) { deadline ->
+            policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
+                callAdmitted(method, payload, fds, decodeReply, deadline)
+            }
         }
-    }
 
     @Suppress("TooGenericExceptionCaught") // fatal admitted calls retire their exact checked-out process before propagation
     private fun <T> callAdmitted(
@@ -302,8 +325,8 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
+        deadline: Deadline,
     ): T {
-        val deadline = PortalInvocationRetirement.deadline(this) ?: Deadline.afterMillis(limits.callTimeoutMs)
         val admittedAt = System.nanoTime()
         val slot = checkoutWorker(deadline)
         val dispatchedAt = System.nanoTime()
@@ -481,7 +504,7 @@ public class ProcessBroker internal constructor(
         private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
 
         fun scheduleRecycle(dead: WorkerSlot) {
-            if (supervision.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
+            if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
                 stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
             }
             try {
@@ -512,7 +535,7 @@ public class ProcessBroker internal constructor(
         }
 
         private fun consumeReplacementAttempt(): Boolean {
-            val budget = supervision.restartBudget ?: return true
+            val budget = policy.restartBudget ?: return true
             return when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, System.nanoTime())) {
                 is PortalReplacementDecision.Allowed -> {
                     replacementAttempts = decision.attempts
@@ -819,7 +842,7 @@ public class ProcessBroker internal constructor(
 
     private fun rejectFailedAdmission() {
         // The runtime's stateful gate owns the public state-loss outcome.
-        if (supervision.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
+        if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
         val failed = lifecycle as? ProcessBrokerLifecycle.Failed ?: return
         throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
     }

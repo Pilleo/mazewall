@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
     private val restartBudget: PortalRestartBudget? = null,
+    submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits(),
 ) : AutoCloseable {
     init {
         config.validateProfiles()
@@ -25,6 +26,7 @@ public class PortalRuntime private constructor(
     private val brokers = PortalBrokerOwnership<ProcessBroker>(config.limits.closeTimeoutMs)
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
+    private val requestBytes = PortalRequestByteBudget(submissionLimits)
 
     /** Binds a host mapping to one generated service and its owned process group. */
     public fun <S : Any, A, R> prepare(
@@ -92,21 +94,47 @@ public class PortalRuntime private constructor(
             },
         )
 
+    /** Starts every configured isolation group and returns local health after readiness. */
+    public fun warmUp(): List<PortalServiceHealth> = warmUpGroups(config.manifests)
+
+    /** Validates every selector before starting the selected groups. Repeated groups share a broker. */
+    public fun warmUp(services: Collection<PortalServiceId>): List<PortalServiceHealth> {
+        ensureOpen()
+        return warmUpGroups(services.toList().map(registry::resolve))
+    }
+
+    private fun warmUpGroups(services: List<PortalServiceManifest>): List<PortalServiceHealth> {
+        ensureOpen()
+        val selected = services.distinctBy { it.isolationGroup }.sortedBy { it.isolationGroup }
+        return selected
+            .map { manifest ->
+                val broker = brokerFor(manifest)
+                val health = groupHealth(manifest, broker)
+                if (health.state == PortalServiceHealthState.STATE_LOST) throw PortalStateLostException(manifest.isolationGroup)
+                if (health.workerPids.size != config.workerProcesses(manifest)) {
+                    throw PortalIsolationException("portal isolation group ${manifest.isolationGroup} does not have its configured ready workers")
+                }
+                health
+            }.also { ensureOpen() }
+    }
+
     /** Returns local group health without contacting or controlling a worker. */
     public fun health(): List<PortalServiceHealth> =
         config.manifests
-            .groupBy { it.isolationGroup }
-            .toSortedMap()
-            .map { (group, members) ->
-                val baseline = statefulGate.health(members.first())
-                val manifest = members.first()
-                val broker = brokers.ready(group)
-                val configured = baseline.copy(
-                    policyProfile = manifest.policyProfile,
-                    workerProfile = config.profile(manifest),
-                )
-                broker?.health(configured) ?: configured
-            }
+            .distinctBy { it.isolationGroup }
+            .sortedBy { it.isolationGroup }
+            .map { groupHealth(it, brokers.ready(it.isolationGroup)) }
+
+    private fun groupHealth(
+        manifest: PortalServiceManifest,
+        broker: ProcessBroker?,
+    ): PortalServiceHealth {
+        val configured = statefulGate.health(manifest).copy(
+            policyProfile = manifest.policyProfile,
+            workerProfile = config.profile(manifest),
+        )
+        return broker?.health(configured) ?: configured
+    }
 
     private fun ensureOpen() {
         brokers.assertOpen()
@@ -121,7 +149,7 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    supervision = PortalWorkerSupervision(manifest.instanceMode, restartBudget),
+                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group()),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                     limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )
@@ -142,6 +170,13 @@ public class PortalRuntime private constructor(
     public companion object {
         @JvmStatic
         public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+
+        /** Sets the host request-byte limits used across all groups in this runtime. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            submissionLimits: PortalSubmissionLimits,
+        ): PortalRuntime = PortalRuntime(config, submissionLimits = submissionLimits)
 
         /** Validates the configured capacity of every group before acquiring any broker. */
         @JvmStatic

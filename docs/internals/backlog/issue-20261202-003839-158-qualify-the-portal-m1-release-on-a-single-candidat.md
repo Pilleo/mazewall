@@ -54,6 +54,12 @@ before guest construction. The tested launcher left the parent's descriptor
 behind and the strict worker completed the request using the authorized control
 socket. Tests checked process, socket and endpoint retirement.
 
+Generated synchronous calls now acquire a shared request-byte reservation
+before encoding. The request-budget regression held a real encoder and
+observed rejection without starting a second encoder, then verified that
+the reservation became available. Submit-time ownership for queued typed
+operations remains open under #757.
+
 **Earlier local evidence (2026-12-02):**
 The working candidate based on `40c39960d` was tested with OpenJDK 25.0.5.1
 on Linux `7.3.6-x64v3-xanmod1`.

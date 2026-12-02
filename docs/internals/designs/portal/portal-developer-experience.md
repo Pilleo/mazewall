@@ -162,11 +162,15 @@ retryable; it never authorizes late guest dispatch.
 The shared bounded writer (`PortalRequestWriter`) mirrors the binary `PortalCodec` encoding and
 checks byte length, collection count (`PortalCodec.MAX_COLLECTION_ELEMENTS`), aggregate traversal
 budget, and `Long` arithmetic overflow before allocation or buffer growth rather than building temporary
-byte-array concatenations; generated host stubs (`ProcessBroker.newRequestWriter()`) and worker
-dispatchers (`PortalRequestWriter.forReply()`) now stream requests and replies through it, and P03
-submit-time snapshots reuse it while retaining admission and deadline ownership. Encoding remains
-host computation: a malicious/blocking application getter is not preempted by the child deadline; if
-encoding returns after expiry, reject without guest entry.
+byte-array concatenations. Generated host stubs enter `ProcessBroker.invokeEncoded` before reading
+values. It reserves concurrent request capacity before creating the writer, then shrinks the
+reservation to the encoded payload plus its frame and write copies. Worker dispatchers use
+`PortalRequestWriter.forReply()`. The default ceilings are 64 MiB per group and 256 MiB across one
+runtime. `PortalRuntime.open(config, submissionLimits)` can set both. Compatibility calls which
+pass prebuilt bytes reserve their library-owned transport copies. Their caller-owned encoding
+is outside this reservation. The planned submit-time snapshots reuse the same writer and accounting.
+Encoding runs in the host, so the child deadline cannot preempt a blocking getter. If encoding
+returns after expiry, the broker rejects the request before guest entry.
 
 The request reservation bounds library-owned encoding/queued buffers, not caller
 input graphs, decoded responses or results retained in completed futures. A wire

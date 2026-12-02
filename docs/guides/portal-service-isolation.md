@@ -86,6 +86,10 @@ all profiles; readable-path and syscall differences are not profile features.
 - Reuse one application-owned runtime and its bindings. Each isolation group has
   its own worker pool; creating a runtime per request repeats startup and caches.
   Close the runtime at application shutdown and retain failed cleanup for retry.
+- Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(ids)`
+  to start specific groups. The returned health lists workers that reached readiness.
+  Warm-up starts workers and constructs their services. It does not call application
+  methods or establish steady-state JIT performance.
 - Values are copied. Host object identity, static fields, DI instances, thread-local
   context and transactions do not cross. Pass required context as explicit bounded
   DTO fields; those fields do not automatically authenticate a caller.

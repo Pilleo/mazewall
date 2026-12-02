@@ -113,7 +113,7 @@ class PreparedPortalOperationIntegrationTest {
         }
         val broker = ProcessBroker(sockets = sockets, limits = PortalRuntimeLimits(maxAdmissions = 1))
         broker.start()
-        val child = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+        val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
         val snapshot = LinuxNative.snapshot()
         val requestProgress = CountDownLatch(1)
         val replyWait = CountDownLatch(1)
@@ -256,7 +256,7 @@ class PreparedPortalOperationIntegrationTest {
             limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 10_000),
         )
         broker.start()
-        val child = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+        val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
