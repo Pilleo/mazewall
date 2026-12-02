@@ -86,9 +86,11 @@ class IndependentConsumerCacheTest {
         val pom = Files.readString(Path.of("$published.pom"))
         assertTrue("<artifactId>$artifact</artifactId>" in pom && "<version>$candidate</version>" in pom, pom)
         val metadata = Json.parseToJsonElement(Files.readString(Path.of("$published.module"))).jsonObject
-        assertEquals(candidate, metadata.getValue("component").jsonObject.getValue("version").jsonPrimitive.content)
+        val component = metadata.getValue("component").jsonObject
+        assertEquals(candidate, component.getValue("version").jsonPrimitive.content)
         for (variant in metadata.getValue("variants").jsonArray) {
-            val jarEntry = variant.jsonObject.getValue("files").jsonArray.single().jsonObject
+            val files = variant.jsonObject.getValue("files").jsonArray
+            val jarEntry = files.single().jsonObject
             assertEquals("$artifact-$candidate.jar", jarEntry.getValue("url").jsonPrimitive.content)
             assertEquals(hash, jarEntry.getValue("sha256").jsonPrimitive.content)
         }
