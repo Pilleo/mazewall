@@ -35,6 +35,23 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
+## Verified checkpoint `b8caba84a` on 2026-12-02
+
+OpenJDK 25.0.5.1 on Linux `7.3.6-x64v3-xanmod1` passed the following lanes
+on `b8caba84a3ff12b36662e00b88a58539b19a7279`.
+
+| Lane | Evidence |
+|---|---|
+| Full build | `scripts/run_local_build.sh build --console=plain` passed host verification and all 42 confined Docker tests with zero skips. The Detekt ratchet and backlog index passed. |
+| Delegated resources and strict startup | All 16 `RequiredWorkerLaunchProfileTest` cases passed in a disposable cgroup v2 namespace with CPU, memory, process and I/O delegation. Tests verified readiness, request execution and physical recovery of owned resources. |
+| Supervisor, filtering and warm-up | All six systemd cases passed, including the graceful control. The stalled-hook worker exited 5,019 ms after observed host death. Each case removed the unit cgroup without controller rescue. `FilteredPortalSpawnTest` and `PortalWarmUpIntegrationTest` also passed. |
+| Staged consumers | Java and Kotlin digest hosts ran from staged Portal publications under `portal-compute`. The Java host rejected oversized input before dispatch. Both verified the SHA-256 reply, separate worker PID, host classpath separation and worker retirement. Fresh builds with generated and unchanged locks passed. |
+
+Keep the release verdict open. The checkpoint covers generated synchronous
+request-byte ownership. The queued typed submission path in #757 and the
+deployment-specific policy and isolation controls in the gate matrix still
+need candidate evidence.
+
 **Candidate baseline (2026-12-02):**
 `6a8969fd6` pins the previously verified #698 worker resource limits and
 #305 capacity admission. Its source passed the JDK 25 split build, 42 confined

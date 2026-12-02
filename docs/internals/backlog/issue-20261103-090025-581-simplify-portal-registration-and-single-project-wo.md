@@ -55,6 +55,16 @@ Portal developer-experience plan P02: infer mechanical registration fields and c
 - Run `./gradlew :portals:codegen:test --tests '*PortalConventionsFunctionalTest'`, affected runtime config tests and strict staged-plugin consumer gates from `tests/consumers/README.md`.
 - Run `./gradlew build`, backlog validation and whitespace checks; preserve existing public constructors/default bridges and review lock changes if build declarations change.
 
+**Verified checkpoint `b8caba84a`**
+
+`PortalRuntimeConfig.loadBaseline()` selects `portal-compute` and strict
+launch. The independent published-plugin fixture built and ran Java and Kotlin
+digest hosts on JDK 25. Both obtained the expected result from a verified
+worker bundle and observed physical worker exit. The Java host rejected an
+over-limit request before dispatch. The named services container, automatic
+API/worker source-set conventions and separate profiler-free worker packaging
+remain open.
+
 ---
 ## Repository-review acceptance expansion — 2026-11-04
 
