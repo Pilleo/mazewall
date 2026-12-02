@@ -20,9 +20,9 @@ import java.util.concurrent.TimeUnit;
 public final class PortalDigestComparison {
     private static final int WARMUP_ROUNDS = 40;
     private static final int MEASURED_ROUNDS = 200;
-    private static final List<Route> ROUTES = List.of(Route.DIRECT, Route.EXECUTOR, Route.COPY, Route.GRANT);
+    private static final List<Route> ROUTES = List.of(Route.DIRECT, Route.EXECUTOR, Route.COPY, Route.GRANT, Route.HTTP);
 
-    private enum Route { DIRECT, EXECUTOR, COPY, GRANT }
+    private enum Route { DIRECT, EXECUTOR, COPY, GRANT, HTTP }
 
     private record Sample(int bytes, int round, Route route, long elapsed, long callerAllocated, long executorAllocated) {
         String csv() {
@@ -41,7 +41,7 @@ public final class PortalDigestComparison {
     }
 
     private record Routes(Callable<byte[]> digest, ThreadPoolExecutor executor, long executorThread,
-                          Submission copied, Submission granted) {}
+                          Submission copied, Submission granted, Callable<byte[]> http) {}
 
     public static void main(String[] args) throws Exception {
         Path output = Files.createTempDirectory(Path.of(args[0]), "run-");
@@ -51,13 +51,21 @@ public final class PortalDigestComparison {
         var allocation = allocationCounter();
         var config = JavaDigestConsumer.withGrants(inputRoot);
         ProcessHandle worker;
+        long httpPid;
         try (var executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
-             var runtime = PortalRuntime.open(config)) {
+             var runtime = PortalRuntime.open(config);
+             var http = PersistentDigestHttp.start(output)) {
             executor.prestartCoreThread();
             long executorThread = executor.submit(() -> Thread.currentThread().threadId()).get(5, TimeUnit.SECONDS);
             worker = JavaDigestConsumer.readyWorker(runtime);
-            for (int size : new int[]{64, JavaDigestConsumer.MAX_INPUT_BYTES}) {
-                compare(runtime, inputRoot, size, fork, allocation, executor, executorThread, rows);
+            httpPid = http.pid();
+            if (httpPid == worker.pid() || httpPid == ProcessHandle.current().pid()) {
+                throw new AssertionError("HTTP digest must run in its own child process");
+            }
+            int large = JavaDigestConsumer.MAX_INPUT_BYTES;
+            int[] sizes = fork % 2 == 0 ? new int[]{large, 64} : new int[]{64, large};
+            for (int size : sizes) {
+                compare(runtime, inputRoot, size, fork, allocation, executor, executorThread, http, rows);
             }
             if (!runtime.warmUp().getFirst().getWorkerPids().equals(List.of(worker.pid()))) {
                 throw new AssertionError("digest worker changed during the comparison");
@@ -70,6 +78,7 @@ public final class PortalDigestComparison {
             "vm=" + System.getProperty("java.vm.name"), "kernel=" + System.getProperty("os.version"),
             "arch=" + System.getProperty("os.arch"), "availableProcessors=" + Runtime.getRuntime().availableProcessors(),
             "hostPid=" + ProcessHandle.current().pid(), "workerPid=" + worker.pid(), "workerRetired=true",
+            "httpPid=" + httpPid, "httpRetired=true", "httpConnectionReused=true",
             "workers=" + config.getLimits().getWorkers(), "executorWorkers=1", "warmupRounds=" + WARMUP_ROUNDS,
             "measuredRounds=" + MEASURED_ROUNDS, "threadAllocationAvailable=" + (allocation != null), ""));
         var csv = new ArrayList<String>(rows.size() + 1);
@@ -81,7 +90,7 @@ public final class PortalDigestComparison {
 
     private static void compare(PortalRuntime runtime, Path inputRoot, int size, int fork,
                                 ThreadMXBean allocation, ThreadPoolExecutor executor,
-                                long executorThread, List<Sample> rows) throws Exception {
+                                long executorThread, PersistentDigestHttp http, List<Sample> rows) throws Exception {
         var input = new byte[size];
         for (int index = 0; index < input.length; index++) input[index] = (byte) (index % 251);
         Files.write(inputRoot.resolve("input"), input);
@@ -96,7 +105,7 @@ public final class PortalDigestComparison {
         };
 
         var routes = new Routes(() -> MessageDigest.getInstance("SHA-256").digest(input),
-            executor, executorThread, copied, granted);
+            executor, executorThread, copied, granted, () -> http.digest(input));
         for (int round = -WARMUP_ROUNDS; round < MEASURED_ROUNDS; round++) {
             for (int index = 0; index < ROUTES.size(); index++) {
                 var route = ROUTES.get(Math.floorMod(round + fork + index, ROUTES.size()));
@@ -116,6 +125,7 @@ public final class PortalDigestComparison {
         byte[] digest = switch (route) {
             case DIRECT -> routes.digest().call();
             case EXECUTOR -> routes.executor().submit(routes.digest()).get(5, TimeUnit.SECONDS);
+            case HTTP -> routes.http().call();
             case COPY, GRANT -> {
                 var invocation = (route == Route.COPY ? routes.copied() : routes.granted()).submit();
                 byte[] result = invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS);
