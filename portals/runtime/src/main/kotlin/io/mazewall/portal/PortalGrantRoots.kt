@@ -4,6 +4,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Stable identifier for a broker root authorized during portal startup. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class PortalGrantRootId(
     public val value: String,
@@ -15,6 +17,8 @@ public value class PortalGrantRootId(
 }
 
 /** One trusted directory from which a broker may create read-only capability grants. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public data class PortalGrantRoot(
     public val id: PortalGrantRootId,
     public val directory: Path,

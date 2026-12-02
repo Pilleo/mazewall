@@ -80,11 +80,21 @@ public class PortalRuntimeConfig(
             loader: ClassLoader = defaultLoader(),
             workerBundleCache: Path = defaultCacheDirectory(),
             limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        ): PortalRuntimeConfig = loadBaseline(loader, workerBundleCache, limits, PortalGrantRoots.empty())
+
+        /** Resolves published services for the strict baseline with explicit file grant roots. */
+        @JvmStatic
+        public fun loadBaseline(
+            loader: ClassLoader,
+            workerBundleCache: Path,
+            limits: PortalRuntimeLimits,
+            grantRoots: PortalGrantRoots,
         ): PortalRuntimeConfig =
             load(
                 loader = loader,
                 workerBundleCache = workerBundleCache,
                 workerProfiles = mapOf(BASELINE_PROFILE to PortalWorkerProfile()),
+                grantRoots = grantRoots,
                 limits = limits,
                 launchProfiles = mapOf(BASELINE_PROFILE to PortalLaunchProfile.strict()),
                 requiredLaunchProfiles = setOf(BASELINE_PROFILE),

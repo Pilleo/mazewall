@@ -166,6 +166,8 @@ class PortalStubGeneratorTest {
         val stub = files.single { it.name == "SampleFdPortalStub" }.toString()
         val dispatcher = files.single { it.name == "SampleFdPortalDispatcher" }.toString()
         assertTrue(stub.contains("broker.invoke"))
+        assertTrue(Regex("""PortalOperation<SampleFd, (?:Capability\.)?ReadFd, Int>""").containsMatchIn(stub), stub)
+        assertTrue("grants = { argument -> listOf(argument) }" in stub, stub)
         assertFalse(stub.contains("string(fd)"))
         assertTrue(dispatcher.contains("Capability slot 0: fd"), dispatcher)
     }

@@ -1,20 +1,29 @@
 package fixture;
 
 import io.mazewall.portal.PortalCallException;
+import io.mazewall.portal.PortalGrantRoot;
+import io.mazewall.portal.PortalGrantRootId;
+import io.mazewall.portal.PortalGrantRoots;
 import io.mazewall.portal.PortalInvocationEvidence;
 import io.mazewall.portal.PortalRuntime;
 import io.mazewall.portal.PortalRuntimeConfig;
 import io.mazewall.portal.PortalRuntimeLimits;
 import io.mazewall.portal.PortalServiceId;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public final class JavaDigestConsumer {
     static final int MAX_INPUT_BYTES = 4096;
     static final String ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    static final PortalServiceId DIGEST_ID = new PortalServiceId("digest");
+    static final PortalGrantRootId INPUTS = new PortalGrantRootId("inputs");
 
     public static void main(String[] args) throws Exception {
         ProcessHandle worker;
@@ -29,6 +38,14 @@ public final class JavaDigestConsumer {
             var snapshotDigest = HexFormat.of().formatHex(handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS));
             if (!ABC_SHA256.equals(snapshotDigest)) throw new AssertionError(snapshotDigest);
             try {
+                runtime.bind(DigestPortalStub.REJECT_OPERATION).submit(kotlin.Unit.INSTANCE)
+                    .result().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                throw new AssertionError("expected declared worker rejection");
+            } catch (java.util.concurrent.ExecutionException rejection) {
+                if (!(rejection.getCause() instanceof java.io.IOException failure)
+                    || !"fixture rejection".equals(failure.getMessage())) throw rejection;
+            }
+            try {
                 service.sha256(new byte[MAX_INPUT_BYTES + 1]);
                 throw new AssertionError("oversized input entered the worker");
             } catch (PortalCallException rejected) {
@@ -42,11 +59,23 @@ public final class JavaDigestConsumer {
     static PortalRuntimeConfig configuration() {
         return PortalRuntimeConfig.loadBaseline(
             Digest.class.getClassLoader(), Path.of("worker-cache"),
-            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 0)
+            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 512, 0)
         );
     }
 
-    static ProcessHandle readyWorker(PortalRuntime runtime) {
+    static PortalRuntimeConfig withGrants(Path directory) {
+        return PortalRuntimeConfig.loadBaseline(
+            Digest.class.getClassLoader(), Path.of("worker-cache"),
+            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 1),
+            PortalGrantRoots.of(new PortalGrantRoot(INPUTS, directory))
+        );
+    }
+
+    static io.mazewall.portal.Capability.ReadFd grant(PortalRuntime runtime) {
+        return runtime.openReadOnly(DIGEST_ID, INPUTS, "input");
+    }
+
+    static ProcessHandle readyWorker(PortalRuntime runtime) throws java.io.IOException {
         try {
             Class.forName("fixture.DigestWorker", false, Digest.class.getClassLoader());
             throw new AssertionError("guest implementation is on the host classpath");
@@ -55,7 +84,49 @@ public final class JavaDigestConsumer {
         }
         long pid = runtime.warmUp().getFirst().getWorkerPids().getFirst();
         if (pid == ProcessHandle.current().pid()) throw new AssertionError("digest shares the host process");
-        return ProcessHandle.of(pid).orElseThrow();
+        var worker = ProcessHandle.of(pid).orElseThrow();
+        verifyWorkerPolicy(worker);
+        return worker;
+    }
+
+    private static void verifyWorkerPolicy(ProcessHandle worker) throws java.io.IOException {
+        var root = Path.of("/proc", Long.toString(worker.pid()));
+        var host = readStatus(Path.of("/proc/self/status"));
+        var leader = readStatus(root.resolve("status"));
+        if (worker.parent().orElseThrow().pid() != ProcessHandle.current().pid()) {
+            throw new AssertionError("worker is not a direct child of the host");
+        }
+        int filters = Integer.parseInt(leader.get("Seccomp_filters"));
+        if (filters <= Integer.parseInt(host.get("Seccomp_filters"))) {
+            throw new AssertionError("worker filter depth did not increase");
+        }
+        int observed = 0;
+        try (var tasks = Files.list(root.resolve("task"))) {
+            for (var task : tasks.toList()) {
+                Map<String, String> status;
+                try {
+                    status = readStatus(task.resolve("status"));
+                } catch (NoSuchFileException exited) {
+                    continue;
+                }
+                if (!"1".equals(status.get("NoNewPrivs"))
+                    || !"2".equals(status.get("Seccomp"))
+                    || !Integer.toString(filters).equals(status.get("Seccomp_filters"))) {
+                    throw new AssertionError("inconsistent worker policy in " + task);
+                }
+                observed++;
+            }
+        }
+        if (observed < 2) throw new AssertionError("expected a multithreaded worker");
+    }
+
+    private static Map<String, String> readStatus(Path file) throws java.io.IOException {
+        var fields = new HashMap<String, String>();
+        for (String line : Files.readAllLines(file)) {
+            int colon = line.indexOf(':');
+            if (colon >= 0) fields.put(line.substring(0, colon), line.substring(colon + 1).strip());
+        }
+        return fields;
     }
 
     static void requireRetired(ProcessHandle worker) throws Exception {

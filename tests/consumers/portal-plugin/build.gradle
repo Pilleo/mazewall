@@ -34,6 +34,7 @@ def apiJar = tasks.register('apiJar', Jar) {
     archiveBaseName = 'consumer-api'
 }
 dependencies {
+    apiImplementation "io.mazewall:runtime:$version"
     implementation files(apiJar)
     implementation "io.mazewall:runtime:$version"
     portalWorkerImplementation files(apiJar)

@@ -137,10 +137,29 @@ The runtime reserves both an admission slot and request buffer capacity before
 reading arguments. `PortalSubmissionLimits` bounds these library-owned bytes per
 group and across the runtime. Caller-owned DTOs and completed results have their
 own application lifetime. Bindings expose broker counters through `diagnostics()`.
-Generated value operations cover copied arguments. Methods taking a read-only
-descriptor or an annotated input stream remain available through the synchronous
-stub. Existing `prepare` mappings require stable arguments through mapping and
-encoding.
+Generated operations support copied values and direct read-only grants. Methods
+with an annotated input stream use the synchronous stub. Existing `prepare`
+mappings require stable arguments through mapping and encoding.
+
+### Submit a read-only file grant
+
+Configure the trusted directory with `PortalGrantRoots`, then open a regular file
+relative to that root and submit it to a generated operation.
+
+```kotlin
+val digestFile = runtime.bind(DigestPortalStub.SHA256FILE_OPERATION)
+val call = runtime.openReadOnly(PortalServiceId("digest"), PortalGrantRootId("inputs"), "document").use {
+    digestFile.submit(it)
+}
+```
+
+Submission owns a close-on-exec duplicate before it returns. You can close the
+original immediately. The handle's execution end includes duplicate retirement.
+The duplicate shares the file offset and sees live file contents. Open a fresh
+grant for each independent traversal and keep the file stable when the guest
+requires consistent input. The guest can read it in chunks with
+`Capability.ReadFd.read(buffer)`, which returns zero at EOF and accepts buffers
+of up to 64 KiB.
 
 ## Host termination under systemd
 

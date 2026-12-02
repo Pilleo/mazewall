@@ -17,7 +17,19 @@ public class PortalOperation<S : Any, A, R>
         internal val encode: (PortalRequestWriter, A) -> Unit,
         internal val decode: (ByteArray) -> (() -> R),
         internal val rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
+        internal val grants: ((A) -> List<Capability.ReadFd>)?,
     ) {
+        @MazewallInternal
+        public constructor(
+            contract: Class<S>,
+            signature: String,
+            schemaId: String,
+            method: PortalMethod.Generated,
+            encode: (PortalRequestWriter, A) -> Unit,
+            decode: (ByteArray) -> (() -> R),
+            rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
+        ) : this(contract, signature, schemaId, method, encode, decode, rethrow, null)
+
         internal fun validate(manifest: PortalServiceManifest) {
             require(manifest.schemaId == schemaId) { "Portal operation schema does not match ${manifest.serviceId.value}" }
             require(

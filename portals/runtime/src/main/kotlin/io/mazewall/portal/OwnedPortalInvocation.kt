@@ -3,6 +3,7 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.execution.CancellationDisposition
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.InvocationHandle
+import io.mazewall.platform.fd.CleanupFailures
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -47,7 +48,7 @@ internal class OwnedPortalInvocation<T>(
     override fun requestCancellation(): CancellationDisposition {
         val queued = synchronized(lock) {
             when (val current = state) {
-                State.Ended -> return CancellationDisposition.ALREADY_ENDED
+                State.Ended -> return if (ended.isDone) CancellationDisposition.ALREADY_ENDED else CancellationDisposition.REQUESTED
                 State.Queued -> {
                     transition(PortalInvocationEvent.CANCEL, State.Ended)
                     true
@@ -88,8 +89,9 @@ internal class OwnedPortalInvocation<T>(
 
     private fun finishNotStarted(failure: Throwable) {
         action = null
-        owner.finished(this)
-        if (ended.complete(ExecutionEnd.NotStarted(failure))) owner.recordEnd()
+        owner.finished(this) { cleanup ->
+            publishEnd(ExecutionEnd.NotStarted(cleanup?.let { CleanupFailures.merge(failure, it) } ?: failure))
+        }
         deliverFailure(failure)
     }
 
@@ -126,9 +128,14 @@ internal class OwnedPortalInvocation<T>(
             }
             synchronized(lock) { transition(PortalInvocationEvent.RETIREMENT_ENDED, State.Ended) }
             Thread.interrupted()
-            owner.finished(this)
-            val outcome = if (retirement.started) ExecutionEnd.Finished(failure) else ExecutionEnd.NotStarted(checkNotNull(failure))
-            if (ended.complete(outcome)) owner.recordEnd()
+            owner.finished(this) { cleanup ->
+                val finalFailure = cleanup?.let { next -> failure?.let { CleanupFailures.merge(it, next) } ?: next } ?: failure
+                publishEnd(if (retirement.started) ExecutionEnd.Finished(finalFailure) else ExecutionEnd.NotStarted(checkNotNull(finalFailure)))
+            }
         }
+    }
+
+    private fun publishEnd(outcome: ExecutionEnd) {
+        if (ended.complete(outcome)) owner.recordEnd()
     }
 }

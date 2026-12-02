@@ -72,6 +72,15 @@ internal object PortalOperationGenerator {
             }
             initializer.add(")) },\n")
         }
+        val grantIndexes = method.parameters.indices.filter { method.parameters[it].kind is BoundaryTypes.Kind.ReadFd }
+        if (grantIndexes.isNotEmpty()) {
+            initializer.add("grants = { argument -> listOf(")
+            grantIndexes.forEachIndexed { index, parameter ->
+                if (index > 0) initializer.add(", ")
+                initializer.add("%L", argumentExpression(method, parameter))
+            }
+            initializer.add(") },\n")
+        }
         initializer.unindent().add(")")
         return PropertySpec
             .builder(name, descriptor)
@@ -85,7 +94,7 @@ internal object PortalOperationGenerator {
         code: CodeBlock.Builder,
         method: PortalMethodSchema,
     ) {
-        if (method.parameters.isEmpty()) {
+        if (method.parameters.all { it.kind is BoundaryTypes.Kind.ReadFd }) {
             code.add("{ _, _ -> },\n")
             return
         }
@@ -95,11 +104,17 @@ internal object PortalOperationGenerator {
         }
         code.add("{ writer, argument ->\n").indent()
         method.parameters.forEachIndexed { index, parameter ->
-            val expression = if (method.parameters.size == 1) CodeBlock.of("argument") else CodeBlock.of("argument.value%L", index)
-            code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), expression, parameter.nullable, names, method.parameters.size == 1))
+            if (parameter.kind !is BoundaryTypes.Kind.ReadFd) {
+                code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.parameters.size == 1))
+            }
         }
         code.unindent().add("},\n")
     }
+
+    private fun argumentExpression(
+        method: PortalMethodSchema,
+        index: Int,
+    ): CodeBlock = if (method.parameters.size == 1) CodeBlock.of("argument") else CodeBlock.of("argument.value%L", index)
 
     private fun addOperationDecoder(
         code: CodeBlock.Builder,

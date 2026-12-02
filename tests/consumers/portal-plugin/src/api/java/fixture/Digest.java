@@ -1,5 +1,18 @@
 package fixture;
 
+import io.mazewall.portal.Capability;
+import java.io.IOException;
+
 public interface Digest {
     byte[] sha256(byte[] input);
+
+    byte[] sha256Nested(Envelope input);
+
+    byte[] sha256File(Capability.ReadFd input);
+
+    void reject() throws IOException;
+
+    record Envelope(Payload payload) {}
+
+    record Payload(byte[] content) {}
 }

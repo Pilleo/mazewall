@@ -104,7 +104,7 @@ public object PortalStubGenerator {
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
-            if (method.parameters.none { it.kind is BoundaryTypes.Kind.ReadFd || it.kind is BoundaryTypes.Kind.InputSnapshot }) {
+            if (method.parameters.none { it.kind is BoundaryTypes.Kind.InputSnapshot }) {
                 val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
                 companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
             }

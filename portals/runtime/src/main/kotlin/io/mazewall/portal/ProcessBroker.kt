@@ -231,16 +231,23 @@ public class ProcessBroker internal constructor(
         timeout: java.time.Duration?,
         invoke: (() -> R) -> R,
     ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
-        operations.submitSnapshot({ policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes) }, timeout) { reservation ->
+        operations.submitSnapshot(
+            { deadline -> PortalSnapshotResources(policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes), deadline) },
+            timeout,
+            retire = PortalSnapshotResources::retire,
+        ) { resources ->
+            val originals = operation.grants?.invoke(arguments).orEmpty()
+            admission.validate(0, originals.size)
+            resources.duplicate(originals) { lifecycle != ProcessBrokerLifecycle.Running }
             val writer = newRequestWriter()
             operation.encode(writer, arguments)
             val payload = writer.toByteArray()
-            reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+            resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size)
             java.util.concurrent.Callable {
                 invoke {
                     val deadline = checkNotNull(PortalInvocationRetirement.deadline(this))
                     val build = try {
-                        callAdmitted(operation.method, payload, emptyList(), operation.decode, deadline)
+                        callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline)
                     } catch (remote: PortalRemoteCallException) {
                         operation.rethrow(remote)
                     }

@@ -77,6 +77,20 @@ public class PortalRuntime private constructor(
         return get(type, registry.resolve(type).serviceId)
     }
 
+    /** Opens a read-only regular file from a configured root for the selected service group. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun openReadOnly(
+        serviceId: PortalServiceId,
+        rootId: PortalGrantRootId,
+        relative: String,
+    ): Capability.ReadFd {
+        ensureOpen()
+        val service = registry.resolve(serviceId)
+        config.grantRoots.directory(rootId)
+        return brokerFor(service).openReadOnly(rootId, relative)
+    }
+
     public fun <T : Any> get(
         type: Class<T>,
         id: PortalServiceId,
