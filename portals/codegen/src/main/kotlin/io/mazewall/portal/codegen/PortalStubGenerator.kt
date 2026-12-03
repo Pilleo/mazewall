@@ -2,6 +2,7 @@
 
 package io.mazewall.portal.codegen
 
+import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.FileSpec
@@ -149,9 +150,9 @@ public object PortalStubGenerator {
                 .filter { it.kind is BoundaryTypes.Kind.ReadFd }
                 .map { CodeBlock.of("%N", parameterNames.getValue(it)) }
         val invocation = CodeBlock.builder()
-        val entryPoint = if (encodedParameters.isEmpty()) "invokeValidated" else "invokeEncoded"
-        invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entryPoint, portalMethod, companionClass, constantName)
-        if (encodedParameters.isEmpty()) invocation.add(", ByteArray(0)")
+        val entry = HostEntryPoint.select(spec, reconstruct = containsRecord(method.returnKind), hasEncodedParameters = encodedParameters.isNotEmpty())
+        invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entry.methodName, portalMethod, companionClass, constantName)
+        if (entry == HostEntryPoint.VALIDATED) invocation.add(", ByteArray(0)")
         granted.forEach { invocation.add(", %L", it) }
         if (encodedParameters.isNotEmpty()) {
             val writerName = names.newName("writer", HostLocal.Writer)
@@ -234,11 +235,10 @@ public object PortalStubGenerator {
                 val returnTypeName = typeName(method.returnType, kotlinTypes.returnType, kotlinTypes.bindings)
                     .copy(nullable = method.returnNullable)
                 val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
-                val buildName = names.newName("build", HostLocal.Build)
                 val block =
                     CodeBlock
                         .builder()
-                        .add("val %N = %L", buildName, invocationHeader)
+                        .add("return %L", invocationHeader)
                         .indent()
                         .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
                         .addStatement(
@@ -259,7 +259,6 @@ public object PortalStubGenerator {
                         .add("}\n")
                         .build()
                 spec.addCode(block)
-                spec.addStatement("return %N()", buildName)
             }
             else -> {
                 val block =
@@ -1003,7 +1002,35 @@ public object PortalStubGenerator {
         val bindings: Map<KTypeParameter, KType>,
     )
 
-    private enum class HostLocal { Result, Reader, Decoded, Build, Writer, Encoded }
+    private enum class HostEntryPoint(
+        val methodName: String,
+    ) {
+        ENCODED("invokeEncoded"),
+        VALIDATED("invokeValidated"),
+        RECONSTRUCTED("invokeReconstructed"),
+        ;
+
+        companion object {
+            fun select(
+                spec: FunSpec.Builder,
+                reconstruct: Boolean,
+                hasEncodedParameters: Boolean,
+            ): HostEntryPoint {
+                if (reconstruct) {
+                    spec.addAnnotation(
+                        AnnotationSpec
+                            .builder(ClassName("kotlin", "OptIn"))
+                            .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
+                            .build(),
+                    )
+                    return RECONSTRUCTED
+                }
+                return if (hasEncodedParameters) ENCODED else VALIDATED
+            }
+        }
+    }
+
+    private enum class HostLocal { Result, Reader, Decoded, Writer, Encoded }
 
     private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 

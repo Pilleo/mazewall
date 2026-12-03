@@ -912,6 +912,39 @@ class ProcessBrokerIntegrationTest {
     }
 
     @Test
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+    fun `reply reservation outlives worker checkout and retires when materialization unwinds`() {
+        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        val budget = PortalReplyBudget(groupLimit = 128L * 1024 * 1024).group()
+        ProcessBroker(policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
+            broker.start()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val failure = IllegalStateException("constructor failed")
+            val call = CompletableFuture.supplyAsync {
+                broker.invokeReconstructed<String>(PortalMethod.Echo) {
+                    {
+                        entered.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                        throw failure
+                    }
+                }
+            }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertEquals(1, broker.idleSize())
+                val rejection = assertThrows(PortalCallException::class.java) { broker.echo("over budget") }
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, rejection.evidence)
+                assertTrue(rejection.message.orEmpty().contains("reply decode budget"))
+            } finally {
+                release.countDown()
+            }
+            assertSame(failure, assertThrows(java.util.concurrent.ExecutionException::class.java) { call.get(5, TimeUnit.SECONDS) }.cause)
+            assertEquals("released", broker.echo("released"))
+        }
+    }
+
+    @Test
     fun `stateful timeout retires worker without recreating guest state`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
         ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->

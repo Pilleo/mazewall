@@ -30,6 +30,7 @@ public class PortalRuntime private constructor(
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
     private val requestBytes = PortalRequestByteBudget(submissionLimits)
+    private val replyBytes = PortalReplyBudget()
     private val grantIssuer = PortalGrantIssuer()
     public val denials: PortalDenialReader = PortalDenialReader(observation != null)
     private val audit = observation?.let { PortalAuditMonitor(it, denials) }
@@ -72,7 +73,7 @@ public class PortalRuntime private constructor(
         val transfer = PortalGrantTransfer.forMethod(grantIssuer, id, operation.contract, method)
         val broker = brokerFor(manifest)
         return PreparedPortalOperation({ arguments, timeout ->
-            broker.submitEncoded(operation, arguments, timeout) { call ->
+            broker.replies.submit(operation, arguments, timeout) { call ->
                 ensureOpen()
                 statefulGate.invoke(manifest) { transfer.run(call) }
             }
@@ -233,7 +234,14 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    policy = PortalBrokerPolicy(manifest.instanceMode, restartBudget, requestBytes.group(), audit, grantIssuer),
+                    policy = PortalBrokerPolicy(
+                        instanceMode = manifest.instanceMode,
+                        restartBudget = restartBudget,
+                        requestBytes = requestBytes.group(),
+                        audit = audit,
+                        grantIssuer = grantIssuer,
+                        replyBytes = replyBytes.group(),
+                    ),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                     limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )

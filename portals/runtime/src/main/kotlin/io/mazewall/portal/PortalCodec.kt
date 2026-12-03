@@ -19,6 +19,10 @@ public object PortalCodec {
     private const val SHORT_BYTES: Int = 2
     private const val INT_BYTES: Int = 4
     private const val LONG_BYTES: Int = 8
+    private const val NODE_CHARGE = 96L
+    private const val COLLECTION_ENTRY_CHARGE = 192L
+    private const val STRING_BYTE_CHARGE = 8L
+    private const val MAX_REPLY_DECIMAL_BYTES = 4_096
 
     public fun requireCapabilityCount(
         actual: Int,
@@ -94,12 +98,14 @@ public object PortalCodec {
         private var pos: Int = 0
         private var currentContext: String? = context
         private var remainingCollectionElements = PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS
+        private val replyMeter = PortalReplyBudget.current()
 
         public fun <T> inContext(
             segment: String,
             block: () -> T,
         ): T {
             val previous = currentContext
+            charge(NODE_CHARGE + 2L * ((previous?.length ?: 0).toLong() + segment.length + 1))
             currentContext = if (previous.isNullOrBlank()) segment else "$previous.$segment"
             return try {
                 block()
@@ -147,18 +153,32 @@ public object PortalCodec {
 
         public fun char(): Char = short().toInt().toChar()
 
-        public fun bytes(): ByteArray {
+        public fun bytes(): ByteArray = readBytes(PortalFrame.MAX_PAYLOAD, PayloadShape.BYTES)
+
+        private fun readBytes(
+            maxBytes: Int,
+            shape: PayloadShape,
+        ): ByteArray {
             val n = int()
             if (n !in 0..PortalFrame.MAX_PAYLOAD || n > buf.size - pos) {
                 throw malformed("portal codec underrun")
             }
+            if (n > maxBytes) throw malformed("portal ${shape.label} exceeds $maxBytes bytes")
+            val allocated = NODE_CHARGE + Math.multiplyExact(n.toLong(), shape.bytesPerInputByte)
+            val work = if (shape == PayloadShape.DECIMAL) Math.addExact(allocated, Math.multiplyExact(n.toLong(), n.toLong())) else allocated
+            charge(allocated, work)
             val slice = buf.copyOfRange(pos, pos + n)
             pos += n
             return slice
         }
 
-        public fun string(): String {
-            val raw = bytes()
+        public fun string(): String = readString(PortalFrame.MAX_PAYLOAD, PayloadShape.STRING)
+
+        private fun readString(
+            maxBytes: Int,
+            shape: PayloadShape,
+        ): String {
+            val raw = readBytes(maxBytes, shape)
             return try {
                 StandardCharsets.UTF_8
                     .newDecoder()
@@ -185,7 +205,10 @@ public object PortalCodec {
                 throw malformed("malformed Instant value", invalid)
             }
 
-        public fun bigDecimal(): BigDecimal = string().toBigDecimalOrNull() ?: throw malformed("malformed BigDecimal value")
+        public fun bigDecimal(): BigDecimal {
+            val maxBytes = if (replyMeter == null) PortalFrame.MAX_PAYLOAD else MAX_REPLY_DECIMAL_BYTES
+            return readString(maxBytes, PayloadShape.DECIMAL).toBigDecimalOrNull() ?: throw malformed("malformed BigDecimal value")
+        }
 
         public fun <E : Enum<E>> enumValue(enumClass: Class<E>): E =
             try {
@@ -222,6 +245,8 @@ public object PortalCodec {
             if (count > remainingCollectionElements) {
                 throw malformed("portal aggregate collection count exceeds ${PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS}")
             }
+            // Includes intermediate and final lists/maps, boxing, iterators and deferred element closures.
+            charge(NODE_CHARGE + Math.multiplyExact(count.toLong(), COLLECTION_ENTRY_CHARGE))
             remainingCollectionElements -= count
             return count
         }
@@ -239,11 +264,28 @@ public object PortalCodec {
             if (size < 0 || size > buf.size - pos) {
                 throw malformed("portal codec underrun")
             }
+            charge(NODE_CHARGE)
+        }
+
+        private fun charge(
+            bytes: Long,
+            work: Long = bytes,
+        ) {
+            if (replyMeter?.tryCharge(bytes, work) == false) throw malformed("portal reply decode budget exhausted")
         }
 
         private fun malformed(
             message: String,
             cause: Throwable? = null,
         ): PortalMalformedPayloadException = PortalMalformedPayloadException(message, currentContext, cause)
+    }
+
+    private enum class PayloadShape(
+        val label: String,
+        val bytesPerInputByte: Long,
+    ) {
+        BYTES("byte array", 1),
+        STRING("string", STRING_BYTE_CHARGE),
+        DECIMAL("decimal", STRING_BYTE_CHARGE),
     }
 }

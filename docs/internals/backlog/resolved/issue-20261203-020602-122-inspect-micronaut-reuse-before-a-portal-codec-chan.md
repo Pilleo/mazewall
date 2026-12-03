@@ -1,7 +1,7 @@
 ---
 title: "Inspect Micronaut reuse before a portal codec change"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261203-020601-841-record-the-portal-receiver-side-threat-contract"
@@ -31,3 +31,7 @@ A direct decoder is acceptable only when every operation during decode is alread
 - The note says reuse, minimal generation, or rejection for each inspected path, with the version and the callback that decided it.
 - Core still compiles without Micronaut or Spring.
 - No coverage percentage or performance claim is made.
+
+**Resolution evidence**
+
+The [pinned Micronaut source review](../../reviews/2026-12-03-portal-micronaut-reuse.md) records the metadata reuse path, the remaining host callbacks, and the decision on general Serde decoding.

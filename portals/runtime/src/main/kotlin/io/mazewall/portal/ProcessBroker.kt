@@ -10,6 +10,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -85,11 +86,12 @@ public class ProcessBroker internal constructor(
 
     private val nextId = AtomicInteger(1)
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
-    private val admission = PortalCallAdmission(limits) {
+    private val admission = PortalCallAdmission(limits, policy.replyBytes) {
         rejectFailedAdmission()
         check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
     }
     internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
+    internal val replies = ReplyCalls()
     private val spawned = AtomicInteger(0)
 
     /**
@@ -181,8 +183,10 @@ public class ProcessBroker internal constructor(
     internal fun provisionalWorkers(): Int = provisionalSlots.size + provisionalAttempts.size
 
     public fun echo(text: String): String {
-        val payload = call(PortalMethod.Echo, text.toByteArray(StandardCharsets.UTF_8), emptyList())
-        return payload.toString(StandardCharsets.UTF_8)
+        val payload = text.toByteArray(StandardCharsets.UTF_8)
+        return call(PortalMethod.Echo, payload, emptyList()) { reply ->
+            reply.toString(StandardCharsets.UTF_8)
+        }
     }
 
     public fun invoke(
@@ -211,62 +215,33 @@ public class ProcessBroker internal constructor(
         vararg granted: Capability.ReadFd,
         encode: (PortalRequestWriter) -> Unit,
         decodeReply: (ByteArray) -> T,
-    ): T =
-        admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this)) { deadline ->
-            policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
-                val writer = newRequestWriter()
-                encode(writer)
-                if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
-                    throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
-                }
-                val payload = writer.toByteArray()
-                reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
-                callAdmitted(method, payload, granted.toList(), decodeReply, deadline)
-            }
-        }
+    ): T = replies.encoded(method, granted, encode, decodeReply) { it }
 
-    internal fun <A, R> submitEncoded(
-        operation: PortalOperation<*, A, R>,
-        arguments: A,
-        timeout: java.time.Duration?,
-        invoke: (() -> R) -> R,
-    ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
-        operations.submitSnapshot(
-            { deadline -> PortalSnapshotResources(policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes), deadline) },
-            timeout,
-            retire = PortalSnapshotResources::retire,
-        ) { resources ->
-            val originals = operation.grants?.invoke(arguments).orEmpty()
-            admission.validate(0, originals.size)
-            resources.duplicate(originals) { lifecycle != ProcessBrokerLifecycle.Running }
-            val writer = newRequestWriter()
-            operation.encode(writer, arguments)
-            val payload = writer.toByteArray()
-            resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size)
-            java.util.concurrent.Callable {
-                invoke {
-                    val deadline = checkNotNull(PortalInvocationRetirement.deadline(this))
-                    val build = try {
-                        callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline)
-                    } catch (remote: PortalRemoteCallException) {
-                        operation.rethrow(remote)
-                    }
-                    build()
-                }
-            }
+    /** Generated entry for DTO replies. Materialization runs after returning the worker to its pool. */
+    @MazewallInternal
+    public fun <T> invokeReconstructed(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)? = null,
+        decodeReply: (ByteArray) -> (() -> T),
+    ): T =
+        if (encode == null) {
+            replies.raw(method, ByteArray(0), granted.toList(), decodeReply) { it() }
+        } else {
+            replies.encoded(method, granted, encode, decodeReply) { it() }
         }
 
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
-    public fun checksum(fd: Capability.ReadFd): Int {
-        val payload = call(PortalMethod.Checksum, ByteArray(0), listOf(fd))
-        require(payload.size == 4) { "checksum must be 4 bytes" }
-        return ((payload[0].toInt() and 0xff) shl 24) or
-            ((payload[1].toInt() and 0xff) shl 16) or
-            ((payload[2].toInt() and 0xff) shl 8) or
-            (payload[3].toInt() and 0xff)
-    }
+    public fun checksum(fd: Capability.ReadFd): Int =
+        call(PortalMethod.Checksum, ByteArray(0), listOf(fd)) { payload ->
+            require(payload.size == 4) { "checksum must be 4 bytes" }
+            ((payload[0].toInt() and 0xff) shl 24) or
+                ((payload[1].toInt() and 0xff) shl 16) or
+                ((payload[2].toInt() and 0xff) shl 8) or
+                (payload[3].toInt() and 0xff)
+        }
 
     /** Grants a read-only descriptor below a root authorized at broker startup. */
     public fun openReadOnly(
@@ -350,12 +325,80 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
-    ): T =
-        admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this)) { deadline ->
-            policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
-                callAdmitted(method, payload, fds, decodeReply, deadline)
+    ): T = replies.raw(method, payload, fds, decodeReply) { it }
+
+    /** Owns the reservation across wire validation and result materialization. */
+    internal inner class ReplyCalls {
+        fun <D, T> encoded(
+            method: PortalMethod,
+            granted: Array<out Capability.ReadFd>,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
+        ): T =
+            admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
+                    val writer = newRequestWriter()
+                    encode(writer)
+                    if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
+                        throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
+                    }
+                    val payload = writer.toByteArray()
+                    reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                    admission.withReplyReservation {
+                        finish(callAdmitted(method, payload, granted.toList(), decodeReply, deadline))
+                    }
+                }
             }
-        }
+
+        fun <A, R> submit(
+            operation: PortalOperation<*, A, R>,
+            arguments: A,
+            timeout: java.time.Duration?,
+            invoke: (() -> R) -> R,
+        ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
+            operations.submitSnapshot(
+                { deadline -> PortalSnapshotResources(policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes), deadline) },
+                timeout,
+                retire = PortalSnapshotResources::retire,
+            ) { resources ->
+                val originals = operation.grants?.invoke(arguments).orEmpty()
+                admission.validate(0, originals.size)
+                resources.duplicate(originals) { lifecycle != ProcessBrokerLifecycle.Running }
+                val writer = newRequestWriter()
+                operation.encode(writer, arguments)
+                val payload = writer.toByteArray()
+                resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                java.util.concurrent.Callable {
+                    invoke {
+                        val deadline = checkNotNull(PortalInvocationRetirement.deadline(this@ProcessBroker))
+                        admission.withReplyReservation {
+                            val build = try {
+                                callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline)
+                            } catch (remote: PortalRemoteCallException) {
+                                operation.rethrow(remote)
+                            }
+                            build()
+                        }
+                    }
+                }
+            }
+
+        fun <D, T> raw(
+            method: PortalMethod,
+            payload: ByteArray,
+            fds: List<Capability.ReadFd>,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
+        ): T =
+            admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
+                    admission.withReplyReservation {
+                        finish(callAdmitted(method, payload, fds, decodeReply, deadline))
+                    }
+                }
+            }
+    }
 
     @Suppress("TooGenericExceptionCaught") // fatal admitted calls retire their exact checked-out process before propagation
     private fun <T> callAdmitted(

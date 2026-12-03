@@ -428,11 +428,7 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("reader.map("), stub)
         assertTrue(stub.contains("reader.inContext(\"label\")"), stub)
         assertTrue(stub.contains("({ StrictDto("), stub)
-        assertTrue(stub.contains("return build()"), stub)
-        assertTrue(
-            stub.indexOf("reader.requireExhausted()") < stub.indexOf("return build()"),
-            stub,
-        )
+        assertTrue(stub.contains("broker.invokeReconstructed("), stub)
     }
 
     @Test

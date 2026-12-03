@@ -220,6 +220,22 @@ all profiles; readable-path and syscall differences are not profile features.
   and values. Neither admission counts nor encoded frame limits bound objects the
   application keeps reachable after completion.
 
+### Trusting a worker reply
+
+Treat worker results and reported errors as untrusted data. Portal checks
+transport correlation and structural limits, and the host's local method
+contract selects reconstruction. The application owns independent business
+authorization. Take roles, credentials and grants from trusted host context.
+Keep ignored and process-local state out of the transfer and derive
+host-owned fields locally.
+
+A structurally valid reply can contain fabricated data. It carries no proof
+that the worker ran the parser or processed the original input faithfully.
+Byte and element limits cover wire data and collections. Host allocation and
+execution require separate controls. An ordinary shared worker pool is one
+confidentiality domain, including in `STATELESS` mode. Choose workloads that
+can share that domain. See the [receiver-side trust contract](../internals/designs/portal-design.md#receiver-side-trust-contract).
+
 ### Submit a generated value operation
 
 For a contract method such as `Digest.sha256(byte[])`, bind its generated
@@ -242,6 +258,10 @@ The runtime reserves both an admission slot and request buffer capacity before
 reading arguments. `PortalSubmissionLimits` bounds these library-owned bytes per
 group and across the runtime. Caller-owned DTOs and completed results have their
 own application lifetime. Bindings expose broker counters through `diagnostics()`.
+The broker also reserves receive and decode capacity before dispatch. With the
+default 8 MiB `maxResponseBytes`, up to two concurrent calls per group and four
+per runtime can hold that reservation. A smaller configured response limit
+reduces the charge. Exhaustion reports `NOT_STARTED`.
 Generated operations support copied values and direct read-only grants. Methods
 with an annotated input stream use the synchronous stub. Existing `prepare`
 mappings require stable arguments through mapping and encoding.

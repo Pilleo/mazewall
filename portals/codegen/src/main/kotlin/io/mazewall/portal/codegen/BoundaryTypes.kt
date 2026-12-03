@@ -16,6 +16,7 @@ import kotlin.reflect.jvm.kotlinFunction
 
 internal object BoundaryTypes {
     const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
+    private const val MAX_SCHEMA_DEPTH = 32
 
     private val scalarValueKinds: Map<Class<*>?, Kind.Value> =
         mapOf(
@@ -220,13 +221,15 @@ internal object BoundaryTypes {
         type: Type,
         context: PathContext = PathContext.unspecified(type.typeName),
         stack: MutableSet<String> = mutableSetOf(),
-    ): Kind.Value =
-        when (type) {
+    ): Kind.Value {
+        require(context.fields.size <= MAX_SCHEMA_DEPTH) { "portal boundary ${context.path}: schema nesting exceeds $MAX_SCHEMA_DEPTH levels" }
+        return when (type) {
             is Class<*> -> classValueKind(type, context, stack)
             is ParameterizedType -> parameterizedValueKind(type, context, stack)
             is TypeVariable<*> -> throw IllegalArgumentException("portal boundary ${context.path}: unresolved generic type variable $type")
             else -> throw IllegalArgumentException("portal boundary ${context.path}: forbids unresolved generic type $type")
         }
+    }
 
     fun kindOf(
         type: Type,

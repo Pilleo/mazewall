@@ -1,7 +1,7 @@
 ---
 title: "Record the portal receiver-side threat contract"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "docs"
@@ -28,3 +28,7 @@ Not an M1 gate and not an implementation change. The existing aggregate element 
 **Acceptance:**
 - The design and guide use those terms and do not describe a valid reply as trusted output.
 - No codec, annotation or runtime behavior changes in this issue.
+
+**Resolution evidence**
+
+The [Portal design](../../designs/portal-design.md#receiver-side-trust-contract) and [public guide](../../../guides/portal-service-isolation.md#trusting-a-worker-reply) now state the receiver contract and its limits.

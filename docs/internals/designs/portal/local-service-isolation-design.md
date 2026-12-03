@@ -230,9 +230,12 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
   complete payload consumption (`requireExhausted()`) before service entry and
   before worker-slot release/result delivery, raising `PortalMalformedPayloadException` distinctly
   from completed business exceptions and trusted DTO constructor validation. Host stubs run
-  wire validation under `ProcessBroker.invokeValidated` while the worker checkout remains
-  exclusively owned, deferring trusted host DTO constructors until after wire exhaustion so corrupt
-  responses always retire the exact offending worker and terminally lose `STATEFUL_SINGLETON` groups.
+  wire validation inside the broker while the worker checkout remains
+  exclusively owned. A wire validation failure retires the exact offending worker
+  and terminally loses a `STATEFUL_SINGLETON` group. Generated result DTOs
+  and record values in collections use deferred construction. Structured map keys
+  still use the ordinary decoding path, tracked by
+  [the map-key construction issue](../../backlog/issue-20261203-020601-299-defer-portal-map-key-construction-until-frame-exha.md).
 - Generated host stubs (`ProcessBroker.newRequestWriter()`) and worker dispatchers
   (`PortalRequestWriter.forReply()`) stream into the shared bounded `PortalRequestWriter`,
   enforcing configured request/reply byte limits (`PortalFrame.MAX_PAYLOAD` or broker/scoped limits
@@ -240,6 +243,41 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
   (`PortalCodec.MAX_COLLECTION_ELEMENTS = 16_384`), and aggregate element-traversal budgets with
   checked `Long` arithmetic before buffer allocation, growth, or further element traversal (and
   counting resize, trim, and snapshot scratch buffers in the writer's peak allocation budget).
+
+### Host reply accounting
+
+The broker reserves capacity before worker checkout and dispatch, alongside
+existing call admission. Each call reserves four times the configured response
+limit for receive copies and eight times that limit plus 32 MiB for decode
+storage and generated reconstruction. The group ceiling is 256 MiB and the
+shared runtime ceiling is 512 MiB in accounting units. At the default 8 MiB
+response limit this admits two concurrent replies per group and four per runtime.
+Set a lower `maxResponseBytes` for operations that deliver smaller results.
+Capacity exhaustion reports `NOT_STARTED`.
+
+The channel checks the frame length before reading the body. The reply reader
+charges primitive operations, context storage, byte and UTF-8 copies, and
+collection storage before using those resources. The collection charge includes
+temporary entries, deferred closures and the final collection, alongside the
+independent aggregate element limit. New generated schemas allow at most
+32 nested edges. The work meter applies a quadratic charge to decimal parsing
+and limits reply decimal text to 4,096 encoded bytes.
+
+The reservation spans receive, generated wire validation, and generated
+materialization for new stubs and bound operations. Wire validation still owns
+the worker checkout. DTO construction runs after the worker leaves that checkout.
+An unwind on failure or cancellation returns capacity when the thread leaves
+the scope. A cancellation result alone does not release an active reservation.
+Older generated synchronous stubs retain wire validation accounting and need
+regeneration to hold the reservation across deferred construction.
+
+The application owns the result after return or publication. Caller-retained
+results and allocations inside arbitrary application callbacks are outside this
+accounting. Callback qualification is a separate receiver requirement. Treat
+the budget as conservative admission accounting. Measure host headroom under
+representative overlapping replies using process RSS, JVM heap/GC telemetry
+and native memory telemetry where enabled. A JVM deadline cannot stop arbitrary
+application code.
 
 ## Initial service modes
 

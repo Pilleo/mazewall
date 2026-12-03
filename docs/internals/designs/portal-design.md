@@ -101,6 +101,26 @@ is propagated immediately; pool replenishment happens independently.
 
 ## Data model and capability flow
 
+### Receiver-side trust contract
+
+Treat every worker reply byte, tag, length, and reported error as untrusted.
+Process confinement limits the worker's access to operating-system resources.
+The host receiver owns four separate decisions.
+
+| Property | Host responsibility |
+|---|---|
+| Transport correlation | Match the response to the outstanding request on its owned channel, including request ID, method and message kind. |
+| Structural limits | Validate framing and the entire supported wire shape. A byte cap and an aggregate collection count bound different resources. Host allocation and execution time need separate limits and evidence. |
+| Locally selected reconstruction | Use the selected method's local contract to choose the schema and construction operations. Qualify application callbacks separately under the [passive Java record work](../backlog/issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md). |
+| Independent business authorization | Validate result data in the host's application context. Source roles, credentials and grants from trusted host state. Omit ignored and process-local state from the transfer and recompute derived fields where the host owns their meaning. |
+
+A well-formed response establishes structural validity. Parser invocation and
+fidelity to the original input are outside that guarantee. An ordinary shared
+worker pool is one confidentiality domain. A worker can retain data and return
+it on a later request, including in an otherwise valid response.
+
+### Request and reply flow
+
 1. App call creates `PortalMethod` request plus a bounded byte payload.
 2. Broker opens only requested file handles through the existing capability model
    (`openat2` + `RESOLVE_BENEATH` in broker code path) and wraps them as `Capability.ReadFd`.

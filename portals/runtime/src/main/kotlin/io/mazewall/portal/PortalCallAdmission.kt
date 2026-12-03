@@ -7,9 +7,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Logical admission spans checkout and RPC delivery; physical worker retirement stays broker-owned. */
 internal class PortalCallAdmission(
     private val limits: PortalRuntimeLimits,
+    private val replies: PortalReplyBudget.Group = PortalReplyBudget().group(),
     private val checkBroker: () -> Unit = {},
 ) {
     private val capacity = Semaphore(limits.maxAdmissions)
+
+    fun <T> withReplyReservation(action: () -> T): T = replies.withReservation(limits.maxResponseBytes, action)
 
     fun <T> withAdmission(
         payloadBytes: Int,

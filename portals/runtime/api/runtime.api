@@ -970,6 +970,8 @@ public final class io/mazewall/portal/ProcessBroker : java/lang/AutoCloseable {
 	public final fun echo (Ljava/lang/String;)Ljava/lang/String;
 	public final fun invoke (Lio/mazewall/portal/PortalMethod;[B[Lio/mazewall/portal/Capability$ReadFd;)[B
 	public final fun invokeEncoded (Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public final fun invokeReconstructed (Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static synthetic fun invokeReconstructed$default (Lio/mazewall/portal/ProcessBroker;Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun invokeValidated (Lio/mazewall/portal/PortalMethod;[B[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	public final fun newRequestWriter ()Lio/mazewall/portal/PortalRequestWriter;
 	public final fun openReadOnly-EowjWXk (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;
