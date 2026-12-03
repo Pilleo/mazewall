@@ -1,19 +1,32 @@
 # Portal reconstruction fixture
 
-Run this standalone Gradle build on JDK 25 from the repository root.
+Run this standalone build on Linux with JDK 25. Stage the local publications
+from the repository root, then run the fixture against that repository.
 
 ```sh
-./gradlew :portals:runtime:jar :platform:jar :enforcer:jar
-./gradlew -p tests/consumers/portal-reconstruction test
+./gradlew --no-configuration-cache --init-script tests/consumers/stage.init.gradle \
+  -PconsumerVersion=0.1.0-SNAPSHOT \
+  -PconsumerRepository="$PWD/build/portal-reconstruction-repository" \
+  :platform:publishAllPublicationsToConsumerBaselineRepository \
+  :enforcer:publishAllPublicationsToConsumerBaselineRepository \
+  :portals:runtime:publishAllPublicationsToConsumerBaselineRepository \
+  :portals:worker:publishAllPublicationsToConsumerBaselineRepository \
+  :portals:codegen:publishAllPublicationsToConsumerBaselineRepository
+
+./gradlew -p tests/consumers/portal-reconstruction check
 ```
 
-The fixture runs the pinned Micronaut Serde mapper against a finite JSON record
-and checks its observable values. The same test transfers those values through
-a handwritten reconstruction function using Portal's current codec primitives.
-Separate tests check that invalid JSON field values, trailing reply bytes and
-oversized collection counts do not invoke the record constructor.
+The same `Person` cases run with Micronaut Serde 2.15.1 directly and through
+the generated Portal client and packaged worker. The fixture uses a local bean
+matching the three properties of the [pinned corpus case](../../../docs/internals/reviews/2026-12-03-portal-micronaut-json-corpus.md).
+The tests compare omitted age, explicit age, and the parser error type.
+The packaged host has neither the Serde mapper nor the guest implementation
+on its classpath. The worker starts under the required baseline, receives a
+bounded body, returns copied field values, and reports invalid age as a
+completed remote failure. The check also exercises pre-dispatch rejection of
+oversized input, reuse after parser rejection, and worker exit after close.
 
-The layout in this fixture is local to the test. The Portal generator, HTTP
-reader selection, parser defaults for the upstream `Person` bean and confined
-worker startup require their own tests. The standalone build is intentionally
-excluded from the repository's standard Gradle task graph.
+Separate JVM tests cover trailing reply bytes and oversized collection counts.
+This fixture exercises an explicit Portal method. HTTP reader selection and
+other corpus shapes remain separate backlog work. The build stays outside the
+repository's standard Gradle task graph.
