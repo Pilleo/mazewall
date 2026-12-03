@@ -403,10 +403,10 @@ call timing; it does not perform an RPC, restart a worker, or alter state.
 
 When a worker-side business method throws, the host receives
 `PortalRemoteCallException` with `COMPLETED` evidence and a bounded remote
-exception type and message. The protocol never serializes arbitrary exception
-objects or their cause graphs. Generated stubs recreate only explicitly
-declared exception types from a fixed host-side allow-list, using public
-message/no-argument constructors; undeclared types remain remote-call failures.
+exception type and message. Newly generated clients propagate that envelope for
+declared and undeclared failures. Regenerate older stubs to adopt this behavior.
+Generated contracts accept built-in value scalars as map keys. Application
+records, enums, collections and byte arrays are rejected as keys during generation.
 Noncanonical wire encodings (boolean bytes other than `0`/`1`, malformed UTF-8,
 duplicate map keys), unexpected capability counts, or trailing/unconsumed bytes
 fail before service entry and before host result delivery with

@@ -139,8 +139,7 @@ public class PortalRuntime private constructor(
         val manifest = registry.resolve(type, id)
         return proxies
             .computeIfAbsent(manifest.serviceId) {
-                val broker = brokerFor(manifest)
-                val delegate = Portal.create(type, broker)
+                val delegate = Portal.create(type, manifest.schemaId) { brokerFor(manifest) }
                 createServiceProxy(type, manifest, delegate)
             }.let { value ->
                 ensureOpen()

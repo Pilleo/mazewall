@@ -209,6 +209,10 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
 
 - The host resolves generated stubs only. It must neither initialize nor
   construct a guest implementation.
+- Newly generated host stubs and worker dispatchers carry the wire schema
+  identity used by the manifest. The host checks its stub before acquiring a
+  broker. The worker checks its dispatcher before constructing services.
+  Regenerate both artifacts to enable these checks on older bundles.
 - The worker verifies its manifest and generated dispatcher after containment
   installs and before it publishes readiness. It constructs each generated
   service through the worker-local registry once per isolation group, then
@@ -233,9 +237,10 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
   wire validation inside the broker while the worker checkout remains
   exclusively owned. A wire validation failure retires the exact offending worker
   and terminally loses a `STATEFUL_SINGLETON` group. Generated result DTOs
-  and record values in collections use deferred construction. Structured map keys
-  still use the ordinary decoding path, tracked by
-  [the map-key construction issue](../../backlog/issue-20261203-020601-299-defer-portal-map-key-construction-until-frame-exha.md).
+  and record values in collections use deferred construction. New contracts use
+  built-in value scalars as map keys and reject unqualified keys at generation.
+  New clients propagate bounded remote-error envelopes for declared and
+  undeclared worker failures. Regenerate older stubs to adopt these rules.
 - Generated host stubs (`ProcessBroker.newRequestWriter()`) and worker dispatchers
   (`PortalRequestWriter.forReply()`) stream into the shared bounded `PortalRequestWriter`,
   enforcing configured request/reply byte limits (`PortalFrame.MAX_PAYLOAD` or broker/scoped limits

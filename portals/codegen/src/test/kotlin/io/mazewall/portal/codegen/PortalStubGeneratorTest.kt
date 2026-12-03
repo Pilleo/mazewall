@@ -41,6 +41,15 @@ class PortalStubGeneratorTest {
     }
 
     @Test
+    fun `generated host and worker carry the resolved wire schema identity`() {
+        val schema = ResolvedPortalContract.compile(SampleGreeter::class.java)
+        val sources = PortalStubGenerator.generate(schema)
+        val expected = "@PortalGeneratedContract(\"${PortalWireSchema.fingerprint(schema)}\")"
+        assertTrue(expected in sources.hostStub.toString(), sources.hostStub.toString())
+        assertTrue(expected in sources.workerDispatcher.toString(), sources.workerDispatcher.toString())
+    }
+
+    @Test
     fun `nested services receive distinct loadable generated names`() {
         val first = PortalStubGenerator.generate(FirstOuter.NestedService::class.java)
         val second = PortalStubGenerator.generate(SecondOuter.NestedService::class.java)
@@ -217,16 +226,34 @@ class PortalStubGeneratorTest {
     }
 
     @Test
-    fun `declared exceptions are the only remote exceptions mapped by a host stub`() {
+    fun `generated host calls preserve the remote error envelope for declared application exceptions`() {
         val stub =
             PortalStubGenerator
                 .generate(DeclaredExceptionService::class.java)
                 .single { it.name == "DeclaredExceptionServicePortalStub" }
                 .toString()
 
-        assertTrue(stub.contains("catch (remote: PortalRemoteCallException)"), stub)
-        assertTrue(stub.contains("PortalDeclaredExceptionMapper.rethrow(remote, arrayOf(InvalidDocument::class.java))"), stub)
-        assertTrue(stub.contains("if (!requestEncoded) throw remote"), stub)
+        assertTrue(stub.contains("_OPERATION"), stub)
+        assertFalse(stub.contains("PortalDeclaredExceptionMapper"), stub)
+        assertFalse(stub.contains("InvalidDocument::class"), stub)
+    }
+
+    @JvmRecord
+    data class StructuredKey(
+        val value: String,
+    )
+
+    interface StructuredKeyService {
+        fun lookup(): Map<StructuredKey, String>
+    }
+
+    @Test
+    fun `structured map keys fail contract generation with the key path`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalStubGenerator.generate(StructuredKeyService::class.java)
+        }
+        assertTrue(failure.message.orEmpty().contains("return.{key}"), failure.message)
+        assertTrue(failure.message.orEmpty().contains("map key"), failure.message)
     }
 
     @Test

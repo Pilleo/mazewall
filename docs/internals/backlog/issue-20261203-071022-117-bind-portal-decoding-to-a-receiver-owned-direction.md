@@ -26,4 +26,12 @@ Revision 4 requires a usable local contract and codec seam before framework inte
 3. Start with the current codec over the existing Unix-socket transport. Preserve correlation, worker generation, FD validation and ownership. Reuse [CG03](issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) for wire identity rather than inventing a second schema fingerprint. Keep framework types out of core and avoid a public codec framework until a second backend is justified.
 
 ---
+
+**Implementation checkpoint:** Generated stubs and worker dispatchers carry the
+existing wire schema identity. The runtime compares the stub with its local
+registration before acquiring a broker. The worker compares the dispatcher with
+its local manifest before constructing services. Pre-annotation artifacts retain
+their existing compatibility path. The protected parser still needs a qualified
+directional property projection, constructor policy and configuration check.
+
 <!-- id: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction  file: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction.md -->

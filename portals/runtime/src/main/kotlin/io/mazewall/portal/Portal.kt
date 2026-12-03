@@ -1,14 +1,17 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Loads a KotlinPoet-generated host stub. Never instantiates a guest `Impl`
  * in the broker; missing stubs fail closed.
  */
 internal object Portal {
-    @JvmStatic
+    @OptIn(MazewallInternal::class)
     public fun <T : Any> create(
         type: Class<T>,
-        broker: ProcessBroker,
+        schemaId: String,
+        broker: () -> ProcessBroker,
     ): T {
         val stubName = PortalGeneratedNames.stubBinaryName(type)
         val stubClass =
@@ -27,6 +30,10 @@ internal object Portal {
         require(!stubClass.name.endsWith("Impl")) {
             "refusing to load ${stubClass.name} as a portal stub"
         }
+        val generated = stubClass.getAnnotation(PortalGeneratedContract::class.java)
+        require(generated == null || generated.schemaId == schemaId) {
+            "Generated stub $stubName schema does not match the registered Portal contract"
+        }
         val ctor =
             try {
                 stubClass.getConstructor(ProcessBroker::class.java)
@@ -37,6 +44,6 @@ internal object Portal {
                 )
             }
 
-        return ctor.newInstance(broker) as T
+        return type.cast(ctor.newInstance(broker()))
     }
 }

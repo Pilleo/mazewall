@@ -1,7 +1,7 @@
 ---
 title: "Decide portal worker confidentiality domains"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "docs"
@@ -30,3 +30,7 @@ Not an M1 gate. This issue records the policy. It does not implement disposable 
 - The guide states the shared-pool limit without describing `STATELESS` as isolation or erasure.
 - The first HTTP reference workload has an explicit, acceptable confidentiality domain; workloads that require a stronger lifetime are outside that pilot.
 - No runtime behavior changes.
+
+**Resolution evidence**
+
+The [pilot confidentiality policy](../../reviews/2026-12-03-portal-micronaut-json-corpus.md#pilot-confidentiality-domain) selects one shared domain for synthetic input and names the evidence required before adding stronger lifetime modes.

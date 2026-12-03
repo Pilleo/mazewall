@@ -288,8 +288,12 @@ internal object BoundaryTypes {
             }
             java.util.Map::class.java -> {
                 require(arguments.size == 2) { "portal boundary ${context.path}: map $type must have key and value types" }
+                val key = scalarValueKinds[arguments[0]]
+                require(key != null && key != Kind.BytesT) {
+                    "portal boundary ${context.mapKey().path}: map key ${arguments[0].typeName} requires a built-in value scalar"
+                }
                 Kind.MapT(
-                    kindOfValue(arguments[0], context.mapKey(), stack),
+                    key,
                     kindOfValue(arguments[1], context.mapValue(), stack),
                 )
             }

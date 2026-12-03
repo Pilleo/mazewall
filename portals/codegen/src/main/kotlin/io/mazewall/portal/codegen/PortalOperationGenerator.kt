@@ -25,7 +25,6 @@ import io.mazewall.portal.codegen.PortalStubGenerator.writeEncoded
 internal object PortalOperationGenerator {
     private val generatedPortalMethod = ClassName("io.mazewall.portal", "PortalMethod").nestedClass("Generated")
     private val codecReader = ClassName("io.mazewall.portal", "PortalCodec").nestedClass("Reader")
-    private val declaredExceptionMapper = ClassName("io.mazewall.portal", "PortalDeclaredExceptionMapper")
     private val readRoot = ClassName("io.mazewall.portal", "PortalReadRoot")
     private val readGrant = ClassName("io.mazewall.portal", "PortalReadGrant")
     private val invalidRootNameCharacter = Regex("[^A-Z0-9_]")
@@ -102,15 +101,6 @@ internal object PortalOperationGenerator {
             .indent()
         addOperationEncoder(initializer, method)
         addOperationDecoder(initializer, method, types, returnType, "${service.name}.${method.method.name}.return")
-        val declared = method.method.exceptionTypes
-        if (declared.isNotEmpty()) {
-            initializer.add("{ remote -> %T.rethrow(remote, arrayOf(", declaredExceptionMapper)
-            declared.forEachIndexed { index, type ->
-                if (index > 0) initializer.add(", ")
-                initializer.add("%T::class.java", type.asClassName())
-            }
-            initializer.add(")) },\n")
-        }
         val grantIndexes = method.parameters.indices.filter { method.parameters[it].kind is BoundaryTypes.Kind.ReadFd }
         if (grantIndexes.isNotEmpty()) {
             initializer.add("grants = { argument -> listOf(")

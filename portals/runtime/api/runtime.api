@@ -293,6 +293,10 @@ public final class io/mazewall/portal/PortalDescriptorIdentity$Companion {
 	public final fun measure (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalDescriptorIdentity;
 }
 
+public abstract interface annotation class io/mazewall/portal/PortalGeneratedContract : java/lang/annotation/Annotation {
+	public abstract fun schemaId ()Ljava/lang/String;
+}
+
 public final class io/mazewall/portal/PortalGeneratedNames {
 	public static final field INSTANCE Lio/mazewall/portal/PortalGeneratedNames;
 	public static final fun dispatcherBinaryName (Ljava/lang/Class;)Ljava/lang/String;

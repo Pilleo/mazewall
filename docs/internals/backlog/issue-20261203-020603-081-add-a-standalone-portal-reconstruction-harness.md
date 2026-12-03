@@ -38,3 +38,9 @@ Not an M1 gate. It waits for the threat contract and the reuse inspection. The c
 - Honest and hostile results are separate assertions. A structurally valid forged field does not become a trusted value.
 - Unsupported shapes fail closed instead of falling back to local parsing.
 - No coverage percentage or performance threshold is invented.
+
+**Implementation checkpoint:** The [standalone JDK 25 fixture](../../../tests/consumers/portal-reconstruction/README.md)
+checks a finite record with the configured Serde mapper. Independent cases cover
+invalid field input and reply rejection for trailing bytes and oversized
+collections. Generated-code materialization, parser defaults for the selected
+upstream bean, property ownership and the rest of the corpus remain open.

@@ -1,7 +1,7 @@
 ---
 title: "Qualify portal declared-exception constructors"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -32,3 +32,7 @@ Not an M1 gate. Do not accept a worker-selected exception type.
 - An unreviewed message constructor is not invoked. The worker still cannot name an undeclared class.
 - A reviewed no-effect constructor, if retained, receives only the bounded message and cannot select another type.
 - No new remote throwable serialization is added.
+
+**Resolution evidence**
+
+New synchronous stubs and typed operations propagate the bounded remote-error envelope. A generator regression checks that both paths omit application exception reconstruction. Previously compiled stubs retain their binary entry points.

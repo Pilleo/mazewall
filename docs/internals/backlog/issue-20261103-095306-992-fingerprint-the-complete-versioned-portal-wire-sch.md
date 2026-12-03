@@ -64,4 +64,11 @@ retain equal-schema controls and actual mixed host/worker refusal. Separate arti
 and new Portal JVM ABI tracking do not replace wire identity; preserve migration approval.
 
 ---
+
+**Implementation checkpoint:** Host and worker artifacts now emit the same
+schema stamp from the resolved service schema. Local checks reject a mismatch
+between an annotated generated class and its manifest at both endpoints. Unit
+fixtures exercise matching and mismatched metadata. The packaged cross-version
+startup proof in the acceptance criteria remains open.
+
 <!-- id: issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch  file: issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md -->

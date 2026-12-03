@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalGeneratedContract
 import io.mazewall.portal.PortalServiceManifest
 import io.mazewall.portal.PortalServiceManifestCatalog
 
@@ -21,7 +22,6 @@ public fun verifyGeneratedWorkerConfiguration(
             require(contract.isAssignableFrom(implementation)) {
                 "${implementation.name} does not implement ${contract.name}"
             }
-            Class.forName(manifest.dispatcherName, false, loader)
             construction.validate(implementation)
         } catch (failure: ReflectiveOperationException) {
             failConfiguration(manifest, failure)
@@ -47,6 +47,7 @@ internal fun generatedManifestEntries(
 }
 
 /** Resolves generated manifests and dispatchers before a worker initializes a guest implementation. */
+@OptIn(MazewallInternal::class)
 private fun verifiedGeneratedManifests(
     loader: ClassLoader,
     group: String? = null,
@@ -75,6 +76,18 @@ private fun verifiedGeneratedManifests(
         }
         require(dispatcher == manifest.dispatcherName) {
             "portal service ${manifest.serviceId.value} dispatcher descriptor conflicts with its manifest"
+        }
+        val dispatcherClass =
+            try {
+                Class.forName(dispatcher, false, loader)
+            } catch (failure: ReflectiveOperationException) {
+                failConfiguration(manifest, failure)
+            } catch (failure: LinkageError) {
+                failConfiguration(manifest, failure)
+            }
+        val generated = dispatcherClass.getAnnotation(PortalGeneratedContract::class.java)
+        require(generated == null || generated.schemaId == manifest.schemaId) {
+            "portal service ${manifest.serviceId.value} dispatcher schema does not match its manifest"
         }
     }
     return manifests

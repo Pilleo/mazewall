@@ -1,7 +1,7 @@
 ---
 title: "Defer portal map-key construction until frame exhaustion"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -33,3 +33,7 @@ This is not an M1 gate and does not choose a new codec. The aggregate element co
 - A malformed frame with a structured key fails before that key's constructor or equality method runs.
 - A qualified scalar or enum key still rejects duplicates and respects the existing aggregate element budget.
 - Record values that are deferred today remain deferred.
+
+**Resolution evidence**
+
+Generated map keys now require built-in value scalars. The generator regression rejects a structured key and reports its contract path. Existing reader and generated-code regressions cover scalar duplicate rejection and deferred record values.

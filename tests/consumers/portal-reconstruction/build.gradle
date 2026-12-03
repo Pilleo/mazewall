@@ -1,0 +1,47 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+def portalJars = ['portals/runtime', 'platform', 'enforcer'].collect { module ->
+    file("../../../${module}/build/libs/${module.tokenize('/').last()}-0.1.0-SNAPSHOT.jar")
+}
+
+dependencies {
+    testImplementation files(portalJars)
+    testImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
+    testImplementation platform('io.micronaut:micronaut-core-bom:4.9.8')
+    testImplementation 'io.micronaut.serde:micronaut-serde-jackson:2.15.1'
+    testAnnotationProcessor 'io.micronaut:micronaut-inject-java:4.9.8'
+    testAnnotationProcessor 'io.micronaut.serde:micronaut-serde-processor:2.15.1'
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+}
+
+tasks.named('compileTestJava') {
+    doFirst {
+        portalJars.each { jar ->
+            if (!jar.isFile()) {
+                throw new GradleException("Build the Portal runtime and its local dependencies first. Missing ${jar}")
+            }
+        }
+    }
+}
+
+test {
+    useJUnitPlatform()
+}

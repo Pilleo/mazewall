@@ -47,8 +47,6 @@ public object PortalStubGenerator {
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
     private val portalCodec = ClassName("io.mazewall.portal", "PortalCodec")
     private val requestWriter = ClassName("io.mazewall.portal", "PortalRequestWriter")
-    private val declaredExceptionMapper = ClassName("io.mazewall.portal", "PortalDeclaredExceptionMapper")
-    private val remoteCallException = ClassName("io.mazewall.portal", "PortalRemoteCallException")
     private val capability = ClassName("io.mazewall.portal", "Capability")
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
@@ -58,7 +56,10 @@ public object PortalStubGenerator {
         return listOf(sources.hostStub, sources.workerDispatcher)
     }
 
-    internal fun generate(schema: PortalServiceSchema): PortalGeneratedSources = PortalGeneratedSources(hostStub(schema), dispatcher(schema))
+    internal fun generate(schema: PortalServiceSchema): PortalGeneratedSources {
+        val schemaId = PortalWireSchema.fingerprint(schema)
+        return PortalGeneratedSources(hostStub(schema, schemaId), dispatcher(schema, schemaId))
+    }
 
     public fun write(
         service: Class<*>,
@@ -78,7 +79,10 @@ public object PortalStubGenerator {
         return (key.hashCode() and Int.MAX_VALUE) % GENERATED_ID_MODULUS + GENERATED_ID_OFFSET
     }
 
-    private fun hostStub(schema: PortalServiceSchema): FileSpec {
+    private fun hostStub(
+        schema: PortalServiceSchema,
+        schemaId: String,
+    ): FileSpec {
         val service = schema.service
         val stubName = PortalGeneratedNames.stubBinaryName(service).substringAfterLast('.')
         val companionClass = ClassName(service.packageName, stubName).nestedClass("Companion")
@@ -102,7 +106,7 @@ public object PortalStubGenerator {
                 )
         val companion = TypeSpec.companionObjectBuilder()
         PortalOperationGenerator.addGrantRoots(schema, type, companion)
-        val schemaId = PortalWireSchema.fingerprint(schema)
+        type.addSchemaIdentity(schemaId)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
@@ -143,8 +147,6 @@ public object PortalStubGenerator {
         }
 
         val encodedParameters = method.parameters.filterNot { it.kind is BoundaryTypes.Kind.ReadFd }
-        val declaredExceptions = method.method.exceptionTypes
-        val encodedFlag = if (encodedParameters.isNotEmpty() && declaredExceptions.isNotEmpty()) names.newName("requestEncoded", HostLocal.Encoded) else null
         val granted =
             method.parameters
                 .filter { it.kind is BoundaryTypes.Kind.ReadFd }
@@ -169,13 +171,9 @@ public object PortalStubGenerator {
                     ),
                 )
             }
-            encodedFlag?.let { invocation.addStatement("%N = true", it) }
             invocation.unindent().add("}")
         }
         val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
-        val remoteName = names.newName("remote", method)
-        encodedFlag?.let { spec.addStatement("var %N = false", it) }
-        if (declaredExceptions.isNotEmpty()) spec.beginControlFlow("try")
         addHostInvocationBody(
             spec = spec,
             invocationHeader = invocationHeader,
@@ -187,23 +185,6 @@ public object PortalStubGenerator {
             decodedName = decodedName,
             returnContext = returnContext,
         )
-        if (declaredExceptions.isNotEmpty()) {
-            val allowed =
-                CodeBlock
-                    .builder()
-                    .add("arrayOf(")
-                    .apply {
-                        declaredExceptions.forEachIndexed { index, type ->
-                        if (index > 0) add(", ")
-                        add("%T::class.java", type.asClassName())
-                    }
-                    }.add(")")
-                    .build()
-            spec.nextControlFlow("catch (%N: %T)", remoteName, remoteCallException)
-            encodedFlag?.let { spec.addStatement("if (!%N) throw %N", it, remoteName) }
-            spec.addStatement("%T.rethrow(%N, %L)", declaredExceptionMapper, remoteName, allowed)
-            spec.endControlFlow()
-        }
         return spec.build()
     }
 
@@ -287,7 +268,10 @@ public object PortalStubGenerator {
         }
     }
 
-    private fun dispatcher(schema: PortalServiceSchema): FileSpec {
+    private fun dispatcher(
+        schema: PortalServiceSchema,
+        schemaId: String,
+    ): FileSpec {
         val service = schema.service
         val name = PortalGeneratedNames.dispatcherBinaryName(service).substringAfterLast('.')
         val constants = constantNames(schema.methods)
@@ -332,6 +316,7 @@ public object PortalStubGenerator {
             TypeSpec
                 .objectBuilder(name)
                 .addModifiers(KModifier.PUBLIC)
+                .addSchemaIdentity(schemaId)
                 .apply {
                     schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id)) }
                 }.addProperty(idsProperty)
@@ -1030,7 +1015,7 @@ public object PortalStubGenerator {
         }
     }
 
-    private enum class HostLocal { Result, Reader, Decoded, Writer, Encoded }
+    private enum class HostLocal { Result, Reader, Decoded, Writer }
 
     private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 
@@ -1045,3 +1030,16 @@ private fun List<CodeBlock>.joinToCode(): CodeBlock {
     }
     return builder.build()
 }
+
+private fun TypeSpec.Builder.addSchemaIdentity(schemaId: String): TypeSpec.Builder =
+    addAnnotation(
+        AnnotationSpec
+            .builder(ClassName("kotlin", "OptIn"))
+            .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
+            .build(),
+    ).addAnnotation(
+        AnnotationSpec
+            .builder(ClassName("io.mazewall.portal", "PortalGeneratedContract"))
+            .addMember("%S", schemaId)
+            .build(),
+    )

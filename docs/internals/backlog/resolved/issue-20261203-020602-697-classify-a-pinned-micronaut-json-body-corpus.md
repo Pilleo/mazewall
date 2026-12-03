@@ -1,7 +1,7 @@
 ---
 title: "Classify a pinned Micronaut JSON body corpus"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies:
   - "issue-20261203-020602-122-inspect-micronaut-reuse-before-a-portal-codec-chan"
@@ -28,3 +28,7 @@ Not an M1 gate and not an integration. It follows the Micronaut reuse inspection
 **Acceptance:**
 - The inventory has a complete finite-JSON denominator for the selected corpus and version.
 - Streaming, multipart and direct `JsonMapper` calls are listed as outside that denominator, not as protected.
+
+**Resolution evidence**
+
+The [pinned corpus](../../reviews/2026-12-03-portal-micronaut-json-corpus.md) inventories five finite JSON routes across two upstream embedded-server applications.

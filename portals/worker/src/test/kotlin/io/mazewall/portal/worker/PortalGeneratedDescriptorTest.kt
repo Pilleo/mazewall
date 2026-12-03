@@ -70,21 +70,7 @@ class PortalGeneratedDescriptorTest {
         val root = directory.resolve("META-INF/mazewall/portal")
         root.resolve("services").createDirectories()
         root.resolve("services.index").writeText("published-echo\n")
-        root.resolve("services/published-echo").writeText(
-            io.mazewall.portal.PortalServiceManifestCodec.encode(
-                io.mazewall.portal.PortalServiceManifest(
-                    serviceId = io.mazewall.portal.PortalServiceId("published-echo"),
-                    contractName = PublishedTableEchoService::class.java.name,
-                    implementationName = PublishedTableEchoServiceImpl::class.java.name,
-                    dispatcherName = PublishedTableEchoServicePortalDispatcher::class.java.name,
-                    schemaId = "sha256:test",
-                    isolationGroup = "published",
-                    instanceMode = io.mazewall.portal.PortalInstanceMode.STATEFUL_SINGLETON,
-                    policyProfile = "restricted",
-                    workerArtifact = "published.portal-worker.jar",
-                ),
-            ),
-        )
+        root.resolve("services/published-echo").writeText(echoManifest("sha256:test"))
         root.resolve(PublishedTableEchoService::class.java.name).writeText(PublishedTableEchoServicePortalDispatcher::class.java.name)
 
         URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
@@ -108,6 +94,40 @@ class PortalGeneratedDescriptorTest {
             )
         }
     }
+
+    @Test
+    fun `worker rejects a dispatcher from a different schema before creating services`() {
+        val root = directory.resolve("META-INF/mazewall/portal")
+        root.resolve("services").createDirectories()
+        root.resolve("services.index").writeText("published-echo\n")
+        root.resolve("services/published-echo").writeText(echoManifest("sha256:different", "missing.Implementation"))
+        root.resolve(PublishedTableEchoService::class.java.name).writeText(PublishedTableEchoServicePortalDispatcher::class.java.name)
+
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                bootstrapWorkerDispatchers(PortalDispatcherTable.Builder(), null, loader)
+            }
+            assertTrue(failure.message.orEmpty().contains("dispatcher schema"), failure.message)
+        }
+    }
+
+    private fun echoManifest(
+        schemaId: String,
+        implementationName: String = PublishedTableEchoServiceImpl::class.java.name,
+    ): String =
+        io.mazewall.portal.PortalServiceManifestCodec.encode(
+            io.mazewall.portal.PortalServiceManifest(
+                serviceId = io.mazewall.portal.PortalServiceId("published-echo"),
+                contractName = PublishedTableEchoService::class.java.name,
+                implementationName = implementationName,
+                dispatcherName = PublishedTableEchoServicePortalDispatcher::class.java.name,
+                schemaId = schemaId,
+                isolationGroup = "published",
+                instanceMode = io.mazewall.portal.PortalInstanceMode.STATEFUL_SINGLETON,
+                policyProfile = "restricted",
+                workerArtifact = "published.portal-worker.jar",
+            ),
+        )
 
     @Test
     fun `worker rejects incompatible manifests in one isolation group before descriptor loading`() {
