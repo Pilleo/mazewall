@@ -5,6 +5,7 @@ import io.mazewall.portal.PortalGrantRoot;
 import io.mazewall.portal.PortalGrantRootId;
 import io.mazewall.portal.PortalGrantRoots;
 import io.mazewall.portal.PortalInvocationEvidence;
+import io.mazewall.portal.PortalRemoteCallException;
 import io.mazewall.portal.PortalRuntime;
 import io.mazewall.portal.PortalRuntimeConfig;
 import io.mazewall.portal.PortalRuntimeLimits;
@@ -47,8 +48,10 @@ public final class JavaDigestConsumer {
                     .result().toCompletableFuture().get(5, TimeUnit.SECONDS);
                 throw new AssertionError("expected declared worker rejection");
             } catch (java.util.concurrent.ExecutionException rejection) {
-                if (!(rejection.getCause() instanceof java.io.IOException failure)
-                    || !"fixture rejection".equals(failure.getMessage())) throw rejection;
+                if (!(rejection.getCause() instanceof PortalRemoteCallException failure)
+                    || failure.getEvidence() != PortalInvocationEvidence.COMPLETED
+                    || !java.io.IOException.class.getName().equals(failure.getRemoteType())
+                    || !"fixture rejection".equals(failure.getRemoteMessage())) throw rejection;
             }
             try {
                 service.sha256(new byte[MAX_INPUT_BYTES + 1]);

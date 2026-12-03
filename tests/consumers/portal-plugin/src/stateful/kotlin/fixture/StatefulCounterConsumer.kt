@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.InvocationHandle
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
+import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalRuntime
 import io.mazewall.portal.PortalServiceHealthState
 import io.mazewall.portal.PortalServiceId
@@ -30,7 +31,10 @@ fun main() {
 
         val businessError = runtime.bind(CounterPortalStub.REJECT_OPERATION).submit(Unit)
         val rejection = businessError.awaitFailure()
-        check(rejection is IOException && rejection.message == "counter rejected the request")
+        check(rejection is PortalRemoteCallException) { rejection }
+        check(rejection.evidence == PortalInvocationEvidence.COMPLETED)
+        check(rejection.remoteType == IOException::class.java.name)
+        check(rejection.remoteMessage == "counter rejected the request")
         check(businessError.awaitEnd() is ExecutionEnd.Finished)
         verifyQueuedCancellation(runtime, counter)
         check(increment.submit(Unit).awaitResult() == 5L)
