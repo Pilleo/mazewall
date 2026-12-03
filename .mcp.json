@@ -4,7 +4,8 @@
       "type": "stdio",
       "command": "jbcontext",
       "args": [
-        "mcp"
+        "mcp",
+        "--git-remote-url=git@github.com:Pilleo/mazewall.git"
       ],
       "env": {}
     }
