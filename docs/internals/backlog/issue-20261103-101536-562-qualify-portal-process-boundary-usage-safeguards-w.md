@@ -70,10 +70,10 @@ usage safeguards in this issue still need qualification.
 
 ## Repository review acceptance links — 2026-11-04 (P13)
 
-Join the existing owners' real qualification rather than duplicate their fixes:
-[PRT-01](issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
-needs harmless owned-target cross-process signal refusal with self/JVM positives and
-explicit kernel/outer-policy requirements;
+PRT-01 has JDK 25 evidence for harmless cross-process signal refusal and
+same-worker delivery, interruption, and GC.
+[PRT-01 resolution](resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
+
 [PRT-02](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
 needs retained replacement ownership across close/failed reap;
 [PRT-04](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md)

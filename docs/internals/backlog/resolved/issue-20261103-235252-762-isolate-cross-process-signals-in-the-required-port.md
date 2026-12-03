@@ -1,7 +1,7 @@
 ---
 title: "Isolate cross-process signals in the required Portal worker baseline"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: HIGH]: Isolate cross-process signals in the required Portal worker baseline
 
 **Context:**
-Repository-wide review, 2026-11-04: [PRT-01](../reviews/2026-11-04-repository-review-findings.md#prt-01). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [PRT-01](../../reviews/2026-11-04-repository-review-findings.md#prt-01). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
 
 **P1 · security · NEW · high confidence in source omission; kernel consequence not reproduced · release boundary: Portal worker baseline**
 
@@ -41,6 +41,39 @@ Repository-wide review, 2026-11-04: [PRT-01](../reviews/2026-11-04-repository-re
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Resolution and verification (2026-12-03)
+
+The direct and isolated Portal launchers require a fresh process-wide Landlock
+signal scope on ABI 8 or later. Landlock applies before Seccomp, and the worker
+checks the actual scope receipt before dispatcher construction and READY.
+READY requires the new baseline policy identity in both record formats. Upgrade
+the broker runtime and worker bundle together.
+
+- The Enforcer tests verified the scope bit, TSYNC flag, older ABI and fallback
+  rejection, and absence of an application callback on a failed restriction.
+  The Portal startup and READY tests verified rejection of a filesystem-only
+  receipt and of the previous baseline in both launch modes.
+- On Linux `7.3.7-x64v3-xanmod1` with OpenJDK 25.0.5.1,
+  `PortalWorkerSignalIsolationTest` confirmed harmless control-signal delivery
+  before containment to the test broker and the independently scoped sibling.
+  Existing and new threads received `EPERM` for both recipients after
+  installation, and neither recipient observed further delivery. Same-worker
+  delivery, interruption, GC, and physical child retirement passed.
+  All 32 cases in `ProcessBrokerIntegrationTest` passed.
+- The final source snapshot based on `2d2bfc630` passed
+  `isolatedLauncherQualification` on Linux `7.0.0-44-generic` with OpenJDK 25.0.5.1
+  in the disposable Multipass VM. The single test passed with zero skips and
+  confirmed packaged RPC, replacement, and process and cgroup retirement after
+  broker death and launcher restart. The JUnit receipt is
+  `build/issue762/isolated-launcher-junit.xml`.
+- `./scripts/run_local_build.sh build --console=plain` passed on OpenJDK 25.0.5.1
+  in the BASELINE lane and on Temurin 25.0.4 in the rootful Docker CONFINED lane.
+  CONFINED ran 42 tests with zero skips. The build log is
+  `build/issue762/full-build.log`.
+
+The M1 release matrix remains open for one published candidate revision.
+[#158](../issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat.md)
 
 ---
 <!-- id: issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port  file: issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md -->

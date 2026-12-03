@@ -300,13 +300,19 @@ surface are documented in the
 and [process-isolation evidence](../../evidence/portal-isolated-launch-qualification/README.md).
 
 After IPC connection and channel initialization, the worker installs one permanent baseline
-through `ContainedExecutors.installOnDedicatedProcess`: the classpath/`java.home` filesystem
+through `ContainedExecutors.installOnSignalIsolatedDedicatedProcess`: the classpath/`java.home` filesystem
 allowlist, process-creation and network denials, and explicit denials for
-cross-process memory access, tracing, and descriptor acquisition. The internal
+cross-process memory access, tracing, and descriptor acquisition. The Landlock
+ruleset also scopes outgoing signals to the worker's own domain and its nested
+domains. Same-worker JVM signals remain available, and incoming supervisor signals
+remain subject to the sender's kernel permissions. The internal
 installer requires Landlock TSYNC (ABI 8+) and rejects fallback configuration.
-The ordinary installer applies Landlock
-before Seccomp, records each irreversible stage, and synchronizes both across existing JVM
-threads. Older kernels fail worker startup; there is no thread-only worker baseline.
+Landlock applies before Seccomp, and both synchronize across existing JVM threads.
+The installed receipt records the signal scope only after the scoped Landlock
+TSYNC succeeds. Both launch modes require that proof and advertise
+`hotspot-jit-filesystem-no-process-no-network-signal-scope-v3` in READY. The
+record formats and RPC schema stay compatible within that baseline; upgrade
+the broker runtime and worker bundle together.
 Dispatcher validation and guest construction follow containment. Any initialization or readiness
 publication failure closes the owned channel, preserving the original failure and suppressing
 cleanup failures. Only after required readiness succeeds does transport ownership pass to the execution driver.

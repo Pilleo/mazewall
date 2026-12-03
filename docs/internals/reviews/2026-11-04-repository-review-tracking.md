@@ -74,7 +74,7 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | HS09-03 | P2 | W10 | [issue-20261103-235251-281](../backlog/issue-20261103-235251-281-validate-strict-hotspot-finalization-and-selected-.md) |
 | HS09-04 | P2 | W10 | [issue-20261103-235251-822](../backlog/resolved/issue-20261103-235251-822-keep-autonomous-hotspot-deadline-enforcement-activ.md) |
 | HS09-05 | P2 | W10 | [issue-20261103-235252-265](../backlog/resolved/issue-20261103-235252-265-reject-duplicate-decoded-keys-at-the-hotspot-kotli.md) |
-| PRT-01 | P1 | W06 | [issue-20261103-235252-762](../backlog/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md) |
+| PRT-01 | P1 | W06 | [issue-20261103-235252-762](../backlog/resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md) |
 | PRT-02 | P1 | W06 | [issue-20261103-235253-262](../backlog/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) |
 | PRT-03 | P2 | W06 | [issue-20261103-235253-722](../backlog/resolved/issue-20261103-235253-722-reject-fifo-portal-grants-without-blocking-before-.md) |
 | PRT-05 | P1 | W07 | [issue-20261103-235254-202](../backlog/resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) |

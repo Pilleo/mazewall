@@ -30,7 +30,7 @@ internal data class PortalWorkerReady(
     }
 
     companion object {
-        const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-v2"
+        const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-signal-scope-v3"
         val METHOD = PortalMethod.Generated(Int.MIN_VALUE + 1)
         private const val ASCII_LF = 10
         private const val ASCII_PRINTABLE_MIN = 32

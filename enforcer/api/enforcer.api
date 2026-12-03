@@ -78,6 +78,10 @@ public final class io/mazewall/enforcer/api/ContainedExecutors {
 	public final fun installOnProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
+public final class io/mazewall/enforcer/api/ContainedExecutorsKt {
+	public static final fun installOnSignalIsolatedDedicatedProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
+}
+
 public final class io/mazewall/enforcer/api/ContainmentChildLaunch {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/ContainmentChildLaunch;
 	public final fun requireUnfiltered (Ljava/lang/String;)V
@@ -221,6 +225,7 @@ public final class io/mazewall/enforcer/api/InstallationReceipt : java/lang/Auto
 	public final fun isLandlockApplied ()Z
 	public final fun isProcessWide ()Z
 	public final fun requireInstalled ()Lio/mazewall/enforcer/api/InstallationReceipt;
+	public final fun requireProcessWideSignalIsolation ()Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
 public final class io/mazewall/enforcer/api/InstallationRejectedException : java/lang/IllegalStateException {

@@ -16,6 +16,7 @@ import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.landlock.Landlock
+import io.mazewall.landlock.LandlockIpcScope
 import io.mazewall.landlock.toFailure
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.lifecycle.isUnderAny
@@ -197,9 +198,14 @@ public object ContainedExecutors {
      * successful stages remain irreversible and are recorded by the ordinary installer.
      */
     @io.mazewall.platform.lifecycle.MazewallInternal
+    public fun installOnDedicatedProcess(vararg policies: Policy<*, Uncompiled>): InstallationReceipt = installDedicatedProcess(policies, LandlockIpcScope.NONE)
+
     // SUPPRESSION-RATIONALE: One defensive vararg composition precedes the irreversible child baseline; preserving the existing PolicyDefinition API avoids semantic changes.
     @Suppress("SpreadOperator")
-    public fun installOnDedicatedProcess(vararg policies: Policy<*, Uncompiled>): io.mazewall.enforcer.api.InstallationReceipt {
+    internal fun installDedicatedProcess(
+        policies: Array<out Policy<*, Uncompiled>>,
+        ipcScope: LandlockIpcScope,
+    ): InstallationReceipt {
         io.mazewall.enforcer.diagnostics
             .requirePlatformThread()
         requireNonQuarantinedScope()
@@ -207,10 +213,18 @@ public object ContainedExecutors {
         check(environment.platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(environment.fallback == Platform.FallbackBehavior.FAIL) { "Dedicated process containment forbids fallback" }
         val combined = PolicyDefinition.combine(*policies.map { it.definition }.toTypedArray())
+        check(ipcScope == LandlockIpcScope.NONE || combined.enforceLandlock) {
+            "Dedicated process signal scoping requires a Landlock filesystem policy"
+        }
         check(!combined.enforceLandlock || environment.platform.capabilities.matrix.landlockTsyncSupported) {
             "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
         }
-        val receipt = synchronized(processLock) { installInternal(true, combined, environment = environment).requireInstalled() }
+        val receipt = synchronized(processLock) {
+            check(ipcScope == LandlockIpcScope.NONE || ContainmentStateRegistry.processState.landlockPolicy == null) {
+                "Dedicated process signal scoping requires a fresh Landlock installation"
+            }
+            installInternal(true, combined, environment = environment, landlockScope = ipcScope).requireInstalled()
+        }
         check(!combined.enforceLandlock || receipt.landlockApplied) { "Dedicated process Landlock was not applied" }
         return receipt
     }
@@ -256,6 +270,7 @@ public object ContainedExecutors {
         environment: InstallationEnvironment = InstallationEnvironment.capture(),
         preparedLandlock: io.mazewall.landlock.PreparedLandlock? = null,
         live: Pair<io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live, io.mazewall.enforcer.internal.execution.LiveValidationTransport>? = null,
+        landlockScope: LandlockIpcScope = LandlockIpcScope.NONE,
     ): io.mazewall.enforcer.api.InstallationReceipt {
         io.mazewall.enforcer.diagnostics
             .requirePlatformThread()
@@ -273,7 +288,7 @@ public object ContainedExecutors {
         if (processWide && augmentedPolicy?.hasSupervisedSyscalls == true) {
             throw UnsupportedOperationException("Process-wide supervised filters are not supported. Use thread-scoped supervision instead.")
         }
-        val attempt = InstallationAttempt(processWide, environment, preparedLandlock)
+        val attempt = InstallationAttempt(processWide, environment, preparedLandlock, landlockScope)
         if (policy.lockIntelCet) attempt.cetOutcome = CetOutcome.UNCONFIRMED
         try {
             check(!processWide || !policy.lockIntelCet) { "Process-wide shadow-stack locking is unsupported; CET controls apply to the installing platform thread" }
@@ -500,6 +515,7 @@ public object ContainedExecutors {
                 fallback = attempt.fallback,
                 progress = attempt.snapshot(),
                 cetOutcome = attempt.cetOutcome,
+                landlockScope = attempt.appliedLandlockScope,
             )
         }
 
@@ -554,6 +570,7 @@ public object ContainedExecutors {
                 fallback = attempt.fallback,
                 progress = attempt.snapshot(),
                 cetOutcome = attempt.cetOutcome,
+                landlockScope = attempt.appliedLandlockScope,
             )
         }
     }
@@ -605,7 +622,15 @@ public object ContainedExecutors {
                     publish()
                 }
                 val applied = attempt.preparedLandlock?.apply(onApplied)
-                    ?: Landlock.tryApplyRuleset(policy, processWide, fallback = attempt.fallback, native = attempt.native, capabilities = capabilities, onRestrictionApplied = onApplied)
+                    ?: Landlock.tryApplyRuleset(
+                        policy,
+                        processWide,
+                        fallback = attempt.fallback,
+                        native = attempt.native,
+                        capabilities = capabilities,
+                        ipcScope = attempt.requestedLandlockScope,
+                        onRestrictionApplied = onApplied,
+                    )
                 when (applied) {
                     is io.mazewall.landlock.LandlockApplyResult.Applied -> {
                         io.mazewall.enforcer.diagnostics.MazewallEvents.emit(
@@ -766,6 +791,11 @@ public object ContainedExecutors {
         }
     }
 }
+
+/** Installs the dedicated Portal worker baseline with a fresh process-wide signal scope. */
+@io.mazewall.platform.lifecycle.MazewallInternal
+public fun installOnSignalIsolatedDedicatedProcess(vararg policies: Policy<*, Uncompiled>): InstallationReceipt =
+    ContainedExecutors.installDedicatedProcess(policies, LandlockIpcScope.SIGNALS).requireProcessWideSignalIsolation()
 
 /**
  * True when every [childPaths] entry lies beneath some [parentPaths] entry.

@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.ProcessPolicies
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.installOnSignalIsolatedDedicatedProcess
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalChannel
@@ -38,7 +39,7 @@ public object PortalWorkerMain {
         require("--complete-profile" !in args) {
             "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
         }
-        start(args, ::installWorkerContainment)
+        start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
     }
 
     @Suppress("SpreadOperator") // The diagnostic converter produces the installer input array.
@@ -50,6 +51,7 @@ public object PortalWorkerMain {
     @Suppress("TooGenericExceptionCaught") // Socket acquisition owns cleanup if channel construction fails, including fatal errors.
     private fun start(
         args: Array<String>,
+        requiredPolicy: () -> PolicyDefinition<*>? = { null },
         installContainment: () -> InstallationReceipt,
     ) {
         // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
@@ -81,7 +83,7 @@ public object PortalWorkerMain {
             receiptLifetime = receiptLifetime,
             authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles) },
             installContainment = installContainment,
-            requiredPolicy = { if (parentSession != null) staticWorkerPolicy() else null },
+            requiredPolicy = requiredPolicy,
             createDispatcher = {
                 auditCanary?.let(::verifyAuditCanary)
                 val builder = PortalDispatcherTable.Builder()
@@ -225,7 +227,10 @@ public object PortalWorkerMain {
                 "worker requires newly installed process-wide Seccomp and filesystem containment"
             }
             val expectedPolicy = requiredPolicy()
-            check(expectedPolicy == null || installed.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
+            if (expectedPolicy != null) {
+                check(installed.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
+                installed.requireProcessWideSignalIsolation()
+            }
             val initialized = PortalWorkerDriver(transport, createDispatcher())
             publishReady(installed)
             initialized
@@ -271,7 +276,7 @@ public object PortalWorkerMain {
 
     @Suppress("SpreadOperator") // The fixed baseline produces the installer input array.
     internal fun installWorkerContainment(): InstallationReceipt =
-        ContainedExecutors.installOnDedicatedProcess(*staticWorkerPolicies())
+        installOnSignalIsolatedDedicatedProcess(*staticWorkerPolicies())
 
     @Suppress("SpreadOperator") // Derive the readiness expectation from the same immutable policy inputs used for installation.
     internal fun staticWorkerPolicy(): PolicyDefinition<*> =

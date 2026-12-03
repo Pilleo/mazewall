@@ -189,8 +189,12 @@ requested `memory` and `cpu` controllers. Portal attaches the child PID and
 writes limits before worker readiness. It fails closed if that cannot happen.
 The minimum 32 MiB gap between `memoryMaxBytes` and `maxHeapBytes` is a validation
 floor, not proof that a particular JVM/workload has sufficient non-heap headroom.
-The fixed Landlock/Seccomp baseline remains identical for
-all profiles; readable-path and syscall differences are not profile features.
+Every production launch profile requires the same Landlock/Seccomp baseline,
+including Landlock ABI 8 or later and process-wide signal scoping. The worker
+can signal processes in its own Landlock domain or nested domains. This
+preserves JVM coordination and leaves incoming supervisor signals governed by
+the sender's kernel permissions. Upgrade the broker runtime and worker bundle
+together so they agree on the required baseline.
 
 ## Dedicated-identity launcher (preview)
 

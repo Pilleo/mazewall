@@ -51,6 +51,10 @@ class DedicatedProcessInstallationTest {
             ContainedExecutors.installOnDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
         }
         assertTrue(failure.message.orEmpty().contains("TSYNC"))
+        val scopedFailure = assertThrows(IllegalStateException::class.java) {
+            installOnSignalIsolatedDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
+        }
+        assertTrue(scopedFailure.message.orEmpty().contains("TSYNC"))
     }
 
     @Test
@@ -60,5 +64,9 @@ class DedicatedProcessInstallationTest {
             ContainedExecutors.installOnDedicatedProcess(ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT))
         }
         assertTrue(failure.message.orEmpty().contains("fallback"))
+        val scopedFailure = assertThrows(IllegalStateException::class.java) {
+            installOnSignalIsolatedDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
+        }
+        assertTrue(scopedFailure.message.orEmpty().contains("fallback"))
     }
 }

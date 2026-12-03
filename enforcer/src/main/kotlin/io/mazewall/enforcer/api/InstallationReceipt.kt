@@ -1,5 +1,8 @@
 package io.mazewall.enforcer.api
 
+import io.mazewall.landlock.LandlockIpcScope
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * A receipt describing the result of a seccomp or Landlock sandbox installation attempt.
  *
@@ -53,6 +56,7 @@ public class InstallationReceipt private constructor(
 
         data class Installed(
             override val progress: InstallationProgress? = null,
+            val landlockScope: LandlockIpcScope = LandlockIpcScope.NONE,
         ) : Outcome
 
         data class Failed(
@@ -123,6 +127,16 @@ public class InstallationReceipt private constructor(
 
     public fun isLandlockApplied(): Boolean = landlockApplied
 
+    /** Requires a fresh process-wide Landlock signal scope applied by the dedicated installer. */
+    @MazewallInternal
+    public fun requireProcessWideSignalIsolation(): InstallationReceipt {
+        val current = outcome as? Outcome.Installed
+        check(processWide && current?.progress?.landlockApplied == true && current.landlockScope == LandlockIpcScope.SIGNALS) {
+            "Dedicated process containment requires newly applied process-wide Landlock signal scoping"
+        }
+        return this
+    }
+
     internal val ownsSupervisorLease: Boolean
         @Synchronized get() = supervisorRegistration != null
 
@@ -176,6 +190,7 @@ public class InstallationReceipt private constructor(
             progress: InstallationProgress? = null,
             cetOutcome: CetOutcome = if (requestedPolicy.lockIntelCet) CetOutcome.UNCONFIRMED else CetOutcome.NOT_REQUESTED,
             supervisorRegistration: AutoCloseable? = null,
+            landlockScope: LandlockIpcScope = LandlockIpcScope.NONE,
         ): InstallationReceipt =
             InstallationReceipt(
                 processWide = processWide,
@@ -184,7 +199,7 @@ public class InstallationReceipt private constructor(
                 fallback = fallback,
                 landlockApplied = landlockApplied,
                 cetOutcome = cetOutcome,
-                outcome = Outcome.Installed(progress),
+                outcome = Outcome.Installed(progress, landlockScope),
                 supervisorRegistration = supervisorRegistration,
             )
 

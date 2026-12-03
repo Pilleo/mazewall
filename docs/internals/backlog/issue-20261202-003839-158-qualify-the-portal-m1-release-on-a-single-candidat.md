@@ -25,7 +25,7 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Gate | Owner and supporting issues | Required evidence |
 |---|---|---|
 | Launch and scope | #786, #428 | Ordinary start and replacement succeed. A MazeWall-filtered broker refuses acquisition with no new listener or child. |
-| Process-wide policy | #557, #895 | Required readiness follows verified policy on existing threads. A supported JVM still functions and harmless program execution is denied. |
+| Process-wide policy | #557, #895, #762 | Required readiness follows verified policy on existing threads. A supported JVM still functions, harmless program execution is denied, and outgoing signals stay within the worker's Landlock domain and nested domains. |
 | Process isolation | #197 | Identify the broker and guest processes, verify policy denials, and record the deployment-specific limits of the boundary. |
 | IPC | #809 | Valid request succeeds. Invalid framing, descriptors and replies fail before delivery and release owned resources. |
 | Schema | #992 | Equivalent contracts agree and mismatched recursive layouts fail before guest entry. |
@@ -294,6 +294,15 @@ namespace, ownership and result freshness.
   `MainPID`, `Type=exec`, `ExitType=main`, `KillMode=control-group`,
   `TimeoutStopSec=5s`, and `Restart=no`. The external controller must observe
   retirement without rescue. Record where the supervisor owns that guarantee.
+
+## Process-wide signal scope evidence (2026-12-03)
+
+The #762 working candidate based on `2d2bfc630` passed the same-UID signal
+isolation test and the dedicated launcher regression on JDK 25. The test
+observed denial from existing and new worker threads, with positive controls
+for same-worker delivery and JVM coordination. Carry these checks into the
+release matrix on the published candidate revision.
+[#762 qualification](resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
 
 ---
 <!-- id: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat  file: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat.md -->

@@ -128,8 +128,9 @@ the verified artifact and actual ordered classpath-content generation, exact iso
 manifest generation and JVM runtime identity before launch. The child measures its own
 classpath, artifact and defining-loader manifests and rejects a changed requested generation
 before guest construction. It then installs and validates the actual required receipt
-(new process-wide Seccomp and Landlock stages, no fallback, exact static baseline policy),
-constructs the group dispatcher and sends a strict bounded format-2 socket ready record.
+(new process-wide Seccomp and Landlock stages, fresh Landlock signal scope, no
+fallback, exact static baseline policy), constructs the group dispatcher and sends
+a strict bounded format-2 or format-3 socket ready record for the launch mode.
 The host requires the exact session, child PID, protocol and measured generation plus
 required protection, checked operator launch-contract and parent resource evidence under
 the existing startup deadline. Stdout READY cannot
