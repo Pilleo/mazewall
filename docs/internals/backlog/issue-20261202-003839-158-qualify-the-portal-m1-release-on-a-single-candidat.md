@@ -35,6 +35,59 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
+## Qualification attempt on `461d92399` (2026-12-03)
+
+Candidate `461d92399ddf2cf11a85040b6e2ec100d2c9638a` ran on Linux
+`7.3.6-x64v3-xanmod1` with GraalVM JDK 25.0.4.1.1 and rootful Docker
+29.10.1. Local receipts are under `build/portal-qualification/461d92399/`.
+
+| Lane | Result |
+|---|---|
+| Full host build | Failed in `:test` and `:enforcer:integrationTest`. Three repository process-lifecycle tests failed to confirm reaping. Two reported child PIDs were observed as zombies owned by the user's systemd instance. Enforcer reported five integration failures, including three unconfirmed process cleanups and two confined-hook timeouts. |
+| Independent confined lane | Container configuration checks passed. Docker start produced no workload output. The stalled start was stopped and Docker inspect timed out during cleanup and on a later bounded check. Workload execution and container retirement remain unverified. |
+| Focused Portal controls | Eleven passed with zero skips. They covered warm-up, actual generation-bound readiness, worker descriptor validation, and packaged host/worker schema mismatch. |
+
+OpenJDK 25.0.5.1 reported `ProcessHandle.isAlive() == true` for both
+zombies. This explains why the shared cleanup verifier could not confirm
+reaping. Both systemd manager queries timed out, and system PID 1 was in
+uninterruptible sleep. The rootful Docker API answered the server-version
+request while the exact container remained in `runc --systemd-cgroup create`
+and its inspect request timed out. The kernel journal recorded two earlier
+suspend failures with tasks blocked in FUSE. The available traces do not
+establish what blocked PID 1 or whether FUSE connects the failures.
+
+Keep the overall verdict open. Repeat the failed lanes on a healthy runner
+with JDK 25 once orphan reaping and rootful container startup respond.
+Deployment-specific Portal isolation and resource qualification still require
+candidate evidence.
+
+**Follow-up on the same SHA (2026-12-03):**
+[GitHub CI run 47083862244](https://github.com/Pilleo/mazewall/actions/runs/47083862244)
+was dispatched on the exact candidate. The confined job passed all 42 tests
+with zero skips on a GitHub-hosted runner. The receipt recorded the exact
+SHA before and after the run, exit code zero, and no running container PID.
+The core job also passed its host unit, reproducibility, configuration-cache,
+and privileged baseline gates. The workflow failed overall because the
+optional adapter build and dependency verification failed. The optional
+adapter build failed compiling Koog's Java test fixture,
+which still called the former one-argument `PreparedPortalOperation`
+constructor. With the fixture updated locally, the Koog, Spring Boot, and
+starter build targets passed on OpenJDK 25.0.5.1 with strict
+configuration-cache checking.
+
+The security job also stopped at Gradle dependency verification. It lacked
+the SHA-256 entry for the already-locked Coroutines 1.8.0 JVM POM. The
+working fix pins the Maven Central bytes, which matched the cached POM.
+All eight SDK scans passed on OpenJDK 25.0.5.1 with the same digest-verified
+security snapshot that GitHub used. Both fixes need CI evidence on their own
+candidate SHA.
+
+Locally, OpenJDK 25.0.5.1 passed 54 focused IPC, schema, resource-limit, and
+launch-profile tests with no skips. With artifacts staged from the same
+revision, the published plugin, Java digest worker, and Kotlin digest worker
+passed. The generated source hashes and dependency graphs matched between the
+lock-generation and verification runs after normalizing the evidence paths.
+
 ## Process and thread policy observation
 
 The published-artifact fixture checks the worker PID and parent after readiness.
