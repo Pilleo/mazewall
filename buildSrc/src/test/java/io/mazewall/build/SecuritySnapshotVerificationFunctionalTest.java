@@ -350,7 +350,9 @@ public final class SecuritySnapshotVerificationFunctionalTest {
                 gradle.projectsEvaluated {
                     if (gradle.rootProject.projectDir.canonicalFile != new File(new URI('%s')).canonicalFile) return
                     [gradle.rootProject, gradle.rootProject.project(':profiler')].each { owner ->
-                        owner.tasks.named('dependencyCheckAnalyze').get().nvd.endpoint.set('http://127.0.0.1:%d/')
+                        def analyzer = owner.tasks.named('dependencyCheckAnalyze').get()
+                        analyzer.nvd.endpoint.set('http://127.0.0.1:%d/')
+                        analyzer.outputs.upToDateWhen { false }
                     }
                 }
                 """.formatted(repository.toRealPath().toUri().toASCIIString(), listener.getLocalPort()));
