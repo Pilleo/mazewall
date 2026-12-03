@@ -20,7 +20,6 @@ import io.mazewall.platform.socket.SocketManager
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /** Thrown when a portal read deadline expires. Distinct from fatal socket errors so idle
  *  workers can keep polling (issue: pooled-worker 30s self-exit). */
@@ -169,11 +168,13 @@ internal class PortalChannel(
         }
     }
 
+    override fun close() = retire(null)
+
     @Suppress("TooGenericExceptionCaught") // Drain every independent owner and retain unfinished retirement for another close.
-    override fun close() {
+    internal fun retire(deadline: Deadline?) {
         // Signal first so bounded polling leaves the I/O gate before releasing the integer.
         closed.set(true)
-        ioGate.withLock {
+        ioGate.withRetirementDeadline(deadline) {
             var failure: Throwable? = null
             try {
                 Capability.closeAll(received)
@@ -190,7 +191,8 @@ internal class PortalChannel(
                 }
             }
             failure?.let { throw it }
-        }
+            Unit
+        } ?: throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
     }
 
     private fun retireSocket() {

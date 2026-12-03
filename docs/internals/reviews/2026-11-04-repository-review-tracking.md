@@ -140,7 +140,7 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | TE-08 | P2 | W09 | [issue-20260926-122447-716](../backlog/issue-20260926-122447-716-bind-cached-tier-e-terminal-results-to-admitted-sn.md) |
 | HS-02 | P1 | W11 | [issue-20261021-115502-293](../backlog/issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md) |
 | HS-QUAL | P1 | W10 | [issue-20261005-193140-042](../backlog/issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-.md) |
-| PRT-04 | P1 | W06 | [issue-20261007-201438-646](../backlog/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) |
+| PRT-04 | P1 | W06 | [issue-20261007-201438-646](../backlog/resolved/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) |
 | CG01 | P1 | W07 | [issue-20261103-095305-625](../backlog/resolved/issue-20261103-095305-625-make-accepted-portal-byte-array-and-list-contracts.md) |
 | CG02 | P1 | W07 | [issue-20261103-095306-294](../backlog/resolved/issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md) |
 | CG03 | P1 | W07 | [issue-20261103-095306-992](../backlog/resolved/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) |
@@ -215,7 +215,7 @@ they are not additional newly scaffolded findings in this register.
   consumes PRT-05/PCG-10 helper corrections and ARCH-02 compatibility evidence alongside CG04–06.
 - [P09 replacement budgets](../backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md)
   consumes PRT-02's continuous replacement ownership before lifecycle qualification.
-- [P13 process-boundary consumers](../backlog/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md)
+- [P13 process-boundary consumers](../backlog/resolved/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md)
   joins PRT-01 signal and PRT-02/04 retirement evidence; abrupt-host-death acceptance remains separate.
 - [Portal implementation plan](../../superpowers/plans/2026-11-03-portal-developer-experience.md)
   owns P01/P10/P11; [adoption805](../backlog/issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md)

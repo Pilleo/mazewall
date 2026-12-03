@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.destroyForciblyWithDescendants
 import java.io.InputStream
 import java.time.Instant
@@ -18,7 +19,7 @@ internal interface PortalWorkerLaunchHandle {
     val isAlive: Boolean
     val output: InputStream
 
-    fun terminate()
+    fun terminate(deadline: Deadline? = null)
 
     fun awaitExit(
         timeout: Long,
@@ -35,7 +36,7 @@ internal class DirectPortalWorkerLaunch(
     override val isAlive: Boolean get() = child.isAlive
     override val output: InputStream get() = child.inputStream
 
-    override fun terminate() = child.destroyForciblyWithDescendants()
+    override fun terminate(deadline: Deadline?) = child.destroyForciblyWithDescendants()
 
     override fun awaitExit(
         timeout: Long,
@@ -55,9 +56,6 @@ internal class IsolatedPortalWorkerLaunch(
         process.info().startInstant().orElseThrow {
             IllegalArgumentException("isolated worker has no start identity")
         }
-    private val terminationRequested = java.util.concurrent.atomic
-        .AtomicBoolean()
-
     override val brokerPid: Long get() = receipt.brokerVisiblePid
     override val workerPid: Long get() = receipt.workerPid
     override val isolatedIdentity: PortalIsolatedLaunchIdentity get() = receipt.identity
@@ -65,9 +63,7 @@ internal class IsolatedPortalWorkerLaunch(
         get() = process.isAlive && process.info().startInstant().orElse(null) == start
     override val output: InputStream = InputStream.nullInputStream()
 
-    override fun terminate() {
-        if (terminationRequested.compareAndSet(false, true)) service.close()
-    }
+    override fun terminate(deadline: Deadline?) = service.retire(deadline)
 
     override fun awaitExit(
         timeout: Long,

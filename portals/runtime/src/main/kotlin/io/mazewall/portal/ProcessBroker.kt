@@ -31,8 +31,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Level
 import java.util.logging.Logger
+import kotlin.concurrent.withLock
 
 /**
  * Placement: pooled worker JVMs plus capability FDs. Not a USER_NOTIF supervisor.
@@ -70,7 +72,7 @@ public class ProcessBroker internal constructor(
 
     public companion object {
         private const val LIFECYCLE_POLL_SLICE_MS = 50
-        private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+        private const val WORKER_REAP_TIMEOUT_MS = 2_000L
         private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
 
         // The encoded value, immutable frame storage, write copy and native write buffer.
@@ -585,13 +587,13 @@ public class ProcessBroker internal constructor(
         workerOwnership.retireHandoffs(cleanup)
         if (startupToJoin?.count == 1L) {
             provisionalSlots.toList().forEach { slot ->
-                cleanup.attempt("provisional worker") { destroySlot(slot) }
+                cleanup.attempt("provisional worker") { destroySlot(slot, deadline) }
             }
         }
         val startupStopped = awaitBrokerStartup(startupToJoin, deadline)
-        workerOwnership.retireAllSlots(cleanup)
+        workerOwnership.retireAllSlots(cleanup, deadline)
         provisionalAttempts.toList().forEach { attempt ->
-            cleanup.attempt("startup acquisition") { retireStartupAttempt(attempt) }
+            cleanup.attempt("startup acquisition") { retireStartupAttempt(attempt, deadline) }
         }
         workerOwnership.retireHandoffs(cleanup)
         val operationsStopped = operations.await(deadline)
@@ -697,13 +699,16 @@ public class ProcessBroker internal constructor(
             }
         }
 
-        fun retireAllSlots(cleanup: CleanupCollector) {
+        fun retireAllSlots(
+            cleanup: CleanupCollector,
+            deadline: Deadline,
+        ) {
             val leftover = mutableListOf<WorkerSlot>()
             idle.drainTo(leftover)
             // Destroy checked-out slots too: a worker mid-call belongs to a broker that is gone.
             synchronized(trackedSlots) { leftover.addAll(trackedSlots) }
             leftover.addAll(provisionalSlots)
-            leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroySlot(slot) } }
+            leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroySlot(slot, deadline) } }
         }
 
         fun allOwnedResourcesRetired(cleanup: CleanupCollector): Boolean =
@@ -746,7 +751,7 @@ public class ProcessBroker internal constructor(
         try {
             check(active()) { "portal worker acquisition cancelled" }
             val server = ep?.let { sockets.createUnixServer(it.path) }
-            synchronized(attempt) { attempt.server = server }
+            attempt.retirementLock.withLock { attempt.server = server }
             check(active()) { "portal worker acquisition cancelled" }
             val instanceId = java.util.UUID.randomUUID()
             val parentSession = instanceId.toString().replace("-", "")
@@ -755,7 +760,7 @@ public class ProcessBroker internal constructor(
             val process = prepared.process
             val isolated = prepared.isolated
             val expectedGeneration = prepared.expectedGeneration
-            synchronized(attempt) { attempt.process = process }
+            attempt.retirementLock.withLock { attempt.process = process }
             val cgroup =
                 if (isolated == null) {
                     attempt.attachCgroup(cgroupController, cgroupRoot, process.brokerPid, workerProfile)
@@ -764,15 +769,15 @@ public class ProcessBroker internal constructor(
                 }
             check(active()) { "portal worker acquisition cancelled" }
             val pump = PortalWorkerOutput(process.output)
-            synchronized(attempt) { attempt.pump = pump }
+            attempt.retirementLock.withLock { attempt.pump = pump }
             val peer =
                 isolated?.workerSocket
                     ?: startupHandshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
-            synchronized(attempt) { attempt.peer = peer }
+            attempt.retirementLock.withLock { attempt.peer = peer }
             check(process.isAlive) { "portal worker exited during handshake" }
             check(active()) { "portal worker acquisition cancelled" }
             val channel = PortalChannel(peer, sockets, limits.maxRequestBytes, limits.maxResponseBytes, limits.maxCapabilities)
-            synchronized(attempt) {
+            attempt.retirementLock.withLock {
                 attempt.channel = channel
                 attempt.peer = null
             }
@@ -792,7 +797,7 @@ public class ProcessBroker internal constructor(
                 cgroup,
                 attempt.audit,
             )
-            synchronized(attempt) {
+            attempt.retirementLock.withLock {
                 check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
                 attempt.acquisitionFinished = true
                 provisionalSlots.add(slot)
@@ -809,7 +814,7 @@ public class ProcessBroker internal constructor(
                     PortalWorkerLifecycleState.STARTUP_FAILED,
                     detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS),
                 )
-            synchronized(attempt) { attempt.acquisitionFinished = true }
+            attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
             val cleanupFailure = runCatching { retireStartupAttempt(attempt) }.exceptionOrNull()
             attempt.pump?.snapshot()?.let { diagnostics ->
                 failure.addSuppressed(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
@@ -945,24 +950,26 @@ public class ProcessBroker internal constructor(
         }
     }
 
-    private fun retireStartupAttempt(attempt: StartupAttempt): Boolean {
-        synchronized(attempt) {
-            if (attempt.transferred) return true
+    private fun retireStartupAttempt(
+        attempt: StartupAttempt,
+        deadline: Deadline? = null,
+    ): Boolean =
+        attempt.retirementLock.withRetirementDeadline(deadline) {
+            if (attempt.transferred) return@withRetirementDeadline true
             attempt.retirementRequested = true
             val cleanup = CleanupCollector()
-            startupRetirement.retireChannel(attempt, cleanup)
-            startupRetirement.retireProcess(attempt, cleanup)
+            startupRetirement.retireChannel(attempt, cleanup, deadline)
+            startupRetirement.retireProcess(attempt, cleanup, deadline)
             startupRetirement.retireCgroup(attempt, cleanup)
-            startupRetirement.retirePump(attempt, cleanup)
+            startupRetirement.retirePump(attempt, cleanup, deadline)
             startupRetirement.retireServer(attempt, cleanup)
             startupRetirement.retireEndpoint(attempt, cleanup)
             val outcome = cleanup.outcome()
             outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
             if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
             outcome.failureOrNull()?.let { throw it }
-            return attempt.fullyRetired
-        }
-    }
+            attempt.fullyRetired
+        } ?: false
 
     private inner class StartupHandshake {
         fun authorizeAndAwaitReady(
@@ -1119,19 +1126,16 @@ public class ProcessBroker internal constructor(
 
     // Each throw records an independent close result while preserving terminal native-close
     // semantics; collapsing them would risk retrying a descriptor whose integer was reused.
-    private fun destroySlot(slot: WorkerSlot): Boolean {
-        synchronized(slot) {
-            if (slot.fullyRetired) return true
+    private fun destroySlot(
+        slot: WorkerSlot,
+        deadline: Deadline? = null,
+    ): Boolean =
+        slot.retirementLock.withRetirementDeadline(deadline) {
+            if (slot.fullyRetired) return@withRetirementDeadline true
             val cleanup = CleanupCollector()
             if (!slot.channelRetired) {
                 cleanup.attempt("worker RPC channel") {
-                    try {
-                        slot.channel.close()
-                        slot.channelRetired = true
-                    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                        slot.channelRetired = true
-                        raiseBrokerFailure(terminal)
-                    }
+                    terminalClose({ slot.channel.retire(deadline) }) { slot.channelRetired = true }
                 }
             }
             if (!slot.serverRetired) {
@@ -1140,25 +1144,21 @@ public class ProcessBroker internal constructor(
                     slot.serverRetired = true
                 } else {
                     cleanup.attempt("worker listener socket") {
-                        try {
-                            sockets.close(server)
-                            slot.serverRetired = true
-                        } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                            slot.serverRetired = true
-                            raiseBrokerFailure(terminal)
-                        }
+                        terminalClose({ sockets.close(server) }) { slot.serverRetired = true }
                     }
                 }
             }
             if (!slot.processDestroyed) {
                 cleanup.attempt("worker process") {
-                    slot.process.terminate()
+                    slot.process.terminate(deadline)
                     slot.processDestroyed = true
                 }
             }
             if (!slot.processReaped) {
                 cleanup.attempt("worker process reap") {
-                    check(slot.process.awaitExit(2, TimeUnit.SECONDS)) { "portal worker did not exit after forced termination" }
+                    check(slot.process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
+                        "portal worker did not exit after forced termination"
+                    }
                     slot.processReaped = true
                 }
             }
@@ -1171,9 +1171,7 @@ public class ProcessBroker internal constructor(
             if (!slot.pumpRetired) {
                 cleanup.attempt("worker output stream") { slot.process.output.close() }
                 cleanup.attempt("worker output pump") {
-                    slot.pump.thread.interrupt()
-                    slot.pump.thread.join(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
-                    check(!slot.pump.thread.isAlive) { "portal worker output pump did not exit" }
+                    check(awaitOutputPump(slot.pump.thread, deadline)) { "portal worker output pump did not exit" }
                     slot.pumpRetired = true
                 }
             }
@@ -1196,9 +1194,8 @@ public class ProcessBroker internal constructor(
                 if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
             }
             outcome.failureOrNull()?.let(::raiseBrokerFailure)
-            return slot.fullyRetired
-        }
-    }
+            slot.fullyRetired
+        } ?: false
 
     private class WorkerSlot(
         val process: PortalWorkerLaunchHandle,
@@ -1209,6 +1206,7 @@ public class ProcessBroker internal constructor(
         val cgroup: PortalCgroupHandle?,
         val audit: PortalAuditSession?,
     ) {
+        val retirementLock = ReentrantLock()
         val retired = CompletableFuture<Unit>()
         var channelRetired: Boolean = false
         var serverRetired: Boolean = false
@@ -1241,10 +1239,11 @@ public class ProcessBroker internal constructor(
         fun retireChannel(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             if (attempt.channelRetired) return
             val action: (() -> Unit)? = when {
-                attempt.channel != null -> ({ attempt.channel?.close() })
+                attempt.channel != null -> ({ attempt.channel?.retire(deadline) })
                 attempt.peer != null -> ({ attempt.peer?.let(sockets::close) })
                 else -> null
             }
@@ -1261,6 +1260,7 @@ public class ProcessBroker internal constructor(
         fun retireProcess(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             val process = attempt.process
             if (!attempt.processDestroyed) {
@@ -1269,14 +1269,16 @@ public class ProcessBroker internal constructor(
                     attempt.processReaped = true
                 } else if (process != null) {
                     cleanup.attempt("provisional worker process") {
-                        process.terminate()
+                        process.terminate(deadline)
                         attempt.processDestroyed = true
                     }
                 }
             }
             if (!attempt.processReaped && process != null) {
                 cleanup.attempt("provisional worker process reap") {
-                    check(process.awaitExit(2, TimeUnit.SECONDS)) { "provisional portal worker did not exit" }
+                    check(process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
+                        "provisional portal worker did not exit"
+                    }
                     attempt.processReaped = true
                 }
             }
@@ -1302,6 +1304,7 @@ public class ProcessBroker internal constructor(
         fun retirePump(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             if (attempt.pumpRetired) return
             val pump = attempt.pump
@@ -1314,9 +1317,7 @@ public class ProcessBroker internal constructor(
                 cleanup.attempt("provisional worker output stream") { process.output.close() }
             }
             cleanup.attempt("provisional worker output pump") {
-                pump.thread.interrupt()
-                pump.thread.join(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
-                check(!pump.thread.isAlive) { "provisional portal worker output pump did not exit" }
+                check(awaitOutputPump(pump.thread, deadline)) { "provisional portal worker output pump did not exit" }
                 attempt.pumpRetired = true
             }
         }
@@ -1349,24 +1350,12 @@ public class ProcessBroker internal constructor(
                 attempt.endpointRetired = true
             }
         }
-
-        private inline fun terminalClose(
-            action: () -> Unit,
-            retired: () -> Unit,
-        ) {
-            try {
-                action()
-                retired()
-            } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                retired()
-                raiseBrokerFailure(terminal)
-            }
-        }
     }
 
     private class StartupAttempt(
         val endpoint: PrivateUnixEndpoint?,
     ) {
+        val retirementLock = ReentrantLock()
         var audit: PortalAuditSession? = null
         var auditCanary: java.nio.file.Path? = null
         var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
@@ -1417,7 +1406,7 @@ public class ProcessBroker internal constructor(
         ): PortalCgroupHandle? {
             val attached = controller.attachRequired(root, pid, profile)
             // Retain ownership before verification so rejection can reap the worker and remove its group.
-            synchronized(this) { cgroup = attached }
+            retirementLock.withLock { cgroup = attached }
             profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
             return attached
         }
@@ -1440,6 +1429,31 @@ internal data class BrokerCleanupFailure(
 )
 
 private fun raiseBrokerFailure(failure: Throwable): Nothing = throw failure
+
+private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+
+private fun awaitOutputPump(
+    pump: Thread,
+    deadline: Deadline?,
+): Boolean {
+    pump.interrupt()
+    val wait = deadline.retirementWaitMillis(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
+    if (wait > 0) pump.join(wait)
+    return !pump.isAlive
+}
+
+private inline fun terminalClose(
+    action: () -> Unit,
+    retired: () -> Unit,
+) {
+    try {
+        action()
+        retired()
+    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
+        retired()
+        raiseBrokerFailure(terminal)
+    }
+}
 
 private data class CloseOperation(
     val deadline: Deadline,
@@ -1513,7 +1527,7 @@ private fun awaitMaintenance(
     logger: Logger,
     deadline: Deadline,
 ): Boolean {
-    val waitMs = maxOf(deadline.remainingMillis().toLong(), 5_000L)
+    val waitMs = deadline.remainingMillis().toLong()
     val result = runCatching { maintenance.awaitTermination(waitMs, TimeUnit.MILLISECONDS) }
     if (result.exceptionOrNull() is InterruptedException) Thread.currentThread().interrupt()
     val stopped = result.getOrDefault(false)

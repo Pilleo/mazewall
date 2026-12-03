@@ -1,7 +1,7 @@
 ---
 title: "Qualify Portal process-boundary usage safeguards with real consumers"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc"
@@ -39,10 +39,10 @@ Portal developer-experience plan P13: executor-like syntax can hide copied value
 6. Use a surviving controller to SIGKILL an application-host subprocess during startup, idle, a held/non-returning guest call, after a call leaves non-daemon guest work, and with a worker stalled in a shutdown hook. Record acquired worker PID/start identities, bound observation and rescue cleanup, and distinguish library cleanup from any explicitly configured deployment supervisor.
 
 **Plan and scope:**
-- [Implementation plan P13](../../superpowers/plans/2026-11-03-portal-developer-experience.md#p13--qualify-safe-process-boundary-use-in-real-applications) and [usage safeguards](../designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards).
+- [Implementation plan P13](../../../superpowers/plans/2026-11-03-portal-developer-experience.md#p13--qualify-safe-process-boundary-use-in-real-applications) and [usage safeguards](../../designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards).
 - `PortalUsageSafeguardsIntegrationTest.kt` is a planned new fixture. Existing P01–P09 and CG issues own behavior changes; this task joins their evidence in runnable consumer guidance.
 - No automatic context/credential propagation, host callbacks, transaction/retry framework, spawn-per-call behavior or generic detection of application deadlocks.
-- Abrupt-host-death coverage is a qualification gap, not a reproduced orphaning defect: [the driver](../../../portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerDriver.kt) checks peer closure between dispatches, [main return](../../../portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt) need not end guest-created threads, and [the existing physical-lifetime test](../../../portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/WorkerPhysicalReceiptLifetimeTest.kt) retains a live parent to reap the worker. A failing control creates a scoped corrective blocker against the existing launch/broker/worker owner.
+- Abrupt-host-death coverage is a qualification gap, not a reproduced orphaning defect: [the driver](../../../../portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerDriver.kt) checks peer closure between dispatches, [main return](../../../../portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt) need not end guest-created threads, and [the existing physical-lifetime test](../../../../portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/WorkerPhysicalReceiptLifetimeTest.kt) retains a live parent to reap the worker. A failing control creates a scoped corrective blocker against the existing launch/broker/worker owner.
 
 **Acceptance:**
 - The worker reports a distinct PID and independent static/thread-local state; only the explicit context value crosses. Mutation snapshots work and unsupported live/callback shapes reject before launch.
@@ -54,7 +54,7 @@ Portal developer-experience plan P13: executor-like syntax can hide copied value
 - The guide covers every design-section-10 surprise and distinguishes enforced checks from application responsibilities; real kernel/delegation evidence is required for claimed controls.
 
 **Verification:**
-- [Junior implementation walkthrough: P13](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p13--real-consumer-usage-and-abrupt-host-death-qualification) defines all three process roles, validated barrier events, six control/scenario rows, acquisition-before-kill, finite observation/rescue, reparenting/identity hazards and failure triage. Suggested test budgets are explicit fixture settings, not a new public cleanup guarantee; rescue outcomes remain separate from qualification.
+- [Junior implementation walkthrough: P13](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p13--real-consumer-usage-and-abrupt-host-death-qualification) defines all three process roles, validated barrier events, six control/scenario rows, acquisition-before-kill, finite observation/rescue, reparenting/identity hazards and failure triage. Suggested test budgets are explicit fixture settings, not a new public cleanup guarantee; rescue outcomes remain separate from qualification.
 - Run `PortalUsageSafeguardsIntegrationTest`, relevant generated-source cases and strict packaged Java/Kotlin consumers. Retain real child identity, physical close, abrupt-host-death and required-denial evidence, including the controller's final rescue/cleanup outcome.
 - Run `./gradlew build`, backlog/reference and whitespace checks at implementation completion; do not close native qualification on mocked or skipped controls.
 
@@ -65,8 +65,8 @@ main process and the acquired worker identity before each signal. Startup,
 idle, held call, lingering thread and stalled shutdown hook all physically
 retired the worker within ten seconds of observed host death. The stalled hook
 took approximately five seconds. The controller observed cgroup removal in all
-cases without rescue, including the graceful control. The wider consumer and
-usage safeguards in this issue still need qualification.
+cases without rescue, including the graceful control. The consumer qualification below covers the application
+usage safeguards.
 
 ## Consumer and deployment evidence (2026-12-03)
 
@@ -90,7 +90,7 @@ cgroup retired on close. VM JUnit receipts are under `build/issue562/receipts/`.
 
 The five P01 memory shapes measured host-plus-worker RSS and PSS. The guide
 records the process totals and identifies the scope of the cgroup observations.
-[Usage and memory guide](../../guides/portal-service-isolation.md#usage-rules-that-differ-from-threads)
+[Usage and memory guide](../../../guides/portal-service-isolation.md#usage-rules-that-differ-from-threads)
 
 The JDK 25 BASELINE and CONFINED build lanes passed. The Docker rerun verified
 all 42 confined tests with zero skips. Logs are under `build/issue562/`.
@@ -99,17 +99,19 @@ all 42 confined tests with zero skips. Logs are under `build/issue562/`.
 
 PRT-01 has JDK 25 evidence for harmless cross-process signal refusal and
 same-worker delivery, interruption, and GC.
-[PRT-01 resolution](resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
+[PRT-01 resolution](issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
 
-[PRT-02](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
-needs retained replacement ownership across close/failed reap;
-[PRT-04](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md)
-still needs one close budget across maintenance and multiple worker retirement
-waits. `awaitMaintenance` uses a five-second minimum even for a shorter close
-deadline, and worker output pumps use per-owner join timeouts. Keep #562 open
-until the broker applies one deadline and the bounded-close control verifies
-retry of any retained cleanup. The systemd host-death evidence above covers its
-own supervisor-controlled retirement path.
+[PRT-02](../issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
+has a real broker integration control for retention after a retryable cleanup
+failure. The [PRT-04 resolution](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) verifies one close deadline
+across maintenance and worker reaps, with retry of the same retained owners.
+The systemd cases cover supervisor-controlled worker retirement after host death.
+
+The close-fix candidate based on `2b9c1fdd5` passed the JDK 25 BASELINE and
+CONFINED build lanes and repeated the published Java/Kotlin usage, digest,
+stateful counter, scoped-grant and memory controls. On the disposable VM, the
+dedicated launcher, six systemd host-death cases and 16 delegated cgroup cases
+passed with zero skips. Logs and receipts are under `build/issue562-close/`.
 
 ---
 <!-- id: issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w  file: issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md -->

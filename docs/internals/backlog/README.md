@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 350 | *Total Resolved Issues:* 863
+*Total Active Issues:* 348 | *Total Resolved Issues:* 865
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -278,7 +278,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-113654-623](resolved/issue-20261103-113654-623-reject-x32-syscall-numbers-before-native-seccomp-p.md) | Reject x32 syscall numbers before native seccomp policy dispatch (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-115030-497](resolved/issue-20261103-115030-497-preserve-safe-prctl-argument-allowances-under-expl.md) | Preserve safe prctl argument allowances under explicit syscall denial (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-101536-305](resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Expose and validate aggregate Portal capacity before worker startup (resolved 2026-12-02) | high | portal-runtime |
-| [issue-20261103-101536-562](issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md) | Qualify Portal process-boundary usage safeguards with real consumers | high | portal-runtime |
+| Archived [issue-20261103-101536-562](resolved/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md) | Qualify Portal process-boundary usage safeguards with real consumers | high | portal-runtime |
 | Archived [issue-20261103-101247-569](resolved/issue-20261103-101247-569-add-a-standalone-ordinary-jvm-hotspot-observation-.md) | Add a standalone ordinary-JVM HotSpot observation example | high | core |
 | Archived [issue-20261103-095305-625](resolved/issue-20261103-095305-625-make-accepted-portal-byte-array-and-list-contracts.md) | Make accepted Portal byte-array and list contracts generate compilable Kotlin (resolved 2026-11-21) | high | portal-codegen |
 | Archived [issue-20261103-095306-294](resolved/issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md) | Validate complete Portal DTO shapes before source emission (resolved 2026-11-21) | high | portal-codegen |
@@ -601,7 +601,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in](resolved/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md) | Publish portable verified worker resources with independent dependency closure | high | core |
 | [issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug](issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md) | Own prepared Portal invocation cancellation through physical retirement | high | core |
 | [issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am](issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am.md) | Prevent stateful Portal worker recreation after ambiguous loss | high | core |
-| [issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) | Expose finite Portal worker admission deadlines and transport limits | high | core |
+| Archived [issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an](resolved/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) | Expose finite Portal worker admission deadlines and transport limits | high | core |
 | [issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl](issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl.md) | Own Portal broker acquisition and retain failed close resources transactionally | high | core |
 | [issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo](issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo.md) | Freeze Portal runtime configuration before lazy worker startup | high | core |
 | [issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina](issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina.md) | Make stateful Portal admission atomic with terminal state loss | high | core |

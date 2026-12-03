@@ -234,7 +234,9 @@ remote business exceptions (`PortalRemoteCallException`) and post-wire trusted D
 failures preserve their exact exception identity and keep healthy workers reusable. Worker events after `Stopped` produce a
 `PostTerminalObservation` without another send or close effect. The single worker evaluator
 owns dispatch-result transitions. Resource cleanup shares platform's fatal-first,
-identity-deduplicating failure fold while each owner retains its own cleanup deadlines.
+identity-deduplicating failure fold. Each broker close attempt uses one deadline
+for joins, reaping, and retirement locks across all its owners. Cleanup that
+exceeds that deadline remains owned for a subsequent close attempt.
 
 ```
 Broker JVM                         Worker JVM (pool member)

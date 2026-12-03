@@ -12,6 +12,7 @@ import io.mazewall.platform.socket.SocketManager
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -1091,6 +1092,113 @@ class ProcessBrokerIntegrationTest {
             }
             assertEquals(3, broker.spawnedWorkers(), "one worker should replace the reaped corpse")
         }
+    }
+
+    @Test
+    fun `close deadline bounds held replacement maintenance and allows retry`() {
+        val entered = CountDownLatch(1)
+        val release = CompletableFuture<Unit>()
+        val receipts = ChildReceipts()
+        val launcher = object : ProcessLauncher by receipts {
+            override fun startProcess(
+                args: List<String>,
+                redirectErrorStream: Boolean,
+                preparation: io.mazewall.platform.process.JvmLaunchPreparation,
+            ): Process {
+                if (receipts.children.isNotEmpty()) {
+                    entered.countDown()
+                    release.orTimeout(10, TimeUnit.SECONDS).join()
+                    Thread.interrupted()
+                }
+                return receipts.startProcess(args, redirectErrorStream, preparation)
+            }
+        }
+        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(closeTimeoutMs = 100))
+        var close: CompletableFuture<Throwable?>? = null
+        try {
+            broker.start()
+            broker.crashIdleWorkerProcess()
+            assertThrows(PortalCallException::class.java) { broker.echo("trigger replacement") }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            close = CompletableFuture.supplyAsync { runCatching { broker.close() }.exceptionOrNull() }
+            assertTrue(close.get(2, TimeUnit.SECONDS) is IncompleteBrokerCleanupException)
+            assertTrue(broker.lifecycleState() is ProcessBrokerLifecycle.Failed)
+        } finally {
+            release.complete(Unit)
+            close?.get(10, TimeUnit.SECONDS)
+            awaitCondition(java.time.Duration.ofSeconds(5), "replacement acquisition settles") {
+                broker.provisionalWorkers() == 0
+            }
+            broker.close()
+        }
+        assertEquals(ProcessBrokerLifecycle.Closed, broker.lifecycleState())
+        assertTrue(receipts.children.none(Process::isAlive))
+    }
+
+    @Test
+    fun `close deadline is shared across delayed worker reaps and retries the same owners`() {
+        val release = CountDownLatch(1)
+        val receipts = ChildReceipts()
+        val waits = java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger>()
+        val reapBudgets = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val closeBudgetMs = 100L
+        val launcher = object : ProcessLauncher by receipts {
+            override fun startProcess(
+                args: List<String>,
+                redirectErrorStream: Boolean,
+                preparation: io.mazewall.platform.process.JvmLaunchPreparation,
+            ): Process {
+                val child = receipts.startProcess(args, redirectErrorStream, preparation)
+                return object : Process() {
+                    override fun getOutputStream() = child.outputStream
+
+                    override fun getInputStream() = child.inputStream
+
+                    override fun getErrorStream() = child.errorStream
+
+                    override fun waitFor() = child.waitFor()
+
+                    override fun waitFor(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ): Boolean {
+                        waits.computeIfAbsent(child.pid()) { AtomicInteger() }.incrementAndGet()
+                        reapBudgets.add(unit.toMillis(timeout))
+                        return release.await(timeout, unit) && child.waitFor(0, TimeUnit.MILLISECONDS)
+                    }
+
+                    override fun exitValue() = child.exitValue()
+
+                    override fun destroy() = child.destroy()
+
+                    override fun destroyForcibly() = apply { child.destroyForcibly() }
+
+                    override fun isAlive() = child.isAlive
+
+                    override fun toHandle() = child.toHandle()
+
+                    override fun pid() = child.pid()
+                }
+            }
+        }
+        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(workers = 2, closeTimeoutMs = closeBudgetMs))
+        var close: CompletableFuture<Throwable?>? = null
+        try {
+            broker.start()
+            close = CompletableFuture.supplyAsync { runCatching { broker.close() }.exceptionOrNull() }
+            assertNotNull(close.get(2, TimeUnit.SECONDS))
+            assertEquals(2, broker.trackedWorkers())
+            assertEquals(receipts.children.map(Process::pid).toSet(), waits.keys)
+            assertEquals(2, reapBudgets.size)
+            assertTrue(reapBudgets.sum() <= closeBudgetMs, "worker reaps refreshed the close budget: $reapBudgets")
+        } finally {
+            release.countDown()
+            close?.get(10, TimeUnit.SECONDS)
+            broker.close()
+        }
+        assertEquals(ProcessBrokerLifecycle.Closed, broker.lifecycleState())
+        assertTrue(receipts.children.none(Process::isAlive))
+        assertTrue(waits.values.all { it.get() == 2 })
     }
 
     @Test

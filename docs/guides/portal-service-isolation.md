@@ -338,6 +338,8 @@ application deliberately copies or grants across the Portal boundary.
 - Reuse one application-owned runtime and its bindings. Each isolation group has
   its own worker pool; creating a runtime per request repeats startup and caches.
   Close the runtime at application shutdown and retain failed cleanup for retry.
+  Each broker close attempt shares its configured deadline across cleanup waits
+  for its workers. Retry incomplete cleanup through the same runtime.
 - Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(ids)`
   to start specific groups. The returned health lists workers that reached readiness.
   Warm-up starts workers and constructs their services. It does not call application

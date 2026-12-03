@@ -305,9 +305,10 @@ release matrix on the published candidate revision.
 [#762 qualification](resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
 
 The #562 working candidate adds packaged Java and Kotlin usage checks and
-repeats delegated-resource and supervisor cleanup controls on JDK 25. The
-shared broker close budget remains a qualification gap under PRT-04.
-[#562 consumer and deployment evidence](issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md#consumer-and-deployment-evidence-2026-12-03)
+repeats delegated-resource and supervisor cleanup controls on JDK 25. PRT-04
+is resolved with a shared close deadline and retained-owner retry evidence.
+Carry those controls into the published-candidate matrix.
+[#562 consumer and deployment evidence](resolved/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md#consumer-and-deployment-evidence-2026-12-03)
 
 ---
 <!-- id: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat  file: issue-20261202-003839-158-qualify-the-portal-m1-release-on-a-single-candidat.md -->

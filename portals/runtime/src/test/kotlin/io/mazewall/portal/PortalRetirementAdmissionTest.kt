@@ -24,8 +24,56 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 class PortalRetirementAdmissionTest {
+    @Test
+    fun `retirement lock expires while held and preserves interruption`() {
+        val lock = ReentrantLock()
+        Executors.newSingleThreadExecutor().use { executor ->
+            lock.lock()
+            try {
+                val check = executor.submit<Boolean> {
+                    val expired = lock.withRetirementDeadline(Deadline.afterMillis(20)) { error("retirement entered a held lock") }
+                    assertNull(expired)
+                    Thread.currentThread().interrupt()
+                    assertThrows(InterruptedException::class.java) {
+                        lock.withRetirementDeadline(Deadline.afterMillis(1_000)) { error("interrupted retirement entered a held lock") }
+                    }
+                    Thread.interrupted()
+                }
+                assertTrue(check.get(2, TimeUnit.SECONDS))
+            } finally {
+                lock.unlock()
+            }
+        }
+        assertEquals("retried", lock.withRetirementDeadline(Deadline.afterMillis(0)) { "retried" })
+    }
+
+    @Test
+    fun `isolated worker termination retries the same service channel after a pre-native failure`() {
+        var attempts = 0
+        val failure = IOException("before service channel close")
+        val sockets = object : SocketManager by RealSocketManager {
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                if (++attempts == 1) throw failure
+                RealSocketManager.close(fd)
+            }
+        }
+        withPair(sockets) { channel, socket, _ ->
+            val digest = "a".repeat(64)
+            val pid = ProcessHandle.current().pid()
+            val receipt = PortalIsolatedLaunchReceipt(java.util.UUID.randomUUID(), pid, pid, PortalWorkerGeneration(digest, digest, digest), digest)
+            val launch = IsolatedPortalWorkerLaunch(receipt, channel)
+            assertSame(failure, assertThrows(IOException::class.java) { launch.terminate(Deadline.afterMillis(100)) })
+            assertTrue(isLive(socket.value))
+            launch.terminate(Deadline.afterMillis(100))
+            launch.terminate(Deadline.afterMillis(100))
+            assertEquals(2, attempts)
+            assertFalse(isLive(socket.value))
+        }
+    }
+
     @Test
     fun `socket retirement retries a pre-native failure while admission stays closed`() {
         var attempts = 0
