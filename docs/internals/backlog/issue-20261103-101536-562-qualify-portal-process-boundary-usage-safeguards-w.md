@@ -68,6 +68,33 @@ took approximately five seconds. The controller observed cgroup removal in all
 cases without rescue, including the graceful control. The wider consumer and
 usage safeguards in this issue still need qualification.
 
+## Consumer and deployment evidence (2026-12-03)
+
+The published-plugin fixture ran Java and Kotlin on OpenJDK 25.0.5.1 using
+matching MazeWall publications based on `5e8aafd8a`. Both consumers observed an
+owned worker PID, independent static and thread-local state, explicit
+correlation data, submit-time snapshots with dispatch held, service instance
+reuse, and physical retirement. The digest, stateful counter, and scoped-grant
+consumers passed with reviewed locks. Code generation rejected a live stream
+and host callback. The two-worker runtime test held both replies to verify
+independently persistent service graphs, and the capacity tests covered
+pre-launch budget rejection.
+
+The disposable VM ran all six systemd host-death cases and all 16 delegated
+launch-profile cases on OpenJDK 25.0.5.1 and Linux 7.0.0-44 with zero skips.
+The host-death controller observed exact child and cgroup retirement without
+rescue. In a systemd-owned 2 GiB parent unit with CPU, memory, process and I/O
+delegation, the 256 MiB worker cgroup retained an 8 MiB allocation. Its measured
+usage increased from 9,158,656 to 17,809,408 bytes and the owned worker and
+cgroup retired on close. VM JUnit receipts are under `build/issue562/receipts/`.
+
+The five P01 memory shapes measured host-plus-worker RSS and PSS. The guide
+records the process totals and identifies the scope of the cgroup observations.
+[Usage and memory guide](../../guides/portal-service-isolation.md#usage-rules-that-differ-from-threads)
+
+The JDK 25 BASELINE and CONFINED build lanes passed. The Docker rerun verified
+all 42 confined tests with zero skips. Logs are under `build/issue562/`.
+
 ## Repository review acceptance links — 2026-11-04 (P13)
 
 PRT-01 has JDK 25 evidence for harmless cross-process signal refusal and
@@ -77,10 +104,12 @@ same-worker delivery, interruption, and GC.
 [PRT-02](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
 needs retained replacement ownership across close/failed reap;
 [PRT-04](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md)
-needs one close budget across maintenance and multiple worker retirement waits.
-Compiled ALLOW verdicts and source interleavings establish the reported defects,
-not passing native delivery/retirement controls. Retain the separate abrupt-host-death
-matrix above; signal isolation and normal close do not establish that guarantee.
+still needs one close budget across maintenance and multiple worker retirement
+waits. `awaitMaintenance` uses a five-second minimum even for a shorter close
+deadline, and worker output pumps use per-owner join timeouts. Keep #562 open
+until the broker applies one deadline and the bounded-close control verifies
+retry of any retained cleanup. The systemd host-death evidence above covers its
+own supervisor-controlled retirement path.
 
 ---
 <!-- id: issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w  file: issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md -->

@@ -202,6 +202,18 @@ class PortalStubGeneratorTest {
     }
 
     @Test
+    fun `host callback is rejected at generate time`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalStubGenerator.generate(HostCallbackService::class.java)
+        }
+        assertTrue(failure.message.orEmpty().contains("java.lang.Runnable"))
+    }
+
+    interface HostCallbackService {
+        fun run(callback: Runnable): Int
+    }
+
+    @Test
     fun `common immutable scalar values are generated as bounded string values`() {
         val files = PortalStubGenerator.generate(CommonScalarService::class.java)
         val stub = files.single { it.name == "CommonScalarServicePortalStub" }.toString()

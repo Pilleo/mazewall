@@ -452,6 +452,17 @@ class RequiredWorkerLaunchProfileTest {
             assertEquals(1, broker.spawnedWorkers())
             assertEquals(requireNotNull(attached).toString(), broker.cgroupUsage.single().directory)
             assertEquals("GUEST_ENTERED:approved:null", broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList()).toString(Charsets.UTF_8))
+            val group = requireNotNull(attached)
+            val before = Files.readString(group.resolve("memory.current")).trim().toLong()
+            val retained = broker.call(PortalMethod.Generated(102030), byteArrayOf(42), emptyList()).toString(Charsets.UTF_8)
+            assertEquals("RETAINED_BYTES=8388608", retained)
+            val current = Files.readString(group.resolve("memory.current")).trim().toLong()
+            val peakFile = group.resolve("memory.peak")
+            val peak = if (Files.notExists(peakFile)) null else Files.readString(peakFile).trim().toLong()
+            assertTrue(current in 1..268435456)
+            if (peak != null) assertTrue(peak >= current)
+            assertTrue("oom_kill 0" in Files.readAllLines(group.resolve("memory.events")))
+            println("CGROUP_BOUNDED_MEMORY pid=${requireNotNull(receipts.child).pid()} $retained before=$before current=$current peak=$peak")
             println("CGROUP_READY_AND_GUEST pid=${requireNotNull(receipts.child).pid()} resources=${PortalParentResources.measure(requireNotNull(receipts.child).pid(), true)}")
         }
         receipts.assertRetired()
@@ -792,13 +803,22 @@ class RequiredWorkerLaunchProfileTest {
                 }
                 public interface Contract { String region(); }
                 public static class Guest implements Contract {
+                    private byte[] sample;
                     public Guest() { System.out.println("GUEST_ENTERED"); System.out.flush(); }
                     public String region() { return System.getenv("MAZEWALL_DEPLOYMENT_REGION"); }
+                    public int retainSample() {
+                        sample = new byte[8 * 1024 * 1024];
+                        java.util.Arrays.fill(sample, (byte) 1);
+                        return sample.length;
+                    }
                 }
                 public static class Dispatcher {
                     public static final Dispatcher INSTANCE = new Dispatcher();
                     public int[] getMETHOD_IDS() { return new int[] {102030}; }
                     public byte[] handle(Contract guest, PortalMethod.Generated method, byte[] payload, java.util.List<?> fds) {
+                        if (payload.length == 1 && payload[0] == 42) {
+                            return ("RETAINED_BYTES=" + ((Guest) guest).retainSample()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        }
                         if (payload.length != 0) return guest.region().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                         return ("GUEST_ENTERED:" + System.getenv("$APPROVED") + ":" + System.getenv("$HOST")).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                     }

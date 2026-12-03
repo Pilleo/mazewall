@@ -31,7 +31,9 @@ dependencyLocking {
 }
 def conventions = providers.gradleProperty('portalConventions').isPresent()
 def stateful = providers.gradleProperty('portalStateful').isPresent()
+def usage = providers.gradleProperty('portalUsageSafeguards').isPresent()
 assert !stateful || conventions : 'Use -PportalConventions with -PportalStateful'
+assert !usage || conventions : 'Use -PportalConventions with -PportalUsageSafeguards'
 def digestServices = ['digest']
 if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
     digestServices.add('digest-secondary')
@@ -56,9 +58,38 @@ if (conventions) {
                     policyProfile.set('portal-compute')
                 }
             }
+            if (usage) {
+                register('usage-safeguards') {
+                    contractName.set('fixture.UsageSafeguards')
+                    implementationName.set('fixture.UsageSafeguardsWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set('portal-compute')
+                }
+            }
         }
     }
     sourceSets.portalApi.java.srcDir('src/api/java')
+    if (usage) {
+        sourceSets.portalApi.java.srcDir('src/usage/api')
+        sourceSets.portalWorker.java.srcDir('src/usage/worker')
+        sourceSets.main.java.srcDir('src/usage/java')
+        kotlin.sourceSets.main.kotlin.srcDir('src/usage/kotlin')
+        def usageChecks = [java: 'fixture.JavaUsageSafeguards', kotlin: 'fixture.KotlinUsageSafeguardsKt'].collect { language, entryPoint ->
+            tasks.register("verify${language.capitalize()}UsageSafeguards", JavaExec) {
+                dependsOn tasks.jar
+                mainClass = entryPoint
+                classpath = files(tasks.jar) + configurations.runtimeClasspath
+                jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+                def nativeDirectory = new File(evidence, "native-usage-$language")
+                doFirst { nativeDirectory.mkdirs() }
+                workingDir = nativeDirectory
+                timeout = Duration.ofMinutes(2)
+            }
+        }
+        tasks.register('verifyPublishedUsageSafeguards') {
+            dependsOn usageChecks
+        }
+    }
     if (stateful) {
         sourceSets.portalApi.java.srcDir('src/stateful/api')
         sourceSets.portalWorker.java.srcDir('src/stateful/worker')

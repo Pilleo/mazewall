@@ -361,6 +361,17 @@ application deliberately copies or grants across the Portal boundary.
   and values. Neither admission counts nor encoded frame limits bound objects the
   application keeps reachable after completion.
 
+| Situation | Portal behavior | Application responsibility |
+|---|---|---|
+| Sharing one runtime | Bindings in a group reuse its workers and their separate service graphs. | Own the runtime for the application lifetime. Keep request-specific authorization out of caches and use a separate group for a separate trust domain. |
+| Passing request context | Generated submissions snapshot values. Each process owns its static fields and thread locals. | Pass the required correlation context explicitly, verify its meaning at the trust boundary, and keep host codec and constructor work bounded. |
+| Reading a host file | A declared read grant transfers bounded access through an owned file descriptor. | Grant only the intended root and recipient. Scope the handle to the call and close it when finished. |
+| Receiving a failure | Completion evidence distinguishes calls that never started, completed business errors, and unknown completion. | Base any retry on application idempotency. Wait for execution end or finish cleanup before treating capacity as released. |
+| Controlling memory | Admission, frame, heap, and cgroup limits protect different parts of the deployment. | Set a finite producer and result window, release consumed values, and size the whole deployment from measurements. |
+
+The packaged Java and Kotlin usage checks exercise context, snapshots, reuse, and
+worker retirement. [Runnable consumer fixture](../../tests/consumers/portal-plugin/README.md#process-boundary-usage-check)
+
 ### Trusting a worker reply
 
 Treat worker results and reported errors as untrusted data. Portal checks
@@ -505,6 +516,25 @@ Use small measured pools, bounded result windows, compact DTOs and worker-local
 intermediate computation. RSS sums can double-count shared pages; report PSS and
 cgroup usage with their scope. See the [memory model and measurement plan](../internals/designs/portal/portal-developer-experience.md#11-memory-model-and-aggregate-capacity)
 for the capacity contract and measurement limits.
+
+The packaged digest fixture measured these approximate warm-idle totals on
+OpenJDK 25.0.5.1 and Linux 7.3.7. Each row sums samples from the host JVM and
+its workers. RSS can count shared pages more than once.
+
+| Groups × workers per group | Summed PSS | Summed RSS |
+|---|---:|---:|
+| Host only, across runs | 36–41 MiB | 61–66 MiB |
+| 1 × 1 | 180 MiB | 231 MiB |
+| 1 × 2 | 273 MiB | 350 MiB |
+| 1 × 4 | 446–448 MiB | 576–577 MiB |
+| 2 × 1 | 277–279 MiB | 355–356 MiB |
+| 2 × 2 | 454–455 MiB | 584–585 MiB |
+
+These are samples from one workload with the 64 MiB per-worker JVM heap cap.
+The host run shared a cgroup with other processes, so the table uses process
+samples. The separately delegated launch test measures its owned cgroup
+under configured child and parent ceilings. Reproduce the process sampling
+with the [memory matrix](../../tests/consumers/portal-plugin/README.md#matched-digest-comparison).
 
 ## Lifecycle and failure semantics
 

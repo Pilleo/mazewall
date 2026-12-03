@@ -24,10 +24,27 @@ class ValidatedReplyServicePortalStub(
                 val reader = PortalCodec.Reader(bytes, "io.mazewall.portal.ValidatedReplyService.call.return")
                 val decoded = reader.string()
                 reader.requireExhausted()
+                beforeReplyRelease.get()?.invoke()
                 decoded
             }
         if (value == "invalid-dto") throw IllegalArgumentException("rejected by dto")
         return value
+    }
+
+    internal companion object {
+        private val beforeReplyRelease = ThreadLocal<() -> Unit>()
+
+        fun <T> holdReplyWhile(
+            beforeRelease: () -> Unit,
+            call: () -> T,
+        ): T {
+            beforeReplyRelease.set(beforeRelease)
+            return try {
+                call()
+            } finally {
+                beforeReplyRelease.remove()
+            }
+        }
     }
 }
 

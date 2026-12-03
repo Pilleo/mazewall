@@ -94,6 +94,26 @@ then terminates its owned worker, checks terminal state loss and rejection of
 later calls, and confirms that explicitly opening a fresh runtime starts a new
 counter at zero.
 
+## Process-boundary usage check
+
+Use the copied fixture with `-PportalConventions -PportalUsageSafeguards`.
+Generate its dependency locks with `--write-locks`, then run without lock
+rewriting on JDK 25.
+
+```bash
+./gradlew -p "$fixture" \
+  "-PconsumerRepository=$repository" "-PconsumerVersion=$version" \
+  "-PconsumerEvidence=$evidence" -PportalConventions -PportalUsageSafeguards \
+  verifyPublishedPlugin verifyPublishedUsageSafeguards
+```
+
+Both entry points run typed calls from the packaged host JAR, verify the
+owned worker PID, and observe physical retirement on close. They set host
+static and thread-local markers, pass an explicit correlation DTO, and mutate
+its input array immediately after submit. The worker observes its own markers
+and the original bytes. Follow-up calls reuse the worker and its service
+instance while carrying their own authorization field.
+
 ## Opt-in Landlock audit probe
 
 On a JDK 25 Linux deployment with an operator-configured audit collector,
