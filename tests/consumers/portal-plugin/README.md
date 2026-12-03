@@ -83,6 +83,17 @@ run `verifyPublishedScopedGrant`. It exercises transfer with a matching grant
 through both legacy and typed generated calls and checks pre-dispatch rejection
 of wrong-root, wrong-recipient, foreign-runtime, and unscoped descriptors.
 
+## Stateful counter check
+
+On JDK 25, add `-PportalConventions -PportalStateful` and run
+`verifyPublishedStatefulCounter` against the staged repository. Use a separate
+fixture copy with its own locks. The Java counter and its Kotlin host use scalar
+operations and the generated Portal bindings. The fixture checks FIFO submission
+from one caller, business-error recovery, and cancellation before dispatch. It
+then terminates its owned worker, checks terminal state loss and rejection of
+later calls, and confirms that explicitly opening a fresh runtime starts a new
+counter at zero.
+
 ## Opt-in Landlock audit probe
 
 On a JDK 25 Linux deployment with an operator-configured audit collector,

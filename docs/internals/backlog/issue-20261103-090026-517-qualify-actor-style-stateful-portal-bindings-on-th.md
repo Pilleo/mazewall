@@ -54,5 +54,15 @@ Portal developer-experience plan P07: expose predictable state affinity and seri
 - Run affected runtime/worker unit tests and `./gradlew :portals:runtime:integrationTest --tests '*PortalStatefulQueueIntegrationTest'` with real state-loss/physical-close controls.
 - Run P01's state-locality comparison, `./gradlew build`, backlog validation and whitespace checks.
 
+## Published counter checkpoint (2026-12-03)
+
+The [independent staged consumer](../../../tests/consumers/portal-plugin/README.md#stateful-counter-check)
+passed on JDK 25 with fresh and unchanged locks. A generated singleton counter
+returned 1, 2, and 3 from one worker, preserved state after a business error
+and queued cancellation, and reported terminal state loss after worker exit.
+Later calls failed before dispatch and a new runtime started at the initial
+count. Remaining qualification includes same-group collaborator sharing,
+independent stateless caches, and the P01 locality comparison.
+
 ---
 <!-- id: issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th  file: issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md -->

@@ -355,6 +355,17 @@ with `PortalStateLostException`; `PortalRuntime.health()` reports the group as
 `STATE_LOST`. Stateless capacity replacement never replays an indeterminate
 call.
 
+For a `STATEFUL_SINGLETON` service, reuse a generated binding and submit through
+its queue when one caller needs enqueue order. For example, three successive
+`increment.submit(Unit)` calls on a fresh counter return 1, 2, and 3 from the
+same worker. A cancelled queued call that reports `ExecutionEnd.NotStarted` leaves
+that worker's state usable. A returned business error leaves the worker available.
+
+After worker loss, stop submitting to the failed group. Reconcile any
+unknown-completion operation with application-owned state, then open a fresh
+runtime and initialize the replacement group from an authoritative source. A new
+counter begins empty. See the [published counter example](../../tests/consumers/portal-plugin/README.md#stateful-counter-check).
+
 `PortalCallException.evidence` distinguishes a call that did not start, one
 that completed with a remote reply, and one with unknown completion. Treat an
 unknown completion as an application-level decision point, not a retry signal.

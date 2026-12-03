@@ -30,6 +30,8 @@ dependencyLocking {
     lockMode = LockMode.STRICT
 }
 def conventions = providers.gradleProperty('portalConventions').isPresent()
+def stateful = providers.gradleProperty('portalStateful').isPresent()
+assert !stateful || conventions : 'Use -PportalConventions with -PportalStateful'
 def digestServices = ['digest']
 if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
     digestServices.add('digest-secondary')
@@ -46,9 +48,32 @@ if (conventions) {
                     policyProfile.set('portal-compute')
                 }
             }
+            if (stateful) {
+                register('stateful-counter') {
+                    contractName.set('fixture.Counter')
+                    implementationName.set('fixture.CounterWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATEFUL_SINGLETON)
+                    policyProfile.set('portal-compute')
+                }
+            }
         }
     }
     sourceSets.portalApi.java.srcDir('src/api/java')
+    if (stateful) {
+        sourceSets.portalApi.java.srcDir('src/stateful/api')
+        sourceSets.portalWorker.java.srcDir('src/stateful/worker')
+        kotlin.sourceSets.main.kotlin.srcDir('src/stateful/kotlin')
+        tasks.register('verifyPublishedStatefulCounter', JavaExec) {
+            dependsOn tasks.jar
+            mainClass = 'fixture.StatefulCounterConsumerKt'
+            classpath = files(tasks.jar) + configurations.runtimeClasspath
+            jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+            def nativeDirectory = new File(evidence, 'native-stateful-counter')
+            doFirst { nativeDirectory.mkdirs() }
+            workingDir = nativeDirectory
+            timeout = Duration.ofMinutes(2)
+        }
+    }
     dependencies {
         portalApiImplementation "io.mazewall:runtime:$version"
     }
