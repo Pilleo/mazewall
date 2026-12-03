@@ -50,8 +50,25 @@ dependencyLocking {
     lockAllConfigurations()
 }
 
+abstract class SerdeCompilerArguments implements CommandLineArgumentProvider {
+    @Classpath abstract ConfigurableFileCollection getWorkerCompilePath()
+    @Classpath abstract ConfigurableFileCollection getSerdeProcessorPath()
+
+    @Override
+    Iterable<String> asArguments() {
+        [
+            "-Dfixture.serdeProcessorPath=${serdeProcessorPath.asPath}".toString(),
+            "-Dfixture.workerCompilePath=${workerCompilePath.asPath}".toString()
+        ]
+    }
+}
+
 test {
     useJUnitPlatform()
+    def compiler = objects.newInstance(SerdeCompilerArguments)
+    compiler.serdeProcessorPath.from(configurations.portalWorkerAnnotationProcessor)
+    compiler.workerCompilePath.from(configurations.portalWorkerCompileClasspath)
+    jvmArgumentProviders.add(compiler)
 }
 
 def packagedPersonCheck = tasks.register('verifyPackagedPersonWorker', JavaExec) {

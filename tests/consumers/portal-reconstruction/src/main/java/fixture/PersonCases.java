@@ -31,6 +31,12 @@ final class PersonCases {
             """);
     }
 
+    static byte[] undeclaredAccess() {
+        return utf8("""
+            {"firstName":"Avery","lastName":"Ng","age":37,"accessLevel":"REVIEWER"}
+            """);
+    }
+
     private static byte[] utf8(String json) {
         return json.getBytes(StandardCharsets.UTF_8);
     }

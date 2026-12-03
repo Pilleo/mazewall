@@ -1,13 +1,23 @@
 package fixture;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import io.micronaut.json.JsonMapper;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import io.micronaut.serde.ObjectMapper;
+import io.micronaut.serde.jackson.JacksonJsonMapper;
 import io.micronaut.serde.annotation.Serdeable;
 
 import java.io.IOException;
 
 public final class PersonParserWorker implements PersonParser {
-    private final JsonMapper mapper = JsonMapper.createDefault();
+    private final ObjectMapper mapper;
+
+    public PersonParserWorker() {
+        var selected = ObjectMapper.getDefault();
+        if (!(selected instanceof JacksonJsonMapper)) {
+            throw new IllegalStateException("The person parser requires Micronaut Serde Jackson");
+        }
+        mapper = selected;
+    }
 
     @Override
     public ParsedPerson parse(byte[] body) throws IOException {
@@ -16,6 +26,7 @@ public final class PersonParserWorker implements PersonParser {
     }
 
     @Serdeable.Deserializable
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public static final class Person {
         private String firstName;
         private String lastName;

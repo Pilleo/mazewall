@@ -15,6 +15,18 @@ import java.util.concurrent.TimeUnit;
 public final class PackagedPersonCheck {
     private static final int MAX_BODY_BYTES = 1024;
 
+    private enum HostAccess { VIEWER, REVIEWER }
+
+    private record PersonView(String displayLabel, HostAccess access) {
+        static PersonView from(PersonParser.ParsedPerson person, HostAccess authenticatedAccess) {
+            return new PersonView(person.lastName() + ", " + person.firstName(), authenticatedAccess);
+        }
+
+        boolean canReview() {
+            return access == HostAccess.REVIEWER;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         requireAbsent("fixture.PersonParserWorker");
         requireAbsent("io.micronaut.json.JsonMapper");
@@ -29,13 +41,15 @@ public final class PackagedPersonCheck {
             }
             var parser = runtime.get(PersonParser.class);
             expectResult(parser, PersonCases.ACCEPTED.getFirst());
-            expectRejectedAge(parser);
+            expectParserRejection(parser, PersonCases.invalidAge(), PersonCases.INVALID_AGE_FAILURE);
+            expectParserRejection(parser, PersonCases.undeclaredAccess(), "io.micronaut.serde.exceptions.SerdeException");
             expectOversizeRejection(parser);
             expectResult(parser, PersonCases.ACCEPTED.getLast());
             var projected = expectResult(parser, PersonCases.IGNORED_DISPLAY_LABEL);
-            var displayLabel = projected.lastName() + ", " + projected.firstName();
-            if (!"Ng, Avery".equals(displayLabel)) {
-                throw new AssertionError("incorrect host-derived label: " + displayLabel);
+            var viewer = PersonView.from(projected, HostAccess.VIEWER);
+            var reviewer = PersonView.from(projected, HostAccess.REVIEWER);
+            if (!"Ng, Avery".equals(viewer.displayLabel()) || viewer.canReview() || !reviewer.canReview()) {
+                throw new AssertionError("display or review access did not follow host policy");
             }
             if (!runtime.health().getFirst().getWorkerPids().equals(List.of(pid))) {
                 throw new AssertionError("worker changed after a completed parser rejection");
@@ -53,13 +67,13 @@ public final class PackagedPersonCheck {
         return observed;
     }
 
-    private static void expectRejectedAge(PersonParser parser) throws IOException {
+    private static void expectParserRejection(PersonParser parser, byte[] body, String expectedType) throws IOException {
         try {
-            parser.parse(PersonCases.invalidAge());
-            throw new AssertionError("worker accepted invalid age");
+            parser.parse(body);
+            throw new AssertionError("worker accepted rejected input");
         } catch (PortalRemoteCallException rejection) {
             if (rejection.getEvidence() != PortalInvocationEvidence.COMPLETED
-                || !PersonCases.INVALID_AGE_FAILURE.equals(rejection.getRemoteType())) {
+                || !expectedType.equals(rejection.getRemoteType())) {
                 throw rejection;
             }
         }

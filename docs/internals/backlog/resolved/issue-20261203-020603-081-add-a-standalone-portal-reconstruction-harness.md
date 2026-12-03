@@ -1,7 +1,7 @@
 ---
 title: "Add a standalone portal reconstruction harness"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies:
   - "issue-20261203-020601-841-record-the-portal-receiver-side-threat-contract"
@@ -39,15 +39,12 @@ Not an M1 gate. It waits for the threat contract and the reuse inspection. The c
 - Unsupported shapes fail closed instead of falling back to local parsing.
 - No coverage percentage or performance threshold is invented.
 
-**Implementation checkpoint (2026-12-03):** The [standalone JDK 25 fixture](../../../tests/consumers/portal-reconstruction/README.md)
-runs one finite `Person` case directly with pinned Micronaut Serde and through
-the generated Portal client and packaged, confined worker. Both paths agree on
-omitted and explicit age and the exact serializer error type for an invalid
-age. The worker reports parser rejection as completed, accepts a subsequent
-request, and exits on close. The host excludes Micronaut and the guest
-implementation. An oversized body fails before dispatch. The existing
-lower-level tests retain the trailing-byte and collection-bound controls.
-
-The broader supported corpus, its property ownership evidence, and protected
-parser configuration qualification remain open. The checkpoint uses an
-explicit Portal method and leaves HTTP interception deferred.
+**Resolution (2026-12-03):** The standalone harness qualifies the selected
+finite Person case on JDK 25. Direct Serde and the packaged worker agree on
+omitted and explicit age, parser rejection, and ignored field behavior. The
+packaged fixture covers independent host authorization, rejection of unknown
+input, request bounds, readiness and physical worker exit. Lower-level
+reconstruction tests cover trailing bytes and collection bounds. Generated
+codec tests cover nested values, nullable parameters and constructor timing;
+the packaged schema test covers incompatible versions. Other HTTP body shapes
+stay under the deferred corpus and interception work.

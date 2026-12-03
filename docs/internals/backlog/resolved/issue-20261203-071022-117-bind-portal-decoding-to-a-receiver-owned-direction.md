@@ -1,7 +1,7 @@
 ---
 title: "Bind portal decoding to a receiver-owned directional contract"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261203-020601-841-record-the-portal-receiver-side-threat-contract"
@@ -39,25 +39,18 @@ serializer is unsupported by MazeWall for that protected path.
    Keep the operation unavailable when compatibility or required reconstruction
    guarantees cannot be established from the backend's supported mechanisms.
 3. Preserve the existing Unix-socket transport, correlation, worker generation,
-   FD validation and ownership. Reuse [CG03](resolved/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md)
+   FD validation and ownership. Reuse [CG03](issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md)
    for wire identity. The current codec remains the compatibility baseline.
    Keep framework types out of core and defer HTTP interception.
 
 ---
 
-**Implementation checkpoint:** Generated stubs and worker dispatchers carry the
-existing wire schema identity. The runtime compares the stub with its local
-registration before acquiring a broker. The worker compares the dispatcher with
-its local manifest before constructing services. Pre-annotation artifacts retain
-their existing compatibility path. A protected parser still needs evidence for the selected backend configuration.
-
-**Framework-independent checkpoint:** Each resolved method now has a distinct
-request and reply shape. The worker dispatcher validates capability count and
-the entire request before constructing DTO arguments. Both generated caller
-paths select reply decoding from the same reply shape. The existing schema
-identity and transport bounds still apply. The framework-neutral tests cover
-trailing request bytes, repeated DTO arguments, and nullable argument presence.
-Property ownership and supported reconstruction remain prerequisites for
-enabling a protected parser.
-
-<!-- id: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction  file: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction.md -->
+**Resolution (2026-12-03):** The standalone explicit Person parser binds a
+bounded request to a fixed Serde type and a generated response to the three
+declared data fields. The locked worker bundle selects Micronaut Serde Jackson
+at startup and rejects another mapper. Generated class and manifest identity,
+verified bundle digest and required worker readiness protect the launch.
+The host owns the display label and authenticated access. Unsupported
+serializer metadata fails before packaging in the compiler control. This scope
+covers the explicit parser method; HTTP selection and configuration checks
+belong to the deferred HTTP integration.

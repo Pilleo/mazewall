@@ -1,7 +1,7 @@
 ---
 title: "Qualify the inbound property projection for portal DTOs"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies:
   - "issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction"
@@ -29,13 +29,10 @@ Constructor-backed POJO fields describe the current DTO shape, not necessarily w
    property fixture. Exercise explicit rejection when the backend cannot
    represent the required field ownership or reconstruction.
 
-**Implementation checkpoint:** The [standalone JDK 25 fixture](../../../tests/consumers/portal-reconstruction/README.md)
-uses Serde's documented `@JsonIgnore` behavior for a settable display label.
-The direct parser bound the supplied label before the annotation and leaves
-the property unset with it. The packaged host derives its label from the
-transferred names. This qualifies one ignored and derived field. The
-protected-operation eligibility check and application authorization cases
-remain open.
-
----
-<!-- id: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal  file: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md -->
+**Resolution (2026-12-03):** For the selected Person contract, Serde binds
+first name, last name and age. It skips the explicitly ignored display label
+and rejects an undeclared access level. The host derives the label from copied
+names and uses host-supplied access for the review decision. The packaged
+fixture tests reader and reviewer contexts with the same parsed reply. A
+paired compile control accepts the ordinary record and rejects unsupported
+object identity metadata using the pinned Serde processor.

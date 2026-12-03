@@ -1,6 +1,6 @@
 package fixture;
 
-import io.micronaut.json.JsonMapper;
+import io.micronaut.serde.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -21,7 +21,7 @@ class PersonParserBaselineTest {
     @Test
     void pinnedParserLeavesTheHostDisplayLabelUnset() throws IOException {
         var input = PersonCases.IGNORED_DISPLAY_LABEL;
-        var bean = JsonMapper.createDefault().readValue(input.body(), PersonParserWorker.Person.class);
+        var bean = ObjectMapper.getDefault().readValue(input.body(), PersonParserWorker.Person.class);
         assertNull(bean.getDisplayLabel());
         assertEquals(input.expected(), new PersonParserWorker().parse(input.body()));
     }

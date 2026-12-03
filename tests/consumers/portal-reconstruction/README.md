@@ -31,6 +31,13 @@ The direct test verifies the property remains unset during decoding.
 The packaged host computes its own label from the returned names. The label
 is presentation data and conveys no authorization.
 
+The worker checks for the pinned Serde Jackson mapper at startup. The
+serializer rejects undeclared fields, including a supplied access level.
+The packaged host checks that the same parser result grants review access only
+with trusted host authorization. A separate compiler test runs the pinned
+Serde annotation processor against an ordinary record and an unsupported
+object-identity annotation.
+
 Separate JVM tests cover trailing reply bytes and oversized collection counts.
 This fixture exercises an explicit Portal method. HTTP reader selection and
 other corpus shapes remain separate backlog work. The build stays outside the

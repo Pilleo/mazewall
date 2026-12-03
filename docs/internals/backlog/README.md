@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 355 | *Total Resolved Issues:* 858
+*Total Active Issues:* 352 | *Total Resolved Issues:* 861
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -143,15 +143,15 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Issue | Title | Priority | Component |
 |---|---|---|---|
 | [issue-20261203-071023-106](issue-20261203-071023-106-assess-spring-jackson-portal-integration-after-the.md) | Assess Spring Jackson portal integration after the Micronaut pilot | medium | integrations |
-| [issue-20261203-071022-754](issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md) | Qualify the inbound property projection for portal DTOs | medium | portal-codegen |
+| Archived [issue-20261203-071022-754](resolved/issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md) | Qualify the inbound property projection for portal DTOs | medium | portal-codegen |
 | [issue-20261203-071022-457](issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md) | Qualify portal DTO constructor equivalence | medium | portal-codegen |
-| [issue-20261203-071022-117](issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction.md) | Bind portal decoding to a receiver-owned directional contract | high | portal-codegen |
+| Archived [issue-20261203-071022-117](resolved/issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction.md) | Bind portal decoding to a receiver-owned directional contract | high | portal-codegen |
 | Archived [issue-20261203-071021-741](resolved/issue-20261203-071021-741-bound-portal-reply-decode-memory-and-work.md) | Bound portal reply decode memory and work (resolved 2026-12-03) | high | portal-runtime |
 | [issue-20261203-020604-335](issue-20261203-020604-335-keep-deferred-portal-research-off-the-first-integr.md) | Keep deferred portal research off the first integration | low | docs |
 | [issue-20261203-020604-008](issue-20261203-020604-008-represent-live-resources-as-portal-remote-handles.md) | Represent live resources as portal remote handles | medium | portal-runtime |
 | [issue-20261203-020603-684](issue-20261203-020603-684-compare-the-portal-codec-with-one-schema-backend.md) | Compare the portal codec with one schema backend | medium | docs |
 | [issue-20261203-020603-388](issue-20261203-020603-388-intercept-one-finite-micronaut-json-body.md) | Intercept one finite Micronaut JSON body | medium | integrations |
-| [issue-20261203-020603-081](issue-20261203-020603-081-add-a-standalone-portal-reconstruction-harness.md) | Add a standalone portal reconstruction harness | medium | portal-codegen |
+| Archived [issue-20261203-020603-081](resolved/issue-20261203-020603-081-add-a-standalone-portal-reconstruction-harness.md) | Add a standalone portal reconstruction harness | medium | portal-codegen |
 | Archived [issue-20261203-020602-697](resolved/issue-20261203-020602-697-classify-a-pinned-micronaut-json-body-corpus.md) | Classify a pinned Micronaut JSON body corpus (resolved 2026-12-03) | medium | docs |
 | Archived [issue-20261203-020602-400](resolved/issue-20261203-020602-400-decide-portal-worker-confidentiality-domains.md) | Decide portal worker confidentiality domains (resolved 2026-12-03) | medium | docs |
 | Archived [issue-20261203-020602-122](resolved/issue-20261203-020602-122-inspect-micronaut-reuse-before-a-portal-codec-chan.md) | Inspect Micronaut reuse before a portal codec change (resolved 2026-12-03) | high | portal-codegen |
