@@ -111,7 +111,7 @@ The host receiver owns four separate decisions.
 |---|---|
 | Transport correlation | Match the response to the outstanding request on its owned channel, including request ID, method and message kind. |
 | Structural limits | Validate framing and the entire supported wire shape. A byte cap and an aggregate collection count bound different resources. Host allocation and execution time need separate limits and evidence. |
-| Locally selected reconstruction | Use the selected method's local contract to choose the schema and construction operations. Qualify application callbacks separately under the [passive Java record work](../backlog/issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md). |
+| Locally selected reconstruction | Use the selected method's local contract to choose the schema and construction operations. A protected parsing path requires the selected serializer's supported field and construction mechanisms, pinned to a verified configuration. Unsupported paths stay unavailable. |
 | Independent business authorization | Validate result data in the host's application context. Source roles, credentials and grants from trusted host state. Omit ignored and process-local state from the transfer and recompute derived fields where the host owns their meaning. |
 
 A well-formed response establishes structural validity. Parser invocation and

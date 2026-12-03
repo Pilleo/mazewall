@@ -20,9 +20,14 @@ open_questions: false
 Constructor-backed POJO fields describe the current DTO shape, not necessarily what the application parser accepts. A protected parser needs an explicit receiver-owned projection.
 
 **Needed:**
-1. For the selected frontend, classify parser data inputs, derived/ignored properties, trusted authority and process-local state. Compare the effective inbound property model with constructor-backed transfer fields; emit path-specific diagnostics for unsupported differences.
-2. Transfer only declared data. Re-establish trusted authority from host context and use legitimate creators or explicit adapters; never infer authority from a field or bypass object invariants to copy private state.
-3. Qualify an ordinary unmodified DTO and an ignored/derived-state fixture. A protected operation with an unresolved projection must reject or require review, without treating all private state as a mandatory wire property.
+1. Take inbound fields, presence and supported construction mechanisms from the
+   selected serializer's documented schema, metadata or explicit configuration.
+   Reject a protected operation if the backend cannot supply the needed binding.
+2. Define which declared inputs may cross the boundary. Recompute host-owned
+   derived state and source authority from trusted host context.
+3. Verify the supported path with an ordinary DTO and an ignored or derived
+   property fixture. Exercise explicit rejection when the backend cannot
+   represent the required field ownership or reconstruction.
 
 ---
 <!-- id: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal  file: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md -->
