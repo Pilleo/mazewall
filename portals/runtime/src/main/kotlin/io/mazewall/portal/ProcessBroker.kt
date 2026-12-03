@@ -17,11 +17,11 @@ import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -60,14 +60,18 @@ public class ProcessBroker internal constructor(
 
     init {
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
-        require(!workerProfile.requiresCgroup || cgroupRoot != null) {
+        require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
+        }
+        require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
+            "isolated portal launch does not support a broker-owned denial collector"
         }
     }
 
     public companion object {
         private const val LIFECYCLE_POLL_SLICE_MS = 50
         private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+        private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
 
         // The encoded value, immutable frame storage, write copy and native write buffer.
         private const val OWNED_WIRE_COPIES = 4L
@@ -112,6 +116,17 @@ public class ProcessBroker internal constructor(
     private val workerOwnership = WorkerOwnership()
     private val startupHandshake = StartupHandshake()
     private val generationCaptures = PortalGenerationCaptures()
+    private val workerLaunchPreparer =
+        WorkerLaunchPreparer(
+            workerClasspath,
+            workerLaunch,
+            workerProfile,
+            launchProfile,
+            launchContract,
+            limits,
+            generationCaptures,
+            launcher,
+        )
 
     @Volatile private var mostRecentInvocation: PortalInvocationTiming? = null
 
@@ -274,7 +289,7 @@ public class ProcessBroker internal constructor(
 
     /** Broker-owned diagnostics; these do not contact, alter, or revive a worker. */
     internal val workerPids: List<Long>
-        get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(Process::isAlive)?.pid() }.sorted()
+        get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
         baseline.copy(
@@ -310,7 +325,7 @@ public class ProcessBroker internal constructor(
         val slot =
             idle.poll(limits.callTimeoutMs, TimeUnit.MILLISECONDS)
                 ?: throw PortalCallException("no idle worker to crash")
-        slot.process.destroyForcibly()
+        slot.process.terminate()
         idle.put(slot)
     }
 
@@ -720,56 +735,39 @@ public class ProcessBroker internal constructor(
         active: () -> Boolean = { lifecycle == ProcessBrokerLifecycle.Running },
     ): WorkerSlot {
         ContainmentChildLaunch.requireUnfiltered("Portal worker")
-        val ep = PrivateUnixEndpoint.create(launcher, "mazewall-portal-", "portal.sock")
+        val ep =
+            if (launchProfile.isolatedEndpoint == null) {
+                PrivateUnixEndpoint.create(launcher, "mazewall-portal-", "portal.sock")
+            } else {
+                null
+            }
         val attempt = StartupAttempt(ep)
         provisionalAttempts.add(attempt)
         try {
             check(active()) { "portal worker acquisition cancelled" }
-            val server = sockets.createUnixServer(ep.path)
+            val server = ep?.let { sockets.createUnixServer(it.path) }
             synchronized(attempt) { attempt.server = server }
             check(active()) { "portal worker acquisition cancelled" }
             val instanceId = java.util.UUID.randomUUID()
-            val parentSession = instanceId
-                .toString()
-                .replace("-", "")
-            val classpath = requireWorkerClasspath(workerClasspath)
-            val generation = generationCaptures.measure(deadline, active) { budget ->
-                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
-            }
-            val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
+            val parentSession = instanceId.toString().replace("-", "")
             val canary = attempt.createAuditCanary(policy.audit, instanceId)
-            val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
-                group?.let { listOf("--worker-group", it) }.orEmpty() +
-                workerLaunch
-                    ?.artifact
-                    ?.path
-                    ?.let { listOf("--worker-bundle", it.toString()) }
-                    .orEmpty()
-            val spec =
-            JvmChildSpec(
-                mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
-                mainArgs =
-                    listOf(ep.path) +
-                        workerProfile.resourceArguments() +
-                        listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
-                        generationArgs +
-                        canary?.let { listOf("--audit-canary", it.toString()) }.orEmpty(),
-                maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
-                javaAgents = JavaAgentSelection.None,
-                classpath = classpath,
-                extraJvmArgs = launchProfile.jvmArgs,
-            )
-            val process =
-                ContainmentChildLaunch.startUnfiltered("Portal worker") {
-                    PortalMeasurementBudget(deadline, active).check()
-                    JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
-                }
+            val prepared = workerLaunchPreparer.prepare(ep, instanceId, parentSession, canary, deadline, active)
+            val process = prepared.process
+            val isolated = prepared.isolated
+            val expectedGeneration = prepared.expectedGeneration
             synchronized(attempt) { attempt.process = process }
-            val cgroup = attempt.attachCgroup(cgroupController, cgroupRoot, process.pid(), workerProfile)
+            val cgroup =
+                if (isolated == null) {
+                    attempt.attachCgroup(cgroupController, cgroupRoot, process.brokerPid, workerProfile)
+                } else {
+                    null
+                }
             check(active()) { "portal worker acquisition cancelled" }
-            val pump = PortalWorkerOutput(process.inputStream)
+            val pump = PortalWorkerOutput(process.output)
             synchronized(attempt) { attempt.pump = pump }
-            val peer = startupHandshake.acceptWithin(server, process, ep.path, deadline, active)
+            val peer =
+                isolated?.workerSocket
+                    ?: startupHandshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
             synchronized(attempt) { attempt.peer = peer }
             check(process.isAlive) { "portal worker exited during handshake" }
             check(active()) { "portal worker acquisition cancelled" }
@@ -778,13 +776,13 @@ public class ProcessBroker internal constructor(
                 attempt.channel = channel
                 attempt.peer = null
             }
-            if (canary != null) {
-                attempt.audit = checkNotNull(policy.audit).watch(instanceId, process.pid(), requireNotNull(group), canary)
+            if (prepared.canary != null) {
+                attempt.audit = checkNotNull(policy.audit).watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
                 attempt.audit?.awaitWatch(deadline)
             }
-            startupHandshake.authorizeAndAwaitReady(process, channel, parentSession, generation, deadline, active)
+            startupHandshake.authorizeAndAwaitReady(process, channel, prepared.parentSession, expectedGeneration, deadline, active)
             attempt.audit?.awaitIdentification(deadline)
-            canary?.let(java.nio.file.Files::deleteIfExists)
+            prepared.canary?.let(java.nio.file.Files::deleteIfExists)
             val slot = WorkerSlot(
                 process,
                 channel,
@@ -801,18 +799,149 @@ public class ProcessBroker internal constructor(
                 attempt.transferred = true
             }
             spawned.incrementAndGet()
-            mostRecentGeneration = ExecutionGeneration.PortalInputs(generation.inputs, generation.manifests, generation.runtime)
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.pid())
+            mostRecentGeneration = ExecutionGeneration.PortalInputs(expectedGeneration.inputs, expectedGeneration.manifests, expectedGeneration.runtime)
+            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid)
             provisionalAttempts.remove(attempt)
             return slot
         } catch (failure: Throwable) {
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(1024))
+            mostRecentWorkerLifecycle =
+                PortalWorkerLifecycle(
+                    PortalWorkerLifecycleState.STARTUP_FAILED,
+                    detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS),
+                )
             synchronized(attempt) { attempt.acquisitionFinished = true }
             val cleanupFailure = runCatching { retireStartupAttempt(attempt) }.exceptionOrNull()
             attempt.pump?.snapshot()?.let { diagnostics ->
                 failure.addSuppressed(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
             }
             throwWithCleanupFailure(failure, cleanupFailure)
+        }
+    }
+
+    private data class PreparedWorkerLaunch(
+        val instanceId: java.util.UUID,
+        val parentSession: String,
+        val group: String?,
+        val canary: Path?,
+        val isolated: PortalIsolatedLaunchClaim?,
+        val process: PortalWorkerLaunchHandle,
+        val expectedGeneration: PortalWorkerGeneration,
+    )
+
+    private class WorkerLaunchPreparer(
+        private val workerClasspath: String,
+        private val workerLaunch: PortalWorkerLaunch?,
+        private val workerProfile: PortalWorkerProfile,
+        private val launchProfile: PortalLaunchProfile,
+        private val launchContract: PortalLaunchContract,
+        private val limits: PortalRuntimeLimits,
+        private val generationCaptures: PortalGenerationCaptures,
+        private val launcher: ProcessLauncher,
+    ) {
+        fun prepare(
+            endpoint: PrivateUnixEndpoint?,
+            instanceId: java.util.UUID,
+            parentSession: String,
+            canary: Path?,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PreparedWorkerLaunch {
+            val classpath = requireWorkerClasspath(workerClasspath)
+            val generation = generationCaptures.measure(deadline, active) { budget ->
+                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+            }
+            val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
+            val isolated =
+                launchProfile.isolatedEndpoint?.let {
+                    acquireIsolatedLaunch(it, generation, parentSession, deadline, active)
+                }
+            val process =
+                isolated?.handle
+                    ?: startDirectWorker(
+                        checkNotNull(endpoint),
+                        classpath,
+                        generation,
+                        group,
+                        canary,
+                        parentSession,
+                        deadline,
+                        active,
+                    )
+            return PreparedWorkerLaunch(
+                instanceId,
+                parentSession,
+                group,
+                canary,
+                isolated,
+                process,
+                isolated?.handle?.receipt?.generation ?: generation,
+            )
+        }
+
+        private fun acquireIsolatedLaunch(
+            endpoint: PortalIsolatedLauncherEndpoint,
+            generation: PortalWorkerGeneration,
+            parentSession: String,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PortalIsolatedLaunchClaim {
+            val actualLaunch = requireNotNull(workerLaunch) { "isolated worker requires a verified artifact launch" }
+            val manifest = requireNotNull(actualLaunch.manifests.firstOrNull()) { "isolated worker requires a manifest" }
+            require(actualLaunch.manifests.all { it.policyProfile == manifest.policyProfile && it.isolationGroup == manifest.isolationGroup }) {
+                "isolated worker launch contains mixed policy profiles or groups"
+            }
+            val request =
+                PortalIsolatedLaunchRequest(
+                    profile = manifest.policyProfile,
+                    workerArtifact = actualLaunch.artifact.sha256.lowercase(java.util.Locale.ROOT),
+                    isolationGroup = manifest.isolationGroup,
+                    session = parentSession,
+                    startupTimeoutMs = deadline.remainingMillis().coerceAtLeast(1).toLong(),
+                    launchContract = launchContract.identity,
+                    resourceContract = PortalIsolatedResourceContract.from(workerProfile).identity,
+                    generation = generation,
+                )
+            PortalMeasurementBudget(deadline, active).check()
+            return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).use { it.claimLaunch() }
+        }
+
+        private fun startDirectWorker(
+            endpoint: PrivateUnixEndpoint,
+            classpath: String,
+            generation: PortalWorkerGeneration,
+            group: String?,
+            canary: Path?,
+            parentSession: String,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PortalWorkerLaunchHandle {
+            val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
+                group?.let { listOf("--worker-group", it) }.orEmpty() +
+                workerLaunch
+                    ?.artifact
+                    ?.path
+                    ?.let { listOf("--worker-bundle", it.toString()) }
+                    .orEmpty()
+            val spec =
+                JvmChildSpec(
+                    mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
+                    mainArgs =
+                        listOf(endpoint.path) +
+                            workerProfile.resourceArguments() +
+                            listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                            generationArgs +
+                            canary?.let { listOf("--audit-canary", it.toString()) }.orEmpty(),
+                    maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
+                    javaAgents = JavaAgentSelection.None,
+                    classpath = classpath,
+                    extraJvmArgs = launchProfile.jvmArgs,
+                )
+            return DirectPortalWorkerLaunch(
+                ContainmentChildLaunch.startUnfiltered("Portal worker") {
+                    PortalMeasurementBudget(deadline, active).check()
+                    JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+                },
+            )
         }
     }
 
@@ -837,7 +966,7 @@ public class ProcessBroker internal constructor(
 
     private inner class StartupHandshake {
         fun authorizeAndAwaitReady(
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             channel: PortalChannel,
             parentSession: String,
             generation: PortalWorkerGeneration,
@@ -845,13 +974,46 @@ public class ProcessBroker internal constructor(
             active: () -> Boolean,
         ) {
             check(active()) { "portal worker acquisition cancelled before parent authorization" }
-            launchContract.checkDescriptors(process.pid())
-            launchContract.checkStdio(process.pid())
-            val resources = PortalParentResources.measure(process.pid(), workerProfile.requiresCgroup, workerProfile.resources.maxOpenFiles)
+            if (process.isolatedIdentity == null) {
+                launchContract.checkDescriptors(process.brokerPid)
+                launchContract.checkStdio(process.brokerPid)
+            }
+            val resources =
+                PortalParentResources.measure(
+                    process.brokerPid,
+                    workerProfile.requiresCgroup || process.isolatedIdentity != null,
+                    workerProfile.resources.maxOpenFiles,
+                )
             PortalMeasurementBudget(deadline, active).check()
-            channel.sendControl(PortalParentAuthorization(parentSession, process.pid(), launchContract.identity, resources).frame(), deadline)
-            PortalParentAuthorization.acceptAcknowledgement(channel.receiveControl(deadline), parentSession, process.pid(), launchContract.identity, resources)
-            PortalWorkerReady.accept(channel.receiveControl(deadline), PortalWorkerReady(parentSession, process.pid(), generation, launchContract.identity, resources))
+            channel.sendControl(
+                PortalParentAuthorization(
+                    parentSession,
+                    process.workerPid,
+                    launchContract.identity,
+                    resources,
+                    process.isolatedIdentity,
+                ).frame(),
+                deadline,
+            )
+            PortalParentAuthorization.acceptAcknowledgement(
+                channel.receiveControl(deadline),
+                parentSession,
+                process.workerPid,
+                launchContract.identity,
+                resources,
+                process.isolatedIdentity,
+            )
+            PortalWorkerReady.accept(
+                channel.receiveControl(deadline),
+                PortalWorkerReady(
+                    parentSession,
+                    process.workerPid,
+                    generation,
+                    launchContract.identity,
+                    resources,
+                    process.isolatedIdentity,
+                ),
+            )
             check(
                 PortalReadyGate.evaluate(PortalReadyPhase.WAITING, true, active(), deadline.remainingMillis() > 0) == PortalReadyPhase.READY,
             ) { "portal worker ready after startup cancellation or deadline" }
@@ -862,7 +1024,7 @@ public class ProcessBroker internal constructor(
         @Suppress("TooGenericExceptionCaught") // Every failure must retire the unclaimed socket and child process.
         fun acceptWithin(
             listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             socketPath: String,
             deadline: Deadline,
             active: () -> Boolean,
@@ -903,7 +1065,7 @@ public class ProcessBroker internal constructor(
         private fun awaitClaim(
             handoff: AcceptedSocketHandoff,
             accepted: java.util.concurrent.Future<*>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             deadline: Deadline,
             active: () -> Boolean,
         ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
@@ -933,11 +1095,11 @@ public class ProcessBroker internal constructor(
         private fun abandon(
             handoff: AcceptedSocketHandoff,
             accepted: java.util.concurrent.Future<*>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             socketPath: String,
         ) {
             runCatching { handoff.cancel() }
-            process.destroyForciblyWithDescendants()
+            process.terminate()
             runCatching {
                 java.nio.channels.SocketChannel
                     .open(java.net.UnixDomainSocketAddress.of(socketPath))
@@ -973,25 +1135,30 @@ public class ProcessBroker internal constructor(
                 }
             }
             if (!slot.serverRetired) {
-                cleanup.attempt("worker listener socket") {
-                    try {
-                        sockets.close(slot.server)
-                        slot.serverRetired = true
-                    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                        slot.serverRetired = true
-                        raiseBrokerFailure(terminal)
+                val server = slot.server
+                if (server == null) {
+                    slot.serverRetired = true
+                } else {
+                    cleanup.attempt("worker listener socket") {
+                        try {
+                            sockets.close(server)
+                            slot.serverRetired = true
+                        } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
+                            slot.serverRetired = true
+                            raiseBrokerFailure(terminal)
+                        }
                     }
                 }
             }
             if (!slot.processDestroyed) {
                 cleanup.attempt("worker process") {
-                    slot.process.destroyForciblyWithDescendants()
+                    slot.process.terminate()
                     slot.processDestroyed = true
                 }
             }
             if (!slot.processReaped) {
                 cleanup.attempt("worker process reap") {
-                    check(slot.process.waitFor(2, TimeUnit.SECONDS)) { "portal worker did not exit after forced termination" }
+                    check(slot.process.awaitExit(2, TimeUnit.SECONDS)) { "portal worker did not exit after forced termination" }
                     slot.processReaped = true
                 }
             }
@@ -1002,7 +1169,7 @@ public class ProcessBroker internal constructor(
                 }
             }
             if (!slot.pumpRetired) {
-                cleanup.attempt("worker output stream") { slot.process.inputStream.close() }
+                cleanup.attempt("worker output stream") { slot.process.output.close() }
                 cleanup.attempt("worker output pump") {
                     slot.pump.thread.interrupt()
                     slot.pump.thread.join(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
@@ -1013,7 +1180,7 @@ public class ProcessBroker internal constructor(
             if (!slot.endpointRetired) {
                 cleanup.attempt("worker endpoint") {
                     slot.audit?.close()
-                    slot.endpoint.close()
+                    slot.endpoint?.close()
                     slot.endpointRetired = true
                 }
             }
@@ -1022,7 +1189,7 @@ public class ProcessBroker internal constructor(
                 logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause)
             }
             if (slot.fullyRetired) {
-                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.pid())
+                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
                 trackedSlots.remove(slot)
                 provisionalSlots.remove(slot)
                 val retirementFailure = outcome.failureOrNull()
@@ -1034,10 +1201,10 @@ public class ProcessBroker internal constructor(
     }
 
     private class WorkerSlot(
-        val process: Process,
+        val process: PortalWorkerLaunchHandle,
         val channel: PortalChannel,
-        val endpoint: PrivateUnixEndpoint,
-        val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        val endpoint: PrivateUnixEndpoint?,
+        val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
         val pump: PortalWorkerOutput,
         val cgroup: PortalCgroupHandle?,
         val audit: PortalAuditSession?,
@@ -1102,14 +1269,14 @@ public class ProcessBroker internal constructor(
                     attempt.processReaped = true
                 } else if (process != null) {
                     cleanup.attempt("provisional worker process") {
-                        process.destroyForciblyWithDescendants()
+                        process.terminate()
                         attempt.processDestroyed = true
                     }
                 }
             }
             if (!attempt.processReaped && process != null) {
                 cleanup.attempt("provisional worker process reap") {
-                    check(process.waitFor(2, TimeUnit.SECONDS)) { "provisional portal worker did not exit" }
+                    check(process.awaitExit(2, TimeUnit.SECONDS)) { "provisional portal worker did not exit" }
                     attempt.processReaped = true
                 }
             }
@@ -1144,7 +1311,7 @@ public class ProcessBroker internal constructor(
             }
             if (pump == null) return
             attempt.process?.let { process ->
-                cleanup.attempt("provisional worker output stream") { process.inputStream.close() }
+                cleanup.attempt("provisional worker output stream") { process.output.close() }
             }
             cleanup.attempt("provisional worker output pump") {
                 pump.thread.interrupt()
@@ -1178,7 +1345,7 @@ public class ProcessBroker internal constructor(
             cleanup.attempt("provisional worker endpoint") {
                 attempt.audit?.close()
                 attempt.auditCanary?.let(java.nio.file.Files::deleteIfExists)
-                attempt.endpoint.close()
+                attempt.endpoint?.close()
                 attempt.endpointRetired = true
             }
         }
@@ -1198,20 +1365,21 @@ public class ProcessBroker internal constructor(
     }
 
     private class StartupAttempt(
-        val endpoint: PrivateUnixEndpoint,
+        val endpoint: PrivateUnixEndpoint?,
     ) {
         var audit: PortalAuditSession? = null
         var auditCanary: java.nio.file.Path? = null
         var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-        var process: Process? = null
+        var process: PortalWorkerLaunchHandle? = null
 
         fun createAuditCanary(
             monitor: PortalAuditMonitor?,
             instanceId: java.util.UUID,
         ): java.nio.file.Path? =
             monitor?.let {
+                val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
                 java.nio.file.Files
-                    .createFile(endpoint.dir.resolve("audit-$instanceId"))
+                    .createFile(owner.dir.resolve("audit-$instanceId"))
                     .also { path -> auditCanary = path }
             }
 

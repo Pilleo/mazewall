@@ -97,8 +97,7 @@ internal class PortalIo(
 
     @Suppress("TooGenericExceptionCaught") // A received descriptor remains owned even if allocating its wrapper fails.
     fun receiveDescriptor(deadline: Deadline): Capability.ReadFd {
-        val fd = SupervisorSocketUtils.recvDescriptor(socket, FileDescriptorRole.Granted) { await(deadline, NativeConstants.POLLIN, false) }
-            ?: throw IOException("portal expected granted FD")
+        val fd = receiveDescriptor(FileDescriptorRole.Granted, deadline)
         try {
             return Capability.readFd(fd)
         } catch (failure: Throwable) {
@@ -110,6 +109,14 @@ internal class PortalIo(
             throw failure
         }
     }
+
+    fun <R : FileDescriptorRole> receiveDescriptor(
+        role: R,
+        deadline: Deadline,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =
+        SupervisorSocketUtils.recvDescriptor(socket, role) {
+            await(deadline, NativeConstants.POLLIN, false)
+        } ?: throw IOException("portal expected descriptor role=$role")
 
     // Poll readiness, cancellation, deadline classification, and EINTR retry form one transport
     // transition; extracting any branch would obscure whether an idle or partial frame timed out.

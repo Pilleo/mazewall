@@ -6,6 +6,7 @@ internal data class PortalParentAuthorization(
     val childPid: Long,
     val launch: String,
     val resources: String = "none",
+    val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
 ) {
     constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
 
@@ -16,14 +17,17 @@ internal data class PortalParentAuthorization(
         require(resources == "none" || resources.matches(Regex("[0-9a-f]{64}"))) { "invalid parent resource identity" }
     }
 
-    fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, "format=2\nsession=$session\nchildPid=$childPid\nlaunch=$launch\nresources=$resources\n".toByteArray(Charsets.UTF_8), 0)
+    fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
+
+    private fun record(): ByteArray {
+        val version = if (isolatedLaunch == null) 2 else 3
+        val identity = isolatedLaunch?.recordFields().orEmpty()
+        return "format=$version\nsession=$session\nchildPid=$childPid\n${identity}launch=$launch\nresources=$resources\n".toByteArray(Charsets.US_ASCII)
+    }
 
     fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
 
     companion object {
-        private const val RECORD_FIELDS = 5
-        private const val LAUNCH_FIELD = 3
-        private const val RESOURCES_FIELD = 4
         val METHOD = PortalMethod.Generated(Int.MIN_VALUE)
 
         fun accept(
@@ -32,7 +36,13 @@ internal data class PortalParentAuthorization(
             actualPid: Long,
             expectedLaunch: String = PortalLaunchProfile().contract().identity,
             expectedResources: String = "none",
-        ): PortalParentAuthorization = decode(frame, expectedSession, actualPid, expectedLaunch, expectedResources, PortalKind.Request)
+            expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+        ): PortalParentAuthorization =
+            acceptExpected(
+            frame,
+            PortalParentAuthorization(expectedSession, actualPid, expectedLaunch, expectedResources, expectedIsolatedLaunch),
+            PortalKind.Request,
+        )
 
         fun acceptAcknowledgement(
             frame: PortalFrame,
@@ -40,48 +50,116 @@ internal data class PortalParentAuthorization(
             actualPid: Long,
             expectedLaunch: String = PortalLaunchProfile().contract().identity,
             expectedResources: String = "none",
-        ): PortalParentAuthorization = decode(frame, expectedSession, actualPid, expectedLaunch, expectedResources, PortalKind.Response)
+            expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+        ): PortalParentAuthorization =
+            acceptExpected(
+            frame,
+            PortalParentAuthorization(expectedSession, actualPid, expectedLaunch, expectedResources, expectedIsolatedLaunch),
+            PortalKind.Response,
+        )
 
-        private fun decode(
+        fun acceptIsolated(
             frame: PortalFrame,
             expectedSession: String,
             actualPid: Long,
             expectedLaunch: String,
             expectedResources: String,
-            expectedKind: PortalKind,
+            expectedLaunchId: java.util.UUID,
         ): PortalParentAuthorization {
-            require(frame.kind == expectedKind && frame.requestId == 0 && frame.method == METHOD && frame.fdCount == 0) { "expected parent startup control frame" }
-            val lines = frame.payload
-                .copyToByteArray()
-                .toString(Charsets.UTF_8)
-                .removeSuffix("\n")
-                .split('\n')
-            require(
-                lines.size == RECORD_FIELDS &&
-                    lines[0] == "format=2" &&
-                    lines[1].startsWith("session=") &&
-                    lines[2].startsWith("childPid=") &&
-                    lines[LAUNCH_FIELD].startsWith("launch=") &&
-                    lines[RESOURCES_FIELD].startsWith("resources="),
-            ) {
-                "invalid parent startup authorization record"
-            }
-            val rawPid = lines[2].removePrefix("childPid=")
-            val pid = requireNotNull(rawPid.toLongOrNull()) { "invalid parent-authorized PID" }
-            require(rawPid == pid.toString()) { "noncanonical parent-authorized PID" }
-            val permit = PortalParentAuthorization(lines[1].removePrefix("session="), pid, lines[LAUNCH_FIELD].removePrefix("launch="), lines[RESOURCES_FIELD].removePrefix("resources="))
-            require(frame.payload.copyToByteArray().contentEquals(permit.frame().payload.copyToByteArray())) { "noncanonical parent authorization record" }
+            val actual = decode(frame, PortalKind.Request)
             require(
                 PortalParentGate.evaluate(
                     PortalParentGatePhase.WAITING,
-                    permit.session == expectedSession && permit.childPid == actualPid && permit.launch == expectedLaunch && permit.resources == expectedResources,
+                    actual.session == expectedSession &&
+                        actual.childPid == actualPid &&
+                        actual.launch == expectedLaunch &&
+                        actual.resources == expectedResources &&
+                        actual.isolatedLaunch?.launchId == expectedLaunchId,
+                ) == PortalParentGatePhase.AUTHORIZED,
+            ) {
+                "parent startup authorization does not match isolated launch"
+            }
+            return actual
+        }
+
+        private fun acceptExpected(
+            frame: PortalFrame,
+            expected: PortalParentAuthorization,
+            expectedKind: PortalKind,
+        ): PortalParentAuthorization {
+            val actual = decode(frame, expectedKind)
+            require(
+                PortalParentGate.evaluate(
+                    PortalParentGatePhase.WAITING,
+                    actual == expected,
                 ) ==
                     PortalParentGatePhase.AUTHORIZED,
             ) {
                 "parent startup authorization does not match this session and child"
             }
+            return expected
+        }
+
+        private fun decode(
+            frame: PortalFrame,
+            expectedKind: PortalKind,
+        ): PortalParentAuthorization {
+            require(frame.kind == expectedKind && frame.requestId == 0 && frame.method == METHOD && frame.fdCount == 0) {
+                "expected parent startup control frame"
+            }
+            require(frame.payload.size <= PortalChannel.MAX_CONTROL_BYTES) { "oversized parent startup authorization" }
+            val bytes = frame.payload.copyToByteArray()
+            require(bytes.all { it == LF || it in PRINTABLE_ASCII }) { "parent startup authorization must be ASCII with LF" }
+            val text = bytes.toString(Charsets.US_ASCII)
+            require(text.endsWith('\n')) { "parent startup authorization must end with LF" }
+            val lines = text.removeSuffix("\n").split('\n')
+            val isolated = lines.firstOrNull() == "format=3"
+            val expectedKeys =
+                if (isolated) {
+                    listOf("format", "session", "childPid", "launchId", "brokerVisiblePid", "launch", "resources")
+                } else {
+                    listOf("format", "session", "childPid", "launch", "resources")
+                }
+            require(lines.size == expectedKeys.size) { "invalid parent startup authorization field count" }
+            val values =
+                lines.zip(expectedKeys) { line, key ->
+                    require(line.startsWith("$key=")) { "invalid parent startup authorization field $key" }
+                    line.removePrefix("$key=")
+                }
+            require(values[0] == if (isolated) "3" else "2") { "unsupported parent startup authorization format" }
+            val childPid = canonicalPid(values[2])
+            val isolatedIdentity =
+                if (isolated) {
+                    PortalIsolatedLaunchIdentity(
+                        requireNotNull(runCatching { java.util.UUID.fromString(values[3]) }.getOrNull()) {
+                            "invalid isolated launch UUID"
+                        },
+                        canonicalPid(values[4]),
+                    )
+                } else {
+                    null
+                }
+            val tail = if (isolated) 5 else 3
+            val permit =
+                PortalParentAuthorization(
+                    session = values[1],
+                    childPid = childPid,
+                    launch = values[tail],
+                    resources = values[tail + 1],
+                    isolatedLaunch = isolatedIdentity,
+                )
+            require(permit.record().contentEquals(bytes)) { "noncanonical parent startup authorization" }
             return permit
         }
+
+        private fun canonicalPid(raw: String): Long {
+            val pid = requireNotNull(raw.toLongOrNull()) { "invalid parent-authorized PID" }
+            require(pid > 0 && raw == pid.toString()) { "noncanonical parent-authorized PID" }
+            return pid
+        }
+
+        private const val LF: Byte = 10
+        private val PRINTABLE_ASCII = 32.toByte()..126.toByte()
     }
 }
 

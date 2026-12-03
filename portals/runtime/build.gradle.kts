@@ -124,6 +124,9 @@ val integrationTest =
         testClassesDirs = sourceSets["integrationTest"].output.classesDirs
         classpath = sourceSets["integrationTest"].runtimeClasspath
         useJUnitPlatform()
+        filter {
+            excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+        }
         jvmArgs(
             "--enable-native-access=ALL-UNNAMED",
             "-Xmx256m",
@@ -139,6 +142,37 @@ val integrationTest =
         dependsOn(":portals:worker:jar")
         jvmArgumentProviders.add(portalWorkerCpArgProvider)
     }
+
+tasks.register<Test>("isolatedLauncherQualification") {
+    group = "verification"
+    description =
+        "Run the opt-in disposable-host root launcher, namespace, credential, procfs, and cleanup gate"
+    val qualificationEnabled =
+        providers
+            .gradleProperty("mazewallPortalIsolatedLauncherQualification")
+            .map(String::toBooleanStrict)
+            .orElse(false)
+    inputs.property("qualificationEnabled", qualificationEnabled)
+    onlyIf("requires -PmazewallPortalIsolatedLauncherQualification=true on a disposable host") {
+        qualificationEnabled.get()
+    }
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+    }
+    jvmArgs(
+        "--enable-native-access=ALL-UNNAMED",
+        "-Xmx256m",
+        "-Dfile.encoding=UTF-8",
+    )
+    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
+    dependsOn(":portals:worker:jar")
+    jvmArgumentProviders.add(portalWorkerCpArgProvider)
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+}
 
 tasks.test {
     useJUnitPlatform()

@@ -154,18 +154,44 @@ public object PortalWorkerMain {
             .fromArgument(requireNotNull(args.getOrNull(launchIndex + 1)))
         launch.checkMarkers()
         val pid = ProcessHandle.current().pid()
+        val isolatedLaunchId = isolatedLaunchId(args)
         launch.checkDescriptors(pid)
         launch.checkStdio(pid)
         require(args.count { it == "--require-cgroup" } <= 1) { "duplicate required cgroup selector" }
         val authorization = channel.receiveControl(deadline)
         val resources = io.mazewall.portal.PortalParentResources
             .measure(pid, "--require-cgroup" in args, maxOpenFiles)
-        val permit = io.mazewall.portal.PortalParentAuthorization
-            .accept(authorization, session, pid, launch.identity, resources)
+        val permit =
+            if (isolatedLaunchId == null) {
+                io.mazewall.portal.PortalParentAuthorization
+                    .accept(authorization, session, pid, launch.identity, resources)
+            } else {
+                io.mazewall.portal.PortalParentAuthorization
+                    .acceptIsolated(authorization, session, pid, launch.identity, resources, isolatedLaunchId)
+            }
         channel.checkStartupDescriptors(launch)
         channel.sendControl(permit.acknowledgement(), deadline)
         val generation = captureRequiredGeneration(args, group)
-        return RequiredStartup(io.mazewall.portal.PortalWorkerReady(session, pid, generation, launch.identity, resources), deadline)
+        return RequiredStartup(
+            io.mazewall.portal.PortalWorkerReady(
+                session,
+                pid,
+                generation,
+                launch.identity,
+                resources,
+                permit.isolatedLaunch,
+            ),
+            deadline,
+        )
+    }
+
+    private fun isolatedLaunchId(args: Array<String>): java.util.UUID? {
+        val launchIndex = args.indexOf("--isolated-launch-id")
+        if (launchIndex < 0) return null
+        require(args.count { it == "--isolated-launch-id" } == 1) { "duplicate isolated launch identity" }
+        return requireNotNull(
+            runCatching { java.util.UUID.fromString(requireNotNull(args.getOrNull(launchIndex + 1))) }.getOrNull(),
+        ) { "invalid isolated launch UUID" }
     }
 
     /** Owns startup until readiness; the driver acquires transport ownership only after publication. */

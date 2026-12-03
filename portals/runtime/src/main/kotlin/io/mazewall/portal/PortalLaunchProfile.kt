@@ -47,6 +47,8 @@ public class PortalLaunchProfile(
     public val absentMarkers: Set<PortalLaunchMarker> = java.util.Set.copyOf(absentMarkers)
     public val forbiddenDescriptors: Set<PortalDescriptorIdentity> = java.util.Set.copyOf(forbiddenDescriptors)
     public val jvmArgs: List<String> = java.util.List.copyOf(jvmArgs)
+    internal val isolatedEndpoint: PortalIsolatedLauncherEndpoint?
+        get() = (preparation as? IsolatedPortalPreparation)?.endpoint
 
     internal fun contract(): PortalLaunchContract {
         require(version == PortalLaunchContract.VERSION) { "unsupported required Portal launch profile version" }
@@ -57,6 +59,7 @@ public class PortalLaunchProfile(
                     require(selected.markers == markers && selected.jvmArgs == jvmArgs) { "strict worker launch settings do not match preparation" }
                     PortalLaunchPreparationMode.STRICT
                 }
+                is IsolatedPortalPreparation -> PortalLaunchPreparationMode.ISOLATED
                 else -> PortalLaunchPreparationMode.OPERATOR
             }
         return PortalLaunchContract(markers, absentMarkers, forbiddenDescriptors, mode)
@@ -80,6 +83,25 @@ public class PortalLaunchProfile(
                 jvmArgs = args,
             ).also { it.contract() }
         }
+
+        /** Requires the operator-owned launcher and its kernel-authenticated Unix socket. */
+        @JvmStatic
+        @JvmOverloads
+        public fun isolated(
+            socketPath: Path,
+            expectedServiceUid: Long = 0,
+            expectedServiceGid: Long = 0,
+        ): PortalLaunchProfile {
+            val endpoint =
+                PortalIsolatedLauncherEndpoint(
+                    socketPath.toAbsolutePath(),
+                    expectedServiceUid,
+                    expectedServiceGid,
+                )
+            return PortalLaunchProfile(
+                preparation = IsolatedPortalPreparation(endpoint),
+            ).also { it.contract() }
+        }
     }
 }
 
@@ -94,12 +116,21 @@ private class StrictPortalPreparation(
     }
 }
 
+private class IsolatedPortalPreparation(
+    val endpoint: PortalIsolatedLauncherEndpoint,
+) : JvmLaunchPreparation {
+    override fun prepare(builder: ProcessBuilder) {
+        builder.environment().clear()
+    }
+}
+
 internal enum class PortalLaunchPreparationMode(
     val wireName: String,
 ) {
     INHERITED("inherited"),
     OPERATOR("operator"),
     STRICT("strict"),
+    ISOLATED("isolated"),
 }
 
 /** Only declared noncredential marker metadata and resource identities are attested. */
@@ -107,15 +138,16 @@ internal class PortalLaunchContract(
     private val present: Map<PortalLaunchMarker, String>,
     private val absent: Set<PortalLaunchMarker>,
     private val forbidden: Set<PortalDescriptorIdentity>,
-    private val preparationMode: PortalLaunchPreparationMode,
+    internal val preparationMode: PortalLaunchPreparationMode,
 ) {
-    val requiresStrictDescriptors: Boolean get() = preparationMode == PortalLaunchPreparationMode.STRICT
+    val requiresStrictDescriptors: Boolean
+        get() = preparationMode in setOf(PortalLaunchPreparationMode.STRICT, PortalLaunchPreparationMode.ISOLATED)
 
     init {
         require(present.keys.intersect(absent).isEmpty()) { "conflicting marker expectations" }
         require(present.values.all { it.length <= MAX_MARKER_LENGTH && it.all { character -> character in ' '..'~' && character != ':' } }) { "invalid noncredential marker metadata" }
         require(forbidden.size <= MAX_RESOURCES) { "too many forbidden descriptor identities" }
-        require(preparationMode != PortalLaunchPreparationMode.STRICT || PortalLaunchMarker.HOST_ONLY !in present) {
+        require(!requiresStrictDescriptors || PortalLaunchMarker.HOST_ONLY !in present) {
             "host-only marker cannot be exported to a strict worker"
         }
     }
@@ -135,7 +167,7 @@ internal class PortalLaunchContract(
     fun checkMarkers() {
         present.forEach { (marker, expected) -> require(System.getenv(marker.environmentName) == expected) { "declared child marker does not match launch contract" } }
         absent.forEach { require(System.getenv(it.environmentName) == null) { "declared absent child marker is present" } }
-        if (preparationMode == PortalLaunchPreparationMode.STRICT) {
+        if (requiresStrictDescriptors) {
             require(System.getenv().size == present.size) { "strict worker environment contains unexpected entries" }
         }
     }

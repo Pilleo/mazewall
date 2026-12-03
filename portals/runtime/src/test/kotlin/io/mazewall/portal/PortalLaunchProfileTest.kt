@@ -3,11 +3,29 @@ package io.mazewall.portal
 import org.junit.jupiter.api.Test
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class PortalLaunchProfileTest {
+    @Test
+    fun `isolated profile carries an authenticated service endpoint and strict contract`() {
+        val profile =
+            PortalLaunchProfile.isolated(
+                Path.of("/run/mazewall/portal-launcher.sock"),
+                expectedServiceUid = 0,
+                expectedServiceGid = 17,
+            )
+        assertEquals(
+            PortalIsolatedLauncherEndpoint(Path.of("/run/mazewall/portal-launcher.sock"), 0, 17),
+            profile.isolatedEndpoint,
+        )
+        assertTrue(profile.contract().requiresStrictDescriptors)
+        assertEquals(PortalLaunchPreparationMode.ISOLATED, profile.contract().preparationMode)
+    }
+
     @Test
     fun `strict profile constructs only approved entries and uses typed JVM options`() {
         val markers = mutableMapOf(PortalLaunchMarker.APPROVED to "approved")

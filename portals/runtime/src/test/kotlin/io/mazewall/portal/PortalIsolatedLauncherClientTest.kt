@@ -1,0 +1,137 @@
+package io.mazewall.portal
+
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.native.getFdOrThrow
+import io.mazewall.platform.socket.RealSocketManager
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class PortalIsolatedLauncherClientTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `authenticated service returns one request-bound worker channel`() {
+        val socketPath = directory.resolve("launcher.sock").toString()
+        val server = RealSocketManager.createUnixServer(socketPath)
+        val peer = CompletableFuture<PortalChannel>()
+        val request =
+            PortalIsolatedLaunchRequest(
+                profile = "portal-compute",
+                workerArtifact = "digest-worker",
+                isolationGroup = "digest",
+                session = "1".repeat(32),
+                startupTimeoutMs = 5_000,
+                launchContract = "2".repeat(64),
+                resourceContract = PortalIsolatedResourceContract.from(PortalWorkerProfile()).identity,
+                generation = PortalWorkerGeneration("a".repeat(64), "b".repeat(64), "c".repeat(64)),
+            )
+        val service =
+            Thread.ofPlatform().start {
+                val controlSocket = RealSocketManager.accept(server)
+                PortalChannel(controlSocket).use { control ->
+                    val frame = control.receive(5_000).first
+                    assertEquals(PortalIsolatedLaunchRequest.METHOD, frame.method)
+                    assertEquals(request, PortalIsolatedLaunchRequest.decode(frame.payload.copyToByteArray()))
+                    NativeArena.ofConfined().use { arena ->
+                        val pair = arena.allocate(2L * Int.SIZE_BYTES)
+                        val pairResult =
+                            LinuxNative.networking.socketpair(
+                                1,
+                                1 or NativeConstants.SOCK_CLOEXEC,
+                                0,
+                                pair,
+                            )
+                        pairResult.getOrThrow("socketpair")
+                        val worker = pairResult.getFdOrThrow("worker socket", FileDescriptorRole.UnixSocket)
+                        val workerPeer = pairResult.getFdOrThrow("worker peer", FileDescriptorRole.UnixSocket)
+                        val receipt =
+                            PortalIsolatedLaunchReceipt(
+                                UUID.fromString("12345678-1234-1234-1234-123456789abc"),
+                                ProcessHandle.current().pid(),
+                                1,
+                                request.generation,
+                                request.digest(),
+                            )
+                        control.send(
+                            PortalFrame(
+                                PortalKind.Response,
+                                0,
+                                PortalIsolatedLaunchReceipt.METHOD,
+                                receipt.encode(),
+                                0,
+                            ),
+                        )
+                        check(RealSocketManager.sendDescriptor(controlSocket, worker))
+                        RealSocketManager.close(worker)
+                        peer.complete(PortalChannel(workerPeer))
+                    }
+                }
+            }
+        val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()
+        val gid = (Files.getAttribute(Path.of("/proc/self"), "unix:gid") as Number).toLong()
+        PortalIsolatedLauncherClient
+            .acquire(PortalIsolatedLauncherEndpoint(Path.of(socketPath), uid, gid), request)
+            .use { acquired ->
+                assertEquals(1, acquired.receipt.workerPid)
+                acquired.workerChannel().use { worker ->
+                    val frame = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(1, 2, 3), 0)
+                    worker.send(frame)
+                    val servicePeer = peer.get(5, TimeUnit.SECONDS)
+                    servicePeer.use {
+                        assertEquals(frame, it.receive(5_000).first)
+                    }
+                }
+            }
+        service.join(5_000)
+        check(!service.isAlive)
+        RealSocketManager.close(server)
+    }
+
+    @Test
+    fun `response and descriptor delivery share the caller startup deadline`() {
+        val socketPath = directory.resolve("slow-launcher.sock").toString()
+        val server = RealSocketManager.createUnixServer(socketPath)
+        val request =
+            PortalIsolatedLaunchRequest(
+                profile = "portal-compute",
+                workerArtifact = "digest-worker",
+                isolationGroup = "digest",
+                session = "1".repeat(32),
+                startupTimeoutMs = 50,
+                launchContract = "2".repeat(64),
+                resourceContract = PortalIsolatedResourceContract.from(PortalWorkerProfile()).identity,
+                generation = PortalWorkerGeneration("a".repeat(64), "b".repeat(64), "c".repeat(64)),
+            )
+        val service = Thread.ofPlatform().start {
+            PortalChannel(RealSocketManager.accept(server)).use { control ->
+                control.receive(5_000)
+                Thread.sleep(200)
+            }
+        }
+        val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()
+        val gid = (Files.getAttribute(Path.of("/proc/self"), "unix:gid") as Number).toLong()
+
+        assertFailsWith<PortalReadTimeoutException> {
+            PortalIsolatedLauncherClient.acquire(
+                PortalIsolatedLauncherEndpoint(Path.of(socketPath), uid, gid),
+                request,
+            )
+        }
+
+        service.join(5_000)
+        check(!service.isAlive)
+        RealSocketManager.close(server)
+    }
+}

@@ -7,6 +7,7 @@ internal data class PortalWorkerReady(
     val generation: PortalWorkerGeneration,
     val launch: String = PortalLaunchProfile().contract().identity,
     val resources: String = "none",
+    val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
 ) {
     init {
         require(session.matches(Regex("[0-9a-f]{32}")) && childPid > 0) { "invalid ready session or child PID" }
@@ -14,13 +15,23 @@ internal data class PortalWorkerReady(
 
     fun frame(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, record().toByteArray(Charsets.US_ASCII), 0)
 
-    private fun record(): String =
-        "format=2\nsession=$session\nchildPid=$childPid\ninputs=${generation.inputs}\nmanifests=${generation.manifests}\nruntime=${generation.runtime}\nlaunch=$launch\nresources=$resources\npolicy=$BASELINE\nprocessWide=1\nseccomp=1\nfilesystem=1\n"
+    private fun record(): String {
+        val version = if (isolatedLaunch == null) 2 else 3
+        val identity = isolatedLaunch?.recordFields().orEmpty()
+        return buildString {
+            append("format=$version\nsession=$session\nchildPid=$childPid\n")
+            append(identity)
+            append("inputs=${generation.inputs}\n")
+            append("manifests=${generation.manifests}\n")
+            append("runtime=${generation.runtime}\n")
+            append("launch=$launch\nresources=$resources\npolicy=$BASELINE\n")
+            append("processWide=1\nseccomp=1\nfilesystem=1\n")
+        }
+    }
 
     companion object {
         const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-v2"
         val METHOD = PortalMethod.Generated(Int.MIN_VALUE + 1)
-        private const val FIELD_COUNT = 12
         private const val ASCII_LF = 10
         private const val ASCII_PRINTABLE_MIN = 32
         private const val ASCII_PRINTABLE_MAX = 126
@@ -35,8 +46,6 @@ internal data class PortalWorkerReady(
             val bytes = frame.payload.copyToByteArray()
             require(bytes.all { it == ASCII_LF.toByte() || it in ASCII_PRINTABLE_MIN..ASCII_PRINTABLE_MAX }) { "worker ready record must be ASCII with LF" }
             val text = bytes.toString(Charsets.US_ASCII)
-            val fields = text.removeSuffix("\n").split('\n')
-            require(fields.size == FIELD_COUNT && text.endsWith('\n')) { "invalid worker ready record fields" }
             require(
                 listOf(expected.generation.inputs, expected.generation.manifests, expected.generation.runtime, expected.launch).all {
                 it.matches(HEX_DIGEST)

@@ -263,6 +263,42 @@ refuses acquisition, the Portal fails closed without executing the call in the
 broker or launching via a separate supervisor.
 [Release launch rule](../../backlog/resolved/issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md)
 
+The compatibility launcher starts the worker as a direct child with inherited OS
+credentials and namespaces. The broker and worker can share a UID, GID,
+PID namespace, mount namespace, and procfs view. The per-worker resource
+cgroup and strict launch checks provide separate controls. For the strict
+baseline, the startup descriptor inventory accepts standard streams, the
+owned control socket, and read-only bootstrap descriptors for the JVM image,
+verified classpath files, and entropy devices. Other startup descriptors
+cause rejection before guest execution. Capabilities granted after startup
+use the Portal protocol.
+
+The opt-in isolated launcher is an operator-owned root service. It authenticates
+one configured broker UID/GID with `SO_PEERCRED` and selects all executables,
+immutable artifacts, resource profiles, reserved credentials, and cgroup paths
+from a root-owned registry. The worker receives a dedicated UID/GID, cleared
+groups and capabilities, no-new-privileges, a private child PID namespace, and
+procfs mounted for that namespace. It is PID 1 internally. The launcher
+attaches the observed JVM to an owned cgroup before permit and preserves a
+post-credential parent-death kill signal through exec.
+
+The launch request carries registered selectors, the broker's remaining startup
+budget, canonical resource/launch identities, and measured worker generation;
+it cannot select commands, paths, credentials, or a wider deadline. A launch
+UUID, kernel-observed broker-visible PID, worker-local PID, request digest, and
+service-selected generation bind the one-shot descriptor handoff, permit,
+acknowledgement, and READY. The authenticated broker/service socket remains a
+lifetime token. Its close retires the worker; credentials are not reused until
+the process tree, cgroup, endpoint, and output owner are retired.
+
+A persistent root-owned file lock excludes concurrent launchers. Restart after
+an abrupt service death reconciles only strictly named, root-owned, empty worker
+cgroups and endpoints after proving the reserved identities unused. Live or
+unrecognized state fails startup. The deployment and remaining shared-kernel
+surface are documented in the
+[operator guide](../../../guides/portal-service-isolation.md#dedicated-identity-launcher-preview)
+and [process-isolation evidence](../../evidence/portal-isolated-launch-qualification/README.md).
+
 After IPC connection and channel initialization, the worker installs one permanent baseline
 through `ContainedExecutors.installOnDedicatedProcess`: the classpath/`java.home` filesystem
 allowlist, process-creation and network denials, and explicit denials for

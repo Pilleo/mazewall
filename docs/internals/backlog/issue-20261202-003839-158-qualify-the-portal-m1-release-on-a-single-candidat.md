@@ -35,6 +35,98 @@ The [Security Primitives Roadmap](../../MazeWall_Security_Primitives_Roadmap.pdf
 | Recovery | #066, #932, #562 | Observe exact worker death and bounded replacement after crashes and host death. Check no replay and record any rescue separately. |
 | Fail-closed lifecycle | #084 | Startup, RPC, deadline, cancellation and shutdown failures preserve ownership through physical cleanup and never run the guest in the host. |
 
+## Candidate `e5fea2d06` (2026-12-03)
+
+[GitHub CI](https://github.com/Pilleo/mazewall/actions/runs/47092221276) passed
+on JDK 25 for `e5fea2d06e030e0d4dddf911129ca0bf4f4f7a75`. All 42
+[confined kernel tests](https://github.com/Pilleo/mazewall/actions/runs/47092221276/job/144203877565)
+ran with zero skips, and the container exited successfully with no running PID.
+OpenJDK 25.0.5.1 passed the staged Java and Kotlin digest consumers, the
+stateful counter, and all eight standalone parser tests. Local receipts are
+under `build/portal-qualification/e5fea2d06/`.
+
+The test names below identify passing results in the
+[core JUnit artifact](https://github.com/Pilleo/mazewall/actions/runs/47092221276/job/144203877685)
+and the [published acceptance job](https://github.com/Pilleo/mazewall/actions/runs/47092221276/job/144203877562).
+
+| Gate | Candidate evidence |
+|---|---|
+| Launch and scope | `ProcessBrokerIntegrationTest` exercised startup, replacement, and exact child retirement. `FilteredPortalSpawnTest` proved that a filtered broker refuses acquisition and replacement before creating a listener. |
+| Process-wide policy | `RequiredWorkerParentAuthorizationTest` verified installation ordering and failed startup reaping. `RequiredWorkerGenerationTest` verified readiness with the approved generation. `WorkerPhysicalReceiptLifetimeTest` observed that the worker's policy receipt stays rooted until physical reap. |
+| Process isolation | The published Koog fixture recorded broker PID 873 and worker PID 897 in its test namespace, verified the guest class was absent from the broker classpath, and observed physical worker retirement. The later disposable-host qualification under resolved #197 verified native cross-process denials plus dedicated credentials, PID/mount namespaces, worker-only procfs, authenticated launch, and physical cleanup. |
+| IPC | `PortalFrameTest` and `PortalGeneratedDescriptorTest` validated framing and descriptor checks. `ProcessBrokerIntegrationTest` covered a granted-FD round trip and exact child retirement after a malformed reply, with zero replay. |
+| Schema | `PortalManifestGeneratorTest` checked recursive record and parameterized shapes. `PortalConventionsFunctionalTest` verified rejection of a mismatched packaged worker before readiness. |
+| Artifacts | The staged plugin and consumers passed against the candidate publications. `StableWorkerCacheGenerationTest` rejected a substituted implementation with matching service metadata before launch. |
+| Inheritance | The passing `RequiredWorkerLaunchProfileTest` cases covered selected synthetic environment entries, refusal of undeclared entries or descriptors before guest entry, and physical child retirement. |
+| Resources | `RequiredWorkerLaunchProfileTest` verified the kernel file-descriptor cap and startup cleanup. The dedicated run passed all 16 cases, including delegated CPU, memory, task, and block-I/O checks. `ProcessBrokerIntegrationTest` verified request and reply reservations, and `PortalWorkerOutputTest` verified bounded diagnostics. |
+| Recovery | `ProcessBrokerIntegrationTest` verified crash replacement, bounded restart, and physical retirement. The published stateful counter verified terminal state loss. The dedicated systemd run verified all six host-exit cases and observed physical cleanup without rescue. |
+| Fail-closed lifecycle | `ProcessBrokerIntegrationTest`, `PreparedPortalOperationIntegrationTest`, and `AcceptedSocketCancellationIntegrationTest` exercised startup failure, deadlines, cancellation, and shutdown while retaining physical cleanup ownership. |
+
+### Post-reboot deployment checks on the same candidate
+
+The initial deployment preflight on Linux `7.3.6-x64v3-xanmod1` timed
+out querying systemd and Multipass. After reboot, systemd and the
+`mazewall-pidtest` guest responded. The dedicated checks below verified
+candidate `e5fea2d06e030e0d4dddf911129ca0bf4f4f7a75` on host Linux
+`7.3.7-x64v3-xanmod1`.
+
+- **Supervisor.** OpenJDK 25.0.5.1 passed all six
+  `PortalHostDeathIntegrationTest` cases with zero skips. The graceful
+  control and the five abrupt cases observed physical exit and cgroup
+  removal without rescue. The stalled-hook worker exited 5,005 ms after
+  observed host death. See `post-reboot-supervisor.log` and
+  `post-reboot-supervisor.xml` in the candidate receipt directory.
+- **Resources.** The host user unit exposed `cpu`, `memory`, and `pids`
+  but lacked `io` and exited before running tests. A separate rootful
+  Docker 29.10.1 run with all four controllers passed all 16
+  `RequiredWorkerLaunchProfileTest` cases with zero skips on Temurin
+  25.0.4+7. The test recorded finite controls before permit, a genuine
+  guest request, and physical teardown of the child, its sockets, endpoint,
+  output pump, and cgroup. The runner image was
+  `sha256:82fa48e778116bb6504c564f1a8bb2ffce7735ffaa8fc0afa295882960701f3a`.
+  The container exited with status zero and PID zero, then was removed.
+  See `post-reboot-delegated-docker.log`.
+
+The subsequent deployment run in the disposable VM passed the packaged
+Java and Kotlin digest, stateful counter, and synthetic file-denial controls
+on Linux `7.0.0-44-generic` and OpenJDK 25.0.5.1. The digest fixtures
+verified distinct processes, policy installation across the observed worker
+threads, ordinary request execution, and physical worker retirement. The
+file-denial fixture verified that the broker could read a synthetic file
+and the worker was denied. See `issue-197-vm-run.log`. The interpreter
+check of the same packaged worker policy confirmed the four expected
+cross-process syscall denials on AMD64 and AArch64. See
+`issue-197-compiled-policy.log`. The topology observation confirmed that
+the stock launch shared UID, GID, user/PID/mount namespaces, and procfs with
+the broker and left a synthetic broker-only descriptor behind. It also
+verified an ordinary request and physical retirement. See
+`issue-197-topology.log`. The dedicated-identity work then closed the native
+cross-process gap under
+[#197](resolved/issue-20261120-170313-197-portal-process-isolation.md). Keep
+#158 and the release verdict open only for the complete matrix on one committed,
+published candidate revision.
+
+### Dedicated-identity launcher evidence
+
+The working implementation after that stock-launch observation passed the
+explicit `isolatedLauncherQualification` task, selected with
+`-PmazewallPortalIsolatedLauncherQualification=true`, in the same disposable VM on
+Linux `7.0.0-44-generic` and OpenJDK 25.0.5.1. The root service rejected a
+wrong broker UID, launched workers with reserved credentials and no groups or
+capabilities, and established distinct PID/mount namespaces with a worker-only
+procfs view. Packaged calls, crash replacement, graceful retirement, abrupt
+broker death, launcher `SIGKILL`, strict stale-state recovery, service restart,
+and a post-restart call all completed with physical process/cgroup cleanup.
+
+In a separate test, the installed worker policy returned `EPERM` from native
+`ptrace`, `process_vm_readv`, `process_vm_writev`, and `pidfd_getfd` probes and
+denied access to the test parent's proc status, maps, and FD directory. See the
+[dedicated qualification record](../evidence/portal-isolated-launch-qualification/README.md).
+This closes the implementation-specific evidence expected from #197, including
+its JDK 25 host and confined completion gate. It does not close #158: the
+complete release matrix must still run on one committed, published candidate
+revision.
+
 ## Qualification attempt on `461d92399` (2026-12-03)
 
 Candidate `461d92399ddf2cf11a85040b6e2ec100d2c9638a` ran on Linux

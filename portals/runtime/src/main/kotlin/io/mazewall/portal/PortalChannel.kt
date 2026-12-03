@@ -46,6 +46,7 @@ internal class PortalChannel(
     internal companion object {
         const val DEFAULT_TIMEOUT_MS = 30_000L
         const val MAX_CONTROL_BYTES = 640
+        private const val CONTROL_CLOSE_POLL_MS = 1_000L
     }
 
     private val closed = java.util.concurrent.atomic
@@ -111,6 +112,46 @@ internal class PortalChannel(
     }
 
     internal fun receiveControl(deadline: Deadline): PortalFrame = receiveBounded(deadline, MAX_CONTROL_BYTES, 0).first
+
+    internal fun <R : FileDescriptorRole> receiveDescriptor(
+        role: R,
+        deadline: Deadline,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =
+        terminalOnFailure(deadline) {
+            io.receiveDescriptor(role, deadline)
+        }
+
+    /** The isolated launcher control channel is a lifetime token; any post-handoff byte is invalid. */
+    @Suppress("TooGenericExceptionCaught", "UseCheckOrError") // Any transport or cleanup failure terminates this lifetime token.
+    internal fun awaitPeerClose(
+        pollMillis: Long = CONTROL_CLOSE_POLL_MS,
+        active: () -> Boolean = { true },
+    ) {
+        require(pollMillis > 0) { "control close poll must be positive" }
+        PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
+        try {
+            while (!closed.get()) {
+                check(active()) { "isolated launcher service is stopping" }
+                try {
+                    io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
+                    throw IllegalStateException("isolated launcher control channel received unexpected data")
+                } catch (_: PortalReadTimeoutException) {
+                    // A healthy broker holds the channel open without traffic.
+                } catch (_: PortalPeerClosedException) {
+                    return
+                }
+            }
+        } catch (failure: Throwable) {
+            try {
+                close()
+            } catch (cleanup: Throwable) {
+                raisePortalFailure(preferFatal(failure, cleanup))
+            }
+            raisePortalFailure(failure)
+        } finally {
+            ioGate.unlock()
+        }
+    }
 
     private fun receiveBounded(
         deadline: Deadline,

@@ -21,6 +21,13 @@ internal interface PortalCgroupController {
         profile: PortalWorkerProfile,
     ): PortalCgroupHandle?
 
+    /** Isolated workers always receive an owned child group, even without optional limits. */
+    fun createAndAttachOwned(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle
+
     fun verifyTaskCount(
         handle: PortalCgroupHandle,
         maxTasks: Int,
@@ -53,6 +60,14 @@ internal object RealPortalCgroupController : PortalCgroupController {
         profile: PortalWorkerProfile,
     ): PortalCgroupHandle? {
         if (!profile.requiresCgroup) return null
+        return createAndAttachOwned(root, pid, profile)
+    }
+
+    override fun createAndAttachOwned(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle {
         validateRoot(root, profile)
         val directory = root.resolve("portal-$pid-${sequence.incrementAndGet()}")
         try {

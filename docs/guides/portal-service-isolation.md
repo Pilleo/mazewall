@@ -192,6 +192,143 @@ floor, not proof that a particular JVM/workload has sufficient non-heap headroom
 The fixed Landlock/Seccomp baseline remains identical for
 all profiles; readable-path and syscall differences are not profile features.
 
+## Dedicated-identity launcher (preview)
+
+`PortalLaunchProfile.isolated` selects the Linux operator-launcher path. Each
+live worker receives one reserved UID/GID pair, becomes PID 1 in a child PID
+namespace, and sees a procfs mounted for that namespace. The operator service,
+not the application, selects the JDK, verified bundle/classpath, resource
+profile, credential range, namespace setup, and cgroup root. A missing,
+unauthorized, or incompatible service is a startup failure; this profile never
+falls back to the direct launcher.
+
+```kotlin
+val socket = Path.of("/run/mazewall/portal-launcher.sock")
+val config = PortalRuntimeConfig.load(
+    workerProfiles = mapOf("portal-compute" to PortalWorkerProfile()),
+    launchProfiles = mapOf(
+        "portal-compute" to PortalLaunchProfile.isolated(
+            socket,
+            expectedServiceUid = 0,
+            expectedServiceGid = 0,
+        ),
+    ),
+    requiredLaunchProfiles = setOf("portal-compute"),
+)
+```
+
+This is a preview deployment contract. The registry format and launcher
+entrypoint are operator-facing but not yet a compatibility promise. Pin the
+MazeWall version on both sides and replace the service and application as one
+deployment unit.
+
+### Installation contract
+
+Create a dedicated root-owned run directory and cgroup v2 subtree. Reserve a
+contiguous numeric UID/GID range that is absent from `/etc/passwd`,
+`/etc/group`, and all live processes. Do not reuse application or service
+accounts. The cgroup subtree must belong exclusively to this launcher. Install
+the JDK, launcher classpath, worker bundle, and expanded worker classpath in
+root-owned, non-symlinked paths that are not writable by group or others.
+
+The root-owned mode-`0600` registry is canonical LF-delimited text. Each entry
+binds one policy profile, worker-bundle digest, and isolation group to immutable
+artifacts and resource limits. For example:
+
+```text
+format=1
+socket=/run/mazewall/portal-launcher.sock
+brokerUid=1000
+brokerGid=1000
+workerUidStart=61297
+workerGidStart=71297
+credentialCount=8
+java=/opt/mazewall/jdk-25/bin/java
+unshare=/usr/bin/unshare
+setpriv=/usr/bin/setpriv
+cgroupRoot=/sys/fs/cgroup/mazewall-portal
+
+entry=portal-compute|<64-lowercase-hex-bundle-sha256>|digest
+classpath=/opt/mazewall/workers/digest/lib/runtime.jar
+classpath=/opt/mazewall/workers/digest/lib/digest-worker.jar
+workerBundle=/opt/mazewall/workers/digest.zip
+maxHeapBytes=67108864
+memoryMaxBytes=134217728
+cpuQuotaMicros=50000
+cpuPeriodMicros=100000
+maxTasks=64
+maxOpenFiles=128
+startupTimeoutMs=30000
+```
+
+Optional `blockIo=` records precede `startupTimeoutMs`; use `none` for an
+unset memory, CPU, task, or open-file value. The service rejects a noncanonical
+registry, mutable installation path, digest mismatch, missing cgroup v2 root,
+occupied reserved identity, or unsupported timeout. The broker request contains
+only registered selectors, measured generation/resource identities, a launch
+nonce, and its remaining startup budget. It cannot provide a command, path,
+credential, or wider timeout.
+
+Run `io.mazewall.portal.PortalIsolatedLauncherMain` from the exact installed
+runtime classpath with the registry path as its sole argument. The qualified
+systemd service used `Type=exec`, `KillMode=control-group`,
+`NoNewPrivileges=yes`, a finite stop timeout, and this capability bounding set:
+
+```text
+CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN
+CAP_KILL CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+```
+
+Keep the set exact unless an independently qualified platform needs less.
+`CAP_SYS_ADMIN` establishes the private PID/mount/procfs view;
+`CAP_SETUID`/`CAP_SETGID` establish the worker identity; the remaining
+capabilities support verified observation, ownership, and cleanup. The service
+clears the worker's supplementary groups and all capability sets, sets
+no-new-privileges, and restores a parent-death kill signal after dropping
+credentials. The worker is attached to its owned cgroup before the broker can
+authorize guest entry.
+
+### Authorization, upgrade, and recovery
+
+The registry admits exactly one broker UID/GID. The service verifies kernel
+`SO_PEERCRED`; the broker independently verifies the service UID/GID. A fresh
+launch UUID, both PID views, the canonical request digest, worker generation,
+and the single delivered worker socket are bound into permit and READY. The
+broker's service connection remains a lifetime token: close or broker death
+retires the worker and releases its credential only after process, cgroup, and
+endpoint cleanup.
+
+For an upgrade, stop application brokers, stop the launcher gracefully, verify
+the dedicated cgroup root has no child cgroups, install new immutable artifacts,
+atomically replace the root-owned registry, then start the matching launcher
+before the application. Do not mutate artifacts named by a running registry.
+
+A process-lifetime file lock excludes two launchers. After `SIGKILL`, restart
+the same service. Startup removes only recognized empty `portal-<pid>-<sequence>`
+cgroups and recognized stale `launch-*` endpoint directories after proving
+every reserved identity is unused. It refuses a live cgroup, active reserved
+identity, symlink, unexpected owner/mode, or unrecognized file. A refusal needs
+operator investigation; deleting unknown state or widening the credential pool
+is not an automatic recovery procedure.
+
+### Boundary and residual surface
+
+The qualified worker procfs contains its own PID namespace and excludes the
+broker. Dedicated credentials add the kernel's ordinary cross-UID checks. The
+fixed worker Seccomp policy also returns `EPERM` for `ptrace`,
+`process_vm_readv`, `process_vm_writev`, and `pidfd_getfd`; native tests execute
+those syscall paths after containment. Startup descriptor validation permits
+only stdio, the owned control socket, verified read-only bootstrap files, and
+entropy devices.
+
+This is process isolation, not a VM boundary. The launcher is privileged and
+must be treated as part of the trusted computing base. Workers still share the
+host kernel, hardware, and any explicitly readable artifacts or granted file
+descriptors. Services in one worker share one confidentiality and failure
+domain. The design does not claim protection from kernel vulnerabilities,
+microarchitectural side channels, malicious privileged operators, or data the
+application deliberately copies or grants across the Portal boundary.
+
 ## Usage rules that differ from threads
 
 - Reuse one application-owned runtime and its bindings. Each isolation group has

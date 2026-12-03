@@ -185,7 +185,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261120-170350-203-restrict-inherited-file-descriptors](issue-20261120-170350-203-restrict-inherited-file-descriptors.md) | Restrict inherited file descriptors | high | portal-runtime |
 | [issue-20261120-170313-809-secure-portal-ipc](issue-20261120-170313-809-secure-portal-ipc.md) | Secure Portal IPC | high | portal-runtime |
 | [issue-20261120-170313-531-prevent-secret-inheritance](issue-20261120-170313-531-prevent-secret-inheritance.md) | Prevent secret inheritance | high | portal-runtime |
-| [issue-20261120-170313-197-portal-process-isolation](issue-20261120-170313-197-portal-process-isolation.md) | Portal process isolation | high | portal-runtime |
+| Archived [issue-20261120-170313-197-portal-process-isolation](resolved/issue-20261120-170313-197-portal-process-isolation.md) | Portal process isolation (resolved 2026-12-03) | high | portal-runtime |
 | [issue-20261120-170312-895-reliable-no-exec-protection](issue-20261120-170312-895-reliable-no-exec-protection.md) | Reliable no-exec protection | high | enforcer |
 | [issue-20261120-165855-557-verified-process-wide-seccomp](issue-20261120-165855-557-verified-process-wide-seccomp.md) | Verified process-wide Seccomp | high | enforcer |
 | [issue-20261120-151800-504](issue-20261120-151800-504-investigate-threadcloneinspector-ignoring-inspecti.md) | Investigate ThreadCloneInspector ignoring InspectionContext.allowNonThreadClone on default-ALLOW policies | low | core |
