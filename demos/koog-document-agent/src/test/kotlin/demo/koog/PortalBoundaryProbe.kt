@@ -28,7 +28,6 @@ data class BoundaryArguments(
 object PortalBoundaryProbe {
     @JvmStatic fun main(args: Array<String>) {
         require(args.isEmpty())
-        installPortalHostBaseline()
         val root = Files.createTempDirectory("mazewall-outline-boundary-")
         val acquired = mutableSetOf<ProcessHandle>()
         try {
@@ -72,6 +71,7 @@ object PortalBoundaryProbe {
                     {},
                     {},
                 )
+                installPortalHostBaseline()
                 runtime.health().flatMap { it.workerPids }.forEach { acquired.add(ProcessHandle.of(it).orElseThrow()) }
                 check(acquired.size == 2 && acquired.all { it.isAlive })
                 val normal = Json.encodeToString(OutlineArguments("# Launch\n## Plan"))

@@ -12,7 +12,6 @@ object OutlineFileApplication {
         require(args.size == 1 && !Thread.currentThread().isVirtual) { "Usage: outline <markdown-file>" }
         // Input acquisition is trusted host work; only the parser runs in the guest process.
         val markdown = DocumentReader.readBoundedDocument(Path.of(args.single()))
-        installPortalHostBaseline()
         val root = Files.createTempDirectory("mazewall-outline-file-")
         var retired = false
         AutoCloseable {
@@ -39,6 +38,7 @@ object OutlineFileApplication {
                 PortalRuntime.open(outlineConfiguration(root.resolve("worker-cache"))).use { runtime ->
                 val prepared = outlineTool(runtime)
                 tool = prepared
+                installPortalHostBaseline()
                 val pid = runtime
                     .health()
                     .single { it.isolationGroup == "document-outline" }

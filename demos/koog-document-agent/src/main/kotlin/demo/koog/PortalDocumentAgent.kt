@@ -73,7 +73,6 @@ internal fun outlineTool(runtime: PortalRuntime): PortalToolAdapter<OutlineArgum
 object PortalDocumentAgent {
     @JvmStatic fun main(args: Array<String>) {
         require(args.isEmpty())
-        installPortalHostBaseline()
         val root = Files.createTempDirectory("mazewall-outline-agent-")
         try {
             try {
@@ -86,6 +85,7 @@ object PortalDocumentAgent {
             lateinit var tool: PortalToolAdapter<OutlineArguments, String>
             PortalRuntime.open(outlineConfiguration(root.resolve("worker-cache"))).use { runtime ->
                 tool = outlineTool(runtime)
+                installPortalHostBaseline()
                 val pid = runtime
                     .health()
                     .single { it.isolationGroup == "document-outline" }
