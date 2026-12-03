@@ -1,7 +1,7 @@
 ---
 title: "Separate production Portal worker packaging from profiler tooling"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -9,7 +9,7 @@ target_modules: []
 target_files:
   - "portals/worker/build.gradle.kts"
 target_symbols: []
-open_questions: true
+open_questions: false
 ---
 
 # 🟡 [Severity: MEDIUM]: Separate production Portal worker packaging from profiler tooling
@@ -22,7 +22,7 @@ Architecture assessment finding 5a: worker build.gradle.kts:34-38 includes :prof
 
 ## Repository review addendum — 2026-11-04 (ARCH-03)
 
-[Finding and acceptance](../reviews/2026-11-04-repository-review-findings.md#arch-03).
+[Finding and acceptance](../../reviews/2026-11-04-repository-review-findings.md#arch-03).
 The debt remains live and also reaches the published codegen plugin: worker depends
 on profiler (`portals/worker/build.gradle.kts:27–31`), while codegen depends on worker
 (`portals/codegen/build.gradle.kts:26–32`). Broker-required startup rejects the
@@ -39,3 +39,9 @@ change and supplies no fresh packaged acceptance.
 
 ---
 <!-- id: issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p  file: issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md -->
+
+## Resolution
+
+- The production Worker and Codegen publications resolve without Profiler. The production worker keeps its fixed baseline and directs standalone profile calls to the opt-in task before opening the control socket.
+- The developer-only `profileDiagnostics` source set owns the typed Profiler converter call. The launcher runs from local JARs, preserving the existing dedicated-process installer and worker loop. The [public API guide](../../../public-api.md#migration-from-native-and-platform-apis) documents the CLI migration.
+- On JDK 25, the plugin and real Java and Kotlin workers passed against a staging repository without a Profiler publication. The staged worker caught a real Landlock denial and its process retired. The diagnostic launcher reached readiness and retired with a complete test document. Incomplete and legacy documents produced `IncompleteProfileException` before readiness. The Worker and Codegen ABI checks passed.

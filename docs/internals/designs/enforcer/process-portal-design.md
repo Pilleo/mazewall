@@ -247,7 +247,12 @@ app → generated stub
                                    openat/connect blocked; uses granted FDs
 ```
 
-This release keeps one fixed worker baseline. `PortalWorkerProfile` configures JVM
+This release keeps one fixed worker baseline for broker-managed startup.
+Production worker and Codegen artifacts resolve without Profiler. The developer-only
+`profileDiagnostics` source set supplies the standalone `--complete-profile`
+launcher. It uses Profiler's typed converter and the same contained worker loop.
+
+`PortalWorkerProfile` configures JVM
 heap and cgroup resources. Named sandbox presets, general per-workload policy
 configuration, and an adaptive worker pool are deferred.
 

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 348 | *Total Resolved Issues:* 849
+*Total Active Issues:* 347 | *Total Resolved Issues:* 850
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -56,7 +56,7 @@ measured optimization, conditional bulk-input research, aggregate capacity check
 and tested process-boundary usage guidance. P01 now qualifies host-plus-worker memory,
 queues/results and cache replication. The convenience baseline uses the existing
 64 MiB default heap; custom heap/cgroup limits stay paired. The plan reuses the
-existing [worker packaging](issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md)
+existing [worker packaging](resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md)
 and [representative adoption](issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md)
 issues. P13 also qualifies abrupt host death separately from graceful close; current
 coverage does not establish that cleanup guarantee. All implementation tasks remain open.
@@ -444,7 +444,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont](issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) | Architecture 2: Publish qualified platform envelopes for each containment mode | high | core |
 | [issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-](issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md) | Architecture 3: Define the supported operation contract for owned runtime integrations | high | integrations |
 | [issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-](issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) | Architecture 4: Define independent profiler outcomes and upstream maintenance budget | high | profiler |
-| [issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p](issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) | Architecture 5a: Separate production Portal worker packaging from profiler tooling | high | portal-runtime |
+| Archived [issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p](resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) | Architecture 5a: Separate production Portal worker packaging from profiler tooling (resolved 2026-12-03) | high | portal-runtime |
 | [issue-20261028-230731-560-decouple-core-release-qualification-from-optional-](issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md) | Architecture 5b: Decouple core release qualification from optional integration releases | high | ci |
 | [issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an](issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md) | Architecture 6: Measure realistic packaged application adoption and containment cost | high | benchmarks |
 | [issue-20261026-180425-600-accept-valid-relative-oci-layer-root-directories-w](issue-20261026-180425-600-accept-valid-relative-oci-layer-root-directories-w.md) | Actual OCI qualifier root-directory false positive; local fix reviewed, retained guest artifact still unqualified | medium | core |

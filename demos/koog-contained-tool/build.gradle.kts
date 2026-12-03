@@ -22,9 +22,10 @@ buildscript {
     // Exact inventory detects source edits, additions, removals and root/catalog version changes.
     val sources = rootProject.fileTree(rootProject.projectDir) {
         include("*.gradle", "*.gradle.kts", "gradle.properties", "gradlew", "gradle/**")
-        listOf("buildSrc", "platform", "enforcer", "profiler", "portals/runtime", "portals/worker", "portals/codegen").forEach {
+        listOf("buildSrc", "platform", "enforcer", "portals/runtime", "portals/worker", "portals/codegen").forEach {
             include("$it/src/**", "$it/*.gradle", "$it/*.gradle.kts")
         }
+        exclude("portals/worker/src/profileDiagnostics/**")
     }.files.associate { "source.${it.relativeTo(rootProject.projectDir).invariantSeparatorsPath}" to digest(it) }
     val recordedSources = receipt.stringPropertyNames().filter { it.startsWith("source.") }
         .associateWith { receipt.getProperty(it) }

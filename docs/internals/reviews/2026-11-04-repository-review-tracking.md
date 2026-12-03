@@ -166,7 +166,7 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | DOCS-05-STORAGE | P1 | W18 | [issue-20261020-145645-363](../backlog/issue-20261020-145645-363-persist-completed-security-data-before-analysis-in.md) |
 | TOOL-01 | P1 | W18 | [issue-20260925-141818-005](../backlog/issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) |
 | ARCH-01 | P1 | W16 | [issue-20261006-152422-003](../backlog/resolved/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) |
-| ARCH-03 | P1 | W17 | [issue-20261028-230731-061](../backlog/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) |
+| ARCH-03 | P1 | W17 | [issue-20261028-230731-061](../backlog/resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) |
 | ARCH-04 | P1 | W16 | [issue-20261028-230731-560](../backlog/issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md) |
 | ARCH-05 | P1 | W16 | [issue-20261028-230730-359](../backlog/issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) |
 | ARCH-06 | P1 | W17 | [issue-20261028-230730-812](../backlog/issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) |

@@ -48,10 +48,19 @@ diagnostics, and violations through the enforcer facade. Profiling must start
 through `MazewallProfiler` and consume its session, result, evidence, and
 coverage contracts.
 
-For portal dedicated-worker startup, a plain `BillOfBehavior.toJson()` is not
-completion evidence. Persist `ProfilingResult.toProfileDocumentJson()` and supply
-that versioned `ProfileDocument` JSON to `--complete-profile`; the worker rejects
-legacy attestation markers, missing evidence, and incomplete measured coverage.
+For a standalone diagnostic worker, persist `ProfilingResult.toProfileDocumentJson()`
+and use the opt-in launcher from a MazeWall checkout. Pass the control socket
+and document path as worker arguments.
+
+```bash
+./gradlew :portals:worker:runPortalProfileDiagnostics \
+  --args='/absolute/control.sock --complete-profile /absolute/profile.json'
+```
+
+The `--complete-profile` option moved from `PortalWorkerMain` to this launcher.
+The converter rejects plain `BillOfBehavior.toJson()`, legacy attestation markers,
+and incomplete measured coverage. Broker-managed workers use the fixed baseline.
+The production worker and Codegen plugin resolve without Profiler.
 
 When an application combines a process-wide baseline with later thread-scoped
 stacktrace-scoped policies, call `Supervision.prepareSupervisor()` before installing

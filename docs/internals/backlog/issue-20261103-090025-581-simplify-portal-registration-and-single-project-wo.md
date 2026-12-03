@@ -39,7 +39,7 @@ Portal developer-experience plan P02: infer mechanical registration fields and c
 
 **Plan and dependencies:**
 - [Implementation plan P02](../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [build/profile contract](../designs/portal/portal-developer-experience.md#3-build-conventions-and-explicit-policy-selection).
-- Follows CG02/CG03/CG07 from the [codegen hardening review](../reviews/2026-11-03-portal-codegen-hardening.md): reuse the validated schema and corrected output publisher. Coordinate with the existing [worker packaging separation issue](issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md); its dependency-closure changes remain separately owned.
+- Follows CG02/CG03/CG07 from the [codegen hardening review](../reviews/2026-11-03-portal-codegen-hardening.md): reuse the validated schema and corrected output publisher. Coordinate with the existing [worker packaging separation issue](resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md); its dependency-closure changes remain separately owned.
 - Use [P12](resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md)'s runtime capacity report/budget in examples. Build-only diagnostics show group topology and label runtime-selected limits unresolved; they do not execute application config.
 
 **Acceptance:**

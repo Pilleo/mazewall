@@ -16,7 +16,7 @@ locks and outputs do not overwrite historical consumer locks. Supply these
 properties to the monorepo Gradle wrapper with `-p <copied-fixture>`:
 
 - `consumerRepository`: absolute repository containing matching platform,
-  enforcer, profiler, runtime, worker, codegen and plugin marker publications.
+  enforcer, runtime, worker, codegen and plugin marker publications.
 - `consumerVersion`: the exact version of every MazeWall artifact.
 - `consumerEvidence`: absolute directory for compiled outputs and `graph.json`.
 
@@ -26,7 +26,9 @@ first `clean verifyPublishedPlugin --write-locks`, then
 plugin/worker defining JARs and dependency hashes, requires repository-local
 MazeWall artifacts, and checks generated host/worker classes. Compare both
 graphs and retain the unchanged lockfiles. `verifyPublishedPlugin` only builds
-and verifies the artifacts.
+and verifies the artifacts. The plugin, host, and worker dependency graphs must
+all resolve without Profiler. The production worker JAR must exclude the
+standalone diagnostics launcher.
 
 Run `verifyPublishedDigestWorker` in the same copied fixture with JDK 25 on
 supported Linux to check the native path. It launches the packaged Java and

@@ -23,22 +23,35 @@ import kotlin.system.exitProcess
 /**
  * Placement worker: process-wide policy then RPC. Not USER_NOTIF.
  * The default is the fixed fail-closed worker baseline.
- * Pass `--complete-profile <profile-document.json>` to install
- * [io.mazewall.profiler.api.ProfilingResult.dedicatedWorkerPoliciesFromDocument] instead.
- * The file must contain versioned measured complete coverage; plain SBoB and legacy completion
- * markers are rejected.
+ * The opt-in diagnostic launcher owns profile-driven standalone launches.
  * Guest impl is never loaded in the broker process.
  */
 public object PortalWorkerMain {
     public const val READY: String = "MAZEWALL_PORTAL_WORKER_READY"
 
     @JvmStatic
-    @Suppress("TooGenericExceptionCaught") // Socket acquisition owns cleanup if channel construction fails, including fatal errors.
     public fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            System.err.println("Usage: PortalWorkerMain <socket_path> [--complete-profile <profile-document.json>]")
+            System.err.println("Usage: PortalWorkerMain <socket_path>")
             exitProcess(1)
         }
+        require("--complete-profile" !in args) {
+            "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
+        }
+        start(args, ::installWorkerContainment)
+    }
+
+    @Suppress("SpreadOperator") // The diagnostic converter produces the installer input array.
+    internal fun runStandaloneProfile(
+        socketPath: String,
+        policies: () -> Array<Policy<*, Uncompiled>>,
+    ) = start(arrayOf(socketPath)) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
+
+    @Suppress("TooGenericExceptionCaught") // Socket acquisition owns cleanup if channel construction fails, including fatal errors.
+    private fun start(
+        args: Array<String>,
+        installContainment: () -> InstallationReceipt,
+    ) {
         // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
         // while clean peer EOF stops the loop and I/O failures terminate with their cause.
         // The deadline is injectable so tests can prove
@@ -67,7 +80,7 @@ public object PortalWorkerMain {
             transport,
             receiptLifetime = receiptLifetime,
             authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles) },
-            installContainment = { installWorkerContainment(args) },
+            installContainment = installContainment,
             requiredPolicy = { if (parentSession != null) staticWorkerPolicy() else null },
             createDispatcher = {
                 auditCanary?.let(::verifyAuditCanary)
@@ -230,19 +243,9 @@ public object PortalWorkerMain {
 
     internal fun publishDispatcherTable(raw: String?): PortalDispatcherPublication = PortalDispatcherRegistry.publishStrict(raw)
 
-    @Suppress("SpreadOperator") // Each policy source produces the array consumed by the containment installer.
-    internal fun installWorkerContainment(args: Array<String>): InstallationReceipt {
-        val profile = completeProfilePath(args)
-        if (profile == null) {
-            return ContainedExecutors.installOnDedicatedProcess(*staticWorkerPolicies())
-        }
-        val json = java.nio.file.Files
-            .readString(profile)
-        return ContainedExecutors.installOnDedicatedProcess(
-            *io.mazewall.profiler.api.ProfilingResult
-                .dedicatedWorkerPoliciesFromDocument(json),
-        )
-    }
+    @Suppress("SpreadOperator") // The fixed baseline produces the installer input array.
+    internal fun installWorkerContainment(): InstallationReceipt =
+        ContainedExecutors.installOnDedicatedProcess(*staticWorkerPolicies())
 
     @Suppress("SpreadOperator") // Derive the readiness expectation from the same immutable policy inputs used for installation.
     internal fun staticWorkerPolicy(): PolicyDefinition<*> =
@@ -267,7 +270,6 @@ public object PortalWorkerMain {
         args: Array<String>,
         group: String?,
     ): io.mazewall.portal.PortalWorkerGeneration {
-        require(completeProfilePath(args) == null) { "broker readiness requires the static worker baseline" }
         require(args.count { it == "--worker-group" } <= 1 && args.count { it == "--worker-bundle" } <= 1) { "duplicate worker generation selector" }
         require("--worker-group" !in args || !group.isNullOrBlank()) { "missing required worker group" }
         val manifests = io.mazewall.portal.PortalServiceManifestCatalog
@@ -284,14 +286,6 @@ public object PortalWorkerMain {
         require(generationIndex >= 0 && args.count { it == "--worker-generation" } == 1) { "missing or duplicate required worker generation" }
         require(args.getOrNull(generationIndex + 1) == "${actual.inputs}:${actual.manifests}:${actual.runtime}") { "actual worker inputs do not match required launch generation" }
         return actual
-    }
-
-    internal fun completeProfilePath(args: Array<String>): java.nio.file.Path? {
-        val index = args.indexOf("--complete-profile")
-        if (index < 0) return null
-        require(index + 1 < args.size) { "Usage: PortalWorkerMain <socket_path> [--complete-profile <profile-document.json>]" }
-        return java.nio.file.Path
-            .of(args[index + 1])
     }
 }
 

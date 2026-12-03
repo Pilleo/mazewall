@@ -96,6 +96,10 @@ tasks.register('verifyPublishedPlugin') {
         }
         assert graphs.plugin.any { it.coordinate == "io.mazewall:worker:$version" }
         assert graphs.plugin.any { it.coordinate == "io.mazewall:codegen:$version" }
+        graphs.each { name, artifacts ->
+            assert artifacts.every { !it.coordinate.startsWith('io.mazewall:profiler:') } :
+                "$name unexpectedly resolves MazeWall Profiler"
+        }
         assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21' }
         def loaded = [:]
         ['io.mazewall.portal.codegen.PortalCodegenPlugin': 'codegen',
@@ -111,6 +115,7 @@ tasks.register('verifyPublishedPlugin') {
             assert sha(f) == sha(original)
             new java.util.zip.ZipFile(f).withCloseable { jar ->
                 assert jar.getEntry(name.replace('.', '/') + '.class') != null
+                assert jar.getEntry('io/mazewall/portal/worker/PortalProfileDiagnosticsMain.class') == null
             }
             loaded[name] = [path: f.path, sha256: sha(f), publishedPath: original.path,
                 publishedSha256: sha(original), gradleTransformCopy: f != original]

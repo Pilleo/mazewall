@@ -189,9 +189,10 @@ tasks.register<ExportPortalPluginClasspath>("exportPluginClasspath") {
     producerSources.from(
         rootProject.fileTree(rootProject.projectDir) {
             include("*.gradle", "*.gradle.kts", "gradle.properties", "gradlew", "gradle/**")
-            listOf("buildSrc", "platform", "enforcer", "profiler", "portals/runtime", "portals/worker", "portals/codegen").forEach {
+            listOf("buildSrc", "platform", "enforcer", "portals/runtime", "portals/worker", "portals/codegen").forEach {
                 include("$it/src/**", "$it/*.gradle", "$it/*.gradle.kts")
             }
+            exclude("portals/worker/src/profileDiagnostics/**")
         },
     )
     producerRoot.set(rootProject.projectDir.canonicalPath)
