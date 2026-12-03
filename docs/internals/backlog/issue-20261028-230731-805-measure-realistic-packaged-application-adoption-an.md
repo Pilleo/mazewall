@@ -19,6 +19,7 @@ Architecture assessment finding 6: the existing benchmark is a bounded ASCII che
 
 **Needed:**
 1. Select a representative application and explicit performance/adoption budgets, then define a reproducible packaged-consumer qualification using the existing artifact and launch workflows; collect evidence before choosing further integration features.
+2. For the later Portal roadmap pilot, reuse this measurement owner after the [Micronaut HTTP path](issue-20261203-020603-388-intercept-one-finite-micronaut-json-body.md) is qualified. Compare equivalent local and portal work, capturing latency percentiles, throughput, allocations and memory under declared concurrency and cold/warm conditions. Report actual endpoint coverage against the [full corpus](issue-20261203-020602-697-classify-a-pinned-micronaut-json-body-corpus.md), including unsupported and unknown routes. Set thresholds from the pilot and intended workload before expanding to Spring. This does not block the existing general adoption work.
 
 ---
 <!-- id: issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an  file: issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md -->
