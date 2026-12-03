@@ -1,7 +1,7 @@
 ---
 title: "Fingerprint the complete versioned Portal wire schema"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-"
@@ -17,6 +17,7 @@ target_files:
   - "portals/codegen/src/main/kotlin/io/mazewall/portal/codegen/PortalCodegenPlugin.kt"
   - "portals/codegen/src/main/kotlin/io/mazewall/portal/codegen/PortalStubGenerator.kt"
   - "portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalManifestGeneratorTest.kt"
+  - "portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalConventionsFunctionalTest.kt"
   - "portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt"
   - "portals/runtime/src/test/kotlin/io/mazewall/portal/PortalServiceManifestTest.kt"
   - "portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/RequiredWorkerGenerationTest.kt"
@@ -40,8 +41,8 @@ CG03: a reproduced same-binary-name DTO int-to-long field change changes generat
 4. Document fingerprint migration and require regenerated host/worker artifacts to agree. Verify that existing generation-bound metadata/readiness rejects mismatches, without weakening artifact-digest or launch-policy checks.
 
 **Scope and dependencies:**
-- Follows [CG02](resolved/issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md). Method IDs and valid wire bytes remain stable; correcting identity intentionally changes affected schema IDs.
-- [Review CG03](../reviews/2026-11-03-portal-codegen-hardening.md#cg03--hash-the-actual-schema-with-a-defined-encoding-version) contains the reproduced identical hash. It does not claim that artifact measurement is bypassed.
+- Follows [CG02](issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md). Method IDs and valid wire bytes remain stable; correcting identity intentionally changes affected schema IDs.
+- [Review CG03](../../reviews/2026-11-03-portal-codegen-hardening.md#cg03--hash-the-actual-schema-with-a-defined-encoding-version) contains the reproduced identical hash. It does not claim that artifact measurement is bypassed.
 - Reuse current manifest and readiness mechanisms. Any public manifest-format change beyond the existing schema-ID field needs a separately reviewed compatibility decision.
 
 **Acceptance:**
@@ -51,24 +52,27 @@ CG03: a reproduced same-binary-name DTO int-to-long field change changes generat
 - P02 diagnostics can report the same canonical schema/version used for emitted sources and metadata, without reinterpreting declarations.
 
 **Verification:**
-- [Junior implementation walkthrough: CG03](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#cg03--full-schema-identity) explains same-name classloader controls, canonicalization steps and native mismatch proof.
+- [Junior implementation walkthrough: CG03](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#cg03--full-schema-identity) explains same-name classloader controls, canonicalization steps and native mismatch proof.
 - Run `PortalManifestGeneratorTest`, `ResolvedPortalContractTest`, the metadata/compiled-source functional cases and relevant manifest/descriptor tests.
 - Qualify mismatch rejection with the existing generated-worker/`RequiredWorkerGenerationTest` fixtures. Run `./gradlew build`, backlog and whitespace checks at implementation completion.
 
 ---
 ## Repository-review revalidation — 2026-11-04
 
-[CG03/PCG-03](../reviews/2026-11-04-repository-review-findings.md#cg03) freshly reproduces
+[CG03/PCG-03](../../reviews/2026-11-04-repository-review-findings.md#cg03) freshly reproduces
 same-name int/long DTO codecs with equal schema IDs. Hash the versioned complete CG02 model;
 retain equal-schema controls and actual mixed host/worker refusal. Separate artifact hashes
 and new Portal JVM ABI tracking do not replace wire identity; preserve migration approval.
 
 ---
 
-**Implementation checkpoint:** Host and worker artifacts now emit the same
-schema stamp from the resolved service schema. Local checks reject a mismatch
-between an annotated generated class and its manifest at both endpoints. Unit
-fixtures exercise matching and mismatched metadata. The packaged cross-version
-startup proof in the acceptance criteria remains open.
+**Resolution (2026-12-03):** The resolved model drives the manifest, generated
+code, and `portalDescribe`. The packaged JDK 25 startup test builds two versions
+with the same contract, DTO, and method names. Each matching pair performs the
+generated RPC successfully. The mixed pair uses the second worker bundle's
+correct SHA-256 digest and fails specifically on the launch-generation check
+before it publishes a ready worker. Separate classloader tests verify
+repeatability and distinguish generic members, nested record width, and member
+order under identical binary names.
 
 <!-- id: issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch  file: issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md -->

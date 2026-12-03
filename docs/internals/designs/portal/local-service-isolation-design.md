@@ -35,6 +35,19 @@ instance mode, policy profile, and worker artifact. Launch-specific classpath
 materialization belongs to the runtime and is deliberately not encoded into a
 service definition.
 
+The wire fingerprint includes explicit schema and codec versions. The generator
+hashes methods in signature order and preserves payload order within each
+method, including record components and nested generic shapes. Enum constant
+names and their declaration order enter the fingerprint. Declared exception
+binary names are sorted before hashing. Declaration reordering does not change
+the fingerprint, while adding, removing, or renaming an exception does. The
+fingerprint describes the generated wire contract. The bundle digest separately
+identifies the executable contents.
+
+Regenerate the host and worker together when a schema changes. The worker
+compares its packaged manifests against the launch generation before
+constructing guest services or publishing readiness.
+
 ## Worker bundles
 
 The host supplies each named worker artifact as a `PortalWorkerArtifact`: a

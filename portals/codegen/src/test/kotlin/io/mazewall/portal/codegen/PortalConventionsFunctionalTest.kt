@@ -1,14 +1,23 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.portal.PortalRuntime
+import io.mazewall.portal.PortalRuntimeConfig
+import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.PortalServiceManifestCatalog
 import io.mazewall.portal.PortalWorkerArtifact
+import io.mazewall.portal.PortalWorkerProfile
+import io.mazewall.portal.PortalWorkerStartupException
 import io.mazewall.portal.WorkerBundleMaterializer
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
@@ -53,6 +62,82 @@ class PortalConventionsFunctionalTest {
         )
         val failed = runner("build").buildAndFail()
         assertEquals(TaskOutcome.FAILED, failed.task(":compilePortalWorkerJava")?.outcome, failed.output)
+    }
+
+    @Test
+    fun `packaged worker rejects a different schema before publishing readiness`() {
+        val enforcerJar = System.getProperty("portal.codegen.enforcerJar")
+        writeFixture("""dependencies.add("portalWorkerRuntimeOnly", files("$enforcerJar"))""")
+        val narrow = packageContract("int")
+        val wide = packageContract("long")
+
+        val narrowSchema = withPackagedRuntime(narrow, narrow) { runtime, contract ->
+            assertDigest(runtime, contract)
+            PortalServiceManifestCatalog.load(contract.classLoader).single().schemaId
+        }
+        val wideSchema = withPackagedRuntime(wide, wide) { runtime, contract ->
+            assertDigest(runtime, contract)
+            PortalServiceManifestCatalog.load(contract.classLoader).single().schemaId
+        }
+        assertNotEquals(narrowSchema, wideSchema)
+
+        withPackagedRuntime(narrow, wide) { runtime, _ ->
+            val failure = assertThrows(PortalWorkerStartupException::class.java) { runtime.warmUp() }
+            val diagnostic = failure.stackTraceToString()
+            assertTrue(diagnostic.contains("actual worker inputs do not match required launch generation"), diagnostic)
+            val health = runtime.health().single()
+            assertTrue(health.workerPids.isEmpty(), "incompatible worker must not be published")
+        }
+    }
+
+    private fun packageContract(width: String): Path {
+        write("src/portalApi/java/fixture/Result.java", "package fixture; public record Result($width value) {}")
+        runner("jar", "portalApiJar", "portalWorkerBundle").build()
+        val snapshot = projectDir.resolve(width).createDirectories()
+        val output = projectDir.resolve("build/libs")
+        listOf("consumer.jar", "consumer-portal-api.jar", "consumer-portal-worker.zip", "consumer-portal-worker.zip.sha256")
+            .forEach { filename -> Files.copy(output.resolve(filename), snapshot.resolve(filename)) }
+        return snapshot
+    }
+
+    private fun <T> withPackagedRuntime(
+        host: Path,
+        worker: Path,
+        check: (PortalRuntime, Class<*>) -> T,
+    ): T {
+        val hostJars = listOf("consumer.jar", "consumer-portal-api.jar").map { host.resolve(it).toUri().toURL() }
+        URLClassLoader(hostJars.toTypedArray(), javaClass.classLoader).use { loader ->
+            val manifests = PortalServiceManifestCatalog.load(loader)
+            val manifest = manifests.single()
+            val artifact = PortalWorkerArtifact(
+                worker.resolve("consumer-portal-worker.zip"),
+                worker.resolve("consumer-portal-worker.zip.sha256").readText().trim(),
+            )
+            val config = PortalRuntimeConfig(
+                manifests = manifests,
+                workerArtifacts = mapOf(manifest.workerArtifact to artifact),
+                workerBundleCache = projectDir.resolve("worker-cache"),
+                workerProfiles = mapOf(manifest.policyProfile to PortalWorkerProfile()),
+                limits = PortalRuntimeLimits(workers = 1),
+            )
+            return PortalRuntime.open(config).use { runtime ->
+                check(runtime, loader.loadClass(manifest.contractName))
+            }
+        }
+    }
+
+    private fun assertDigest(
+        runtime: PortalRuntime,
+        contract: Class<*>,
+    ) {
+        val service = runtime.get(contract)
+        val health = runtime.health().single()
+        assertEquals(1, health.workerPids.size)
+        val digest = contract.getMethod("digest", ByteArray::class.java)
+        val result = digest.invoke(service, byteArrayOf(1, 2, 3))
+        val component = result.javaClass.getMethod("value")
+        val value = component.invoke(result) as Number
+        assertEquals(3L, value.toLong())
     }
 
     @Test

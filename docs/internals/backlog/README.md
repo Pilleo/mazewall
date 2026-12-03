@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 356 | *Total Resolved Issues:* 857
+*Total Active Issues:* 355 | *Total Resolved Issues:* 858
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -282,7 +282,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-101247-569](resolved/issue-20261103-101247-569-add-a-standalone-ordinary-jvm-hotspot-observation-.md) | Add a standalone ordinary-JVM HotSpot observation example | high | core |
 | Archived [issue-20261103-095305-625](resolved/issue-20261103-095305-625-make-accepted-portal-byte-array-and-list-contracts.md) | Make accepted Portal byte-array and list contracts generate compilable Kotlin (resolved 2026-11-21) | high | portal-codegen |
 | Archived [issue-20261103-095306-294](resolved/issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md) | Validate complete Portal DTO shapes before source emission (resolved 2026-11-21) | high | portal-codegen |
-| [issue-20261103-095306-992](issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) | Fingerprint the complete versioned Portal wire schema | high | portal-codegen |
+| Archived [issue-20261103-095306-992](resolved/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) | Fingerprint the complete versioned Portal wire schema (resolved 2026-12-03) | high | portal-codegen |
 | Archived [issue-20261103-095307-699](resolved/issue-20261103-095307-699-reject-noncanonical-and-incompletely-consumed-gene.md) | Reject noncanonical and incompletely consumed generated Portal payloads (resolved 2026-11-21) | high | portal-codegen |
 | Archived [issue-20261103-095308-453](resolved/issue-20261103-095308-453-keep-portal-worker-checkout-owned-through-generate.md) | Keep Portal worker checkout owned through generated reply validation (resolved 2026-11-21) | high | portal-runtime |
 | Archived [issue-20261103-095309-136](resolved/issue-20261103-095309-136-bound-generated-portal-encoding-before-allocation-.md) | Bound generated Portal encoding before allocation and traversal (resolved 2026-11-21) | high | portal-runtime |

@@ -23,7 +23,7 @@ Revision 4 requires a usable local contract and codec seam before framework inte
 **Needed:**
 1. Extend the existing resolved model only as needed for the selected path. Bind method, direction and message kind to local schema, property ownership, allowed reconstruction operations and decode limits. Specify presence/null semantics and finite subtype tags only for shapes actually supported.
 2. Select the codec and materializer at build time or trusted startup; validate the applicable class/configuration identities before enabling the protected operation. Wire values cannot select classes, codecs, members or callbacks. Unsupported or changed configurations fail closed.
-3. Start with the current codec over the existing Unix-socket transport. Preserve correlation, worker generation, FD validation and ownership. Reuse [CG03](issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) for wire identity rather than inventing a second schema fingerprint. Keep framework types out of core and avoid a public codec framework until a second backend is justified.
+3. Start with the current codec over the existing Unix-socket transport. Preserve correlation, worker generation, FD validation and ownership. Reuse [CG03](resolved/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) for wire identity rather than inventing a second schema fingerprint. Keep framework types out of core and avoid a public codec framework until a second backend is justified.
 
 ---
 
