@@ -32,6 +32,11 @@ public final class PackagedPersonCheck {
             expectRejectedAge(parser);
             expectOversizeRejection(parser);
             expectResult(parser, PersonCases.ACCEPTED.getLast());
+            var projected = expectResult(parser, PersonCases.IGNORED_DISPLAY_LABEL);
+            var displayLabel = projected.lastName() + ", " + projected.firstName();
+            if (!"Ng, Avery".equals(displayLabel)) {
+                throw new AssertionError("incorrect host-derived label: " + displayLabel);
+            }
             if (!runtime.health().getFirst().getWorkerPids().equals(List.of(pid))) {
                 throw new AssertionError("worker changed after a completed parser rejection");
             }
@@ -40,11 +45,12 @@ public final class PackagedPersonCheck {
         System.out.println("PACKAGED_PERSON_WORKER_OK");
     }
 
-    private static void expectResult(PersonParser parser, PersonCases.Accepted input) throws IOException {
+    private static PersonParser.ParsedPerson expectResult(PersonParser parser, PersonCases.Accepted input) throws IOException {
         var observed = parser.parse(input.body());
         if (!input.expected().equals(observed)) {
             throw new AssertionError("expected " + input.expected() + ", received " + observed);
         }
+        return observed;
     }
 
     private static void expectRejectedAge(PersonParser parser) throws IOException {

@@ -1,5 +1,6 @@
 package fixture;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.serde.annotation.Serdeable;
 
@@ -19,6 +20,7 @@ public final class PersonParserWorker implements PersonParser {
         private String firstName;
         private String lastName;
         private int age;
+        private String displayLabel;
 
         public String getFirstName() {
             return firstName;
@@ -34,6 +36,15 @@ public final class PersonParserWorker implements PersonParser {
 
         public void setLastName(String lastName) {
             this.lastName = lastName;
+        }
+
+        @JsonIgnore
+        public String getDisplayLabel() {
+            return displayLabel;
+        }
+
+        public void setDisplayLabel(String displayLabel) {
+            this.displayLabel = displayLabel;
         }
 
         public int getAge() {

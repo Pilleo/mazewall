@@ -26,6 +26,11 @@ bounded body, returns copied field values, and reports invalid age as a
 completed remote failure. The check also exercises pre-dispatch rejection of
 oversized input, reuse after parser rejection, and worker exit after close.
 
+The display-label case supplies a value for an explicitly ignored property.
+The direct test verifies the property remains unset during decoding.
+The packaged host computes its own label from the returned names. The label
+is presentation data and conveys no authorization.
+
 Separate JVM tests cover trailing reply bytes and oversized collection counts.
 This fixture exercises an explicit Portal method. HTTP reader selection and
 other corpus shapes remain separate backlog work. The build stays outside the

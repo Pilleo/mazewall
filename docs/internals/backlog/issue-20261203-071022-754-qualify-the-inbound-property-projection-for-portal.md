@@ -29,5 +29,13 @@ Constructor-backed POJO fields describe the current DTO shape, not necessarily w
    property fixture. Exercise explicit rejection when the backend cannot
    represent the required field ownership or reconstruction.
 
+**Implementation checkpoint:** The [standalone JDK 25 fixture](../../../tests/consumers/portal-reconstruction/README.md)
+uses Serde's documented `@JsonIgnore` behavior for a settable display label.
+The direct parser bound the supplied label before the annotation and leaves
+the property unset with it. The packaged host derives its label from the
+transferred names. This qualifies one ignored and derived field. The
+protected-operation eligibility check and application authorization cases
+remain open.
+
 ---
 <!-- id: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal  file: issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md -->

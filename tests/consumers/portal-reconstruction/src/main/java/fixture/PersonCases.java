@@ -21,6 +21,10 @@ final class PersonCases {
             """, new PersonParser.ParsedPerson("Avery", "Ng", 37))
     );
 
+    static final Accepted IGNORED_DISPLAY_LABEL = new Accepted("""
+        {"firstName":"Avery","lastName":"Ng","age":37,"displayLabel":"Unreviewed label"}
+        """, new PersonParser.ParsedPerson("Avery", "Ng", 37));
+
     static byte[] invalidAge() {
         return utf8("""
             {"firstName":"Avery","lastName":"Ng","age":"unknown"}

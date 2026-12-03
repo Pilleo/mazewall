@@ -1,10 +1,12 @@
 package fixture;
 
+import io.micronaut.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PersonParserBaselineTest {
@@ -14,6 +16,14 @@ class PersonParserBaselineTest {
         for (var input : PersonCases.ACCEPTED) {
             assertEquals(input.expected(), parser.parse(input.body()));
         }
+    }
+
+    @Test
+    void pinnedParserLeavesTheHostDisplayLabelUnset() throws IOException {
+        var input = PersonCases.IGNORED_DISPLAY_LABEL;
+        var bean = JsonMapper.createDefault().readValue(input.body(), PersonParserWorker.Person.class);
+        assertNull(bean.getDisplayLabel());
+        assertEquals(input.expected(), new PersonParserWorker().parse(input.body()));
     }
 
     @Test
