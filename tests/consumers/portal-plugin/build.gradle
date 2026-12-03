@@ -162,6 +162,45 @@ tasks.register('verifyPublishedDigestWorker') {
     dependsOn digestChecks
 }
 
+// Keep the upgrade classpath independent of every source set and its producer tasks.
+def binaryCandidateRuntime = configurations.create('binaryCandidateRuntime') {
+    canBeConsumed = false
+    canBeResolved = true
+}
+dependencies.add(binaryCandidateRuntime.name, "io.mazewall:runtime:$version")
+
+def baselineHost = providers.gradleProperty('portalBaselineHostJar').map { new File(it).canonicalFile }
+def baselineApi = providers.gradleProperty('portalBaselineApiJar').map { new File(it).canonicalFile }
+def binaryChecks = [java: 'fixture.JavaDigestConsumer', kotlin: 'fixture.KotlinDigestConsumerKt'].collect { language, entryPoint ->
+    tasks.register("verify${language.capitalize()}PortalBinary", JavaExec) {
+        mainClass = entryPoint
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        classpath = files(baselineHost, baselineApi) + binaryCandidateRuntime
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        def nativeDirectory = new File(evidence, "binary-$language")
+        workingDir = nativeDirectory
+        timeout = Duration.ofMinutes(2)
+        doFirst {
+            assert baselineHost.isPresent() && baselineApi.isPresent() : 'Supply both preserved baseline JARs'
+            [baselineHost.get(), baselineApi.get()].each { archive ->
+                assert archive.isFile() && archive.name.endsWith('.jar') : "Missing baseline JAR: $archive"
+                assert !archive.toPath().startsWith(evidence.canonicalFile.toPath()) : "Keep baseline JARs outside candidate outputs: $archive"
+                new java.util.zip.ZipFile(archive).withCloseable { jar ->
+                    assert jar.getEntry('io/mazewall/portal/PortalRuntime.class') == null : "Baseline JAR shadows the candidate runtime: $archive"
+                }
+            }
+            def runtimeJar = new File(repository, "io/mazewall/runtime/$version/runtime-${version}.jar").canonicalFile
+            assert binaryCandidateRuntime.files.contains(runtimeJar) : "Candidate runtime is absent from the classpath: $runtimeJar"
+            nativeDirectory.mkdirs()
+        }
+    }
+}
+tasks.register('verifyPublishedPortalBinaryCompatibility') {
+    group = 'verification'
+    description = 'Run precompiled Java and Kotlin Portal consumers against the staged candidate runtime.'
+    dependsOn binaryChecks
+}
+
 tasks.register('verifyPublishedScopedGrant', JavaExec) {
     dependsOn tasks.jar
     mainClass = 'fixture.ScopedPortalGrantConsumerKt'

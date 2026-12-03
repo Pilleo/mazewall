@@ -41,6 +41,41 @@ Use `-PportalConventions` on both invocations to test the opt-in named service a
 automatic API/worker wiring with the same published plugin, Java host, and Kotlin
 host. Use a separate copied fixture and fresh locks for this variant.
 
+## Compiled consumer upgrade check
+
+Stage a baseline and candidate under separate Maven coordinates. In a copied
+fixture resolving the baseline, run `verifyPublishedPlugin verifyPublishedDigestWorker`
+with `-PportalConventions`. Preserve the two archives produced under
+`$baselineEvidence/build/libs` and record their SHA-256 hashes.
+
+- `published-portal-plugin-consumer.jar` contains the host classes and generated
+  stubs plus the baseline worker bundle.
+- `published-portal-plugin-consumer-portal-api.jar` contains the service contracts.
+
+Use another fixture copy and evidence directory resolving the candidate. With
+JDK 25 and the same consumer properties, add both preserved archive paths and run
+the upgrade task. For a fresh candidate coordinate, first run with `--write-locks`
+and retain the locks before running the command below.
+
+```bash
+./gradlew --no-configuration-cache -p "$candidateFixture" \
+  "-PconsumerRepository=$candidateRepository" "-PconsumerVersion=$candidateVersion" \
+  "-PconsumerEvidence=$candidateEvidence" -PportalConventions \
+  "-PportalBaselineHostJar=$baselineHostJar" "-PportalBaselineApiJar=$baselineApiJar" \
+  verifyPublishedPortalBinaryCompatibility
+```
+
+Only the two upgrade execution tasks should run. Verify the baseline archive
+hashes again afterward. The Java consumer calls the original configuration
+constructor and boxed service-ID overload. The Kotlin consumer calls the original
+default-argument bridges. Both exercise generated calls, worker replies, and
+worker retirement. This covers candidate host runtime linkage to old application
+and generated host code against the bundled baseline worker. Run
+`verifyPublishedPlugin verifyPublishedDigestWorker` separately to test the
+candidate plugin and worker with fresh generated code.
+
+## Scoped grant check
+
 With the same named-service fixture and JDK 25, add `-PportalMemoryMatrix` and
 run `verifyPublishedScopedGrant`. It exercises transfer with a matching grant
 through both legacy and typed generated calls and checks pre-dispatch rejection

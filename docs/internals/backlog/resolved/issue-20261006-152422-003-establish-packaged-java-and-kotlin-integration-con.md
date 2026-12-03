@@ -1,7 +1,7 @@
 ---
 title: "Establish packaged Java and Kotlin integration consumer baselines"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -38,7 +38,7 @@ C0 requires external dependency resolution and public API compilation before can
 
 ## Repository review addendum — 2026-11-04 (ARCH-01)
 
-[Finding and acceptance](../reviews/2026-11-04-repository-review-findings.md#arch-01).
+[Finding and acceptance](../../reviews/2026-11-04-repository-review-findings.md#arch-01).
 The October publication/`api(project(":platform"))` correction remains necessary:
 the packaged Java fixture and public policy signatures require `Syscall`,
 `SeccompAction`, `Arch` and `SandboxedPath`; the public HotSpot target requires `Pid`.
@@ -55,3 +55,9 @@ The separate ARCH-02 owner consumes this classification for Portal ABI guards.
 
 ---
 <!-- id: issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con  file: issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md -->
+
+## Resolution
+
+- The [public API inventory](../../../public-api.md) lists the supported Platform value types and the existing Portal launch-profile bridge. The supported-surface check enforces these names against the Enforcer, Profiler, and Portal snapshots.
+- The independent staged JDK 25 checks passed for Java and Kotlin policy construction, the current uncast Callable compile control, and the Profiler API fixture. The original ambiguity measurement remains in the historical evidence above.
+- The [Portal ABI regression](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) separately ran unchanged Java and Kotlin Portal consumers.

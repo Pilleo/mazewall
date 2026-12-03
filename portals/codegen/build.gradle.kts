@@ -11,6 +11,24 @@ plugins {
 
 kotlin {
     jvmToolchain(25)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            include {
+                byNames.addAll(
+                    "io.mazewall.portal.codegen.PortalCodegenConventionsExtension",
+                    "io.mazewall.portal.codegen.PortalCodegenExtension",
+                    "io.mazewall.portal.codegen.PortalCodegenPlugin",
+                    "io.mazewall.portal.codegen.PortalGroupCatalogExtension",
+                    "io.mazewall.portal.codegen.PortalHostCallRule",
+                    "io.mazewall.portal.codegen.PortalHostCallsExtension",
+                    "io.mazewall.portal.codegen.PortalJvmMethod",
+                    "io.mazewall.portal.codegen.PortalServiceRegistration",
+                    "io.mazewall.portal.codegen.PortalServiceSpec",
+                )
+            }
+        }
+    }
 }
 
 val portalCodegenKotlin = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()

@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -26,6 +27,10 @@ public final class JavaDigestConsumer {
     static final PortalGrantRootId INPUTS = new PortalGrantRootId("inputs");
 
     public static void main(String[] args) throws Exception {
+        var legacyConfig = new PortalRuntimeConfig(
+            List.of(), Map.of(), Path.of("unused-cache"), Map.of(), null, PortalGrantRoots.empty(), new PortalRuntimeLimits()
+        );
+        if (!legacyConfig.capacityPlan().getGroups().isEmpty()) throw new AssertionError("unexpected legacy capacity");
         ProcessHandle worker;
         try (var runtime = PortalRuntime.open(configuration())) {
             worker = readyWorker(runtime);

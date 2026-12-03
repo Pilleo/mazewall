@@ -87,7 +87,7 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | TEST-03 | P2 | W19 | [issue-20261103-235257-446](../backlog/resolved/issue-20261103-235257-446-reject-benchmark-throughput-inconsistent-with-its-.md) |
 | TEST-04 | P2 | W16 | [issue-20261103-235257-865](../backlog/resolved/issue-20261103-235257-865-align-packaged-consumer-matrix-deadline-with-owned.md) |
 | TEST-05 | P2 | W11 | [issue-20261103-235258-396](../backlog/resolved/issue-20261103-235258-396-invalidate-the-c-abi-oracle-when-effective-native-.md) |
-| ARCH-02 | P2 | W16 | [issue-20261103-235258-789](../backlog/issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) |
+| ARCH-02 | P2 | W16 | [issue-20261103-235258-789](../backlog/resolved/issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) |
 | TOOL-02 | P2 | W18 | [issue-20261103-235259-123](../backlog/resolved/issue-20261103-235259-123-retire-removed-orchestrator-entrypoints-before-con.md) |
 | TOOL-03 | P2 | W18 | [issue-20261103-235259-662](../backlog/issue-20261103-235259-662-preserve-canonical-issue-identities-in-any-retaine.md) |
 | TOOL-04 | P2 | W18 | [issue-20261103-235300-192](../backlog/issue-20261103-235300-192-return-failure-after-unsuccessful-or-ambiguous-ret.md) |
@@ -165,7 +165,7 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | DOCS-05-CI | P1 | W18 | [issue-20261019-220939-759](../backlog/issue-20261019-220939-759-bound-mutation-worker-memory-before-isolating-ci-m.md) |
 | DOCS-05-STORAGE | P1 | W18 | [issue-20261020-145645-363](../backlog/issue-20261020-145645-363-persist-completed-security-data-before-analysis-in.md) |
 | TOOL-01 | P1 | W18 | [issue-20260925-141818-005](../backlog/issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) |
-| ARCH-01 | P1 | W16 | [issue-20261006-152422-003](../backlog/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) |
+| ARCH-01 | P1 | W16 | [issue-20261006-152422-003](../backlog/resolved/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) |
 | ARCH-03 | P1 | W17 | [issue-20261028-230731-061](../backlog/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) |
 | ARCH-04 | P1 | W16 | [issue-20261028-230731-560](../backlog/issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md) |
 | ARCH-05 | P1 | W16 | [issue-20261028-230730-359](../backlog/issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) |

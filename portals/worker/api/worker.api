@@ -1,0 +1,24 @@
+public final class io/mazewall/portal/worker/PortalGeneratedDescriptorsKt {
+	public static final fun verifyGeneratedWorkerConfiguration (Ljava/lang/ClassLoader;Ljava/util/Set;)V
+}
+
+public final class io/mazewall/portal/worker/PortalWorkerConstructionContext {
+	public final fun construct (Ljava/lang/Class;)Ljava/lang/Object;
+	public final fun construct (Ljava/lang/String;)Ljava/lang/Object;
+}
+
+public abstract interface class io/mazewall/portal/worker/PortalWorkerFactory {
+	public abstract fun create (Lio/mazewall/portal/PortalServiceManifest;)Ljava/lang/Object;
+	public fun create (Lio/mazewall/portal/PortalServiceManifest;Lio/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
+}
+
+public final class io/mazewall/portal/worker/PortalWorkerFactory$DefaultImpls {
+	public static fun create (Lio/mazewall/portal/worker/PortalWorkerFactory;Lio/mazewall/portal/PortalServiceManifest;Lio/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
+}
+
+public final class io/mazewall/portal/worker/PortalWorkerMain {
+	public static final field INSTANCE Lio/mazewall/portal/worker/PortalWorkerMain;
+	public static final field READY Ljava/lang/String;
+	public static final fun main ([Ljava/lang/String;)V
+}
+

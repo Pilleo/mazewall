@@ -11,6 +11,19 @@ publishing {
 
 kotlin {
     jvmToolchain(25)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            include {
+                byNames.addAll(
+                    "io.mazewall.portal.worker.PortalGeneratedDescriptorsKt",
+                    "io.mazewall.portal.worker.PortalWorkerConstructionContext",
+                    "io.mazewall.portal.worker.PortalWorkerFactory",
+                    "io.mazewall.portal.worker.PortalWorkerMain",
+                )
+            }
+        }
+    }
 }
 
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()

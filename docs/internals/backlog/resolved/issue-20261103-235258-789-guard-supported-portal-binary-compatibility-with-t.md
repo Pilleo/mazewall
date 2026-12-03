@@ -1,7 +1,7 @@
 ---
 title: "Guard supported Portal binary compatibility with the existing ABI mechanism"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: ["issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con"]
 component: "portal-runtime"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: MEDIUM]: Guard supported Portal binary compatibility with the existing ABI mechanism
 
 **Context:**
-Repository-wide review, 2026-11-04: [ARCH-02](../reviews/2026-11-04-repository-review-findings.md#arch-02). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [ARCH-02](../../reviews/2026-11-04-repository-review-findings.md#arch-02). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
 
 **P2 · qualification/enforcement gap, not an observed binary break · high confidence · Portal runtime/plugin and optional adapter release boundary.**
 
@@ -32,3 +32,9 @@ Repository-wide review, 2026-11-04: [ARCH-02](../reviews/2026-11-04-repository-r
 
 ---
 <!-- id: issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t  file: issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md -->
+
+## Resolution
+
+- Checked in runtime, codegen and worker ABI snapshots with application contracts and cross-artifact bridges documented in the [public API inventory](../../../public-api.md).
+- The standard host CI gate checks all three snapshots using Kotlin ABI validation and rejects unsupported implementation types.
+- On JDK 25, fresh staged Java and Kotlin consumers and unchanged baseline binaries ran against a separate candidate host runtime. Both retained archive hashes matched. Disposable negative controls removed the original Java configuration constructor and the Kotlin default load bridge and each failed with the expected linkage error.

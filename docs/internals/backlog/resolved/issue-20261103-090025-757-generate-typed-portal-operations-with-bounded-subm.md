@@ -104,7 +104,7 @@ legal Object-name overloads dispatch to the guest, while declared-exception cons
 Errors retain exact fatal identity through generated/stateful paths. Require real
 generated Java/Kotlin call and dispatch/non-reuse controls alongside existing CG04–06
 acceptance. Preserve original Object-method behavior and default bridges; coordinate
-with [ARCH-02](../issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
+with [ARCH-02](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md)
 for unchanged compiled consumers. These are acceptance prerequisites, not duplicate
 helper implementations or permission to widen P03.
 

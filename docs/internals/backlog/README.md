@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 350 | *Total Resolved Issues:* 847
+*Total Active Issues:* 348 | *Total Resolved Issues:* 849
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -225,7 +225,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235257-446](resolved/issue-20261103-235257-446-reject-benchmark-throughput-inconsistent-with-its-.md) | Reject benchmark throughput inconsistent with its enclosed sample clocks | medium | benchmarks |
 | Archived [issue-20261103-235257-865](resolved/issue-20261103-235257-865-align-packaged-consumer-matrix-deadline-with-owned.md) | Align packaged consumer matrix deadline with owned child budgets (resolved 2026-11-26) | medium | build |
 | Archived [issue-20261103-235258-396](resolved/issue-20261103-235258-396-invalidate-the-c-abi-oracle-when-effective-native-.md) | Invalidate the C ABI oracle when effective native build inputs change (resolved 2026-11-25) | medium | core |
-| [issue-20261103-235258-789](issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) | Guard supported Portal binary compatibility with the existing ABI mechanism | medium | portal-runtime |
+| Archived [issue-20261103-235258-789](resolved/issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) | Guard supported Portal binary compatibility with the existing ABI mechanism (resolved 2026-12-03) | medium | portal-runtime |
 | Archived [issue-20261103-235259-123](resolved/issue-20261103-235259-123-retire-removed-orchestrator-entrypoints-before-con.md) | Retire removed orchestrator entrypoints before control-plane effects | medium | tooling |
 | [issue-20261103-235259-662](issue-20261103-235259-662-preserve-canonical-issue-identities-in-any-retaine.md) | Preserve canonical issue identities in any retained standalone ingestion | medium | tooling |
 | [issue-20261103-235300-192](issue-20261103-235300-192-return-failure-after-unsuccessful-or-ambiguous-ret.md) | Return failure after unsuccessful or ambiguous retained ingestion writes | medium | tooling |
@@ -606,7 +606,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261006-161104-257-align-profiler-compile-artifacts-with-declared-kot](issue-20261006-161104-257-align-profiler-compile-artifacts-with-declared-kot.md) | Align profiler compile artifacts with declared Kotlin friend paths | high | core |
 | [issue-20261006-155730-233-replace-scope-promoting-builders-with-fixed-proces](issue-20261006-155730-233-replace-scope-promoting-builders-with-fixed-proces.md) | Replace scope-promoting builders with fixed process and worker construction | high | core |
 | Archived [issue-20261006-153913-826-make-executable-mapping-boolean-configuration-a-ge](resolved/issue-20261006-153913-826-make-executable-mapping-boolean-configuration-a-ge.md) | Make executable mapping Boolean configuration a genuine setter | high | core |
-| [issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con](issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) | Establish packaged Java and Kotlin integration consumer baselines | high | core |
+| Archived [issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con](resolved/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) | Establish packaged Java and Kotlin integration consumer baselines (resolved 2026-12-03) | high | core |
 | [issue-20261006-022633-064-preserve-runtime-profile-when-composing-dedicated-](issue-20261006-022633-064-preserve-runtime-profile-when-composing-dedicated-.md) | Preserve runtime profile when composing dedicated worker policies | high | profiler |
 | [issue-20261006-021624-843-replace-stale-synchronization-waits-with-observabl](issue-20261006-021624-843-replace-stale-synchronization-waits-with-observabl.md) | Replace stale synchronization waits with observable bounded conditions | high | core |
 | [issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po](issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po.md) | Preserve active filesystem intent and immutable policy snapshots | high | enforcer |

@@ -11,6 +11,30 @@ publishing {
 
 kotlin {
     jvmToolchain(25)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            exclude {
+                byNames.addAll(
+                    "io.mazewall.portal.Capability",
+                    "io.mazewall.portal.Capability.Companion",
+                    "io.mazewall.portal.MaterializedWorkerBundle",
+                    "io.mazewall.portal.PortalChannelKt",
+                    "io.mazewall.portal.PortalFrame",
+                    "io.mazewall.portal.PortalFrame.**",
+                    "io.mazewall.portal.PortalKind.**",
+                    "io.mazewall.portal.PortalKind",
+                    "io.mazewall.portal.PortalRemoteFailureCodec",
+                    "io.mazewall.portal.PortalServiceManifestCatalog",
+                    "io.mazewall.portal.PortalServiceManifestCodec",
+                    "io.mazewall.portal.PortalServiceRegistry",
+                    "io.mazewall.portal.PortalWorkerArtifactCatalog",
+                    "io.mazewall.portal.PortalWorkerBundleFormat",
+                    "io.mazewall.portal.WorkerBundleMaterializer",
+                )
+            }
+        }
+    }
 }
 
 sourceSets {

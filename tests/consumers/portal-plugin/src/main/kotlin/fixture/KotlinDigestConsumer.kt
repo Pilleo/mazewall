@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.CancellationDisposition
 import io.mazewall.portal.PortalOperationCall
 import io.mazewall.portal.PortalRuntime
+import io.mazewall.portal.PortalRuntimeConfig
 import io.mazewall.portal.PortalServiceId
 import java.time.Duration
 import java.nio.file.Files
@@ -14,6 +15,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 fun main() {
+    check(PortalRuntimeConfig.loadBaseline().manifests.any { it.serviceId == PortalServiceId("digest") })
+    check(PortalRuntimeConfig(manifests = emptyList()).capacityPlan().groups.isEmpty())
     val worker = PortalRuntime.open(JavaDigestConsumer.configuration()).use { runtime ->
         val child = JavaDigestConsumer.readyWorker(runtime)
         verifyQueuedDigest(runtime)
