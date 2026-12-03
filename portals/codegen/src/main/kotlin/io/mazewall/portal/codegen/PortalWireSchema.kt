@@ -31,10 +31,12 @@ internal object PortalWireSchema {
             )
             schema.methods.forEach { method ->
                 appendLine("  method=${method.method.name} id=${method.id}")
-                method.parameters.forEach { parameter ->
+                appendLine("    request receiver=worker kind=Request capabilitySlots=${method.request.capabilityCount}")
+                method.request.parameters.forEach { parameter ->
                     describeShape("parameter.${parameter.sourceName}", parameter.kind, parameter.nullable)
                 }
-                describeShape("return", method.returnKind, method.returnNullable)
+                appendLine("    reply receiver=host kind=Response capabilitySlots=0")
+                describeShape("return", method.reply.kind, method.reply.nullable)
             }
         }
 
@@ -80,13 +82,16 @@ internal object PortalWireSchema {
             schema.methods.forEach { method ->
                 token(method.id.toString())
                 token(method.method.name)
-                token(method.parameters.size.toString())
-                method.parameters.forEach { parameter ->
+                token(
+                    method.request.parameters.size
+                    .toString(),
+                )
+                method.request.parameters.forEach { parameter ->
                     token(parameter.nullable.toString())
                     shape(parameter.kind)
                 }
-                token(method.returnNullable.toString())
-                shape(method.returnKind)
+                token(method.reply.nullable.toString())
+                shape(method.reply.kind)
                 val exceptions = method.method.exceptionTypes
                     .map { it.name }
                     .sorted()

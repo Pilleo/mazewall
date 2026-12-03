@@ -38,6 +38,8 @@ class PortalConventionsFunctionalTest {
         val built = runner("build", "portalCheck", "portalDescribe").build()
         assertTrue(built.output.contains("service=digest"), built.output)
         assertTrue(built.output.contains("method=digest id="), built.output)
+        assertTrue(built.output.contains("request receiver=worker kind=Request capabilitySlots=0"), built.output)
+        assertTrue(built.output.contains("reply receiver=host kind=Response capabilitySlots=0"), built.output)
         assertTrue(built.output.contains("return.value"), built.output)
         assertTrue(built.output.contains("runtimeLimits=unresolved"), built.output)
         val repeated = runner("build", "portalCheck", "portalDescribe").build()

@@ -34,4 +34,13 @@ its local manifest before constructing services. Pre-annotation artifacts retain
 their existing compatibility path. The protected parser still needs a qualified
 directional property projection, constructor policy and configuration check.
 
+**Framework-independent checkpoint:** Each resolved method now has a distinct
+request and reply shape. The worker dispatcher validates capability count and
+the entire request before constructing DTO arguments. Both generated caller
+paths select reply decoding from the same reply shape. The existing schema
+identity and transport bounds still apply. The framework-neutral tests cover
+trailing request bytes, repeated DTO arguments, and nullable argument presence.
+A protected parser still needs explicit property ownership and constructor
+qualification. This checkpoint does not enable a framework reader.
+
 <!-- id: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction  file: issue-20261203-071022-117-bind-portal-decoding-to-a-receiver-owned-direction.md -->

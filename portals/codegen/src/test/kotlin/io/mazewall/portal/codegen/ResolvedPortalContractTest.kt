@@ -36,8 +36,12 @@ class ResolvedPortalContractTest {
     fun `resolved contract retains parameterized list and map shapes`() {
         val method = ResolvedPortalContract.compile(CollectionContract::class.java).methods.single()
 
-        assertIs<BoundaryTypes.Kind.ListT>(method.parameters.single().kind)
-        assertIs<BoundaryTypes.Kind.MapT>(method.returnKind)
+        assertIs<BoundaryTypes.Kind.ListT>(
+            method.request.parameters
+            .single()
+            .kind,
+        )
+        assertIs<BoundaryTypes.Kind.MapT>(method.reply.kind)
     }
 
     @Test
@@ -55,9 +59,13 @@ class ResolvedPortalContractTest {
     fun `resolved inherited generic contract substitutes concrete boundary types`() {
         val method = ResolvedPortalContract.compile(StringCollectionContract::class.java).methods.single()
 
-        val parameter = assertIs<BoundaryTypes.Kind.ListT>(method.parameters.single().kind)
+        val parameter = assertIs<BoundaryTypes.Kind.ListT>(
+            method.request.parameters
+            .single()
+            .kind,
+        )
         assertEquals(BoundaryTypes.Kind.StringT, parameter.element)
-        val result = assertIs<BoundaryTypes.Kind.MapT>(method.returnKind)
+        val result = assertIs<BoundaryTypes.Kind.MapT>(method.reply.kind)
         assertEquals(BoundaryTypes.Kind.StringT, result.key)
         assertEquals(BoundaryTypes.Kind.StringT, result.value)
     }
@@ -123,7 +131,11 @@ class ResolvedPortalContractTest {
     @Test
     fun `record with generic list component retains element type`() {
         val method = ResolvedPortalContract.compile(io.mazewall.portal.codegen.testapi.NamesRecordService::class.java).methods.single()
-        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(method.parameters.single().kind)
+        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(
+            method.request.parameters
+            .single()
+            .kind,
+        )
         val component = recordKind.components.single()
         val listKind = assertIs<BoundaryTypes.Kind.ListT>(component.kind)
         assertEquals(BoundaryTypes.Kind.StringT, listKind.element)
@@ -132,7 +144,11 @@ class ResolvedPortalContractTest {
     @Test
     fun `pojo with generic list component retains element type`() {
         val method = ResolvedPortalContract.compile(io.mazewall.portal.codegen.testapi.NamesPojoService::class.java).methods.single()
-        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(method.parameters.single().kind)
+        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(
+            method.request.parameters
+            .single()
+            .kind,
+        )
         val component = recordKind.components.single()
         val listKind = assertIs<BoundaryTypes.Kind.ListT>(component.kind)
         assertEquals(BoundaryTypes.Kind.StringT, listKind.element)
@@ -141,7 +157,11 @@ class ResolvedPortalContractTest {
     @Test
     fun `kotlin generic dto retains element type`() {
         val method = ResolvedPortalContract.compile(io.mazewall.portal.codegen.testapi.KotlinGenericDtoService::class.java).methods.single()
-        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(method.parameters.single().kind)
+        val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(
+            method.request.parameters
+            .single()
+            .kind,
+        )
         val component = recordKind.components.single()
         val listKind = assertIs<BoundaryTypes.Kind.ListT>(component.kind)
         assertEquals(BoundaryTypes.Kind.StringT, listKind.element)

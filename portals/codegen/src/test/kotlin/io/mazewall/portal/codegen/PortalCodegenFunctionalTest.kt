@@ -634,6 +634,10 @@ class PortalCodegenFunctionalTest {
                     override fun echoMap(values: Map<String, Int>): Map<String, Int> { entries++; return values }
                     override fun buildDto(label: String): StrictDto { entries++; return StrictDto(label, 7) }
                     override fun acceptDto(value: StrictDto): Int { entries++; return value.count }
+                    override fun acceptPair(first: StrictDto, second: StrictDto?): Int {
+                        entries++
+                        return first.count + (second?.count ?: 0)
+                    }
                     override fun readGrant(fd: Capability.ReadFd, label: String): Int { entries++; return label.length }
                 }
 
@@ -690,11 +694,17 @@ class PortalCodegenFunctionalTest {
                     e
                 }
                 check(businessFailure.message == "service rejected negative value")
+                val dtoBytes = PortalCodec.concat(listOf(PortalCodec.encodeString("invalid-dto"), PortalCodec.encodeInt(1)))
+                expectMalformed {
+                    StrictContractServicePortalDispatcher.handle(
+                        service, idFor("acceptDto"), dtoBytes + byteArrayOf(9), emptyList(),
+                    )
+                }
                 val dtoFailure = try {
                     StrictContractServicePortalDispatcher.handle(
                         service,
                         idFor("acceptDto"),
-                        PortalCodec.concat(listOf(PortalCodec.encodeString("invalid-dto"), PortalCodec.encodeInt(1))),
+                        dtoBytes,
                         emptyList(),
                     )
                     error("expected DTO IllegalArgumentException")
@@ -702,6 +712,17 @@ class PortalCodegenFunctionalTest {
                     e
                 }
                 check(dtoFailure.message == "rejected by dto")
+                val goodDto = PortalCodec.concat(listOf(PortalCodec.encodeString("ok"), PortalCodec.encodeInt(5)))
+                val pairMethod = idFor("acceptPair")
+                val present = goodDto + PortalCodec.encodeBoolean(true) + goodDto
+                val absent = goodDto + PortalCodec.encodeBoolean(false)
+                check(PortalCodec.Reader(StrictContractServicePortalDispatcher.handle(service, pairMethod, present, emptyList())).int() == 10)
+                check(PortalCodec.Reader(StrictContractServicePortalDispatcher.handle(service, pairMethod, absent, emptyList())).int() == 5)
+                expectMalformed {
+                    StrictContractServicePortalDispatcher.handle(
+                        service, pairMethod, dtoBytes + byteArrayOf(2), emptyList(),
+                    )
+                }
                 println("STRICT_DECODE_DISPATCHER_OK")
             }
             """.trimIndent(),
@@ -882,6 +903,11 @@ class PortalCodegenFunctionalTest {
                         override fun buildDto(label: String) = StrictDto(label, 0)
 
                         override fun acceptDto(value: StrictDto) = value.count
+
+                        override fun acceptPair(
+                            first: StrictDto,
+                            second: StrictDto?,
+                        ) = first.count + (second?.count ?: 0)
 
                         override fun readGrant(
                             fd: Capability.ReadFd,

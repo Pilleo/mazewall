@@ -179,6 +179,11 @@ interface StrictContractService {
 
     fun acceptDto(value: StrictDto): Int
 
+    fun acceptPair(
+        first: StrictDto,
+        second: StrictDto?,
+    ): Int
+
     fun readGrant(
         fd: Capability.ReadFd,
         label: String,

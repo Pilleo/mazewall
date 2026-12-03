@@ -39,7 +39,7 @@ internal object PortalOperationGenerator {
         companion: TypeSpec.Builder,
     ) {
         val roots = schema.methods
-            .flatMap { it.parameters.mapNotNull(PortalParameterSchema::grantRoot) }
+            .flatMap { it.request.parameters.mapNotNull(PortalParameterSchema::grantRoot) }
             .distinct()
             .sorted()
         require(roots.distinctBy(::rootName).size == roots.size) { "Portal grant roots have colliding generated names in ${schema.service.name}: $roots" }
@@ -72,7 +72,7 @@ internal object PortalOperationGenerator {
         stub: TypeSpec.Builder,
     ): PropertySpec {
         val types = resolveMethodKotlinTypes(service, method.method)
-        val parameterTypes = method.parameters.mapIndexed { index, parameter ->
+        val parameterTypes = method.request.parameters.mapIndexed { index, parameter ->
             parameter.grantRoot?.let { readGrant.parameterizedBy(rootMarker(service, it)) }
                 ?: typeName(parameter.type, types.parameters.getOrNull(index), types.bindings).copy(nullable = parameter.nullable)
         }
@@ -92,7 +92,7 @@ internal object PortalOperationGenerator {
                 ClassName(service.packageName, PortalGeneratedNames.stubBinaryName(service).substringAfterLast('.'), argumentName)
             }
         }
-        val returnType = typeName(method.returnType, types.returnType, types.bindings).copy(nullable = method.returnNullable)
+        val returnType = typeName(method.reply.type, types.returnType, types.bindings).copy(nullable = method.reply.nullable)
         val descriptor = ClassName("io.mazewall.portal", "PortalOperation").parameterizedBy(service.asClassName(), argumentType, returnType)
         val signature = method.method.name + "#" + method.method.parameterTypes.joinToString(",") { it.name }
         val initializer = CodeBlock
@@ -100,14 +100,15 @@ internal object PortalOperationGenerator {
             .add("%T(%T::class.java, %S, %S, %T(%L),\n", descriptor, service.asClassName(), signature, schemaId, generatedPortalMethod, method.id)
             .indent()
         addOperationEncoder(initializer, method)
-        addOperationDecoder(initializer, method, types, returnType, "${service.name}.${method.method.name}.return")
-        val grantIndexes = method.parameters.indices.filter { method.parameters[it].kind is BoundaryTypes.Kind.ReadFd }
+        addOperationDecoder(initializer, method.reply, types, returnType, "${service.name}.${method.method.name}.return")
+        val grantIndexes = method.request.parameters.indices
+            .filter { method.request.parameters[it].kind is BoundaryTypes.Kind.ReadFd }
         if (grantIndexes.isNotEmpty()) {
             initializer.add("grants = { argument -> listOf(")
             grantIndexes.forEachIndexed { index, parameter ->
                 if (index > 0) initializer.add(", ")
                 initializer.add("%L", argumentExpression(method, parameter))
-                if (method.parameters[parameter].grantRoot != null) initializer.add(".asReadFd()")
+                if (method.request.parameters[parameter].grantRoot != null) initializer.add(".asReadFd()")
             }
             initializer.add(") },\n")
         }
@@ -124,7 +125,7 @@ internal object PortalOperationGenerator {
         code: CodeBlock.Builder,
         method: PortalMethodSchema,
     ) {
-        if (method.parameters.all { it.kind is BoundaryTypes.Kind.ReadFd }) {
+        if (method.request.parameters.all { it.kind is BoundaryTypes.Kind.ReadFd }) {
             code.add("{ _, _ -> },\n")
             return
         }
@@ -133,9 +134,9 @@ internal object PortalOperationGenerator {
             newName("argument", Any())
         }
         code.add("{ writer, argument ->\n").indent()
-        method.parameters.forEachIndexed { index, parameter ->
+        method.request.parameters.forEachIndexed { index, parameter ->
             if (parameter.kind !is BoundaryTypes.Kind.ReadFd) {
-                code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.parameters.size == 1))
+                code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.request.parameters.size == 1))
             }
         }
         code.unindent().add("},\n")
@@ -144,11 +145,11 @@ internal object PortalOperationGenerator {
     private fun argumentExpression(
         method: PortalMethodSchema,
         index: Int,
-    ): CodeBlock = if (method.parameters.size == 1) CodeBlock.of("argument") else CodeBlock.of("argument.value%L", index)
+    ): CodeBlock = if (method.request.parameters.size == 1) CodeBlock.of("argument") else CodeBlock.of("argument.value%L", index)
 
     private fun addOperationDecoder(
         code: CodeBlock.Builder,
-        method: PortalMethodSchema,
+        reply: PortalReplySchema,
         types: MethodKotlinTypes,
         returnType: TypeName,
         context: String,
@@ -158,14 +159,14 @@ internal object PortalOperationGenerator {
         val reader = CodeBlock.of("reader")
         val names = NameAllocator().apply { newName("reader", "reader") }
         when {
-            method.returnKind is BoundaryTypes.Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
-            containsRecord(method.returnKind) -> code.addStatement(
+            reply.kind is BoundaryTypes.Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
+            containsRecord(reply.kind) -> code.addStatement(
                 "val build: () -> %T = %L",
                 returnType,
-                decodeDeferred(method.returnKind, reader, method.returnNullable, types.returnType, types.bindings, names),
+                decodeDeferred(reply.kind, reader, reply.nullable, types.returnType, types.bindings, names),
             )
             else -> {
-                code.addStatement("val value = %L", decode(method.returnKind, reader, method.returnNullable, types.returnType, types.bindings))
+                code.addStatement("val value = %L", decode(reply.kind, reader, reply.nullable, types.returnType, types.bindings))
                 code.addStatement("val build: () -> %T = { value }", returnType)
             }
         }

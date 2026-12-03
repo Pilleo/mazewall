@@ -291,7 +291,9 @@ class PortalStubGeneratorTest {
         val methods = schema.methods as MutableList<PortalMethodSchema>
         assertThrows(UnsupportedOperationException::class.java) { methods.clear() }
         @Suppress("UNCHECKED_CAST")
-        val parameters = schema.methods.first { it.method.name == "payload" }.parameters as MutableList<PortalParameterSchema>
+        val parameters = schema.methods
+            .first { it.method.name == "payload" }
+            .request.parameters as MutableList<PortalParameterSchema>
         assertThrows(UnsupportedOperationException::class.java) { parameters.clear() }
     }
 
@@ -321,7 +323,9 @@ class PortalStubGeneratorTest {
     @Test
     fun `Kotlin data class readers are modeled and emitted as property access`() {
         val method = PortalServiceSchema.compile(KotlinDataDtoService::class.java).methods.single()
-        val kind = method.parameters.single().kind as BoundaryTypes.Kind.RecordT
+        val kind = method.request.parameters
+            .single()
+            .kind as BoundaryTypes.Kind.RecordT
         assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =
@@ -338,7 +342,9 @@ class PortalStubGeneratorTest {
     @Test
     fun `Kotlin JVM records use record component accessors`() {
         val method = PortalServiceSchema.compile(KotlinJvmRecordDtoService::class.java).methods.single()
-        val kind = method.parameters.single().kind as BoundaryTypes.Kind.RecordT
+        val kind = method.request.parameters
+            .single()
+            .kind as BoundaryTypes.Kind.RecordT
         assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =

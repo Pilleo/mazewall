@@ -80,10 +80,8 @@ internal data class PortalServiceSchema(
                     PortalMethodSchema(
                         method = method,
                         id = id,
-                        parameters = java.util.List.copyOf(parameters),
-                        returnType = resolvedTypes.returnType,
-                        returnKind = returnKind,
-                        returnNullable = nullability?.returnNullable ?: false,
+                        request = PortalRequestSchema(java.util.List.copyOf(parameters)),
+                        reply = PortalReplySchema(resolvedTypes.returnType, returnKind, nullability?.returnNullable ?: false),
                     )
                 }
             return PortalServiceSchema(service, java.util.List.copyOf(methods))
@@ -234,10 +232,20 @@ internal data class PortalServiceSchema(
 internal data class PortalMethodSchema(
     val method: java.lang.reflect.Method,
     val id: Int,
+    val request: PortalRequestSchema,
+    val reply: PortalReplySchema,
+)
+
+internal data class PortalRequestSchema(
     val parameters: List<PortalParameterSchema>,
-    val returnType: Type,
-    val returnKind: BoundaryTypes.Kind.Result,
-    val returnNullable: Boolean,
+) {
+    val capabilityCount: Int = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
+}
+
+internal data class PortalReplySchema(
+    val type: Type,
+    val kind: BoundaryTypes.Kind.Result,
+    val nullable: Boolean,
 )
 
 private data class ResolvedMethodTypes(

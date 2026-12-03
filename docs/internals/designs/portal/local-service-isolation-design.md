@@ -48,6 +48,27 @@ Regenerate the host and worker together when a schema changes. The worker
 compares its packaged manifests against the launch generation before
 constructing guest services or publishing readiness.
 
+### Receiver-owned decode shapes
+
+The resolved method has two directional shapes. The worker's `Request` shape
+fixes parameter order, capability slots, and the fields to read. The host's
+`Response` shape fixes the result and permits no capability slots. Failure
+frames use the existing bounded remote-error envelope. `portalDescribe`
+reports the receiver and message kind beside the corresponding shape. Both
+generated callers and dispatchers use the same resolved shapes and existing
+schema fingerprint.
+
+A nullable top-level slot has an explicit boolean presence value. Each required
+slot is positional. Enum slots resolve names only within the enum declared by
+the local contract. The reader applies its existing frame, value and collection
+limits. The broker supplies the active reply budget from local configuration.
+Both receivers require complete consumption before invoking generated DTO
+construction. This also applies when two request arguments share the same DTO
+class. The receive operation selects constructors at generation from the
+resolved shape. Application constructor behavior and parser property ownership
+still require the separate qualification described in the
+[receiver trust contract](../portal-design.md#receiver-side-trust-contract).
+
 ## Worker bundles
 
 The host supplies each named worker artifact as a `PortalWorkerArtifact`: a
