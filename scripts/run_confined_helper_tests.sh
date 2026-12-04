@@ -174,20 +174,8 @@ PY
 python3 "$root/scripts/verify_confined_helper_results.py" mounts --input "$receipt/mounts.json" --root "$root" --gradle-home "$gradle_home"
 python3 "$root/scripts/verify_confined_helper_results.py" host --input "$receipt/host-config.json" --policy "$profile"
 set +e
-python3 - "$receipt" timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id" <<'PY'
-import pathlib, subprocess, sys
-receipt = pathlib.Path(sys.argv[1]); process = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-limit = 16 * 1024 * 1024; used = 0; overflow = False
-with (receipt / 'build.log').open('wb') as out:
-    while chunk := process.stdout.read(65536):
-        remaining = max(0, limit - used)
-        out.write(chunk[:remaining]); used += min(len(chunk), remaining)
-        overflow |= len(chunk) > remaining
-result = process.wait()
-(receipt / 'docker-start-exit.txt').write_text(str(result) + '\n')
-(receipt / 'log-overflow.txt').write_text(str(overflow).lower() + '\n')
-sys.exit(97 if overflow else result)
-PY
+python3 "$root/scripts/capture_confined_build_log.py" "$receipt" \
+    timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id"
 result=$?
 set -e
 [[ $result == 0 ]] || exit "$result"

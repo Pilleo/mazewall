@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 934
+*Total Active Issues:* 304 | *Total Resolved Issues:* 935
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-233048-617](resolved/issue-20261204-233048-617-stream-confined-build-logs-to-their-receipt-as-out.md) | Stream confined build logs to their receipt as output arrives | high | build |
 | Archived [issue-20261204-233032-843](resolved/issue-20261204-233032-843-reject-ambiguous-confined-image-cache-manifests.md) | Reject ambiguous confined image cache manifests | high | ci |
 | Archived [issue-20261204-233026-645](resolved/issue-20261204-233026-645-bind-baseline-suite-names-to-their-xml-report-name.md) | Bind baseline suite names to their XML report names | high | build |
 | Archived [issue-20261204-233020-305](resolved/issue-20261204-233020-305-verify-local-baseline-xml-before-starting-the-conf.md) | Verify local baseline XML before starting the confined lane | high | build |

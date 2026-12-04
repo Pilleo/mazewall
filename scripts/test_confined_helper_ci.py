@@ -3,9 +3,12 @@
 
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+import capture_confined_build_log as capture_log
 import verify_confined_helper_results as results
 
 
@@ -88,6 +91,46 @@ esac
             self.assertNotEqual(first, key(f"eclipse-temurin:25-jdk@sha256:{'2' * 64}"))
             recipe.write_text("updated recipe\n")
             self.assertNotEqual(first, key(base))
+
+
+class BuildLogTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.receipt = Path(temp.name)
+
+    def test_log_is_observable_before_the_build_exits(self):
+        release = self.receipt / "release"
+        command = [
+            sys.executable, capture_log.__file__, self.receipt, sys.executable, "-c",
+            "import pathlib, sys, time; release = pathlib.Path(sys.argv[1]); "
+            "print('build started', flush=True); "
+            "deadline = time.monotonic() + 8\n"
+            "while not release.exists() and time.monotonic() < deadline: time.sleep(0.01)",
+            release,
+        ]
+        logfile = self.receipt / "build.log"
+        with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as wrapper:
+            try:
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and (not logfile.exists() or logfile.stat().st_size == 0):
+                    time.sleep(0.01)
+                self.assertEqual("build started\n", logfile.read_text())
+                self.assertIsNone(wrapper.poll())
+            finally:
+                release.touch()
+            _, errors = wrapper.communicate(timeout=10)
+        self.assertEqual(0, wrapper.returncode, errors)
+
+    def test_capture_keeps_the_exit_code_and_reports_overflow(self):
+        for size in (8, 131072):
+            with self.subTest(size=size):
+                command = [sys.executable, "-c", f"import sys; sys.stdout.buffer.write(b'x' * {size}); sys.exit(23)"]
+                overflow = size > 8
+                self.assertEqual(97 if overflow else 23, capture_log.capture(self.receipt, command, limit=8))
+                self.assertEqual(b"x" * 8, (self.receipt / "build.log").read_bytes())
+                self.assertEqual("23\n", (self.receipt / "docker-start-exit.txt").read_text())
+                self.assertEqual(f"{str(overflow).lower()}\n", (self.receipt / "log-overflow.txt").read_text())
 
 
 class LocalBuildTest(unittest.TestCase):
