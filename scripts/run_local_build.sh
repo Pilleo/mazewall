@@ -44,5 +44,6 @@ exec 9>/tmp/mazewall-precommit-test.lock
 flock -w 900 9
 echo '==> Running the BASELINE build on the host...'
 ./gradlew "$@" -PmazewallKernelLane=BASELINE --no-parallel
+python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
 echo '==> Running the CONFINED kernel lane in rootful Docker...'
 run_confined_build_lane "$root"

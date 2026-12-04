@@ -89,6 +89,12 @@ class LocalBuildTest(unittest.TestCase):
         scripts.mkdir()
         self.script = scripts / "run_local_build.sh"
         self.script.write_bytes(Path(__file__).with_name(self.script.name).read_bytes())
+        verifier = "verify_confined_helper_results.py"
+        (scripts / verifier).write_bytes(Path(__file__).with_name(verifier).read_bytes())
+        (self.root / "baseline.xml").write_text(
+            '<testsuite name="fixture" tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase classname="fixture" name="executed"/></testsuite>'
+        )
         (scripts / "confined_build_lane.sh").write_text("""
 has_cap_checkpoint_restore() { return 1; }
 confined_lane_blocker() {
@@ -100,7 +106,15 @@ run_confined_build_lane() { echo confined >> calls; }
 """)
         (self.root / "settings.gradle.kts").write_text('include(":enforcer")\n')
         gradlew = self.root / "gradlew"
-        gradlew.write_text("#!/usr/bin/env bash\nprintf '<%s>\\n' \"$@\" >> calls\n")
+        gradlew.write_text("""#!/usr/bin/env bash
+printf '<%s>\\n' "$@" >> calls
+for argument in "$@"; do
+    if [[ "$argument" == -PmazewallKernelLane=BASELINE ]]; then
+        mkdir -p enforcer/build/test-results/integrationTest
+        cp baseline.xml enforcer/build/test-results/integrationTest/TEST-fixture.xml
+    fi
+done
+""")
         gradlew.chmod(0o755)
         self.calls = self.root / "calls"
 
@@ -133,6 +147,20 @@ run_confined_build_lane() { echo confined >> calls; }
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(
             ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>", "confined"],
+            self.calls.read_text().splitlines(),
+        )
+
+
+    def test_invalid_baseline_results_stop_the_confined_lane(self):
+        (self.root / "baseline.xml").write_text(
+            '<testsuite name="fixture" tests="1" failures="0" errors="0" skipped="1">'
+            '<testcase classname="fixture" name="skipped"><skipped/></testcase></testsuite>'
+        )
+        run = self.run_build("build", docker_available=True)
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("no executed baseline testcase", run.stderr)
+        self.assertEqual(
+            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>"],
             self.calls.read_text().splitlines(),
         )
 
