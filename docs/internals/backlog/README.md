@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 327 | *Total Resolved Issues:* 886
+*Total Active Issues:* 326 | *Total Resolved Issues:* 887
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -441,7 +441,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261019-220939-759](issue-20261019-220939-759-bound-mutation-worker-memory-before-isolating-ci-m.md) | Bound mutation worker memory before isolating CI mutation validation | high | ci |
 | [issue-20261019-203415-734](issue-20261019-203415-734-reuse-nested-gradle-testkit-caches-across-disposab.md) | Reuse nested Gradle TestKit caches across disposable CI checkouts | high | ci |
 | [issue-20261019-182206-556](issue-20261019-182206-556-remove-serialized-ci-validation-delay-while-preser.md) | Remove serialized CI validation delay while preserving complete gates | high | ci |
-| [issue-20261019-094851-103](issue-20261019-094851-103-compare-spring-implementation-origins-without-url-.md) | Compare Spring implementation origins without URL-handler or DNS effects | high | spring |
+| Archived [issue-20261019-094851-103](resolved/issue-20261019-094851-103-compare-spring-implementation-origins-without-url-.md) (resolved 2026-12-04) | Compare Spring implementation origins without URL-handler or DNS effects | high | spring |
 | Archived [issue-20261019-093313-349](resolved/issue-20261019-093313-349-recognize-boxed-boolean-is-accessors-in-portal-poj.md) | Recognize boxed Boolean is-accessors in Portal POJO boundaries (resolved 2026-11-21) | high | codegen |
 | [issue-20261019-075429-286](issue-20261019-075429-286-qualify-portable-fresh-cache-native-boundary-check.md) | Qualify portable fresh-cache native boundary checking with explicit artifact custody | low | benchmarks |
 | [issue-20261019-073259-804](issue-20261019-073259-804-run-integration-boundary-host-controls-from-the-st.md) | Run integration-boundary host controls from the standard check task | low | benchmarks |

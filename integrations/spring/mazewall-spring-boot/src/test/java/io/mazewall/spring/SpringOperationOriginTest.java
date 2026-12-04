@@ -48,6 +48,19 @@ class SpringOperationOriginTest {
         }
     }
 
+    @Test void identicalMalformedLocationsAndMissingCodeSourcesDoNotMatch() throws Exception {
+        var malformed = new URL("file:/fixture/bad path.jar");
+        var malformedLoader = new OriginLoader();
+        var selected = malformedLoader.define(Selected.class, malformed);
+        var declaring = malformedLoader.define(Declaring.class, malformed);
+        assertFalse(sameOrigin(selected, declaring));
+
+        var missingLoader = new OriginLoader();
+        var selectedWithoutSource = missingLoader.defineWithCodeSource(Selected.class, null);
+        var declaringWithoutSource = missingLoader.defineWithCodeSource(Declaring.class, null);
+        assertFalse(sameOrigin(selectedWithoutSource, declaringWithoutSource));
+    }
+
     private static boolean sameOrigin(Class<?> selected, Class<?> declaring) throws ReflectiveOperationException {
         // Exercise the private decision without adding a production test-only entrypoint.
         var method = SpringOperationBinder.class.getDeclaredMethod("sameOrdinaryJarOrigin", Class.class, Class.class);
@@ -59,10 +72,13 @@ class SpringOperationOriginTest {
         OriginLoader() { super(SpringOperationOriginTest.class.getClassLoader()); }
 
         Class<?> define(Class<?> template, URL location) throws IOException {
+            return defineWithCodeSource(template, new CodeSource(location, (Certificate[]) null));
+        }
+
+        Class<?> defineWithCodeSource(Class<?> template, CodeSource source) throws IOException {
             try (var input = template.getResourceAsStream("/" + template.getName().replace('.', '/') + ".class")) {
                 assertNotNull(input);
                 byte[] bytes = input.readAllBytes();
-                var source = new CodeSource(location, (Certificate[]) null);
                 return defineClass(template.getName(), bytes, 0, bytes.length, new ProtectionDomain(source, null, this, null));
             }
         }

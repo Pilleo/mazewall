@@ -1,7 +1,7 @@
 ---
 title: "Compare Spring implementation origins without URL-handler or DNS effects"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "spring"
@@ -42,6 +42,12 @@ dependency was added. Evidence:
 `spring-origin-green-suite.log`, and
 `.superpowers/sdd/2026-10-19-strict-analyzer-repair/completion-receipt.json`.
 Keep open for scoped integration with recursive analyzer qualification.
+
+## Verification (2026-12-04)
+
+The deterministic URI comparison is present on the feature branch. The origin regression now covers two classes sharing the same malformed URL instance and two classes whose ProtectionDomains have no CodeSource. Both must fail closed even when the classloader matches. The existing controls verify equivalent local file URIs, different artifacts and loaders, different authority, a missing location, and the URL equality trap.
+
+The opted-in Spring integration suite passed 127 tests, including all four origin checks, with zero failures or skips. Spring SpotBugs analysis passed. The starter has no Java sources or tests of its own.
 
 ---
 <!-- id: issue-20261019-094851-103-compare-spring-implementation-origins-without-url-  file: issue-20261019-094851-103-compare-spring-implementation-origins-without-url-.md -->
