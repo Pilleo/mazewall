@@ -1,7 +1,7 @@
 ---
 title: "Keep deferred portal research off the first integration"
 severity: "LOW"
-status: "deferred"
+status: "resolved"
 priority: low
 dependencies: []
 component: "docs"
@@ -27,3 +27,9 @@ This issue records that boundary. It does not implement any of the leads. A lead
 **Acceptance:**
 - The design names the deferred leads and does not describe them as current guarantees.
 - No prototype or dependency is added.
+
+## Verification (2026-12-04)
+
+The architecture overview scopes the first finite JSON integration and lists
+the deferred leads. Each lead needs a receiver contract and a test for its
+acceptance criteria before implementation. This change records the design boundary.

@@ -119,6 +119,18 @@ fidelity to the original input are outside that guarantee. An ordinary shared
 worker pool is one confidentiality domain. A worker can retain data and return
 it on a later request, including in an otherwise valid response.
 
+### Scope of the first finite JSON integration
+
+The first integration qualifies one finite JSON body path with a pinned
+framework and parser configuration. Arbitrary object identity and cycles,
+JDBC handles, shared memory, mandatory taint analysis, whole-program OPAL
+proofs, universal Jackson compatibility and multiple production codecs are
+deferred. The integration can ship independently of those research leads.
+
+Each lead needs its own backlog issue with a receiver contract and an exit
+test before implementation. Fuzzing can supply regression cases. A fuzz run
+establishes coverage of the cases it actually exercises.
+
 ### Request and reply flow
 
 1. App call creates `PortalMethod` request plus a bounded byte payload.
