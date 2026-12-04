@@ -165,6 +165,14 @@ strict launch. The defaults are one worker per group, a 64 MiB JVM heap limit
 and 64 admissions. Configure cgroup limits explicitly when the deployment
 requires a kernel resource ceiling.
 
+For a custom policy profile that requires the same startup descriptor checks,
+register `PortalLaunchProfile.strict()` under its name in `launchProfiles` and
+include that name in `requiredLaunchProfiles`. The strict check accepts the
+expected stdio pipes, the owned control socket, the verified read-only JVM and
+classpath files, and JVM entropy devices. Other live descriptors refuse
+startup before guest construction. Pass application file access as declared
+per-call grants after readiness.
+
 ```kotlin
 val profiles = mapOf(
     "baseline" to PortalWorkerProfile(),
