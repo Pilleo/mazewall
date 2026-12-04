@@ -765,9 +765,11 @@ this is a cooperative test harness, not an arbitrary-process containment boundar
 completion gate for included modules: formatting, lint/static analysis, tests,
 and configured coverage thresholds. Its task graph already selects kernel and
 fresh-JVM integration suites. Use `./scripts/run_local_build.sh` from the checkout
-root. On a Linux host without `CAP_CHECKPOINT_RESTORE`, it runs the baseline on the
-host and the confined tests through the project's rootful Docker runner. Both
-must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
+root. Standalone `--help` and `--version` requests and `--dry-run` (`-m`) at the
+start of the command or immediately after `build` go directly to Gradle without
+checking Docker. On a Linux host without `CAP_CHECKPOINT_RESTORE`, an executing
+build runs the baseline on the host and the confined tests through the project's
+rootful Docker runner. Both must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
 Gradle lane. An unset lane is `ALL`; if this host cannot open `/proc/self/map_files`,
 that lane fails before the confined-helper classes run. Select
 owning-module integration tasks for focused iteration, or use

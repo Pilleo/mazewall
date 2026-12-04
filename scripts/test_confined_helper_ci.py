@@ -80,6 +80,63 @@ esac
             self.assertNotEqual(first, key(base))
 
 
+class LocalBuildTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        self.script = scripts / "run_local_build.sh"
+        self.script.write_bytes(Path(__file__).with_name(self.script.name).read_bytes())
+        (scripts / "confined_build_lane.sh").write_text("""
+has_cap_checkpoint_restore() { return 1; }
+confined_lane_blocker() {
+    echo preflight >> calls
+    [[ ${DOCKER_AVAILABLE:-no} == no ]] || return 1
+    echo fake-docker-unavailable
+}
+run_confined_build_lane() { echo confined >> calls; }
+""")
+        (self.root / "settings.gradle.kts").write_text('include(":enforcer")\n')
+        gradlew = self.root / "gradlew"
+        gradlew.write_text("#!/usr/bin/env bash\nprintf '<%s>\\n' \"$@\" >> calls\n")
+        gradlew.chmod(0o755)
+        self.calls = self.root / "calls"
+
+    def run_build(self, *args, docker_available=False):
+        self.calls.write_text("")
+        return subprocess.run(
+            ["bash", self.script, *args],
+            env={**os.environ, "DOCKER_AVAILABLE": "yes" if docker_available else "no"},
+            text=True, capture_output=True, check=False,
+        )
+
+    def test_inspection_passes_through_without_docker_preflight(self):
+        for args in (
+            ("--help",), ("-h",), ("-?",), ("--version",), ("-v",),
+            ("--dry-run", "build", "-Pfixture=a value"), ("-m",),
+            ("build", "--dry-run", "--offline"), ("build", "-m"),
+        ):
+            with self.subTest(args=args):
+                run = self.run_build(*args)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertEqual([f"<{arg}>" for arg in args], self.calls.read_text().splitlines())
+
+    def test_executing_build_still_requires_both_lanes(self):
+        run = self.run_build("build", "-Pfixture=--dry-run")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("fake-docker-unavailable", run.stderr)
+        self.assertEqual(["preflight"], self.calls.read_text().splitlines())
+
+        run = self.run_build(docker_available=True)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(
+            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>", "confined"],
+            self.calls.read_text().splitlines(),
+        )
+
+
 class ResultsTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

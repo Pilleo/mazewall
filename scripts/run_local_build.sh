@@ -15,6 +15,20 @@ while IFS= read -r name; do
   unset "$name"
 done <<< "$local_git_names"
 
+if [[ $# == 1 ]]; then
+  case "$1" in
+    --help|-h|-\?|--version|-v) exec ./gradlew "$@" ;;
+  esac
+fi
+case "$1" in
+  --dry-run|-m) exec ./gradlew "$@" ;;
+  build)
+    case "${2-}" in
+      --dry-run|-m) exec ./gradlew "$@" ;;
+    esac
+    ;;
+esac
+
 if has_cap_checkpoint_restore || ! grep -Eq '^[[:space:]]*include\(":enforcer"\)' settings.gradle.kts; then
   exec ./gradlew "$@" -PmazewallKernelLane=ALL
 fi
