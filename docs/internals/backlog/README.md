@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 309 | *Total Resolved Issues:* 904
+*Total Active Issues:* 308 | *Total Resolved Issues:* 905
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -462,7 +462,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261028-232811-132](resolved/issue-20261028-232811-132-freeze-policy-definition-collections-at-every-cons.md) | Freeze policy definition collections at every construction boundary (resolved 2026-11-21) | high | core |
 | [issue-20261028-232811-578](issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md) | Bind measured profile coverage to its observed behavior | medium | core |
 | Archived [issue-20261028-232811-964](resolved/issue-20261028-232811-964-reject-installation-receipts-containing-both-succe.md) | Reject installation receipts containing both success and failure (resolved 2026-11-21) | medium | core |
-| [issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit](issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) | Architecture 1: Organize adoption guidance around explicit security boundaries | high | core |
+| Archived [issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit](resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) (resolved 2026-12-04) | Architecture 1: Organize adoption guidance around explicit security boundaries | high | core |
 | [issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont](issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) | Architecture 2: Publish qualified platform envelopes for each containment mode | high | core |
 | [issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-](issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md) | Architecture 3: Define the supported operation contract for owned runtime integrations | high | integrations |
 | [issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-](issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) | Architecture 4: Define independent profiler outcomes and upstream maintenance budget | high | profiler |

@@ -8,6 +8,27 @@ The first developer preview targets `0.1.0-alpha.1` on Linux x86-64 with
 HotSpot JDK 25. Build the current snapshots locally to try the quickstarts.
 See the [preview scope and compatibility policy](STABILITY.md).
 
+## Choose a boundary for your operation
+
+| What the operation needs | Use |
+|---|---|
+| A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare a domain with the required policy and limits, then invoke it through `Mazewall.callContained`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
+| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [process-backed document example](demos/koog-document-agent/README.md) and [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
+| You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
+
+Owned workers share the host heap and the process descriptor table. Landlock
+can deny opening a path while a descriptor opened earlier still grants access.
+Work sent to an unrelated executor uses that executor's restrictions. The process
+baseline applies across threads and still allows resources outside its rules.
+The native tests show both a [preopened descriptor remaining usable](enforcer/src/integrationTest/kotlin/io/mazewall/PreparedOperationNativeTest.kt)
+and an [independent executor reading a path denied to the contained worker](enforcer/src/integrationTest/kotlin/io/mazewall/enforcer/api/execution/OwnedIndependentHelperNativeTest.kt).
+A Portal gives the worker its own address space. For direct child launch,
+require a strict profile when the child needs a fresh environment. The startup
+and replacement paths must stay eligible under the
+[Portal launch rules](docs/internals/designs/enforcer/process-portal-design.md#architecture).
+Review what the worker receives at startup and in each call, and validate
+replies before using them in the host.
+
 ## Quickstart: Process-wide lockdown
 
 [Build and add Enforcer](GETTING_STARTED.md#installation), then call

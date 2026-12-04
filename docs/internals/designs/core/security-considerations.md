@@ -40,29 +40,24 @@ Because the JVM runs within a single Linux process, **all JVM threads share the 
 
 To understand the exact security boundaries of Tier 2, we must draw a hard line between **Untrusted Data** and **Untrusted Code**:
 
-#### What Tier 2 Stops: Untrusted Data
-Tier 2 containment effectively isolates trusted code processing malicious data, as well as vulnerabilities in native libraries.
-1.  **Data-Oriented Attacks (SSRF, XXE):** If an attacker submits a malicious XML payload (XXE) designed to make your trusted parser read `/etc/passwd` synchronously, Seccomp will intercept and block the syscall on that thread.
-2.  **Native Dependency Exploits (JNI/FFM):** If a native C/C++ library (like ImageMagick) has a buffer overflow that tries to spawn a shell or open a socket, it will be blocked. Native code issues syscalls directly on the current thread and cannot dynamically hop to JVM thread pools.
+#### What Tier 2 restricts
 
-#### What Tier 2 CANNOT Stop: Untrusted Code (The `CompletableFuture` Bypass)
-Tier 2 provides **zero protection** against an attacker capable of executing arbitrary Java logic (e.g., via Insecure Deserialization RCE, SpEL/OGNL injection, or malicious plugin uploads). 
+A contained worker applies its kernel rules to synchronous operations that
+execute on that worker. For example, a filesystem policy can deny a trusted
+parser's attempt to open a path outside its grants.
 
-Without the deprecated Java Security Manager (JSM), in-process isolation of untrusted Java code is fundamentally broken. If an attacker can execute Java logic inside a Tier 2 contained thread, they can execute a trivial 1-line bypass using standard Java concurrency APIs:
+#### Work on other executors
 
-```java
-// Bypasses Tier 2 thread-scoped containment instantly
-CompletableFuture.runAsync(() -> Runtime.getRuntime().exec("curl ..."));
-```
-
-**The Mechanics:** Standard concurrency APIs (`CompletableFuture`, `ForkJoinPool`, `Thread.startVirtualThread`) delegate execution to pre-existing OS threads (like `ForkJoinPool.commonPool()`) or spawn new uncontained OS threads. Because these destination threads lack the Seccomp filter of the contained worker thread, the payload executes completely unrestricted.
+If work moves to an independent executor, the destination thread runs under its
+own restrictions. The native independent-helper test exercises this distinction
+with a read that is denied on the contained worker and succeeds on the helper.
 
 #### The ACE Pivot
 Even without standard concurrency APIs, if an attacker achieves native code execution (e.g., via a buffer overflow in a native JNI dependency or using raw Java FFM/`Unsafe` pointer manipulation) inside a sandboxed worker thread, they can compromise the rest of the JVM process by:
 1. **Memory Corruption:** Corrupting the stacks or memory blocks of unrestricted parent or sister threads running in the same process space.
 2. **Internal JVM Structure Hijacking:** Overwriting JVM function tables, class metadata, or garbage collector structures to trigger code execution on unrestricted helper threads.
 
-**The Architectural Floor:** Therefore, thread-level seccomp must **never** be treated as a strong VM boundary (like a Podman container or gVisor sandbox). It is a highly effective, low-overhead shield that prevents contained libraries from making direct system calls, but process-wide `NO_EXEC` (Tier 1) remains mandatory to prevent the attacker from escalating an ACE or concurrency pivot.
+The process-wide baseline applies even when work moves to another executor. A HotSpot baseline such as `Policy.NO_EXEC_HOTSPOT` prevents external program execution while preserving JIT operation. All threads still share the heap and descriptor table, and other executors retain any authority their own policies allow.
 
 ### The Unconstrained Runtime as a Threat Vector & The JIT vs. AOT Security Thesis
 
@@ -128,8 +123,8 @@ Two same-process techniques can reduce the attack surface for constrained guest 
 
 We recommend a two-tiered defense-in-depth model:
 
-1.  **Tier 1: Global Lockdown (`installOnProcess`):** Apply `Policy.NO_EXEC` process-wide at startup to permanently disable shell spawning. This prevents the "pivot" attack because no unrestricted threads remain.
-2.  **Tier 2: Surgical Restrictions (`wrap`):** Apply stricter policies (like `Policy.NO_NETWORK` or `Policy.PURE_COMPUTE_UNSAFE`) to specific worker pools handling untrusted data (e.g., XML parsers, image processors). This stops **Data-Oriented Attacks** (SSRF, XXE, Path Traversal) where the attacker lacks the ACE required to pivot.
+1. **Tier 1 covers the entire JVM.** For a HotSpot service that needs no later child launches, install `Policy.NO_EXEC_HOTSPOT` at trusted startup. It denies external program execution across the JVM. Portal hosts that must launch or replace workers need an explicit [launch-compatible baseline](../enforcer/process-portal-design.md#required-operator-launch-profiles-p3).
+2. **Tier 2 covers synchronous work on owned platform threads.** Prepare a `ManagedRuntime` domain with the filesystem and syscall restrictions needed by a trusted parser or image processor. Use a [separate process](../../../../README.md#choose-a-boundary-for-your-operation) when the operation requires isolation from the host heap.
 
 ## 3. Advanced Syscall Evasion & Modern Attack Vectors
 
@@ -149,7 +144,7 @@ Modern Linux systems support `io_uring` for high-performance asynchronous I/O. A
 **The Profiling Strategy:**
 To build accurate policies for `io_uring` applications, `mazewall` requires one of the following profiling strategies:
 
-1.  **Tier H (Hybrid Shortcut):** **Highly Recommended.** Developers temporarily disable `io_uring` during testing. The application falls back to standard I/O. The unprivileged Tier S profiler transparently captures all required paths. The developer then manually adds `.unblock(Syscall.IO_URING_SETUP)` to the generated policy for high-performance production enforcement.
+1. **Tier H (conventional I/O evidence):** Select a supported non-`io_uring` transport and verify that the application uses it during the profiling run. The report describes the observed transport and workload. Review a deployment using `io_uring` against its own evidence.
 2.  **Tier P (Privileged):** Uses root-privileged eBPF tracepoints (such as LSM hooks or `io_uring_submit_sqe` tracepoints) to observe `io_uring` operations transparently.
     *   *The `strace` Blind Spot:* Descendant tracing via `strace` (ptrace) is physically blind to `io_uring` path and socket operations, as submissions bypass thread-scoped system call registers via shared-memory SQEs and are executed asynchronously in kernel-space by `io-wq` worker threads.
     *   *Container Privilege Constraints:* Running eBPF (Tier P) requires global `CAP_BPF` and `CAP_SYS_ADMIN` capabilities in the host's **initial** user namespace. Therefore, unprivileged rootless containers (such as standard rootless Podman or Docker setups), even when run with `--privileged`, cannot load eBPF filters. Nested containers (Podman-in-Podman) are similarly blocked by the user namespace boundary of the rootless runtime on the host. eBPF profiling is only available on host-level root or rootful container deployments.
@@ -305,7 +300,7 @@ If maintaining accurate OS-level thread names is a production requirement, devel
 
 ## 6. Escaping Process-Level Containment
 
-Even with process-wide `NO_EXEC`, an attacker with ACE can theoretically escape to the host OS if other security layers are missing:
+Even under a process-wide no-exec baseline, the JVM retains whatever filesystem and network access its other policies permit:
 
 *   **File System Pivot:** If the JVM user has write access to directories like `/etc/cron.d/`, an attacker can write a malicious script that the host OS will eventually execute with full privileges.
 *   **Local Network Pivot:** If the JVM can access local unauthenticated APIs (e.g., the Podman socket at `/run/user/1000/podman/podman.sock`), it can command the host to spawn a new, unconstrained container.
@@ -458,7 +453,8 @@ Seccomp restricts **actions** (syscalls), but it does not provide **data isolati
 
 | Policy         | Security Level | Stability Risk                    | Best Use Case                                       |
 |:---------------|:---------------|:----------------------------------|:----------------------------------------------------|
-| `NO_EXEC`      | High           | Low                               | Global process-wide lockdown (Elasticsearch model). |
+| `NO_EXEC_HOTSPOT` | High        | Low                               | HotSpot process-wide lockdown when no later child launch is needed. |
+| `NO_EXEC`      | High           | High on HotSpot                   | Environments that explicitly prohibit new executable mappings. |
 | `NO_NETWORK`   | High           | Medium                            | Data parsing, report generation.                    |
 | `PURE_COMPUTE_UNSAFE` | Critical       | High (HotSpot) / Medium (GraalVM) | Pure algorithmic tasks (image processing, crypto).  |
 

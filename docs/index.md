@@ -6,7 +6,8 @@ layout: default
 **Developer preview for Linux x86-64 and HotSpot JDK 25.**
 
 Try process lockdown with Enforcer and synchronous test profiling with Profiler.
-Start with the [local snapshot setup](https://github.com/Pilleo/mazewall/blob/master/GETTING_STARTED.md#installation).
+Start with the [local snapshot setup](https://github.com/Pilleo/mazewall/blob/master/GETTING_STARTED.md#installation)
+and [choose a boundary for your operation](https://github.com/Pilleo/mazewall/blob/master/README.md#choose-a-boundary-for-your-operation).
 
 The articles also cover experimental per-thread sandboxing and Landlock.
 
