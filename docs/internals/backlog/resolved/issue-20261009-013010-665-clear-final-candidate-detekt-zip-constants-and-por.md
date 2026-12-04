@@ -1,7 +1,7 @@
 ---
 title: "Clear final candidate Detekt ZIP constants and Portal declaration naming findings"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -33,6 +33,12 @@ passed after one preserved guard-enabled focused diagnosis and one authorized re
 First hook ForeignFdGuard observation remains unresolved in issue20261009-014853-723.
 No guard disabled/whitelisted, policy relaxed or native failure declared fixed.
 Issue remains open until exact repository acceptance is reconciled.
+
+## Verification (2026-12-04)
+
+Confirmed that independently reviewed correction 1ddf1b71e is in the feature branch ancestry. That commit replaced ZIP literals with semantic constants and renamed the Kotlin source with 100% file similarity. The current checkout still uses the renamed declaration file.
+
+On this branch the Enforcer deployment-origin suite passed 27 unit and seven native baseline tests, all executed without failures or skips. Enforcer and Portal runtime Detekt and the aggregate warning ratchet passed. This reconciles the already integrated implementation and independent review with the open backlog entry.
 
 ---
 <!-- id: issue-20261009-013010-665-clear-final-candidate-detekt-zip-constants-and-por  file: issue-20261009-013010-665-clear-final-candidate-detekt-zip-constants-and-por.md -->
