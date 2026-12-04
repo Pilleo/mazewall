@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 313 | *Total Resolved Issues:* 900
+*Total Active Issues:* 312 | *Total Resolved Issues:* 901
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -447,7 +447,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261019-073259-804](issue-20261019-073259-804-run-integration-boundary-host-controls-from-the-st.md) | Run integration-boundary host controls from the standard check task | low | benchmarks |
 | [issue-20261019-070717-313](issue-20261019-070717-313-verify-spring-thread-dispatch-with-real-owned-runt.md) | Verify Spring thread dispatch with real owned-runtime host contracts | low | testing |
 | [issue-20261019-064750-154](issue-20261019-064750-154-add-host-contract-coverage-for-koog-thread-backed-.md) | Add host contract coverage for Koog thread-backed tools | low | testing |
-| [issue-20261019-013721-472](issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot.md) | Restore recursive project-package coverage in SpotBugs gates | high | testing |
+| Archived [issue-20261019-013721-472](resolved/issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot.md) (resolved 2026-12-04) | Restore recursive project-package coverage in SpotBugs gates | high | testing |
 | [issue-20261018-200356-681](issue-20261018-200356-681-await-first-execution-end-before-sequential-owned-.md) | Await first execution end before sequential owned scoping submissions | high | enforcer |
 | [issue-20261018-173748-642](issue-20261018-173748-642-prevent-cold-mmap-linkage-from-aborting-strict-pro.md) | Prevent cold mmap linkage from aborting strict protection tests | high | enforcer |
 | [issue-20261018-132635](testing/issue-20261018-132635-keep-ci-container-cache-restore-and-save-keys-stable-across.md) | Keep CI container cache restore and save keys stable across generated build files | medium | ci |

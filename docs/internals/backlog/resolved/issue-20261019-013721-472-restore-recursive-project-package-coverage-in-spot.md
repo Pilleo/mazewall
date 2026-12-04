@@ -1,7 +1,7 @@
 ---
 title: "Restore recursive project-package coverage in SpotBugs gates"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "testing"
@@ -70,7 +70,7 @@ The actual-root-convention TestKit fixture previously tested a null-dereference 
 
 Exact log: `.superpowers/sdd/2026-10-19-koog-spotbugs-qualification/namespace-red.log:1114-1117,1452-1460`. No root selector correction preceded that RED. The minimal candidate changes only each package mask's `.*` to SpotBugs' recursive `.-`; it does not disable filters/detectors/severity or change runtime code/dependencies. Actual GREEN, broader analysis findings and independent acceptance remain separate requirements.
 
-This root coverage issue is a prerequisite revealed by [Koog coroutine qualification](code_health/issue-20261018-132632-qualify-spotbugs-analysis-of-generated-koog-coroutine-classe.md). Properly enabled analysis also exposes existing Kotlin/FindSecBugs compatibility diagnostics, which must not be suppressed or represented as complete coverage.
+This root coverage issue is a prerequisite revealed by [Koog coroutine qualification](../code_health/issue-20261018-132632-qualify-spotbugs-analysis-of-generated-koog-coroutine-classe.md). Properly enabled analysis also exposes existing Kotlin/FindSecBugs compatibility diagnostics, which must not be suppressed or represented as complete coverage.
 
 ## Completion checkpoint: candidate correct, integration blocked
 
@@ -101,7 +101,7 @@ subsequently authorized reviewed tool-only dependency/fork corrections, not furt
 remaining-defect suppressions. SpotBugs core4.10.5 plus FindSecBugs1.14.0 now use a
 reproducible, source-verified four-family overlay for invalid value-number facts.
 No `FindNullDeref` replacement or coroutine exemption ships. Source/license and
-reconstruction details are in [the tool patch documentation](../../../config/spotbugs/patches/README.md).
+reconstruction details are in [the tool patch documentation](../../../../config/spotbugs/patches/README.md).
 
 The real TestKit verifier exercises both namespaces, intentional singleton seams
 and an unlisted same-class field, reachable range/cast/null/useless-object controls,
@@ -121,6 +121,10 @@ temporary storage. The known TestKit escaped-checkout-path limitation is deferre
 See `completion-receipt.json` in that evidence directory. Changes remain local and
 this issue remains open pending the scoped orchestrator integration path. External
 registry retrieval still requires operator-provided `read:packages` permission.
+
+## Verification (2026-12-04)
+
+Ran the actual root-convention TestKit fixture from the current checkout. The four injected null-dereference controls, in the flat and nested packages under `io.mazewall` and `demo.vulnapp`, each failed the owning `:integrations:spring:java-leaf:spotbugsMain` task. The harness also passed its healthy Java/Kotlin gate, incomplete-analysis control, and remaining root verification checks. The recursive selector and fail-closed report checks are already integrated.
 
 ---
 <!-- id: issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot  file: issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot.md -->

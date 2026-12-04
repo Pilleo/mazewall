@@ -49,7 +49,7 @@ Root `onlyAnalyze` masks used `io.mazewall.*` and `demo.vulnapp.*`. SpotBugs tre
 therefore screened out. XML `ClassStats` listing all nine classes is insufficient
 evidence of method analysis. Debug traces place the phantom enclosing lookups in
 `UnreadFields.report:1171`, after it removes a numeric `$` suffix from generated
-class names. The separate [recursive package coverage issue](../issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot.md)
+class names. The separate [recursive package coverage issue](../resolved/issue-20261019-013721-472-restore-recursive-project-package-coverage-in-spot.md)
 contains the actual-root-convention regression and minimal selector correction.
 
 Analyzing the same real inputs without the bad restriction removes those two
