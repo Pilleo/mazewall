@@ -1,7 +1,7 @@
 ---
 title: "Preserve fatal-first cancellation and physical ownership in native test harness cleanup"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -52,6 +52,20 @@ carry `error=2,` in its relative filename and masquerade as nested launcherrno.
 Worker12 `round3-redirect-red-1` now reproduces both genuine owned permissiondenied
 and is-directory failures as incorrect CLI-unavailability. A two-file correction
 is active; prior four files frozen, no accepted-control or full-build replay.
+
+## Verification (2026-12-04)
+
+The reviewed harness correction d0ce1d9f0 is integrated, including the exact
+native launch-exception classification. On the current branch the two real
+redirect failures, non-executable path and missing executable controls distinguish
+permission/redirect errors from definite CLI absence. The acquired process-tree
+cancellation case verifies there is no fallback to another engine and that both
+child and parent stop before returning with interruption restored.
+
+The focused run executed all 21 isolated lifecycle, 18 container discovery and
+10 JVM floor tests without failures or skips. This includes the reflective-runner
+exit and failure controls, late fatal cleanup priority and physically joined Loom
+and OS worker ownership. Existing native workload and timeout settings were used.
 
 ---
 <!-- id: issue-20261009-064529-480-preserve-fatal-first-cancellation-and-physical-own  file: issue-20261009-064529-480-preserve-fatal-first-cancellation-and-physical-own.md -->
