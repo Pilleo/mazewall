@@ -1,7 +1,7 @@
 ---
 title: "Root verification graph must select grouping Java and Kotlin quality gates by plugin"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -45,6 +45,12 @@ recognize that enclosing action. This is a scanner false positive, not eager
 Spring classpath resolution. Tooling and adapter edits are outside task 11;
 retain the gate and resolve its structural/action-context detection separately
 before claiming a complete combined build.
+
+## Verification (2026-12-04)
+
+A temporary ordinary Java project mounted as :demosupport in the real root settings was missing spotbugsMain on the preceding revision. The source-quality convention now excludes only :demos and its descendants. On the fixed root the temporary project compiled its Java source and executed spotbugsMain and check successfully.
+
+The permanent root fixture includes the same project category and checks real Java analysis alongside existing Java, Kotlin, and grouping projects. Its assertions also require grouping projects and Java-only leaves to avoid Kotlin analysis. Current implementation uses the Kotlin source inventory already verified by checkGradleLazyResolution.
 
 ---
 <!-- id: issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-  file: issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-.md -->

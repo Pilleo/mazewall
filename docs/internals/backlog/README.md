@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 322 | *Total Resolved Issues:* 891
+*Total Active Issues:* 321 | *Total Resolved Issues:* 892
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -580,7 +580,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr](issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr.md) | Adopt typed prepared ordinary-JAR resources in Spring and prove native JDBC lifecycle | high | spring-integration |
 | [issue-20261008-072506-227-declare-optional-koog-production-plugin-bootstrap-](issue-20261008-072506-227-declare-optional-koog-production-plugin-bootstrap-.md) | Declare optional Koog production plugin bootstrap and Portal runtime publication | high | integrations |
 | [issue-20261008-072510-298-bind-supported-exploded-and-boot-deployment-origin](issue-20261008-072510-298-bind-supported-exploded-and-boot-deployment-origin.md) | Bind supported exploded and Boot deployment origins to genuine prepared owners | high | enforcer |
-| [issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-](issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-.md) | Root verification graph must select grouping Java and Kotlin quality gates by plugin | high | core |
+| Archived [issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-](resolved/issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-.md) (resolved 2026-12-04) | Root verification graph must select grouping Java and Kotlin quality gates by plugin | high | core |
 | [issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-](issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-.md) | Prove clean executable Boot singleton report with reviewed typed resources | high | spring-integration |
 | Archived [issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s](resolved/issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s.md) (resolved 2026-12-04) | Restrict Gradle resolution discovery to checkout source inventory | high | core |
 | [issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-](issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-.md) | Diagnose EPERM executable mmap crashing iterative profiler task JVM | high | profiler |

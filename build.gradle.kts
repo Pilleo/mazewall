@@ -476,7 +476,7 @@ subprojects {
             }
         }
     }
-    if (project.path.startsWith(":demos")) {
+    if (project.path == ":demos" || project.path.startsWith(":demos:")) {
         return@subprojects
     }
     // Grouping projects own lifecycle tasks, not fabricated Java/Kotlin source sets.
