@@ -45,6 +45,27 @@ class PortalCatalogGenerationTest {
     }
 
     @Test
+    fun `service catalog encoding rejects unpaired surrogates and retains supplementary Unicode`() {
+        val task = generator()
+        val registration = registration("service").copy(isolationGroup = "group-\uD83D\uDE00")
+        task.registrations.set(listOf(registration))
+        task.generate()
+        val file = root.resolve("manifests/META-INF/mazewall/portal/services/service")
+        val prior = Files.readAllBytes(file)
+        loadFrom("manifests") {
+            assertEquals(registration.isolationGroup, PortalServiceManifestCatalog.load(it).single().isolationGroup)
+        }
+
+        for (invalid in listOf("\uD800", "\uDC00")) {
+            task.registrations.set(listOf(registration.copy(isolationGroup = invalid)))
+            val failure = assertThrows(IllegalArgumentException::class.java) { task.generate() }
+            assertTrue(failure.message.orEmpty().contains("portal service manifest service"), failure.message)
+            assertTrue(failure.message.orEmpty().contains("UTF-8"), failure.message)
+            assertArrayEquals(prior, Files.readAllBytes(file))
+        }
+    }
+
+    @Test
     fun `service manifest index refuses one byte over its load limit before publication`() {
         val task = generator()
         val registrations = fullIndex()
