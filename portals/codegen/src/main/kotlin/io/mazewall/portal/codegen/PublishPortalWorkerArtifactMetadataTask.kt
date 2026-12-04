@@ -59,6 +59,11 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         val registrationsByArtifact = registrations.get().groupBy { it.workerArtifact }
         if (registrationsByArtifact.isEmpty()) return
         val index = PortalWorkerArtifactCatalog.encodeIndex(registrationsByArtifact.keys)
+        registrationsByArtifact.keys.forEach { key ->
+            require(key.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) {
+                "portal worker artifact key must be URL-safe text: $key"
+            }
+        }
         val root = output.resolve("META-INF/mazewall/portal/worker-artifacts")
         Files.createDirectories(root)
         val digest = Files.readString(digestFile.get().asFile.toPath()).trim()
@@ -68,9 +73,6 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         Files.createDirectories(resource.parent)
         copyVerifiedArchive(archiveFile.get().asFile.toPath(), resource, digest)
         registrationsByArtifact.keys.sorted().forEach { key ->
-            require(key.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) {
-                "portal worker artifact key must be URL-safe text: $key"
-            }
             Files.writeString(root.resolve(key), record)
         }
         Files.writeString(

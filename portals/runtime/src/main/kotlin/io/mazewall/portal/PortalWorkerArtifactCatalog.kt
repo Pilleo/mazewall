@@ -15,7 +15,16 @@ public object PortalWorkerArtifactCatalog {
     private val expectedKeys: Set<String> = setOf("format", "resource", "sha256")
 
     @MazewallInternal
-    public fun encodeIndex(artifactKeys: Collection<String>): String = PortalCatalogResource.encodeIndex(artifactKeys, "portal worker artifact index")
+    public fun encodeIndex(artifactKeys: Collection<String>): String {
+        artifactKeys.forEach(::requireSafeArtifactKey)
+        return PortalCatalogResource.encodeIndex(artifactKeys, "portal worker artifact index")
+    }
+
+    private fun requireSafeArtifactKey(key: String) {
+        require(key.isNotBlank() && '\r' !in key && '\n' !in key && '/' !in key && '\\' !in key && ".." !in key) {
+            "portal worker artifact index contains an unsafe artifact key: $key"
+        }
+    }
 
     /** Loads every explicitly indexed artifact visible to [loader]. */
     public fun load(
@@ -29,9 +38,7 @@ public object PortalWorkerArtifactCatalog {
                 .removeSuffix("\n")
                 .lineSequence()
                 .forEach { key ->
-                    require(key.isNotBlank() && '\r' !in key && '/' !in key && '\\' !in key && ".." !in key) {
-                        "portal worker artifact index contains an unsafe artifact key: $key"
-                    }
+                    requireSafeArtifactKey(key)
                     require(keys.add(key)) { "portal worker artifact index has duplicate artifact key: $key" }
                 }
         }

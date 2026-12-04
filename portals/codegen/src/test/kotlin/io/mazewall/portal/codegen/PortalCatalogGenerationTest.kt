@@ -63,16 +63,7 @@ class PortalCatalogGenerationTest {
 
     @Test
     fun `worker artifact index refuses one byte over its load limit before publication`() {
-        val archive = root.resolve("worker.zip")
-        ZipOutputStream(Files.newOutputStream(archive)).close()
-        val digest = root.resolve("worker.zip.sha256")
-        Files.writeString(digest, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive))))
-        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
-        val task = project.tasks.register("workerMetadata", PublishPortalWorkerArtifactMetadataTask::class.java).get().apply {
-            archiveFile.set(archive.toFile())
-            digestFile.set(digest.toFile())
-            outputDirectory.set(root.resolve("resources").toFile())
-        }
+        val task = metadataPublisher()
         val registrations = fullIndex()
         task.registrations.set(registrations)
         task.publish()
@@ -85,6 +76,36 @@ class PortalCatalogGenerationTest {
         val failure = assertThrows(IllegalArgumentException::class.java) { task.publish() }
         assertTrue(failure.message.orEmpty().contains("worker artifact index"), failure.message)
         assertArrayEquals(prior, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `worker artifact keys accepted by Codegen can be loaded at runtime`() {
+        val task = metadataPublisher()
+        task.registrations.set(listOf(registration("example.v1")))
+        task.publish()
+        val file = root.resolve("resources/META-INF/mazewall/portal/worker-artifacts.index")
+        val prior = Files.readAllBytes(file)
+        loadFrom("resources") {
+            assertEquals(setOf("example.v1"), PortalWorkerArtifactCatalog.load(it, root.resolve("cache")).keys)
+        }
+
+        task.registrations.set(listOf(registration("example..v1")))
+        val failure = assertThrows(IllegalArgumentException::class.java) { task.publish() }
+        assertTrue(failure.message.orEmpty().contains("unsafe artifact key"), failure.message)
+        assertArrayEquals(prior, Files.readAllBytes(file))
+    }
+
+    private fun metadataPublisher(): PublishPortalWorkerArtifactMetadataTask {
+        val archive = root.resolve("worker.zip")
+        ZipOutputStream(Files.newOutputStream(archive)).close()
+        val digest = root.resolve("worker.zip.sha256")
+        Files.writeString(digest, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive))))
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        return project.tasks.register("workerMetadata", PublishPortalWorkerArtifactMetadataTask::class.java).get().apply {
+            archiveFile.set(archive.toFile())
+            digestFile.set(digest.toFile())
+            outputDirectory.set(root.resolve("resources").toFile())
+        }
     }
 
     private fun generator(): GeneratePortalStubsTask {
