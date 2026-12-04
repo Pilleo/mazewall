@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 321 | *Total Resolved Issues:* 892
+*Total Active Issues:* 320 | *Total Resolved Issues:* 893
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -631,7 +631,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con](resolved/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) | Establish packaged Java and Kotlin integration consumer baselines (resolved 2026-12-03) | high | core |
 | [issue-20261006-022633-064-preserve-runtime-profile-when-composing-dedicated-](issue-20261006-022633-064-preserve-runtime-profile-when-composing-dedicated-.md) | Preserve runtime profile when composing dedicated worker policies | high | profiler |
 | [issue-20261006-021624-843-replace-stale-synchronization-waits-with-observabl](issue-20261006-021624-843-replace-stale-synchronization-waits-with-observabl.md) | Replace stale synchronization waits with observable bounded conditions | high | core |
-| [issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po](issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po.md) | Preserve active filesystem intent and immutable policy snapshots | high | enforcer |
+| Archived [issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po](resolved/issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po.md) (resolved 2026-12-04) | Preserve active filesystem intent and immutable policy snapshots | high | enforcer |
 | Archived [issue-20261006-015240-317-repair-aggregate-verification-task-selection-for-c](resolved/issue-20261006-015240-317-repair-aggregate-verification-task-selection-for-c.md) (resolved 2026-12-04) | Repair aggregate verification task selection for container projects | high | core |
 | Archived [issue-20261005-212825-219-validate-complete-candidate-evidence-identity-and-](resolved/issue-20261005-212825-219-validate-complete-candidate-evidence-identity-and-.md) | Validate complete candidate evidence identity and terminal pairing | high | profiler |
 | Archived [issue-20261005-212825-569-match-exact-candidate-application-methods-instead-](resolved/issue-20261005-212825-569-match-exact-candidate-application-methods-instead-.md) | Match exact candidate application methods instead of substrings | high | profiler |

@@ -1,7 +1,7 @@
 ---
 title: "Preserve active filesystem intent and immutable policy snapshots"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -19,6 +19,12 @@ An active empty Landlock intersection becomes unrestricted when reconstructed th
 
 **Needed:**
 1. Preserve active filesystem intent through template and scope-copy construction; freeze permission collections; verify reconstruction, mutation rejection, and native deny-all behaviour.
+
+## Verification (2026-12-04)
+
+A new contract test branches the same active-empty template into independent read and write policies, then mutates its builder. It verifies the deny-all snapshot stays active and empty, the sibling branches grant only their own paths, and subsequent rule and diagnostic edits do not affect any built snapshot.
+
+Seven policy contract tests and two real native policy-intent cases executed without failures or skips. Enforcer test-source ktlint and backlog validation passed.
 
 ---
 <!-- id: issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po  file: issue-20261006-021323-433-preserve-active-filesystem-intent-and-immutable-po.md -->
