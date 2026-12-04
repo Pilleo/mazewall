@@ -46,6 +46,8 @@ public final class CiCacheKeyFunctionalTest {
                 "gradle.properties", "nested/gradle.properties", "gradle.lockfile", "nested/gradle.lockfile",
                 "gradle/libs.versions.toml", "gradle/verification-metadata.xml",
                 "gradlew", "gradlew.bat",
+                "buildSrc/src/main/kotlin/KotlinBuildLogic.kt", "buildSrc/src/main/java/JavaBuildLogic.java",
+                "buildSrc/src/main/resources/build-settings.properties",
                 "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties",
                 "Containerfile", "infra/dev/Containerfile", ".github/workflows/ci.yml",
                 "scripts/run_containerized_tests.sh", "scripts/ci_cache_key.sh",
@@ -64,13 +66,15 @@ public final class CiCacheKeyFunctionalTest {
             equal(baseline, fixture.key(root));
             write(root, "scratch.gradle.kts", "untracked config\n");
             write(root, "src/Main.kt", "changed unrelated source\n");
+            write(root, "buildSrc/src/test/java/FixtureOnly.java", "verification-only source\n");
+            fixture.git(root, "add", "buildSrc/src/test/java/FixtureOnly.java");
             equal(baseline, fixture.key(root));
 
             for (String input : inputs) {
                 Path path = root.resolve(input);
                 byte[] original = Files.readAllBytes(path);
                 Files.writeString(path, Files.readString(path) + "\n# relevant change\n");
-                equal(false, baseline.equals(fixture.key(root)));
+                if (baseline.equals(fixture.key(root))) throw new AssertionError("Cache identity ignored tracked build input " + input);
                 Files.write(path, original);
                 equal(baseline, fixture.key(root));
             }
