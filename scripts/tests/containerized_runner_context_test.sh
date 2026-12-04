@@ -105,4 +105,30 @@ MAZEWALL_CONTAINER_ENGINE=podman CONTAINER_CONNECTION=fixture FIXTURE_ENDPOINT=u
     RUNNER_EXPECT_MOUNT="$checkout:$checkout" \
     "$runner" :enforcer:test > "$fixture/podman.log" 2>&1
 grep -q -- '^--url unix:///tmp/local-podman.sock build ' "$RUNNER_TRACE"
+real_find=$(command -v find)
+export real_find
+cat > "$fixture/bin/find" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == "${FIXTURE_FOREIGN_OUTPUT:-}" ]]; then
+    printf '%s\n' "$1/foreign-artifact"
+    exit 0
+fi
+exec "$real_find" "$@"
+STUB
+chmod +x "$fixture/bin/find"
+for module in portals portals/runtime portals/codegen portals/worker; do
+    foreign_output="$checkout/$module/build"
+    mkdir -p "$foreign_output"
+    : > "$RUNNER_TRACE"
+    status=0
+    FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock FIXTURE_FOREIGN_OUTPUT="$foreign_output" \
+        "$runner" :portals:runtime:test > "$fixture/foreign-output.log" 2>&1 || status=$?
+    if [[ $status != 1 || -s "$RUNNER_TRACE" ]] ||
+        ! grep -Fq "Non-caller-owned generated build output blocks safe tests: $foreign_output/foreign-artifact" "$fixture/foreign-output.log"; then
+        printf 'Runner did not block foreign-owned Portal output for %s\n' "$module" >&2
+        cat "$fixture/foreign-output.log" >&2
+        exit 1
+    fi
+done
+
 printf 'Container runner validated bind paths and local endpoints before sending a Containerfile-only context.\n'

@@ -48,7 +48,9 @@ fi
 # than allowing Gradle to fail later with an opaque cache exception.
 for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/buildSrc/build" \
     "${PROJECT_ROOT}/enforcer/build" "${PROJECT_ROOT}/platform/build" \
-    "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build"; do
+    "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build" \
+    "${PROJECT_ROOT}/portals/build" "${PROJECT_ROOT}/portals/runtime/build" \
+    "${PROJECT_ROOT}/portals/codegen/build" "${PROJECT_ROOT}/portals/worker/build"; do
     if [[ -d "${output_dir}" ]]; then
         foreign=$(find "${output_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
         if [[ -n "${foreign}" ]]; then
