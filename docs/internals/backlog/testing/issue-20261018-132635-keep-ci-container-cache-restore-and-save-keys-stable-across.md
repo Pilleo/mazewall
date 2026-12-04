@@ -67,6 +67,11 @@ Implementation `24754b34064f4f42e66497a2077cf00b855f0258` adds the executable tr
 
 Evidence is retained under `.superpowers/sdd/2026-10-18-ci-cache-key-stability/`, including exact per-task argv/log/exits, `full-build.log`/`.exit`, `local-acceptance-receipt.json` and `task-1-review.md`. Existing toolchain warnings remain explicit maintenance. Current full ADK validation is unavailable; current index validation is narrower.
 
+The tracked-input helper also includes `gradlew` and `gradlew.bat`. The real Git
+fixture verifies that editing either launcher changes the key, while generated
+and untracked files still leave it unchanged. Restore and save share the same
+computed job output.
+
 **Pending:** publish the approved separate PR, require remote CI, and compare actual logged restore/save primary keys for the same SHA in exercised save contexts. A skipped main-branch-only save is not observed equality. Local proof is not yet a remote cache-hit/transfer/size qualification. Keep this issue open for operator/control-plane acceptance; do not automatically merge or archive it.
 
 ---

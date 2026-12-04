@@ -45,6 +45,7 @@ public final class CiCacheKeyFunctionalTest {
                 "build.gradle.kts", "nested/build.gradle", "nested/settings.gradle.kts",
                 "gradle.properties", "nested/gradle.properties", "gradle.lockfile", "nested/gradle.lockfile",
                 "gradle/libs.versions.toml", "gradle/verification-metadata.xml",
+                "gradlew", "gradlew.bat",
                 "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties",
                 "Containerfile", "infra/dev/Containerfile", ".github/workflows/ci.yml",
                 "scripts/run_containerized_tests.sh", "scripts/ci_cache_key.sh",
