@@ -35,5 +35,12 @@ Repository-wide review, 2026-11-04: [PN05-01](../reviews/2026-11-04-repository-r
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
 
+## Local implementation
+
+The session test injects one canceled receive and checks that the next readiness
+event can deliver one normal reply on the same listener. `UserNotifReceive` now
+returns `RetryAfterPoll` for `ENOENT`, preserving the existing send-side behavior.
+The isolated native cancellation schedule remains open for qualification.
+
 ---
 <!-- id: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-  file: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md -->

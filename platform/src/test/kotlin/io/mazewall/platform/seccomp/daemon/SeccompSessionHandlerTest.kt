@@ -10,6 +10,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.SeccompSessionBuffers
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
@@ -21,6 +22,7 @@ import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.native.*
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
+import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.*
@@ -281,6 +283,75 @@ class SeccompSessionHandlerTest {
         assertEquals(0, replyAttempts)
         assertEquals(1, readyReplies)
         assertEquals(SeccompCleanupOutcome.Complete, handler.closeWithResult())
+    }
+
+    @Test
+    fun `canceled receive repolls and processes the next notification without retiring the listener`() {
+        var receives = 0
+        var replies = 0
+        var closedSockets = 0
+        val engine = MockNativeEngine().apply {
+            onIoctl = { _, command, buffer ->
+                when (command) {
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
+                        if (++receives == 1) {
+                            LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+                        } else {
+                            buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 2L)
+                            LinuxNative.SyscallResult.Success(0L)
+                        }
+                    }
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
+                        replies++
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    else -> error("unexpected ioctl command: $command")
+                }
+            }
+        }
+        val handler = SeccompSessionHandler(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+            listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
+            notifHandler = object : SeccompNotifHandler {
+                context(arena: NativeArena) override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: Deadline,
+                ): NotificationWork =
+                    object : NotificationWork {
+                        context(arena: NativeArena) override fun poll(): NotificationProgress =
+                            NotificationProgress.Ready({
+                                UserNotifReply.encodeError(resp, notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET), NativeConstants.EPERM)
+                                UserNotifReply.send(engine.raw, listenerFd, resp)
+                            }, NotifResult.HANDLED)
+                    }
+            },
+            engine = engine,
+            socketManager = recordingSocketManager { closedSockets++ },
+        )
+        handler.use {
+            NativeArena.ofConfined().use { arena ->
+                val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2)
+                val listener = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
+                listener.setFd(11)
+                PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(10)
+
+                listener.setRevents(NativeConstants.POLLIN)
+                assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+                assertFalse(handler.isTerminated)
+                assertEquals(1, receives)
+                assertEquals(0, replies)
+                assertEquals(0, closedSockets)
+
+                listener.setRevents(NativeConstants.POLLIN)
+                assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+                assertFalse(handler.isTerminated)
+                assertEquals(2, receives)
+                assertEquals(1, replies)
+            }
+        }
     }
 
     @Test
