@@ -28,6 +28,7 @@ import java.io.IOException
 import java.net.URLClassLoader
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.UUID
@@ -248,7 +249,7 @@ internal object GeneratedOutputPublisher {
         val failure =
             runCatching {
                 entries.forEach { entry ->
-                    if (Files.exists(entry.destination)) {
+                    if (Files.exists(entry.destination, NOFOLLOW_LINKS)) {
                         moveDirectory(entry.destination, entry.backup)
                         entry.backedUp = true
                     }
@@ -355,7 +356,7 @@ internal object GeneratedOutputPublisher {
     ): Throwable? =
         runCatching {
             if (entry.published) deleteDirectory(entry.destination)
-            if (entry.backedUp && Files.exists(entry.backup)) moveDirectory(entry.backup, entry.destination)
+            if (entry.backedUp && Files.exists(entry.backup, NOFOLLOW_LINKS)) moveDirectory(entry.backup, entry.destination)
         }.exceptionOrNull()
 
     internal fun preferFatal(
@@ -559,6 +560,6 @@ public class PortalCodegenPlugin : Plugin<Project> {
 }
 
 private fun deleteTree(path: Path) {
-    if (!Files.exists(path)) return
+    if (Files.notExists(path, NOFOLLOW_LINKS)) return
     Files.walk(path).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }

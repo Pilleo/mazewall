@@ -22,12 +22,14 @@ import io.mazewall.portal.codegen.testapi.ValidPojoService
 import io.mazewall.portal.codegen.testapi.WrongReaderPojoService
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import kotlin.io.path.createTempDirectory
 
 class PortalStubGeneratorTest {
@@ -503,6 +505,41 @@ class PortalStubGeneratorTest {
                 assertTrue(message.contains("overlap") || message.contains("distinct"), message)
                 assertTrue(Files.readString(parentSentinel) == "old-parent")
                 assertTrue(Files.readString(childSentinel) == "old-child")
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `publisher restores dangling output links on rollback and retires their successful backups`() {
+        val root = createTempDirectory("portal-publisher-links-")
+        try {
+            val missing = root.resolve("missing-target")
+            val destination = Files.createSymbolicLink(root.resolve("previous-output"), missing)
+            val stage = Files.writeString(root.resolve("staged-output"), "new-output")
+            val laterStage = Files.writeString(root.resolve("staged-later"), "new-later")
+            val failure = IOException("later publication refused")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = listOf(stage to destination, laterStage to root.resolve("later-output")),
+                    moveDirectory = { from, to ->
+                        if (from == laterStage) throw failure
+                        Files.move(from, to, ATOMIC_MOVE)
+                    },
+                )
+            }
+            assertSame(failure, thrown)
+            assertTrue(Files.isSymbolicLink(destination))
+            assertTrue(Files.readSymbolicLink(destination) == missing)
+
+            val replacement = Files.writeString(root.resolve("staged-replacement"), "replacement")
+            GeneratedOutputPublisher.publish(listOf(replacement to destination))
+            assertTrue(Files.readString(destination) == "replacement")
+            assertFalse(Files.exists(missing))
+            Files.list(root).use { paths ->
+                assertFalse(paths.anyMatch { ".backup-" in it.fileName.toString() })
             }
         } finally {
             root.toFile().deleteRecursively()

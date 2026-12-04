@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 927
+*Total Active Issues:* 304 | *Total Resolved Issues:* 928
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-232517-867](resolved/issue-20261204-232517-867-preserve-dangling-links-during-portal-output-rollb.md) | Preserve dangling links during Portal output rollback | high | portal-codegen |
 | Archived [issue-20261204-232323-852](resolved/issue-20261204-232323-852-verify-worker-jar-bytes-during-portal-bundle-packa.md) | Verify worker JAR bytes during Portal bundle packaging | high | portal-codegen |
 | Archived [issue-20261204-184713-019](resolved/issue-20261204-184713-019-require-executed-tests-in-baseline-lane-xml-receip.md) | Require executed tests in baseline lane XML receipts | high | build |
 | Archived [issue-20261204-184635-302](resolved/issue-20261204-184635-302-retire-stopped-containers-owned-by-the-confined-bu.md) | Retire stopped containers owned by the confined build | high | build |
