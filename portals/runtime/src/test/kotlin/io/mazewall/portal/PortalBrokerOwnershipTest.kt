@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PortalBrokerOwnershipTest {
@@ -48,7 +50,14 @@ class PortalBrokerOwnershipTest {
         }
         assertTrue(failure === fatal)
         assertTrue(fatal.suppressed.any { it === ordinary })
+        assertNull(owner.ready("group"))
+        val joined = assertFailsWith<AssertionError> {
+            owner.acquire("group", { error("the failed owner must remain registered") }) {}
+        }
+        assertSame(fatal, joined)
         owner.close()
+        owner.close()
+        assertEquals(2, calls.get())
     }
 
     @Test

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 335 | *Total Resolved Issues:* 878
+*Total Active Issues:* 334 | *Total Resolved Issues:* 879
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -602,7 +602,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug](issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md) | Own prepared Portal invocation cancellation through physical retirement | high | core |
 | [issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am](issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am.md) | Prevent stateful Portal worker recreation after ambiguous loss | high | core |
 | Archived [issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an](resolved/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) | Expose finite Portal worker admission deadlines and transport limits | high | core |
-| [issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl](issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl.md) | Own Portal broker acquisition and retain failed close resources transactionally | high | core |
+| Archived [issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl](resolved/issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl.md) (resolved 2026-12-04) | Own Portal broker acquisition and retain failed close resources transactionally | high | core |
 | Archived [issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo](resolved/issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo.md) (resolved 2026-12-04) | Freeze Portal runtime configuration before lazy worker startup | high | core |
 | [issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina](issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina.md) | Make stateful Portal admission atomic with terminal state loss | high | core |
 | [issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl](issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl.md) | Reuse unchanged CET fixture compilation with complete local toolchain inputs | high | core |
