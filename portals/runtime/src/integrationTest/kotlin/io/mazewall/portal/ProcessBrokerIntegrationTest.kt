@@ -1010,9 +1010,11 @@ class ProcessBrokerIntegrationTest {
         val policy = PortalBrokerPolicy(restartBudget = PortalRestartBudget(1, java.time.Duration.ofMinutes(1)))
         ProcessBroker(launcher = receipts, policy = policy).use { broker ->
             broker.start()
+            val first = receipts.children.single()
             broker.crashIdleWorkerProcess()
             assertThrows(PortalCallException::class.java) { broker.echo("first crash") }
             awaitCondition(description = "replacement publishes") { broker.idleSize() == 1 }
+            assertFalse(first.isAlive, "the failed worker must be reaped before its replacement becomes available")
             assertEquals("replacement", broker.echo("replacement"))
 
             broker.crashIdleWorkerProcess()

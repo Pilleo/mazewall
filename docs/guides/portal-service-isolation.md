@@ -572,6 +572,20 @@ with `PortalStateLostException`; `PortalRuntime.health()` reports the group as
 `STATE_LOST`. Stateless capacity replacement never replays an indeterminate
 call.
 
+Set a replacement budget when an application needs a bounded stateless recovery
+policy:
+
+```kotlin
+val restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1))
+val runtime = PortalRuntime.open(config, restartBudget)
+```
+
+Each stateless group gets up to three replacement attempts in a rolling minute.
+The failed worker is retired before replacement is admitted. On exhaustion the
+group stops admitting calls and reports the failure through health and call
+diagnostics. Expiration of the window does not reopen a failed group. Close the
+runtime and investigate the cause before creating another one.
+
 For a `STATEFUL_SINGLETON` service, reuse a generated binding and submit through
 its queue when one caller needs enqueue order. For example, three successive
 `increment.submit(Unit)` calls on a fresh counter return 1, 2, and 3 from the

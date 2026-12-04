@@ -1,7 +1,7 @@
 ---
 title: "Secure crash recovery"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -22,6 +22,16 @@ Ensure crashed or malicious workers are terminated and reaped; fix replacement o
 3. Verify crashed-worker termination, reaping, and bounded replacement behavior.
 4. Add recovery regression tests: crash, replacement, repeated-crash budget enforcement.
 5. Run owning focused checks and the project completion gate.
+
+## Verification (2026-12-04)
+
+Stateless groups can apply the documented per-group replacement budget. The
+first failed worker is reaped before its replacement becomes available. The
+real-child crash, exhaustion and close-race tests passed on JDK 25. They
+verified that the triggering call retains its failure, exhaustion stops later
+admission, and no acquired child remains alive. The monotonic budget tests
+also passed. Unconfigured runtimes retain compatibility behavior. Delegated
+OOM evidence and broader sizing qualification remain with #932.
 
 ---
 <!-- id: issue-20261120-170351-066-secure-crash-recovery  file: issue-20261120-170351-066-secure-crash-recovery.md -->

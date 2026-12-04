@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 339 | *Total Resolved Issues:* 874
+*Total Active Issues:* 338 | *Total Resolved Issues:* 875
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -180,7 +180,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261120-170352-084-strict-failure-handling](resolved/issue-20261120-170352-084-strict-failure-handling.md) (resolved 2026-12-04) | Strict failure handling | high | portal-runtime |
 | Archived [issue-20261120-170351-749-harden-worker-artifacts](resolved/issue-20261120-170351-749-harden-worker-artifacts.md) (resolved 2026-12-04) | Harden worker artifacts | high | portal-runtime |
 | [issue-20261120-170351-396-controlled-worker-spawning](issue-20261120-170351-396-controlled-worker-spawning.md) | Controlled worker spawning | high | portal-runtime |
-| [issue-20261120-170351-066-secure-crash-recovery](issue-20261120-170351-066-secure-crash-recovery.md) | Secure crash recovery | high | portal-runtime |
+| Archived [issue-20261120-170351-066-secure-crash-recovery](resolved/issue-20261120-170351-066-secure-crash-recovery.md) (resolved 2026-12-04) | Secure crash recovery | high | portal-runtime |
 | Archived [issue-20261120-170350-698-resource-containment](resolved/issue-20261120-170350-698-resource-containment.md) | Resource containment (resolved 2026-12-02) | high | portal-runtime |
 | Archived [issue-20261120-170350-203-restrict-inherited-file-descriptors](resolved/issue-20261120-170350-203-restrict-inherited-file-descriptors.md) (resolved 2026-12-04) | Restrict inherited file descriptors | high | portal-runtime |
 | Archived [issue-20261120-170313-809-secure-portal-ipc](resolved/issue-20261120-170313-809-secure-portal-ipc.md) (resolved 2026-12-04) | Secure Portal IPC | high | portal-runtime |
