@@ -1,7 +1,7 @@
 ---
 title: "Mint optional host-side portal result evidence"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -29,3 +29,9 @@ Do not add `Trusted<T>`, a public `VerifiedResult` constructor, or a marker inte
 - Only the host verifier can mint the token. The codec has no generated constructor or encoding for it.
 - Mismatches and noncanonical input yield no token. Mutating the original inputs, result or an exposed copy cannot change the bytes consumed through an issued token.
 - No generic trust wrapper is added.
+
+## Verification (2026-12-04)
+
+The public Portal guide includes a host-application prototype for the single CanonicalBase64Match predicate. The verifier retains the original byte snapshot, forwards equal bytes through a separate owned copy, snapshots the reply, and verifies its exact standard padded re-encoding. An issued token owns the verified result and gives the privileged consumer only defensive copies.
+
+The exact guide snippet compiled with kotlinc. A runnable probe accepted canonical standard alphabet and empty input, rejected wrong content, missing padding, nonzero unused bits, a trailing newline and URL-safe alphabet, and checked isolation from mutation of input, submission, worker result, and exposed copies. A separate compilation trying to call the token constructor failed on private visibility. No Portal API, boundary type, or codec changes were needed.

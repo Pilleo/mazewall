@@ -421,6 +421,46 @@ execution require separate controls. An ordinary shared worker pool is one
 confidentiality domain, including in `STATELESS` mode. Choose workloads that
 can share that domain. See the [receiver-side trust contract](../internals/designs/portal-design.md#receiver-side-trust-contract).
 
+### Verify a canonical Base64 result on the host
+
+If a privileged host action needs evidence that returned bytes match a request's
+canonical Base64, give that action a `CanonicalBase64Match` and have it read
+the bytes through `resultBytes()`. Keep this class in host application code.
+Supply a trusted submit-and-await function that forwards the provided byte array
+as-is to the Portal method. The verifier submits a copy of its input snapshot
+and snapshots the returned bytes before comparison.
+
+This predicate expects the standard RFC 4648 alphabet (`A–Z`, `a–z`, `0–9`,
+`+`, `/`), padding with `=` when required, zero unused bits, and no whitespace
+or line breaks. The standard encoder produces the exact bytes that the verifier
+compares. Use application request and reply size bounds before verification.
+
+```kotlin
+import java.util.Base64
+
+class CanonicalBase64Match private constructor(private val result: ByteArray) {
+    fun resultBytes(): ByteArray = result.copyOf()
+
+    companion object {
+        fun submitAndVerify(
+            canonicalInput: ByteArray,
+            submit: (ByteArray) -> ByteArray,
+        ): CanonicalBase64Match? {
+            val input = canonicalInput.copyOf()
+            val result = submit(input.copyOf()).copyOf()
+            if (!Base64.getEncoder().encode(result).contentEquals(input)) return null
+            return CanonicalBase64Match(result)
+        }
+    }
+}
+```
+
+A mismatch yields `null`. The privileged action obtains the checked bytes from
+the token alone. The generated Portal method still returns the ordinary DTO
+or byte array. The token stays in the host, outside the wire contract. It
+attests only to the exact byte comparison. Authorization and confidentiality
+remain separate application responsibilities.
+
 ### Handle a partial extraction
 
 Use a concrete wire record for extraction results. A complete reply uses an

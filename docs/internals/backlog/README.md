@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 329 | *Total Resolved Issues:* 884
+*Total Active Issues:* 328 | *Total Resolved Issues:* 885
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -160,7 +160,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261203-020601-299](resolved/issue-20261203-020601-299-defer-portal-map-key-construction-until-frame-exha.md) | Defer portal map-key construction until frame exhaustion (resolved 2026-12-03) | high | portal-runtime |
 | Archived [issue-20261202-214753-270](resolved/issue-20261202-214753-270-represent-partial-portal-extraction-as-a-closed-re.md) (resolved 2026-12-04) | Document a host adapter for partial portal extraction | medium | docs |
 | Archived [issue-20261202-214752-961](resolved/issue-20261202-214752-961-reject-contradictory-portal-worker-lifetime-settin.md) (resolved 2026-12-04) | Document current portal worker lifetime modes | medium | docs |
-| [issue-20261202-214752-615](issue-20261202-214752-615-mint-optional-host-side-portal-result-evidence.md) | Mint optional host-side portal result evidence | medium | portal-runtime |
+| Archived [issue-20261202-214752-615](resolved/issue-20261202-214752-615-mint-optional-host-side-portal-result-evidence.md) (resolved 2026-12-04) | Mint optional host-side portal result evidence | medium | portal-runtime |
 | [issue-20261202-214752-274](issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md) | Restrict portal reconstruction to passive Java records | medium | portal-codegen |
 | Archived [issue-20261202-214751-884](resolved/issue-20261202-214751-884-fail-the-build-on-prohibited-host-portal-calls.md) | Fail the build on prohibited host portal calls (resolved 2026-12-02) | high | portal-codegen |
 | Archived [issue-20261202-214751-519](resolved/issue-20261202-214751-519-bind-inbound-portal-grants-to-declared-roots.md) | Bind inbound portal grants to declared roots (resolved 2026-12-03) | medium | portal-runtime |
