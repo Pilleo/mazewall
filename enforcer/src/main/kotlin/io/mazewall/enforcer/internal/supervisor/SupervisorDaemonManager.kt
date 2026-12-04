@@ -5,6 +5,7 @@ import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.ffi.internal.HelperSecurityObservation
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.LinuxNative
@@ -191,6 +192,10 @@ internal class SupervisorDaemonManager(
     }
 
     private fun cleanupDaemon(context: SupervisorContext) {
+        if (provisioning == PoolProvisioning.PrestartedConfined) {
+            cleanupConfinedDaemon(context)
+            return
+        }
         DaemonPtracer.retire(engine, context.daemonProcess)
         val resources = ownedResources ?: return
         check(resources.process === context.daemonProcess) { "Daemon resource ownership mismatch" }
@@ -199,6 +204,23 @@ internal class SupervisorDaemonManager(
             if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess)
         }
         ownedResources = null
+    }
+
+    private fun cleanupConfinedDaemon(context: SupervisorContext) {
+        val resources = checkNotNull(ownedResources)
+        val process = context.daemonProcess
+        check(resources.process === process) { "Daemon resource ownership mismatch" }
+        daemonHandle = DaemonHandle.NotStarted
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { DaemonPtracer.retire(engine, process) }
+        cleanup.attempt {
+            if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
+        }
+        cleanup.attempt {
+            resources.close()
+            ownedResources = null
+        }
+        cleanup.finish()
     }
 
     private fun retirePendingResources() {

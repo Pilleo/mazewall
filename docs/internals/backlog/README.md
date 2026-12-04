@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 307 | *Total Resolved Issues:* 906
+*Total Active Issues:* 306 | *Total Resolved Issues:* 907
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -339,7 +339,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261111-230615-569](issue-20261111-230615-569-bind-checked-stack-association-to-canonical-runtim.md) | Bind checked stack association to canonical runtime owner | high | core |
 | [issue-20261111-224650-335](issue-20261111-224650-335-revalidate-checked-native-stack-association-at-pro.md) | Revalidate checked native stack association at producer use | high | core |
 | [issue-20261111-204426-270](issue-20261111-204426-270-bind-checked-live-bootstrap-to-original-request-an.md) | Bind checked live bootstrap to original request and runtime references | high | core |
-| [issue-20261111-185936-203](issue-20261111-185936-203-preserve-confined-child-cleanup-when-ptracer-bookk.md) | Preserve confined child cleanup when ptracer bookkeeping throws | high | core |
+| Archived [issue-20261111-185936-203](resolved/issue-20261111-185936-203-preserve-confined-child-cleanup-when-ptracer-bookk.md) (resolved 2026-12-04) | Preserve confined child cleanup when ptracer bookkeeping throws | high | core |
 | [issue-20261109-200553-461](issue-20261109-200553-461-hide-jvm-visible-mutable-runtime-authority-before-.md) | Hide JVM-visible mutable runtime authority before reporting retirement | high | core |
 | Archived [issue-20261109-192741-507](resolved/issue-20261109-192741-507-reject-process-wide-act-notify-before-supervisor-a.md) | Reject process-wide ACT_NOTIFY before supervisor acquisition (resolved 2026-11-27) | high | core |
 | Archived [issue-20261109-110052-812](resolved/issue-20261109-110052-812-preserve-prepared-resource-close-failures-across-r.md) | Preserve prepared resource close failures across repeat calls | high | core |
