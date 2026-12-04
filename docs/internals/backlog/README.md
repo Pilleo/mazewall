@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 310 | *Total Resolved Issues:* 903
+*Total Active Issues:* 309 | *Total Resolved Issues:* 904
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -613,7 +613,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261007-090049-044-retain-one-installation-environment-across-dedicat](issue-20261007-090049-044-retain-one-installation-environment-across-dedicat.md) | Retain one installation environment across dedicated process preflight and install | high | core |
 | [issue-20261007-083749-261-capture-supervisor-daemon-lifecycle-backend-and-so](issue-20261007-083749-261-capture-supervisor-daemon-lifecycle-backend-and-so.md) | Capture supervisor daemon lifecycle backend and socket ownership | high | core |
 | [issue-20261007-080402-436-grant-exact-classpath-artifacts-without-admitting-](issue-20261007-080402-436-grant-exact-classpath-artifacts-without-admitting-.md) | Grant exact classpath artifacts without admitting sibling files | high | core |
-| [issue-20261007-074331-621-require-current-installation-verification-instead-](issue-20261007-074331-621-require-current-installation-verification-instead-.md) | Require current installation verification instead of program-global cached evidence | high | core |
+| Archived [issue-20261007-074331-621-require-current-installation-verification-instead-](resolved/issue-20261007-074331-621-require-current-installation-verification-instead-.md) (resolved 2026-12-04) | Require current installation verification instead of program-global cached evidence | high | core |
 | [issue-20261007-071511-687-bind-installation-platform-probes-to-the-selected-](issue-20261007-071511-687-bind-installation-platform-probes-to-the-selected-.md) | Bind installation platform probes to the selected native and provider context | high | core |
 | [issue-20261007-070828-910-investigate-container-process-tree-cleanup-failure](issue-20261007-070828-910-investigate-container-process-tree-cleanup-failure.md) | Investigate container process-tree cleanup failure under concurrent verification | high | core |
 | [issue-20261007-014904-639-capture-optional-self-verification-authority-befor](issue-20261007-014904-639-capture-optional-self-verification-authority-befor.md) | Capture optional self-verification authority before installation | high | core |

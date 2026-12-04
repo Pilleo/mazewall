@@ -182,9 +182,11 @@ class InstallSelfVerifierTest {
 
         // Identical instructions cannot attest the current installation.
         InstallSelfVerifier.verify(program, arch)
-        InstallSelfVerifier.verify(BpfStaticVerifier.verify(BpfProgram.unverified(program.instructions)), arch)
+        val afterReuse = probeCount
+        assertTrue(afterReuse > afterFirst, "expected probes when reusing the same verified program")
 
-        assertTrue(probeCount > afterFirst)
+        InstallSelfVerifier.verify(BpfStaticVerifier.verify(BpfProgram.unverified(program.instructions)), arch)
+        assertTrue(probeCount > afterReuse, "expected probes for a rebuilt program with identical instructions")
     }
 
     @Test
