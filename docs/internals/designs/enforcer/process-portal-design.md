@@ -444,6 +444,8 @@ close stops/cancels owned dispatch before retirement and joins it under the clos
 Broker failures retained during host mapping are folded fatal-first. A retained
 fatal remains observable on exceptional mapping exit and at physical execution
 end, including when cancellation already completed the caller's result.
+Worker slot cleanup folds failures across attempts. A successful retry completes
+physical retirement and surfaces the recorded failure to the original call's end.
 Closing from its own operation mapping is rejected. Converted result/end futures do not
 own the execution, and a prepared operation has no independent pool lifecycle.
 

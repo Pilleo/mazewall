@@ -1183,6 +1183,10 @@ public class ProcessBroker internal constructor(
                 }
             }
             val outcome = cleanup.outcome()
+            val attemptFailure = outcome.failureOrNull()
+            if (attemptFailure != null) {
+                slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
+            }
             outcome.failures.forEach { failure ->
                 logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause)
             }
@@ -1190,10 +1194,10 @@ public class ProcessBroker internal constructor(
                 mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
                 trackedSlots.remove(slot)
                 provisionalSlots.remove(slot)
-                val retirementFailure = outcome.failureOrNull()
+                val retirementFailure = slot.retirementFailure
                 if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
             }
-            outcome.failureOrNull()?.let(::raiseBrokerFailure)
+            attemptFailure?.let(::raiseBrokerFailure)
             slot.fullyRetired
         } ?: false
 
@@ -1208,6 +1212,9 @@ public class ProcessBroker internal constructor(
     ) {
         val retirementLock = ReentrantLock()
         val retired = CompletableFuture<Unit>()
+
+        // Guarded by retirementLock. A completed retry still owes the original failure to the call.
+        var retirementFailure: Throwable? = null
         var channelRetired: Boolean = false
         var serverRetired: Boolean = false
         var processDestroyed: Boolean = false

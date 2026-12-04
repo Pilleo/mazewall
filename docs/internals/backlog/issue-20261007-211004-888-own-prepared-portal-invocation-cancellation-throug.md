@@ -94,5 +94,15 @@ Ten host tests and five runtime integration tests passed with no failures or
 skips, including pending admission, cancellation, and exact child retirement.
 Runtime ktlint and main Detekt passed. PRT-11 and PRT-12 remain open here.
 
+## PRT-12 verification — 2026-12-04
+
+A real worker test induced ordinary reply validation failure and an exact fatal
+pre-native socket close failure. The original delivery stayed ordinary and
+execution end stayed pending after child reaping. Before this correction, a
+successful close retry lost the fatal outcome. The slot now carries cleanup
+history through the retry and completes the original end with the same fatal
+throwable and the ordinary context. All six owning integration cases, runtime
+formatting, and the production warning ratchet passed.
+
 ---
 <!-- id: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug  file: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md -->

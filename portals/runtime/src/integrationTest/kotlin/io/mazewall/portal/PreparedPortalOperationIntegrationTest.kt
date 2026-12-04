@@ -331,6 +331,50 @@ class PreparedPortalOperationIntegrationTest {
         }
     }
 
+    @Test
+    fun `fatal slot cleanup survives successful retry`() {
+        val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1)
+        val fixture = validatedReplyBrokerFixture(requireNotNull(directory), mode = PortalInstanceMode.STATELESS, limits = limits)
+        val failClose = AtomicBoolean()
+        val firstFailedClose = CountDownLatch(1)
+        val fatal = LinkageError("controlled failure before native slot close")
+        val sockets = object : SocketManager by RealSocketManager {
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                if (failClose.compareAndSet(true, false)) {
+                    firstFailedClose.countDown()
+                    throw fatal
+                }
+                RealSocketManager.close(fd)
+            }
+        }
+        val broker = ProcessBroker(sockets = sockets, workerClasspath = fixture.brokerClasspath, workerLaunch = fixture.workerLaunch, limits = limits)
+        try {
+            broker.start()
+            val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
+            val invocation = broker.operations.submit(
+                Callable<String> {
+                    broker.invokeValidated(PortalMethod.Generated(4242), PortalCodec.encodeString("valid")) {
+                        failClose.set(true)
+                        throw PortalCallException("controlled invalid reply")
+                    }
+                },
+            )
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertIs<PortalCallException>(delivery.cause)
+            assertTrue(firstFailedClose.await(5, TimeUnit.SECONDS))
+            child.onExit().get(5, TimeUnit.SECONDS)
+            assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+
+            broker.close()
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+            assertTrue(fatal.suppressed.any { it === delivery.cause })
+        } finally {
+            failClose.set(false)
+            broker.close()
+        }
+    }
+
     private fun configuration(limits: PortalRuntimeLimits): PortalRuntimeConfig {
         val directory = requireNotNull(directory) { "JUnit must initialize the temporary directory" }
         val manifest = PortalServiceManifest(
