@@ -10,16 +10,18 @@ mazewall relies on Linux Seccomp-BPF and Landlock. Results from a different kern
 
 ## Run the Checks
 
-Run host-side unit tests first:
+Run the host-safe unit and coverage gate first:
 
 ```bash
-./gradlew test
+./gradlew unitCheck
 ```
 
-Run the containerized integration suite on a host with Podman:
+Use the maintained container runner for kernel checks. See
+[testing prerequisites](internals/designs/core/testing-strategy.md) for engine
+selection and capabilities.
 
 ```bash
-./scripts/run_tests.sh
+./scripts/run_containerized_tests.sh kernelCheck
 ```
 
 Run the vulnerable-application demonstration with the existing entry point:

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 326 | *Total Resolved Issues:* 887
+*Total Active Issues:* 325 | *Total Resolved Issues:* 888
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -515,7 +515,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261016-101505-976-qualify-optional-integrations-and-expose-read-only](resolved/issue-20261016-101505-976-qualify-optional-integrations-and-expose-read-only.md) | Qualify optional integrations and expose read-only execution diagnostics | high | core |
 | Archived [issue-20261016-091758-463-separate-launch-cancellation-control-from-final-re](resolved/issue-20261016-091758-463-separate-launch-cancellation-control-from-final-re.md) | Separate launch cancellation control from final retirement budget | high | core |
 | Archived [issue-20261016-082036-036-recover-broker-cleanup-regression-controls-from-hi](resolved/issue-20261016-082036-036-recover-broker-cleanup-regression-controls-from-hi.md) | Recover broker cleanup regression controls from historical worktrees | high | core |
-| [issue-20261016-015032-003-repair-first-time-library-installation-guidance](issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) | Repair first-time library installation guidance | high | core |
+| Archived [issue-20261016-015032-003-repair-first-time-library-installation-guidance](resolved/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) (resolved 2026-12-04) | Repair first-time library installation guidance | high | core |
 | Archived [issue-20261016-010021-700-allow-bounded-result-and-execution-end-overlap-in-](resolved/issue-20261016-010021-700-allow-bounded-result-and-execution-end-overlap-in-.md) | Allow bounded result and execution-end overlap in Java metadata fixture | high | core |
 | Archived [issue-20261015-234007-259-keep-native-errno-diagnostics-free-of-cold-dynamic](resolved/issue-20261015-234007-259-keep-native-errno-diagnostics-free-of-cold-dynamic.md) | Keep native errno diagnostics free of cold dynamic JVM bootstraps | high | core |
 | Archived [issue-20261015-213544-220-verify-read-only-profile-mounts-using-explicit-run](resolved/issue-20261015-213544-220-verify-read-only-profile-mounts-using-explicit-run.md) | Verify read-only profile mounts using explicit runtime inspect flags | high | core |

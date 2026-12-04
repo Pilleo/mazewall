@@ -1,7 +1,7 @@
 ---
 title: "Repair first-time library installation guidance"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -65,10 +65,14 @@ repository review; no merge or remote package-delivery acceptance is claimed.
 ---
 ## Repository-review secondary-route expansion — 2026-11-04
 
-[DOCS-04](../reviews/2026-11-04-repository-review-findings.md#docs-04) confirms CONTRIBUTING
+[DOCS-04](../../reviews/2026-11-04-repository-review-findings.md#docs-04) confirms CONTRIBUTING
 and REPRODUCING_RESULTS still invoke absent scripts/run_tests.sh. The earlier GETTING_STARTED/
 enforcer repair is present. Point these remaining routes to maintained unitCheck/kernelCheck/
 container guidance and statically validate commands/references, without inventing a new launcher.
+
+## Verification (2026-12-04)
+
+The public reproduction guide now selects the maintained unit and containerized kernel gates. CONTRIBUTING, GETTING_STARTED, and the Enforcer README already use the maintained entry points. The existing independent Maven-local consumer evidence remains the installation proof. The reproduction guide link, launcher executable and Bash syntax, and backlog index were checked on the current checkout.
 
 ---
 <!-- id: issue-20261016-015032-003-repair-first-time-library-installation-guidance  file: issue-20261016-015032-003-repair-first-time-library-installation-guidance.md -->

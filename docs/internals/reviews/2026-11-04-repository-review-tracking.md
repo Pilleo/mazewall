@@ -161,7 +161,7 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | DOCS-01 | P1 | W18 | [issue-20261028-230623-718](../backlog/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
 | DOCS-02 | P1 | W18 | [issue-20261028-230623-718](../backlog/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
 | DOCS-03 | P1 | W18 | [issue-20261008-001530-668](../backlog/issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) |
-| DOCS-04 | P1 | W18 | [issue-20261016-015032-003](../backlog/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) |
+| DOCS-04 | P1 | W18 | [issue-20261016-015032-003](../backlog/resolved/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) |
 | DOCS-05-CI | P1 | W18 | [issue-20261019-220939-759](../backlog/issue-20261019-220939-759-bound-mutation-worker-memory-before-isolating-ci-m.md) |
 | DOCS-05-STORAGE | P1 | W18 | [issue-20261020-145645-363](../backlog/issue-20261020-145645-363-persist-completed-security-data-before-analysis-in.md) |
 | TOOL-01 | P1 | W18 | [issue-20260925-141818-005](../backlog/issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) |
