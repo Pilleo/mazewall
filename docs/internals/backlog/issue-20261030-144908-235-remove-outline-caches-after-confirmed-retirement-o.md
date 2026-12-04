@@ -43,5 +43,15 @@ failures. Test actual app cleanup against held/failed physical retirement, retai
 marker, then release/retry/delete. Logical-owner sequencing was reproduced; no operator-file
 loss or live-worker JAR failure is proved. Do not reopen core retained-owner fixes as absent.
 
+## Portal document demo — 2026-12-04
+
+The demo now removes its workspace only after the actual child is dead and the
+Portal reports complete retirement. The regression failed against unconditional
+deletion, then passed with the guard. It verifies retained files, the original
+failure with cleanup context, and deletion after confirmed retry. All four
+`PortalDocumentAgentTest` cases and all four `OutlineFileNativeTest` cases passed.
+The packaged offline demo ran and printed its retirement marker after cleanup.
+Other sibling demo lifecycles in the review expansion remain open.
+
 ---
 <!-- id: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o  file: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md -->
