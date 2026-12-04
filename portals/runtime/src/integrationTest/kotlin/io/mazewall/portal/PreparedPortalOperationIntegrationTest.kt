@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
@@ -117,6 +118,7 @@ class PreparedPortalOperationIntegrationTest {
         val snapshot = LinuxNative.snapshot()
         val requestProgress = CountDownLatch(1)
         val replyWait = CountDownLatch(1)
+        val invokingThread = AtomicReference<Thread>()
         LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by snapshot {
             override val raw = object : io.mazewall.platform.native.RawSyscallOperations by snapshot.raw {
                 override fun poll(
@@ -125,7 +127,13 @@ class PreparedPortalOperationIntegrationTest {
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     snapshot.raw.poll(fds, nfds, timeout).also { result ->
-                        if (result is LinuxNative.SyscallResult.Success && result.value == 0L) replyWait.countDown()
+                        if (Thread.currentThread() === invokingThread.get() &&
+                            requestProgress.count == 0L &&
+                            result is LinuxNative.SyscallResult.Success &&
+                            result.value == 0L
+                        ) {
+                            replyWait.countDown()
+                        }
                     }
             }
             override val memory = object : io.mazewall.platform.native.NativeMemory by snapshot.memory {
@@ -135,13 +143,20 @@ class PreparedPortalOperationIntegrationTest {
                 count: Long,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                 snapshot.memory.write(fd, buf, count).also { result ->
-                    if (result is LinuxNative.SyscallResult.Success && result.value > 0L) requestProgress.countDown()
+                    if (Thread.currentThread() === invokingThread.get() && result is LinuxNative.SyscallResult.Success && result.value > 0L) {
+                        requestProgress.countDown()
+                    }
                 }
             }
         })
         try {
             blockClose.set(true)
-            val invocation = broker.operations.submit(Callable { broker.sleep(60_000) })
+            val invocation = broker.operations.submit(
+                Callable {
+                    invokingThread.set(Thread.currentThread())
+                    broker.sleep(60_000)
+                },
+            )
             assertTrue(requestProgress.await(5, TimeUnit.SECONDS))
             assertTrue(replyWait.await(5, TimeUnit.SECONDS), "cancellation must happen after the actual response poll was admitted")
             assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())

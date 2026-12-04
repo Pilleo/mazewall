@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 332 | *Total Resolved Issues:* 881
+*Total Active Issues:* 331 | *Total Resolved Issues:* 882
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -595,7 +595,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei](issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md) | Bind Portal readiness to actual installation receipt and launch generation | high | core |
 | [issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates](issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) | Stable packaged consumer compatibility gates | high | core |
 | [issue-20261007-214327-867-require-parent-startup-authorization-before-portal](issue-20261007-214327-867-require-parent-startup-authorization-before-portal.md) | Require parent startup authorization before Portal guest construction | high | core |
-| [issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native](issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native.md) | Observe cancellation inside admitted Portal native polling | high | core |
+| Archived [issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native](resolved/issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native.md) (resolved 2026-12-04) | Observe cancellation inside admitted Portal native polling | high | core |
 | [issue-20261007-221224-904-require-fresh-external-state-evidence-from-every-k](issue-20261007-221224-904-require-fresh-external-state-evidence-from-every-k.md) | Require fresh external-state evidence from every kernel integration gate | high | core |
 | Archived [issue-20261007-222045-309-align-shared-test-compiler-classpath-with-declared](resolved/issue-20261007-222045-309-align-shared-test-compiler-classpath-with-declared.md) | Align shared test compiler classpath with declared friend JARs | high | core |
 | Archived [issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in](resolved/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md) | Publish portable verified worker resources with independent dependency closure | high | core |
