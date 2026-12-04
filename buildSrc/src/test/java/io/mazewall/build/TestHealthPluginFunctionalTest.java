@@ -191,9 +191,11 @@ public final class TestHealthPluginFunctionalTest {
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
                 }
                 tasks.withType(Test).configureEach { useJUnitPlatform() }
-                tasks.register('integrationTest', Test) {
-                    testClassesDirs = sourceSets.test.output.classesDirs
-                    classpath = sourceSets.test.runtimeClasspath
+                ['integrationTest', 'integrationTestFreshJvm'].each { name ->
+                    tasks.register(name, Test) {
+                        testClassesDirs = sourceSets.test.output.classesDirs
+                        classpath = sourceSets.test.runtimeClasspath
+                    }
                 }
                 """);
             write(project, "src/test/java/fixture/FirstTest.java", testSource("FirstTest"));
@@ -207,15 +209,29 @@ public final class TestHealthPluginFunctionalTest {
         equal(true, cached.matches("(?s).*\\\"freshForks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.matches("(?s).*\\\"currentTasks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.contains("\":test\""));
-        BuildResult nativeFirst = run(project, "test", "integrationTest", "aggregateTestHealth", "--build-cache", "--max-workers=1");
-        equal(TaskOutcome.UP_TO_DATE, nativeFirst.task(":test").getOutcome());
-        equal(TaskOutcome.SUCCESS, nativeFirst.task(":integrationTest").getOutcome());
-        BuildResult nativeAgain = run(project, "integrationTest", "aggregateTestHealth", "--build-cache", "--max-workers=1");
-        equal(TaskOutcome.SUCCESS, nativeAgain.task(":integrationTest").getOutcome());
+        var kernelArguments = new String[] {
+            "test", "integrationTest", "integrationTestFreshJvm", "aggregateTestHealth", "--build-cache", "--max-workers=1"
+        };
+        assertFreshKernelResults(run(project, kernelArguments));
+        assertFreshKernelResults(run(project, kernelArguments));
+        for (String task : List.of("integrationTest", "integrationTestFreshJvm")) {
+            for (String location : List.of("build/test-results/", "build/reports/tests/")) {
+                try (var paths = Files.walk(project.resolve(location + task))) {
+                    for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+                }
+            }
+        }
+        assertFreshKernelResults(run(project, kernelArguments));
         String fresh = Files.readString(report);
-        equal(true, fresh.contains("\"currentTasks\": [\":integrationTest\"]"));
+        equal(true, fresh.contains("\"currentTasks\": [\":integrationTest\", \":integrationTestFreshJvm\"]"));
         equal(true, fresh.contains("\"executionStatus\":\"completed\""));
         System.out.println("TEST_HEALTH_RELOCATION_OK cached host results are not fresh forks; integration tasks execute each time");
+    }
+
+    private static void assertFreshKernelResults(BuildResult result) {
+        equal(TaskOutcome.UP_TO_DATE, result.task(":test").getOutcome());
+        equal(TaskOutcome.SUCCESS, result.task(":integrationTest").getOutcome());
+        equal(TaskOutcome.SUCCESS, result.task(":integrationTestFreshJvm").getOutcome());
     }
 
     private static BuildResult run(Path root, String... arguments) {
