@@ -72,6 +72,13 @@ Existing projects can still configure `interfaces`, `registrations`, and
 `workerSourceSet` manually. Select either named services or manual
 registrations and worker source sets per project.
 
+For a first deployment, run `./gradlew build portalDescribe` and check that
+the reported service ID, group, instance mode and artifact match the host
+configuration. If the bundle check passes but startup fails, check the
+named launch and resource profiles before changing the service registration.
+The [published plugin example](../../tests/consumers/portal-plugin/README.md)
+shows both Java and Kotlin hosts opening the packaged worker.
+
 ### Typed isolation-group selection
 
 Generate one catalog in the application-owned project and share that project's

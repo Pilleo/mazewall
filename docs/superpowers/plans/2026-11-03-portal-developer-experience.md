@@ -90,7 +90,7 @@ responsibility matches; do not split unrelated code or edit generated output.
 | ID | Deliverable / issue | Depends on |
 |---|---|---|
 | P01 | [Equivalent-work Portal/API benchmark](../../internals/backlog/resolved/issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md) | Current runtime |
-| P02 | [Build conventions and plain consumers](../../internals/backlog/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | CG02, CG03, CG07, P12 (see prerequisites below) |
+| P02 | [Build conventions and plain consumers](../../internals/backlog/resolved/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | CG02, CG03, CG07, P12 (see prerequisites below) |
 | P03 | [Generated operations and bounded snapshots](../../internals/backlog/resolved/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md) | P02, CG04, CG05, CG06 |
 | P04 | [Coroutine result/end awaits](../../internals/backlog/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) | P03 for generated consumer qualification; helper can be developed against existing InvocationHandle |
 | P05 | [Explicit group warm-up](../../internals/backlog/issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | P03 for bind/close qualification; acquisition logic uses current runtime |

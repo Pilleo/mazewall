@@ -48,6 +48,7 @@ class PortalConventionsFunctionalTest {
         ZipFile(projectDir.resolve("build/libs/consumer.jar").toFile()).use { host ->
             assertTrue(host.getEntry("fixture/DigestPortalStub.class") != null)
             assertTrue(host.getEntry("fixture/DigestWorker.class") == null)
+            assertTrue(host.getEntry("fixture/DigestPortalDispatcher.class") == null)
         }
         ZipFile(projectDir.resolve("build/libs/consumer-portal-worker.zip").toFile()).use { worker ->
             val names = worker
