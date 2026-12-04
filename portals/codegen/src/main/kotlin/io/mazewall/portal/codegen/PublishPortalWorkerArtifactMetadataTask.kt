@@ -1,6 +1,8 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalWorkerArtifactCatalog
+import io.mazewall.portal.PortalWorkerBundleFormat
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
@@ -13,6 +15,9 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Publishes portable host metadata and opaque bundle bytes, never guest classes. */
 @CacheableTask
@@ -49,7 +54,7 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         }
     }
 
-    private fun writeMetadata(output: java.nio.file.Path) {
+    private fun writeMetadata(output: Path) {
         val registrationsByArtifact = registrations.get().groupBy { it.workerArtifact }
         if (registrationsByArtifact.isEmpty()) return
         val root = output.resolve("META-INF/mazewall/portal/worker-artifacts")
@@ -59,7 +64,7 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         val record = PortalWorkerArtifactCatalog.encodeResource(resourceName, digest)
         val resource = output.resolve(resourceName)
         Files.createDirectories(resource.parent)
-        Files.copy(archiveFile.get().asFile.toPath(), resource)
+        copyVerifiedArchive(archiveFile.get().asFile.toPath(), resource, digest)
         registrationsByArtifact.keys.sorted().forEach { key ->
             require(key.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) {
                 "portal worker artifact key must be URL-safe text: $key"
@@ -70,5 +75,32 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
             output.resolve("META-INF/mazewall/portal/worker-artifacts.index"),
             registrationsByArtifact.keys.sorted().joinToString(separator = "\n", postfix = if (registrationsByArtifact.isEmpty()) "" else "\n"),
         )
+    }
+
+    @OptIn(MazewallInternal::class)
+    private fun copyVerifiedArchive(
+        source: Path,
+        staged: Path,
+        expectedDigest: String,
+    ) {
+        PortalWorkerBundleFormat.requireCompressedSize(Files.size(source))
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(source).use { input ->
+            Files.newOutputStream(staged).use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var copied = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    copied += count
+                    PortalWorkerBundleFormat.requireCompressedSize(copied)
+                    digest.update(buffer, 0, count)
+                    output.write(buffer, 0, count)
+                }
+            }
+        }
+        require(HexFormat.of().formatHex(digest.digest()).equals(expectedDigest, ignoreCase = true)) {
+            "portal worker bundle digest does not match the archive: $source"
+        }
     }
 }

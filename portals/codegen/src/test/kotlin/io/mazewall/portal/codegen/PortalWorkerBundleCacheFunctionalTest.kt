@@ -1,5 +1,7 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.portal.PortalInstanceMode
+import io.mazewall.portal.PortalWorkerArtifactCatalog
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
@@ -7,9 +9,11 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
@@ -61,6 +65,42 @@ class PortalWorkerBundleCacheFunctionalTest {
         assertEquals("digest publication refused", failure.message)
         assertArrayEquals(originalArchive, Files.readAllBytes(archive))
         assertArrayEquals(originalDigest, Files.readAllBytes(digest))
+    }
+
+    @Test
+    fun `worker metadata refuses a stale digest and retains the previously published resources`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("worker.zip.sha256")
+        bundleTask(archive, digest).bundle()
+        val expectedDigest = digest.readText().trim()
+        val output = root.resolve("resources")
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        val registration = PortalServiceRegistration(
+            "service",
+            "fixture.Service",
+            "fixture.Implementation",
+            "group",
+            PortalInstanceMode.STATELESS,
+            "profile",
+            "artifact",
+        )
+        val task = project.tasks.register("workerMetadata", PublishPortalWorkerArtifactMetadataTask::class.java).get().apply {
+            registrations.set(listOf(registration))
+            archiveFile.set(archive.toFile())
+            digestFile.set(digest.toFile())
+            outputDirectory.set(output.toFile())
+        }
+        task.publish()
+
+        digest.writeText("${"0".repeat(64)}\n")
+        val failure = assertThrows(IllegalArgumentException::class.java) { task.publish() }
+        assertTrue(failure.message.orEmpty().contains("digest"))
+
+        URLClassLoader(arrayOf(output.toUri().toURL()), null).use { loader ->
+            val artifact = PortalWorkerArtifactCatalog.load(loader, root.resolve("cache")).getValue("artifact")
+            assertEquals(expectedDigest, artifact.sha256)
+            assertArrayEquals(Files.readAllBytes(archive), Files.readAllBytes(artifact.path))
+        }
     }
 
     private fun bundleTask(
