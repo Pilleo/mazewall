@@ -1,7 +1,7 @@
 ---
 title: "Quarantine failed installations before cached-policy reuse"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -39,6 +39,12 @@ C3/C7: a filter can publish irreversible state and then fail verification. A lat
 - Full enforcer/profiler host suites and ABI checks passed. An initial merge gate rejected a new ThrowsCount warning; factored the early refusal helper and passed the unchanged warning ratchet without inventory expansion or suppression.
 - `./gradlew build integrationTest integrationTestFreshJvm` passed: 265 tasks, 80 executed, 185 up-to-date. Full caller-mapped Docker gate passed in 47s.
 - Quarantine rejects future library installation/task entry; it does not undo kernel restrictions or take ownership of arbitrary executor shutdown. Application-owned native/capability/runtime capture, CET feature evidence, and managed physical generation retirement remain unfinished C3/C7 work. This issue remains open for repository review.
+
+## Verification (2026-12-04)
+
+The existing quarantine fix is present in this branch. The disposable native fixture now compares the same physical worker's kernel filter count before the initial attempt, after its verification failure, and after the refused retry. On this host the procfs counter was available and proved that the first attempt applied a new filter and the retry did not stack another. The test also checks retained registry depth, original failure identity, and zero body entry. Existing kernel mode and registry evidence is still checked when a host lacks the optional procfs counter.
+
+Six quarantine and eleven registry unit tests, plus the real kernel test, all executed without failures or skips. Enforcer integration-source ktlint and backlog validation passed.
 
 ---
 <!-- id: issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli  file: issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli.md -->

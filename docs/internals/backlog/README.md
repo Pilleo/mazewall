@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 320 | *Total Resolved Issues:* 893
+*Total Active Issues:* 319 | *Total Resolved Issues:* 894
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -621,7 +621,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261007-001406-042-capture-landlock-native-backend-and-typed-capabili](issue-20261007-001406-042-capture-landlock-native-backend-and-typed-capabili.md) | Capture Landlock native backend and typed capabilities for ruleset lifetime | high | core |
 | [issue-20261006-223832-563-pin-native-backend-through-plain-seccomp-installat](issue-20261006-223832-563-pin-native-backend-through-plain-seccomp-installat.md) | Pin native backend through plain Seccomp installation and verification | high | core |
 | [issue-20261006-212230-350-correct-cet-uapi-and-require-verified-current-thre](issue-20261006-212230-350-correct-cet-uapi-and-require-verified-current-thre.md) | Correct CET UAPI and require verified current-thread shadow-stack locking | high | core |
-| [issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli](issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli.md) | Quarantine failed installations before cached-policy reuse | high | core |
+| Archived [issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli](resolved/issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli.md) (resolved 2026-12-04) | Quarantine failed installations before cached-policy reuse | high | core |
 | [issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail](issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail.md) | Capture installation fallback once and retain failed-stage evidence | high | core |
 | [issue-20261006-174206-021-make-socket-helper-owner-death-procfs-observation-](issue-20261006-174206-021-make-socket-helper-owner-death-procfs-observation-.md) | Make socket helper owner-death procfs observation disappearance-safe | high | core |
 | [issue-20261006-172913-068-require-effective-installation-before-contained-ex](issue-20261006-172913-068-require-effective-installation-before-contained-ex.md) | Require effective installation before contained executor target entry | high | core |
