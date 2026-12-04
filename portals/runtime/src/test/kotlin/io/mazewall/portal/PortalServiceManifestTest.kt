@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -97,6 +98,43 @@ class PortalServiceManifestTest {
             val manifests = PortalServiceManifestCatalog.load(loader)
 
             assertEquals(listOf(sampleManifest()), manifests)
+        }
+    }
+
+    @Test
+    fun `catalog preserves valid Unicode and rejects malformed UTF-8 in the same manifest field`() {
+        val resources = temporaryDir.resolve("META-INF/mazewall/portal/services").createDirectories()
+        val manifest = sampleManifest().copy(isolationGroup = "café")
+        val file = resources.resolve("pdf-parser")
+        file.writeText(PortalServiceManifestCodec.encode(manifest))
+        resources.resolveSibling("services.index").writeText("pdf-parser\n")
+
+        URLClassLoader(arrayOf(temporaryDir.toUri().toURL()), null).use { loader ->
+            assertEquals(listOf(manifest), PortalServiceManifestCatalog.load(loader))
+            val malformed = PortalServiceManifestCodec
+                .encode(manifest)
+                .replace("café", "caf\u0000")
+                .encodeToByteArray()
+            malformed[malformed.indexOf(0)] = 0xff.toByte()
+            Files.write(file, malformed)
+
+            val failure = assertThrows(IllegalArgumentException::class.java) { PortalServiceManifestCatalog.load(loader) }
+            assertTrue(failure.message.orEmpty().contains("UTF-8"), failure.message)
+            assertTrue(failure.message.orEmpty().contains("pdf-parser"), failure.message)
+        }
+    }
+
+    @Test
+    fun `worker artifact catalog refuses malformed UTF-8 before resolving index entries`() {
+        val root = temporaryDir.resolve("META-INF/mazewall/portal").createDirectories()
+        Files.write(root.resolve("worker-artifacts.index"), byteArrayOf(0xff.toByte(), '\n'.code.toByte()))
+
+        URLClassLoader(arrayOf(temporaryDir.toUri().toURL()), null).use { loader ->
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                PortalWorkerArtifactCatalog.load(loader, temporaryDir.resolve("cache"))
+            }
+            assertTrue(failure.message.orEmpty().contains("UTF-8"), failure.message)
+            assertTrue(failure.message.orEmpty().contains("worker-artifacts.index"), failure.message)
         }
     }
 

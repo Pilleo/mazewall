@@ -1,0 +1,27 @@
+package io.mazewall.portal
+
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+
+/** Byte bound and strict text decoding for Portal classpath catalogs. */
+internal object PortalCatalogResource {
+    const val MAX_BYTES = 4_096
+
+    fun read(
+        resource: URL,
+        label: String,
+    ): String =
+        resource.openStream().use { stream ->
+            val bytes = stream.readNBytes(MAX_BYTES + 1)
+            require(bytes.size <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes: $resource" }
+            try {
+                Charsets.UTF_8
+                    .newDecoder()
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (failure: CharacterCodingException) {
+                throw IllegalArgumentException("$label is not valid UTF-8: $resource", failure)
+            }
+        }
+}

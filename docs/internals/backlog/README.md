@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 911
+*Total Active Issues:* 304 | *Total Resolved Issues:* 912
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-173500-275](resolved/issue-20261204-173500-275-reject-malformed-utf-8-in-portal-classpath-catalog.md) | Reject malformed UTF-8 in Portal classpath catalogs | high | portal-runtime |
 | Archived [issue-20261204-173256-509](resolved/issue-20261204-173256-509-verify-staged-portal-worker-bytes-before-publishin.md) | Verify staged Portal worker bytes before publishing metadata | high | portal-codegen |
 | Archived [issue-20261204-172859-240](resolved/issue-20261204-172859-240-publish-portal-worker-bundle-bytes-and-digest-toge.md) | Publish Portal worker bundle bytes and digest together | high | portal-codegen |
 | [issue-20261203-071023-106](issue-20261203-071023-106-assess-spring-jackson-portal-integration-after-the.md) | Assess Spring Jackson portal integration after the Micronaut pilot | medium | integrations |
