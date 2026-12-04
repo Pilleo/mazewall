@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -57,20 +58,28 @@ class PortalRuntimeTest {
         val manifests = mutableListOf(manifest)
         val profile = PortalWorkerProfile()
         val profiles = mutableMapOf("restricted" to profile)
-        val artifacts = mutableMapOf(
-            "worker" to PortalWorkerArtifact(
-                java.nio.file.Path
-            .of("/tmp/worker.zip"),
-                "a".repeat(64),
-            ),
+        val artifact = PortalWorkerArtifact(Path.of("/tmp/worker.zip"), "a".repeat(64))
+        val artifacts = mutableMapOf("worker" to artifact)
+        val launch = PortalLaunchProfile.strict()
+        val launchProfiles = mutableMapOf("restricted" to launch)
+        val requiredLaunchProfiles = mutableSetOf("restricted")
+        val config = PortalRuntimeConfig(
+            manifests,
+            artifacts,
+            workerProfiles = profiles,
+            launchProfiles = launchProfiles,
+            requiredLaunchProfiles = requiredLaunchProfiles,
         )
-        val config = PortalRuntimeConfig(manifests, artifacts, workerProfiles = profiles)
         manifests.clear()
-        profiles.clear()
-        artifacts.clear()
+        profiles["restricted"] = PortalWorkerProfile(maxTasks = 128)
+        artifacts["worker"] = artifact.copy(sha256 = "b".repeat(64))
+        launchProfiles["restricted"] = PortalLaunchProfile()
+        requiredLaunchProfiles.clear()
         assertEquals(listOf(manifest), config.manifests)
         assertEquals(profile, config.profile(manifest))
-        assertEquals(setOf("worker"), config.workerArtifacts.keys)
+        assertEquals(artifact, config.workerArtifacts.getValue("worker"))
+        assertEquals(launch, config.launchProfile(manifest))
+        assertEquals(setOf("restricted"), config.requiredLaunchProfiles)
     }
 
     @Test
