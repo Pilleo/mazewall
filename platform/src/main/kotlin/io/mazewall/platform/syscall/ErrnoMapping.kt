@@ -1,9 +1,13 @@
 package io.mazewall.platform.syscall
 
+import io.mazewall.ffi.memory.getSystemStrerror
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Utility to map common POSIX/Linux error numbers to their symbolic names.
  */
 public object ErrnoMapping {
+    private const val ENOTEMPTY = 39
     private val NAMES = mapOf(
         1 to "EPERM",
         2 to "ENOENT",
@@ -43,7 +47,7 @@ public object ErrnoMapping {
         36 to "ENAMETOOLONG",
         37 to "ENOLCK",
         38 to "ENOSYS",
-        39 to "ENOTEMPTY",
+        ENOTEMPTY to "ENOTEMPTY",
         40 to "ELOOP",
         42 to "ENOMSG",
         43 to "EIDRM",
@@ -144,4 +148,8 @@ public object ErrnoMapping {
     public fun getSymbolicName(errno: Int): String? {
         return NAMES[errno]
     }
+
+    /** Matches the localized native reason when a Linux NIO provider exposes no errno. */
+    @MazewallInternal
+    public fun isDirectoryNotEmptyReason(reason: String?): Boolean = reason != null && reason == getSystemStrerror(ENOTEMPTY)
 }

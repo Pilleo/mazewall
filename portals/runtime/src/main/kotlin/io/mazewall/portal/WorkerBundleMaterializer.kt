@@ -2,8 +2,14 @@
 
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.syscall.ErrnoMapping
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -25,11 +31,19 @@ public object WorkerBundleMaterializer {
      * immutable bundle digest and the manifest schema in this key.
      */
     @JvmStatic
-    @Suppress("TooGenericExceptionCaught") // Staging must be deleted after every extraction failure.
     public fun materialize(
         artifact: PortalWorkerArtifact,
         cacheDirectory: Path,
         cacheKey: String,
+    ): MaterializedWorkerBundle = materialize(artifact, cacheDirectory, cacheKey, ::moveBundle) { it.toFile().deleteRecursively() }
+
+    @Suppress("TooGenericExceptionCaught") // Staging must be deleted after every extraction failure.
+    internal fun materialize(
+        artifact: PortalWorkerArtifact,
+        cacheDirectory: Path,
+        cacheKey: String,
+        move: (Path, Path) -> Unit,
+        deleteStaging: (Path) -> Boolean,
     ): MaterializedWorkerBundle {
         require(cacheKey.isNotBlank()) { "worker bundle cache key must not be blank" }
         val source = verifiedArtifact(artifact)
@@ -37,19 +51,21 @@ public object WorkerBundleMaterializer {
         val destination = cache.resolve(cacheDirectoryName(artifact, cacheKey)).normalize()
         if (Files.exists(destination)) return verifiedMaterialization(source, destination, artifact.sha256)
         val staging = Files.createTempDirectory(cache, ".worker-")
-        try {
+        val result = try {
             extractBundle(source, staging)
             Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase())
             verifiedMaterialization(source, staging, artifact.sha256)
-            return if (publish(staging, destination, artifact.sha256)) {
+            if (publish(staging, destination, move)) {
                 materializedBundle(destination, artifact.sha256)
             } else {
                 verifiedMaterialization(source, destination, artifact.sha256)
             }
         } catch (failure: Throwable) {
-            staging.toFile().deleteRecursively()
-            throw failure
+            val cleanup = runCatching { retireStaging(staging, deleteStaging) }.exceptionOrNull()
+            throw if (cleanup == null) failure else CleanupFailures.merge(failure, cleanup)
         }
+        retireStaging(staging, deleteStaging)
+        return result
     }
 
     internal fun verifiedArtifact(
@@ -108,19 +124,39 @@ public object WorkerBundleMaterializer {
     private fun publish(
         staging: Path,
         destination: Path,
-        digest: String,
-    ): Boolean {
+        move: (Path, Path) -> Unit,
+    ): Boolean =
         try {
-            try {
-                Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(staging, destination)
-            }
-            return true
-        } catch (_: java.nio.file.FileAlreadyExistsException) {
-            verifiedPublishedBundle(destination, digest)
-            staging.toFile().deleteRecursively()
-            return false
+            move(staging, destination)
+            true
+        } catch (_: FileAlreadyExistsException) {
+            false
+        } catch (_: DirectoryNotEmptyException) {
+            false
+        } catch (failure: FileSystemException) {
+            // Linux's JDK atomic move can surface ENOTEMPTY as a generic FileSystemException.
+            val collision = runCatching { ErrnoMapping.isDirectoryNotEmptyReason(failure.reason) }
+                .getOrElse { throw CleanupFailures.merge(failure, it) }
+            if (!collision) throw failure
+            false
+        }
+
+    private fun retireStaging(
+        staging: Path,
+        deleteStaging: (Path) -> Boolean,
+    ) {
+        if (Files.notExists(staging, NOFOLLOW_LINKS)) return
+        check(deleteStaging(staging)) { "could not retire worker bundle staging: $staging" }
+    }
+
+    private fun moveBundle(
+        staging: Path,
+        destination: Path,
+    ) {
+        try {
+            Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(staging, destination)
         }
     }
 
