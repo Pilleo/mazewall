@@ -44,6 +44,7 @@ public abstract class PortalWorkerBundleTask : DefaultTask() {
                 .asSequence()
                 .filter { it.isFile && it.extension == "jar" }
                 .map { file ->
+                    PortalWorkerBundleFormat.requireLibraryName(file.name)
                     val bytes = Files.size(file.toPath())
                     PortalWorkerBundleFormat.requireExpandedSize(bytes)
                     WorkerJar(file, sha256(file.toPath()), bytes)

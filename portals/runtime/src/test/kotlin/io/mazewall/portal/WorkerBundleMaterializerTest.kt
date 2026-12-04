@@ -10,12 +10,41 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class WorkerBundleMaterializerTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `refuses a cache root that cannot be represented in a worker classpath`() {
+        val artifact = zipOf("lib/worker with spaces.jar" to byteArrayOf(1))
+        val cache = root.resolve("cache:extra")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("classpath separator"), failure.message)
+        assertTrue(Files.notExists(cache))
+    }
+
+    @Test
+    fun `refuses a bundled library that cannot be represented in a worker classpath`() {
+        val artifact = zipOf("lib/worker:extra.jar" to byteArrayOf(1))
+        val cache = root.resolve("cache with spaces")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("classpath separator"), failure.message)
+        Files.list(cache).use { assertTrue(it.findAny().isEmpty) }
+    }
+
     @Test
     fun `stable replaced missing and extra cache jars cannot be blessed by unchanged archive`() {
         for (mutation in listOf("replace", "missing", "extra")) {
@@ -53,18 +82,19 @@ class WorkerBundleMaterializerTest {
 
     @Test
     fun `publishes a verified bundle only after extraction completes`() {
-        val artifact = zipOf("lib/worker.jar" to byteArrayOf(1, 2, 3))
-        val cache = Files.createTempDirectory("portal-cache")
+        val artifact = zipOf("lib/worker with spaces.jar" to byteArrayOf(1, 2, 3))
+        val cache = root.resolve("cache with spaces")
 
         val materialized = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
 
-        assertTrue(Files.isRegularFile(materialized.directory.resolve("lib/worker.jar")))
-        assertTrue(Files.readAllBytes(materialized.directory.resolve("lib/worker.jar")).contentEquals(byteArrayOf(1, 2, 3)))
+        val jar = materialized.directory.resolve("lib/worker with spaces.jar")
+        assertTrue(Files.isRegularFile(jar))
+        assertTrue(Files.readAllBytes(jar).contentEquals(byteArrayOf(1, 2, 3)))
         assertTrue(
             materialized.classpath
             .single()
             .fileName
-            .toString() == "worker.jar",
+            .toString() == "worker with spaces.jar",
         )
     }
 

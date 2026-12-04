@@ -145,6 +145,9 @@ public object WorkerBundleMaterializer {
         }
         val output = staging.resolve(entry.name).normalize()
         require(output.startsWith(staging)) { "unsafe worker bundle entry: ${entry.name}" }
+        if (output.parent == staging.resolve("lib") && output.fileName.toString().endsWith(".jar")) {
+            PortalWorkerBundleFormat.requireLibraryName(output.fileName.toString())
+        }
         Files.createDirectories(output.parent)
         return output
     }
@@ -192,6 +195,7 @@ public object WorkerBundleMaterializer {
         require(contents.size <= maximumEntries) { "worker cache contains too many library entries" }
         val libraries = contents.filter { !Files.isSymbolicLink(it) && Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }.sorted()
         require(libraries.isNotEmpty()) { "worker bundle does not contain any worker jars: $bundle" }
+        libraries.forEach(PortalWorkerBundleFormat::requireClasspathEntry)
         return libraries
     }
 

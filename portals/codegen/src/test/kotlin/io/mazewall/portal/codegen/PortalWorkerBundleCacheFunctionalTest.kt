@@ -118,6 +118,24 @@ class PortalWorkerBundleCacheFunctionalTest {
     }
 
     @Test
+    fun `bundle producer refuses incompatible entry names`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("worker.zip.sha256")
+        val task = bundleTask(archive, digest)
+        for ((index, name) in listOf("worker:extra.jar", "worker\\extra.jar").withIndex()) {
+            val inputs = root.resolve("invalid-$index").createDirectories()
+            val jar = inputs.resolve(name)
+            writeJar(jar, FIRST_TIMESTAMP)
+            task.workerJars.setFrom(task.project.fileTree(inputs.toFile()))
+            val failure = assertThrows(IllegalArgumentException::class.java, { task.bundle() }, name)
+
+            assertTrue(failure.message.orEmpty().contains("worker bundle library name"), failure.message)
+            assertTrue(Files.notExists(archive))
+            assertTrue(Files.notExists(digest))
+        }
+    }
+
+    @Test
     fun `renaming a JAR invalidates the bundle and preserves its bytes under the new name`() {
         val project = fixture("original")
         val original = input(project, "original.jar")
@@ -125,7 +143,7 @@ class PortalWorkerBundleCacheFunctionalTest {
         bundle(project, TaskOutcome.SUCCESS)
         val before = digest(project)
 
-        val renamed = Files.move(original, input(project, "renamed.jar"))
+        val renamed = Files.move(original, input(project, "renamed with spaces.jar"))
         bundle(project, TaskOutcome.SUCCESS)
 
         assertNotEquals(before, digest(project))
