@@ -21,5 +21,10 @@ Focused descriptor-guard verification reveals17 shared-test and22 enforcer test 
 **Needed:**
 1. Declare exact evidence-listed file scope, preserve fatal-first acquisition/cleanup ownership, interruption/cancellation semantics and existing native assertions, clear actual error causes with focused checks and independent review before final combined acceptance.
 
+**Verification update (2026-12-04):**
+`:detektSharedTest` reports zero errors. The Enforcer analysis found three remaining errors in the historical fixture set, all in the no-new-privileges test doubles in `PureJavaBpfEngineReproductionTest`. The doubles now handle the sealed command cases explicitly, and all seven focused tests and Enforcer test formatting passed. The updated Enforcer report has zero errors in the historical fixture set.
+
+`:enforcer:detektTest` still reports 12 errors in the newer confined-helper, prepared-close and Landlock, packaged scoping, and process-filter installer fixtures. Keep this item open until the combined test analysis passes.
+
 ---
 <!-- id: issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek  file: issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek.md -->
