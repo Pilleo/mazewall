@@ -8,14 +8,57 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PortalCgroupControllerTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `failed cgroup creation leaves the previous owner directory intact`() {
+        val existing = Files.createDirectory(directory.resolve("existing"))
+
+        val failure = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createConfiguredDirectory(existing) { error("must not configure previous owner") }
+        }
+
+        assertIs<FileAlreadyExistsException>(failure.suppressed.single())
+        assertTrue(Files.isDirectory(existing))
+    }
+
+    @Test
+    fun `owned cgroup setup failure attempts cleanup and retains refusal evidence`() {
+        val failure = IOException("configuration refused")
+        val empty = directory.resolve("empty")
+        val removed = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createConfiguredDirectory(empty) { throw failure }
+        }
+        assertSame(failure, removed.suppressed.single())
+        assertFalse(Files.exists(empty))
+
+        val populated = directory.resolve("populated")
+        val retained = assertFailsWith<PortalCgroupUnavailableException> {
+            RealPortalCgroupController.createConfiguredDirectory(populated) {
+                Files.writeString(populated.resolve("fixture"), "blocks removal")
+                throw failure
+            }
+        }
+        assertSame(failure, retained.suppressed.first())
+        assertIs<DirectoryNotEmptyException>(retained.suppressed.last())
+    }
+
     @Test
     fun `I O readback requires one matching row per device and every requested rate`() {
         val first = PortalBlockIoLimit(8, 0, readBytesPerSecond = 4096, writeOperationsPerSecond = 32)

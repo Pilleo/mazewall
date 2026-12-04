@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -70,25 +71,39 @@ internal object RealPortalCgroupController : PortalCgroupController {
     ): PortalCgroupHandle {
         validateRoot(root, profile)
         val directory = root.resolve("portal-$pid-${sequence.incrementAndGet()}")
-        try {
-            Files.createDirectory(directory)
+        return createConfiguredDirectory(directory) {
             profile.memoryMaxBytes?.let { write(directory.resolve("memory.max"), it.toString()) }
             profile.cpuLimit?.let { write(directory.resolve("cpu.max"), it.cpuMaxValue()) }
             profile.maxTasks?.let { write(directory.resolve("pids.max"), it.toString()) }
             applyBlockIo(directory, profile.resources.blockIo)
             write(directory.resolve("cgroup.procs"), pid.toString())
-            return PortalCgroupHandle(directory)
-        } catch (failure: IOException) {
-            val unavailable = PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message}")
-            unavailable.addSuppressed(failure)
-            try {
-                Files.deleteIfExists(directory)
-            } catch (cleanupFailure: IOException) {
-                unavailable.addSuppressed(cleanupFailure)
-            }
-            throw unavailable
         }
     }
+
+    @Suppress("TooGenericExceptionCaught") // Once acquired, the directory must be retired on every setup failure.
+    internal fun createConfiguredDirectory(
+        directory: Path,
+        configure: () -> Unit,
+    ): PortalCgroupHandle {
+        val owned = try {
+            Files.createDirectory(directory)
+        } catch (failure: IOException) {
+            throw setupFailure(failure)
+        }
+        val primary = try {
+            configure()
+            return PortalCgroupHandle(owned)
+        } catch (failure: IOException) {
+            setupFailure(failure)
+        } catch (failure: Throwable) {
+            failure
+        }
+        val cleanup = runCatching { Files.deleteIfExists(owned) }.exceptionOrNull()
+        throw if (cleanup == null) primary else CleanupFailures.merge(primary, cleanup)
+    }
+
+    private fun setupFailure(failure: IOException): PortalCgroupUnavailableException =
+        PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message}").also { it.addSuppressed(failure) }
 
     private fun applyBlockIo(
         directory: Path,

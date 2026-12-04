@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 916
+*Total Active Issues:* 304 | *Total Resolved Issues:* 917
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-183529-041](resolved/issue-20261204-183529-041-preserve-portal-cgroup-ownership-on-creation-failu.md) | Preserve Portal cgroup ownership on creation failure | high | portal-runtime |
 | Archived [issue-20261204-174512-783](resolved/issue-20261204-174512-783-reject-portal-worker-paths-with-incompatible-class.md) | Reject Portal worker paths with incompatible classpath delimiters | high | portal-runtime |
 | Archived [issue-20261204-174129-750](resolved/issue-20261204-174129-750-validate-portal-service-catalogs-before-writing-wo.md) | Validate Portal service catalogs before writing worker cache entries | high | portal-runtime |
 | Archived [issue-20261204-173954-325](resolved/issue-20261204-173954-325-preserve-portal-snapshot-spill-cleanup-failures.md) | Preserve Portal snapshot spill cleanup failures | high | portal-runtime |
