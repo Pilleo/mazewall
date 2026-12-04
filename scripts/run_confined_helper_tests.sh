@@ -5,6 +5,7 @@ set -euo pipefail
 # ordinary Podman runner or publish an image.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
+source "$root/scripts/confined_build_lane.sh"
 [[ $# == 4 && $1 == --image && $3 == --gradle-home ]] || {
     echo 'usage: run_confined_helper_tests.sh --image sha256:IMAGE_ID --gradle-home ABSOLUTE_PATH' >&2
     exit 2
@@ -110,23 +111,31 @@ finish() {
     local status=$?
     trap - EXIT
     set +e
-    local state
-    state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || status=98
+    local state state_recorded=0
+    state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || { status=98; state=''; }
     printf '%s\n' "$state" > "$receipt/state-before-cleanup.json"
     if ! python3 -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(0 if not x["Running"] and x["Pid"]==0 else 1)' "$state"; then
         status=98
         timeout 25s "${docker[@]}" stop --time 15 "$id" >/dev/null 2>&1
-        state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || status=98
+        state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || { status=98; state=''; }
         python3 -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(0 if not x["Running"] and x["Pid"]==0 and not x["OOMKilled"] else 1)' "$state" || status=98
     fi
-    printf '%s\n' "$state" > "$receipt/state-final.json"
+    if printf '%s\n' "$state" > "$receipt/state-final.json"; then
+        state_recorded=1
+    else
+        status=98
+    fi
     sha256sum "$root/.git/index" | cut -d' ' -f1 > "$receipt/index-after.sha256"
     git --no-optional-locks -C "$root" rev-parse HEAD > "$receipt/head-after.txt"
     source_digest > "$receipt/source-after.sha256"
     [[ $(cat "$receipt/index-after.sha256") == "$before_index" && $(cat "$receipt/head-after.txt") == "$before_head" && $(cat "$receipt/source-after.sha256") == "$before_source" ]] || {
         echo 'source or index changed during run' >&2; status=99;
     }
-    printf '%s\n' "$status" > "$receipt/final-exit.txt"
+    if printf '%s\n' "$status" > "$receipt/final-exit.txt" && (( state_recorded )); then
+        retire_confined_container "$receipt" "$id" "${docker[@]}" || status=98
+    else
+        status=98
+    fi
     if [[ "$gradle_profile" == 1 ]]; then
         # The CI job owns this checkout. Use only the profile generated during this receipt.
         local profile_dir="$root/build/reports/profile" profile_result=unavailable

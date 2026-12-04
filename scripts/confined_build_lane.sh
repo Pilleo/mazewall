@@ -48,6 +48,35 @@ confined_lane_blocker() {
   return 1
 }
 
+retire_confined_container() {
+  local receipt=$1 id=$2 result=0
+  shift 2
+  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  if ! python3 - "$receipt/state-final.json" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1]) as source:
+        state = json.load(source)
+except (OSError, ValueError):
+    sys.exit(1)
+pid = state.get("Pid") if isinstance(state, dict) else None
+sys.exit(0 if type(pid) is int and pid == 0 and state.get("Running") is False else 1)
+PY
+  then
+    printf 'Cannot verify terminal state for confined container %s\n' "$id" >&2
+    return 1
+  fi
+  timeout --kill-after=5s 15s "$@" rm "$id" > "$receipt/container-removal.log" 2>&1 || result=$?
+  printf '%s\n' "$result" > "$receipt/container-removal-exit.txt" || return 1
+  if (( result != 0 )); then
+    printf 'Failed to remove retired confined container %s (exit %s)\n' "$id" "$result" >&2
+    cat "$receipt/container-removal.log" >&2
+  fi
+  return "$result"
+}
+
 # The runner image has no checkout inputs.
 build_runner_image() (
   local root=$1 containerfile_sha=$2 engine=$3 context

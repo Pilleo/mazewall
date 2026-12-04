@@ -784,6 +784,8 @@ The runner requests an init/reaper
 so observed orphan descendants are actually reaped. Without it, fresh supervised tests
 can leave zombies under container PID 1 and correctly fail termination assertions.
 Do not treat zombies as completed ownership or relax cleanup checks to hide that failure.
+The confined runner records its final container state before removing the
+stopped container by ID. The receipt retains the removal output and exit status.
 
 `refactorFirstReport` remains optional manual architectural analysis at version
 0.10.0. It analyzes committed production sources in an isolated history-preserving

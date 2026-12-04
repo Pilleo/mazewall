@@ -239,6 +239,66 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(2, process.returncode)
 
 
+class ContainerRetirementTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.receipt = Path(temp.name)
+        self.docker = self.receipt / "docker"
+        self.docker.write_text("""#!/usr/bin/env bash
+if [[ ! -s "$RECEIPT/state-final.json" || ! -s "$RECEIPT/final-exit.txt" ]]; then
+    exit 97
+fi
+printf '%s\n' "$@" > "$RECEIPT/docker-args"
+if [[ $DOCKER_EXIT != 0 ]]; then
+    echo fake-removal-failure >&2
+fi
+exit "$DOCKER_EXIT"
+""")
+        self.docker.chmod(0o755)
+        self.state = self.receipt / "state-final.json"
+        (self.receipt / "final-exit.txt").write_text("0\n")
+        self.args = self.receipt / "docker-args"
+        self.container_id = "1" * 64
+
+    def retire(self, docker_exit=0):
+        lane = Path(__file__).with_name("confined_build_lane.sh")
+        return subprocess.run(
+            ["bash", "-c", 'source "$1"; shift; retire_confined_container "$@"',
+             "fixture", lane, self.receipt, self.container_id, self.docker],
+            env={**os.environ, "RECEIPT": str(self.receipt), "DOCKER_EXIT": str(docker_exit)},
+            text=True, capture_output=True, check=False,
+        )
+
+    def test_removal_waits_for_terminal_receipt_and_targets_owned_id(self):
+        self.state.write_text('{"Running": false, "Pid": 0}')
+        run = self.retire()
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(["rm", self.container_id], self.args.read_text().splitlines())
+        self.assertEqual("0\n", (self.receipt / "container-removal-exit.txt").read_text())
+
+    def test_removal_is_skipped_when_terminal_receipt_cannot_be_verified(self):
+        run = self.retire()
+        self.assertIn("terminal state", run.stderr)
+        self.assertFalse(self.args.exists())
+        for state in ('bad json', '{}', '{"Running": true, "Pid": 0}',
+                      '{"Running": false, "Pid": 123}', '{"Running": false, "Pid": false}'):
+            with self.subTest(state=state):
+                self.state.write_text(state)
+                run = self.retire()
+                self.assertNotEqual(0, run.returncode)
+                self.assertFalse(self.args.exists())
+                self.assertFalse((self.receipt / "container-removal-exit.txt").exists())
+
+    def test_removal_error_is_visible_and_retained(self):
+        self.state.write_text('{"Running": false, "Pid": 0}')
+        run = self.retire(docker_exit=41)
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("fake-removal-failure", run.stderr)
+        self.assertIn("fake-removal-failure", (self.receipt / "container-removal.log").read_text())
+        self.assertEqual("41\n", (self.receipt / "container-removal-exit.txt").read_text())
+
+
 class SecurityReceiptTest(unittest.TestCase):
     """Component tests of parsed receipts; these do not prove a real container."""
 
