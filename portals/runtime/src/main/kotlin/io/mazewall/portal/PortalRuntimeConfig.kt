@@ -113,6 +113,7 @@ public class PortalRuntimeConfig(
             launchProfiles: Map<String, PortalLaunchProfile>,
             requiredLaunchProfiles: Set<String> = emptySet(),
         ): PortalRuntimeConfig {
+            val manifests = PortalServiceRegistry(PortalServiceManifestCatalog.load(loader)).all()
             val generated = PortalWorkerArtifactCatalog.load(loader, workerBundleCache)
             generated.forEach { (key, generatedArtifact) ->
                 workerArtifacts[key]?.let { explicitArtifact ->
@@ -122,7 +123,7 @@ public class PortalRuntimeConfig(
                 }
             }
             return PortalRuntimeConfig(
-                manifests = PortalServiceManifestCatalog.load(loader),
+                manifests = manifests,
                 workerArtifacts = generated + workerArtifacts,
                 workerBundleCache = workerBundleCache,
                 workerProfiles = workerProfiles,

@@ -39,8 +39,10 @@ Presentation context: [article0a-history.md](../../../presentation/article0a-his
 
 ## Authoritative lifecycles
 
-The application runtime snapshots manifest, artifact and profile selectors before lazy
-startup. Broker acquisition is registered before construction and the broker is owned
+The classpath configuration loader validates the service catalog and isolation groups
+before it materializes generated artifacts into the worker cache. The application runtime
+snapshots manifest, artifact and profile selectors before lazy startup. Broker acquisition
+is registered before construction and the broker is owned
 before start. Runtime closing stops publication/invocation admission, cancels visible
 startup through the existing broker lifecycle and joins late acquisition. Failed
 retirement retains ownership for retry; Closed is published only after acquisitions

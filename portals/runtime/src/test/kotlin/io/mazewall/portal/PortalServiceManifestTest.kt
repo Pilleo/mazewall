@@ -8,6 +8,7 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -199,7 +200,8 @@ class PortalServiceManifestTest {
         artifactResources.resolveSibling("worker-artifacts.index").writeText("document-parser.portal-worker.jar\n")
 
         URLClassLoader(arrayOf(temporaryDir.toUri().toURL()), null).use { loader ->
-            val config = PortalRuntimeConfig.load(loader, workerBundleCache = temporaryDir.resolve("cache"))
+            val cache = temporaryDir.resolve("cache")
+            val config = PortalRuntimeConfig.load(loader, workerBundleCache = cache)
 
             assertEquals(listOf(sampleManifest()), config.manifests)
             val loaded = config.workerArtifacts.getValue("document-parser.portal-worker.jar")
@@ -209,6 +211,24 @@ class PortalServiceManifestTest {
                 java.nio.file.Files
                 .readString(loaded.path),
             )
+            val override = mapOf("document-parser.portal-worker.jar" to loaded)
+            val overridden = PortalRuntimeConfig.load(loader, override, cache)
+            assertEquals(override, overridden.workerArtifacts)
+            val mismatch = assertThrows(IllegalArgumentException::class.java) {
+                PortalRuntimeConfig.load(loader, mapOf("document-parser.portal-worker.jar" to loaded.copy(path = artifact)), cache)
+            }
+            assertTrue(mismatch.message.orEmpty().contains("differs from generated metadata"), mismatch.message)
+
+            val conflicting = sampleManifest().copy(serviceId = PortalServiceId("second"), workerArtifact = "different-artifact")
+            serviceResources.resolve("second").writeText(PortalServiceManifestCodec.encode(conflicting))
+            serviceResources.resolveSibling("services.index").writeText("pdf-parser\nsecond\n")
+
+            val untouchedCache = temporaryDir.resolve("unused-cache")
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                PortalRuntimeConfig.load(loader, workerBundleCache = untouchedCache)
+            }
+            assertTrue(failure.message.orEmpty().contains("incompatible worker artifact"), failure.message)
+            assertFalse(Files.exists(untouchedCache))
         }
     }
 
