@@ -6,6 +6,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -13,8 +14,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PreparedPortalOperationTest {
@@ -147,6 +150,89 @@ class PreparedPortalOperationTest {
             assertEquals(2L, owner.diagnostics().delivered)
             assertEquals(2L, owner.diagnostics().ended)
             assertEquals(0L, initial.admitted, "captured counter snapshots must not change")
+        }
+    }
+
+    @Test
+    fun `retained fatal wins in both observation orders when mapping returns`() {
+        verifyRetainedFatal(fatalFirst = false, mappingThrows = false)
+        verifyRetainedFatal(fatalFirst = true, mappingThrows = false)
+    }
+
+    @Test
+    fun `retained fatal wins when mapping throws after catching the call failure`() {
+        verifyRetainedFatal(fatalFirst = true, mappingThrows = true)
+    }
+
+    private fun verifyRetainedFatal(
+        fatalFirst: Boolean,
+        mappingThrows: Boolean,
+    ) {
+        val identity = Any()
+        val owner = PortalOperationOwner(identity, PortalRuntimeLimits(maxAdmissions = 1))
+        val retirement = CompletableFuture<Unit>()
+        val fatal = AssertionError("fatal broker failure")
+        val ordinary = PortalCallException("ordinary broker failure")
+        val mappingFailure = IllegalStateException("mapping failed")
+        val observations = if (fatalFirst) listOf(fatal, ordinary) else listOf(ordinary, fatal)
+        try {
+            val invocation = owner.submit(
+                Callable {
+                    PortalInvocationRetirement.dispatched(identity)
+                    observations.forEach { PortalInvocationRetirement.retain(retirement, it) }
+                    if (mappingThrows) throw mappingFailure
+                    "mapping returned"
+                },
+            )
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertSame(fatal, delivery.cause)
+            assertEquals(if (mappingThrows) listOf(ordinary, mappingFailure) else listOf(ordinary), fatal.suppressed.toList())
+            assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+            assertEquals(1, owner.unfinishedInvocations())
+            val rejected = owner.submit(Callable { error("held admission must refuse another call") })
+            assertIs<ExecutionEnd.NotStarted>(rejected.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            retirement.complete(Unit)
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+        } finally {
+            retirement.complete(Unit)
+            owner.stop()
+            assertTrue(owner.await(Deadline.afterMillis(5_000)))
+        }
+    }
+
+    @Test
+    fun `cancelled result still exposes single retained fatal at physical end`() {
+        val identity = Any()
+        val owner = PortalOperationOwner(identity, PortalRuntimeLimits(maxAdmissions = 1))
+        val retirement = CompletableFuture<Unit>()
+        val mappingEntered = CountDownLatch(1)
+        val releaseMapping = CompletableFuture<Unit>()
+        val fatal = AssertionError("retained broker failure")
+        try {
+            val invocation = owner.submit(
+                Callable {
+                    PortalInvocationRetirement.dispatched(identity)
+                    PortalInvocationRetirement.retain(retirement, fatal)
+                    mappingEntered.countDown()
+                    releaseMapping.join()
+                },
+            )
+            assertTrue(mappingEntered.await(5, TimeUnit.SECONDS))
+            assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertIs<CancellationException>(delivery.cause)
+            releaseMapping.complete(Unit)
+            assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+            assertEquals(1, owner.unfinishedInvocations())
+            retirement.complete(Unit)
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+        } finally {
+            releaseMapping.complete(Unit)
+            retirement.complete(Unit)
+            owner.stop()
+            assertTrue(owner.await(Deadline.afterMillis(5_000)))
         }
     }
 

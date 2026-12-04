@@ -25,8 +25,10 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Test-only typed stub for the real worker's builtin endpoint, not generated service proof. */
@@ -246,6 +248,31 @@ class PreparedPortalOperationIntegrationTest {
             val notStarted = rejectedAfterLoss.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
             assertIs<ExecutionEnd.NotStarted>(notStarted)
             assertIs<PortalStateLostException>(notStarted.failure)
+        }
+    }
+
+    @Test
+    fun `caught real stateless broker fatal survives a later mapping failure`() {
+        ProcessBroker(limits = PortalRuntimeLimits(maxAdmissions = 1)).use { broker ->
+            broker.start()
+            val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
+            val fatal = AssertionError("injected reply validation failure")
+            val mappingFailure = IllegalStateException("mapping failed after broker cleanup")
+            val invocation = broker.operations.submit(
+                Callable<String> {
+                    val caught = assertFailsWith<AssertionError> {
+                        broker.invokeValidated<String>(PortalMethod.Echo, "request".toByteArray()) { throw fatal }
+                    }
+                    assertSame(fatal, caught)
+                    throw mappingFailure
+                },
+            )
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertSame(fatal, delivery.cause)
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+            assertTrue(fatal.suppressed.any { it === mappingFailure })
+            assertFalse(child.isAlive)
         }
     }
 

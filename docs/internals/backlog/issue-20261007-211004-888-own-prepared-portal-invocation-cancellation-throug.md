@@ -81,5 +81,18 @@ separate checkout, close-budget, replacement and capability contracts. None of
 these cases claims ordinary result/cancellation completion is currently treated as
 worker death, or reopens resolved fatal-checkout/channel corrections.
 
+## PRT-10 verification — 2026-12-04
+
+The host regressions reproduced loss of the exact fatal after an ordinary
+retained failure and after a throwing host mapping. A real stateless worker
+also reproduced the latter outcome with a controlled fault during reply
+validation. The corrected owner folds retained and mapping failures fatal-first
+and lets cancellation retain its already delivered result while the fatal
+remains present at physical execution end.
+
+Ten host tests and five runtime integration tests passed with no failures or
+skips, including pending admission, cancellation, and exact child retirement.
+Runtime ktlint and main Detekt passed. PRT-11 and PRT-12 remain open here.
+
 ---
 <!-- id: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug  file: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md -->

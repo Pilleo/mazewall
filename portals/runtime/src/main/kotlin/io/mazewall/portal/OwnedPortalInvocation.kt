@@ -114,17 +114,15 @@ internal class OwnedPortalInvocation<T>(
             check(retirement.started) { "Portal operation mapping returned without invoking its prepared worker" }
             if (delivered.complete(value)) owner.recordDelivery()
         } catch (bodyFailure: Throwable) {
-            failure = bodyFailure
-            deliverFailure(bodyFailure)
+            val terminal = retirement.failure?.let { CleanupFailures.merge(bodyFailure, it) } ?: bodyFailure
+            failure = terminal
+            deliverFailure(terminal)
         } finally {
             synchronized(lock) {
                 transition(PortalInvocationEvent.BODY_ENDED, State.Retiring)
             }
             retirement.awaitRetirement()?.let { cleanup ->
-                failure = failure?.let {
-                    io.mazewall.platform.fd.CleanupFailures
-                    .merge(it, cleanup)
-                } ?: cleanup
+                failure = CleanupFailures.merge(failure, cleanup)
             }
             synchronized(lock) { transition(PortalInvocationEvent.RETIREMENT_ENDED, State.Ended) }
             Thread.interrupted()

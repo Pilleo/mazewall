@@ -441,6 +441,9 @@ admission and execution-end until the exact retired worker is reaped and all its
 owners finish retirement. Pre-native cleanup failure leaves that end pending and the
 broker owns retry; it cannot be hidden by stateless capacity replenishment. Runtime
 close stops/cancels owned dispatch before retirement and joins it under the close budget.
+Broker failures retained during host mapping are folded fatal-first. A retained
+fatal remains observable on exceptional mapping exit and at physical execution
+end, including when cancellation already completed the caller's result.
 Closing from its own operation mapping is rejected. Converted result/end futures do not
 own the execution, and a prepared operation has no independent pool lifecycle.
 
