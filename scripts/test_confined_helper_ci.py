@@ -44,6 +44,16 @@ esac
             self.assertEqual(image, run("prepare", base))
             self.assertIn("image load ", calls.read_text())
             self.assertNotIn("build ", calls.read_text())
+            manifest = cache / "image.manifest"
+            original = manifest.read_bytes()
+            for malformed in (original + original, original + b"\n", original.rstrip() + b" extra\n"):
+                manifest.write_bytes(malformed)
+                calls.write_text("")
+                self.assertEqual(image, run("prepare", base))
+                self.assertIn("build ", calls.read_text())
+                self.assertNotIn("image load ", calls.read_text())
+            manifest.write_bytes(original)
+
             mismatched_id = f"sha256:{'4' * 64}"
             env["IMAGE_ID"] = mismatched_id
             calls.write_text("")
