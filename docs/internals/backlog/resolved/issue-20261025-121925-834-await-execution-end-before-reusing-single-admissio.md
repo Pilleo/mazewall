@@ -1,7 +1,7 @@
 ---
 title: "Await execution end before reusing single admission demo domain"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "demos"
@@ -60,6 +60,12 @@ command pass without skips. Exact committed producer
 cases, real workspace case, two Spring host cases and four Boot presentations
 execute without skips/failures; all three actual commands and prior phases pass.
 Updated exact-head hosted CI remains required; the previous failed gate is not waived.
+
+## Verification (2026-12-04)
+
+The reviewed single-admission wait from a4aac5dcc is present. The controlled demonstration test now includes a delivered business TimeoutException while the physical end is still gated. The caller waits for execution end, then rethrows that same exception without requesting cancellation. The separate end-wait timeout case still requests cancellation and retains the delivered failure.
+
+Five host protocol tests executed with zero failures or skips. The real workspace demonstration completed both allowed reads, observed the denied sibling read and verified worker retirement. Earlier source-bound optional acceptance remains historical evidence. This verification makes no new hosted CI claim.
 
 ---
 <!-- id: issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio  file: issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md -->

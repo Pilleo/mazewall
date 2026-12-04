@@ -167,7 +167,7 @@ no remaining findings; updated PR559 exact-head CI is still required before merg
 
 Updated run `40191302429` exposed a distinct single-admission workspace race:
 result delivery preceded lease release, and the following read was rejected.
-[The scoped demo-await correction](issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md)
+[The scoped demo-await correction](resolved/issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md)
 waits for the original handle's execution end without changing core semantics,
 capacity, budgets, or adding retries. The two prior review fixes remain intact;
 no failed CI gate is waived or rerun merely to obtain green.
