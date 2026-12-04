@@ -421,6 +421,54 @@ execution require separate controls. An ordinary shared worker pool is one
 confidentiality domain, including in `STATELESS` mode. Choose workloads that
 can share that domain. See the [receiver-side trust contract](../internals/designs/portal-design.md#receiver-side-trust-contract).
 
+### Handle a partial extraction
+
+Use a concrete wire record for extraction results. A complete reply uses an
+empty limit reason. A partial reply includes the reason the worker reports.
+
+```java
+public record ExtractionReply(String status, String document, String limitReason) {}
+```
+
+Translate the reply in host code before handing it to the application:
+
+```kotlin
+enum class ExtractionLimit { CHARACTER_LIMIT, PAGE_LIMIT }
+
+sealed interface Extraction {
+    data class Complete(val document: String) : Extraction
+    data class Partial(val document: String, val reason: ExtractionLimit) : Extraction
+}
+
+fun classifyExtraction(reply: ExtractionReply): Extraction =
+    when (reply.status()) {
+        "complete" -> {
+            require(reply.limitReason().isEmpty()) { "Complete extraction has a limit reason" }
+            Extraction.Complete(reply.document())
+        }
+        "partial" -> {
+            val reason = when (reply.limitReason()) {
+                "character_limit" -> ExtractionLimit.CHARACTER_LIMIT
+                "page_limit" -> ExtractionLimit.PAGE_LIMIT
+                else -> throw IllegalArgumentException("Invalid extraction limit reason")
+            }
+            Extraction.Partial(reply.document(), reason)
+        }
+        else -> throw IllegalArgumentException("Invalid extraction status")
+    }
+
+fun describeExtraction(result: Extraction): String =
+    when (result) {
+        is Extraction.Complete -> "Worker reported complete extraction"
+        is Extraction.Partial -> "Worker reported partial extraction (${result.reason})"
+    }
+```
+
+Call the adapter after a successful RPC reply. Handle timeout, transport failure,
+and cancellation through the invocation's failure path. The variants describe
+the worker's report. Host decisions that require independently established
+completeness need separate evidence.
+
 ### Submit a generated value operation
 
 For a contract method such as `Digest.sha256(byte[])`, bind its generated

@@ -1,7 +1,7 @@
 ---
 title: "Document a host adapter for partial portal extraction"
 severity: "LOW"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "docs"
@@ -26,3 +26,12 @@ This is a guide-level host adapter, not a portal result type or a codegen change
 - Complete and partial fixtures map to distinct host variants; an invalid status or inconsistent reason yields neither.
 - A Kotlin `when` expression with only the `Complete` case does not compile without a fallback.
 - No polymorphic wire support, codec change or independent claim of completeness.
+
+## Verification (2026-12-04)
+
+The usage guide presents a concrete Java wire record and a Kotlin host adapter
+with exhaustive application handling. The exact snippets compiled on JDK 25
+with Kotlin 2.3.20. The compiled adapter mapped complete and partial replies
+and rejected four invalid status/reason combinations. The compiler rejected a
+match that omitted the partial branch. The example treats transport failures
+as invocation failures and distinguishes worker reports from host evidence.
