@@ -1,7 +1,7 @@
 ---
 title: "Repair aggregate verification task selection for container projects"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -32,6 +32,12 @@ Approved inline execution on fast-master is blocked by the reproduced unitCheck 
 - Full host baseline: `./gradlew unitCheck` passed, exit 0; 121 actionable tasks, 6 executed and 115 up-to-date.
 - Exact fixture task paths are `:unitCheck` and `:kernelCheck`; bare Gradle task selectors independently select matching child tasks as well.
 - No kernel enforcement or coverage requirement was removed. The issue remains open pending the repository review/resolution path.
+
+## Verification (2026-12-04)
+
+The aggregate TestKit fixture now includes an ordinary project named :demosupport alongside the actual :demos subtree. The preceding revision dropped the ordinary project's unit gate. Both aggregates now use the exact :demos path boundary.
+
+The production declarations executed unit, static analysis and kernel gates for the ordinary project, retained the existing grouping and custom-project controls, excluded the actual demo subtree, and passed configuration-cache reuse. The explicitly selected unrelated native task still fails as expected.
 
 ---
 <!-- id: issue-20261006-015240-317-repair-aggregate-verification-task-selection-for-c  file: issue-20261006-015240-317-repair-aggregate-verification-task-selection-for-c.md -->

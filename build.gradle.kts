@@ -959,7 +959,7 @@ tasks.register("unitCheck") {
     )
     dependsOn(
         provider {
-            subprojects.filterNot { it.path.startsWith(":demos") }.flatMap { child ->
+            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
                 child.tasks.names
                     .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
                     .map { child.tasks.named(it) }
@@ -973,7 +973,7 @@ tasks.register("kernelCheck") {
     description = "Runs every module's privileged kernel-quality gate."
     dependsOn(
         provider {
-            subprojects.filterNot { it.path.startsWith(":demos") }.flatMap { child ->
+            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
                 child.tasks.names
                     .filter { it == "kernelCheck" }
                     .map { child.tasks.named(it) }
