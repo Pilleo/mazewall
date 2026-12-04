@@ -1,7 +1,7 @@
 ---
 title: "Prevent secret inheritance"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -22,6 +22,16 @@ Launch Portal workers with a minimal explicit environment; do not implicitly inh
 3. Add a test proving sensitive names cannot reach worker-visible environment.
 4. Wire into required readiness/launch gates.
 5. Run owning focused checks and the project completion gate.
+
+## Verification (2026-12-04)
+
+Strict profiles export only their closed set of selected noncredential markers
+from an initially empty worker environment. The worker checks exact membership
+before guest authorization. The guide identifies the strict and compatibility
+launch paths so developers can choose deliberately. The JDK 25 launch-profile
+suite and three real-worker controls passed with synthetic settings. They cover
+explicit allowlisting, unexpected-entry refusal, default compatibility
+inheritance, successful guest dispatch, and physical retirement.
 
 ---
 <!-- id: issue-20261120-170313-531-prevent-secret-inheritance  file: issue-20261120-170313-531-prevent-secret-inheritance.md -->

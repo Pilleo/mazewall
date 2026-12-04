@@ -173,6 +173,17 @@ classpath files, and JVM entropy devices. Other live descriptors refuse
 startup before guest construction. Pass application file access as declared
 per-call grants after readiness.
 
+Strict launch also starts from an empty child environment. It exports only
+explicitly selected noncredential markers, and the worker checks the exact
+environment before guest authorization. Keep credentials in the host and pass
+only the values or capabilities a particular call needs.
+
+The original configuration and load paths retain the deployment environment
+unless the application selects a strict profile. Use
+`PortalRuntimeConfig.loadBaseline()` for `portal-compute`, or require a named
+strict profile for a custom policy. An operator preparation callback uses the
+operator's own environment policy.
+
 ```kotlin
 val profiles = mapOf(
     "baseline" to PortalWorkerProfile(),
