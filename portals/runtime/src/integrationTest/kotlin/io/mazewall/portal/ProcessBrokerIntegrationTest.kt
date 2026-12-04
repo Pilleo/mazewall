@@ -1147,6 +1147,7 @@ class ProcessBrokerIntegrationTest {
         val receipts = ChildReceipts()
         val waits = java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger>()
         val reapBudgets = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val childWaitBudgets = java.util.concurrent.CopyOnWriteArrayList<Long>()
         val closeBudgetMs = 100L
         val launcher = object : ProcessLauncher by receipts {
             override fun startProcess(
@@ -1170,7 +1171,11 @@ class ProcessBrokerIntegrationTest {
                     ): Boolean {
                         waits.computeIfAbsent(child.pid()) { AtomicInteger() }.incrementAndGet()
                         reapBudgets.add(unit.toMillis(timeout))
-                        return release.await(timeout, unit) && child.waitFor(0, TimeUnit.MILLISECONDS)
+                        val deadline = System.nanoTime() + unit.toNanos(timeout)
+                        if (!release.await(timeout, unit)) return false
+                        val remaining = (deadline - System.nanoTime()).coerceAtLeast(0)
+                        childWaitBudgets.add(remaining)
+                        return child.waitFor(remaining, TimeUnit.NANOSECONDS)
                     }
 
                     override fun exitValue() = child.exitValue()
@@ -1205,6 +1210,8 @@ class ProcessBrokerIntegrationTest {
         assertEquals(ProcessBrokerLifecycle.Closed, broker.lifecycleState())
         assertTrue(receipts.children.none(Process::isAlive))
         assertTrue(waits.values.all { it.get() == 2 })
+        assertEquals(2, childWaitBudgets.size)
+        assertTrue(childWaitBudgets.all { it in 1..TimeUnit.MILLISECONDS.toNanos(closeBudgetMs) }, "native waits must use the retry's remaining budget")
     }
 
     @Test
