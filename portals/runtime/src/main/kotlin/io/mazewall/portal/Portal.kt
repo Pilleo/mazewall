@@ -21,6 +21,7 @@ internal object Portal {
                 throw PortalCallException(
                     "Missing generated portal stub $stubName for ${type.name}. " +
                         "Generate it with :portals:codegen. Guest implementations are never loaded in the broker.",
+                    evidence = PortalInvocationEvidence.NOT_STARTED,
                     cause = e,
                 )
             }
@@ -40,6 +41,7 @@ internal object Portal {
             } catch (e: NoSuchMethodException) {
                 throw PortalCallException(
                     "Generated stub $stubName must have a constructor(ProcessBroker)",
+                    evidence = PortalInvocationEvidence.NOT_STARTED,
                     cause = e,
                 )
             }

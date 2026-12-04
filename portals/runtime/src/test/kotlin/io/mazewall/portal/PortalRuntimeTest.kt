@@ -115,6 +115,23 @@ class PortalRuntimeTest {
     }
 
     @Test
+    fun `missing generated stub reports not started and leaves the group unacquired`() {
+        val manifest = sampleManifest("worker")
+        val config = PortalRuntimeConfig(
+            manifests = listOf(manifest),
+            workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
+        )
+        PortalRuntime.open(config).use { runtime ->
+            val failure = assertThrows(PortalCallException::class.java) {
+                runtime.get(MissingService::class.java, manifest.serviceId)
+            }
+            assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
+            val health = runtime.health().single()
+            assertEquals(PortalWorkerLifecycleState.NOT_STARTED, health.lastWorkerLifecycle.state)
+        }
+    }
+
+    @Test
     fun `invocation failures expose completion certainty`() {
         val failure = PortalCallException("queue timeout", PortalInvocationEvidence.NOT_STARTED)
 

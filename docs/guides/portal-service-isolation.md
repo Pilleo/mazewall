@@ -568,12 +568,21 @@ counter begins empty. See the [published counter example](../../tests/consumers/
 that completed with a remote reply, and one with unknown completion. Treat an
 unknown completion as an application-level decision point, not a retry signal.
 
-Host SIGKILL bypasses application close hooks. Cleanup after host
-SIGKILL is not yet qualified, especially with a hung guest call, non-daemon guest
-threads or blocked shutdown hooks. RPC closure or worker main return is not proof
-of process death. Deployments requiring crash cleanup must qualify their process-tree
-supervision; the [planned lifecycle controls](../internals/designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards)
-test this separately from graceful close.
+| Failure point | Runtime outcome |
+|---|---|
+| Generated stub missing or missing its broker constructor | Refuse the binding before worker acquisition and report `NOT_STARTED`. |
+| Startup cannot verify the artifact, required policy, or readiness | Refuse publication and retire any acquired worker. |
+| Worker unavailable before dispatch | Refuse admission. A lost singleton needs application-managed recovery. |
+| Invalid reply or transport loss after dispatch | Report unknown completion and retire the affected worker. |
+| Close cannot finish cleanup within its deadline | Report incomplete cleanup and retain the unfinished owner for retry through the same runtime. |
+
+These failures surface to the application. Portal never substitutes execution of
+the guest implementation in the host JVM.
+
+Host SIGKILL bypasses application close hooks. Deployments that need cleanup
+after abrupt host death must qualify their process-tree supervision. The
+[systemd profile above](#host-termination-under-systemd) has its own controls
+for process exit and cgroup removal.
 
 `PortalRuntime.health()` is local and read-only. It includes each group's
 resolved profile and resource contract alongside worker PIDs, state, and latest
