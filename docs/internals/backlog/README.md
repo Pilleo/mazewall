@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 344 | *Total Resolved Issues:* 869
+*Total Active Issues:* 343 | *Total Resolved Issues:* 870
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -178,7 +178,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261120-170410-619-stronger-identity-isolation](issue-20261120-170410-619-stronger-identity-isolation.md) | Stronger identity isolation | medium | portal-runtime |
 | [issue-20261120-170410-059-smaller-worker-authority](issue-20261120-170410-059-smaller-worker-authority.md) | Smaller worker authority | medium | portal-runtime |
 | [issue-20261120-170352-084-strict-failure-handling](issue-20261120-170352-084-strict-failure-handling.md) | Strict failure handling | high | portal-runtime |
-| [issue-20261120-170351-749-harden-worker-artifacts](issue-20261120-170351-749-harden-worker-artifacts.md) | Harden worker artifacts | high | portal-runtime |
+| Archived [issue-20261120-170351-749-harden-worker-artifacts](resolved/issue-20261120-170351-749-harden-worker-artifacts.md) (resolved 2026-12-04) | Harden worker artifacts | high | portal-runtime |
 | [issue-20261120-170351-396-controlled-worker-spawning](issue-20261120-170351-396-controlled-worker-spawning.md) | Controlled worker spawning | high | portal-runtime |
 | [issue-20261120-170351-066-secure-crash-recovery](issue-20261120-170351-066-secure-crash-recovery.md) | Secure crash recovery | high | portal-runtime |
 | Archived [issue-20261120-170350-698-resource-containment](resolved/issue-20261120-170350-698-resource-containment.md) | Resource containment (resolved 2026-12-02) | high | portal-runtime |

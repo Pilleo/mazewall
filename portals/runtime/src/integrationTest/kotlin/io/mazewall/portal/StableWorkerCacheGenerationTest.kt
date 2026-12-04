@@ -8,12 +8,33 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class StableWorkerCacheGenerationTest {
     @TempDir var directory: Path? = null
+
+    @Test
+    fun `warm up rejects a changed configured bundle before launch preparation`() {
+        val directory = requireNotNull(directory) { "JUnit must initialize the temporary directory" }
+        val preparations = AtomicInteger()
+        val profile = PortalLaunchProfile(preparation = { preparations.incrementAndGet() })
+        val fixture = validatedReplyBrokerFixture(directory, launchProfiles = mapOf("restricted" to profile))
+        val artifact = fixture.config.workerArtifacts.getValue(fixture.manifest.workerArtifact)
+        Files.write(artifact.path, byteArrayOf(0), StandardOpenOption.APPEND)
+
+        PortalRuntime.open(fixture.config).use { runtime ->
+            val failure = assertThrows(PortalWorkerStartupException::class.java) {
+                runtime.warmUp(listOf(fixture.manifest.serviceId))
+            }
+            assertInstanceOf(PortalWorkerArtifactUnavailableException::class.java, failure.cause)
+            assertEquals(0, preparations.get())
+            val health = runtime.health().single()
+            assertTrue(health.workerPids.isEmpty())
+        }
+    }
 
     @Test
     fun `stable replacement implementation with identical real service metadata rejects before launch`() {
