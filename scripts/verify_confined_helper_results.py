@@ -108,6 +108,8 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         cases = root.findall("testcase")
         case_classes = {case.get("classname") for case in cases}
         if mode == "baseline":
+            if not name or not name.strip() or path.name != f"TEST-{name}.xml":
+                raise ValueError(f"baseline suite name does not match report filename: {path.name}")
             if name in CLASSES or case_classes & CLASSES:
                 raise ValueError(f"confined class present in baseline: {path.name}")
             counts = {key: int(root.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}

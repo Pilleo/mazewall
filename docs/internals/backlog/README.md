@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 932
+*Total Active Issues:* 304 | *Total Resolved Issues:* 933
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-233026-645](resolved/issue-20261204-233026-645-bind-baseline-suite-names-to-their-xml-report-name.md) | Bind baseline suite names to their XML report names | high | build |
 | Archived [issue-20261204-233020-305](resolved/issue-20261204-233020-305-verify-local-baseline-xml-before-starting-the-conf.md) | Verify local baseline XML before starting the confined lane | high | build |
 | Archived [issue-20261204-233014-720](resolved/issue-20261204-233014-720-reject-foreign-owned-portal-outputs-before-contain.md) | Reject foreign-owned Portal outputs before container builds | high | build |
 | Archived [issue-20261204-232917-744](resolved/issue-20261204-232917-744-include-production-build-logic-in-the-ci-cache-ide.md) | Include production build logic in the CI cache identity | high | ci |

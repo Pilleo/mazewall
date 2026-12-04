@@ -230,6 +230,19 @@ class ResultsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             results.verify("baseline", self.path)
 
+    def test_baseline_requires_named_suites_with_matching_filenames(self):
+        self.suite("ordinary")
+        results.verify("baseline", self.path)
+        self.suite("ordinary", filename="TEST-copied.xml")
+        with self.assertRaisesRegex(ValueError, "baseline suite name does not match"):
+            results.verify("baseline", self.path)
+        (self.path / "TEST-copied.xml").unlink()
+
+        report = self.path / "TEST-ordinary.xml"
+        report.write_text(report.read_text().replace(' name="ordinary"', '', 1))
+        with self.assertRaisesRegex(ValueError, "baseline suite name does not match"):
+            results.verify("baseline", self.path)
+
     def test_baseline_requires_accurate_skips_and_at_least_one_executed_case(self):
         self.suite("only-skips", skipped=1)
         with self.assertRaisesRegex(ValueError, "no executed baseline testcase"):
