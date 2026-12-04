@@ -13,9 +13,8 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipEntry
@@ -37,7 +36,9 @@ public abstract class PortalWorkerBundleTask : DefaultTask() {
     public abstract val digestFile: RegularFileProperty
 
     @TaskAction
-    public fun bundle() {
+    public fun bundle() = bundle { outputs -> GeneratedOutputPublisher.publish(outputs) }
+
+    internal fun bundle(publish: (List<Pair<Path, Path>>) -> Unit) {
         val jars =
             workerJars.files
                 .asSequence()
@@ -52,20 +53,30 @@ public abstract class PortalWorkerBundleTask : DefaultTask() {
         require(jars.isNotEmpty()) { "portal worker bundle has no JAR inputs" }
         PortalWorkerBundleFormat.requireEntryCount(jars.size)
         PortalWorkerBundleFormat.requireExpandedSize(jars.sumOf { it.bytes })
-        val output = archiveFile.get().asFile.toPath()
-        Files.createDirectories(output.parent)
-        val staging = Files.createTempFile(output.parent, ".portal-worker-", ".zip")
-        try {
+        val archive = archiveFile.get().asFile.toPath()
+        val digest = digestFile.get().asFile.toPath()
+        for (destination in listOf(archive, digest)) {
+            require(!Files.exists(destination, NOFOLLOW_LINKS) || Files.isRegularFile(destination, NOFOLLOW_LINKS)) {
+                "portal worker bundle output must be a regular file: $destination"
+            }
+        }
+        withStagedFile(archive) { staging ->
             writeArchive(staging, jars)
             PortalWorkerBundleFormat.requireCompressedSize(Files.size(staging))
-            val digest = sha256(staging)
-            val digestOutput = digestFile.get().asFile.toPath()
-            Files.createDirectories(digestOutput.parent)
-            Files.move(staging, output, ATOMIC_MOVE, REPLACE_EXISTING)
-            Files.writeString(digestOutput, "$digest\n")
-        } finally {
-            Files.deleteIfExists(staging)
+            withStagedFile(digest) { stagedDigest ->
+                Files.writeString(stagedDigest, "${sha256(staging)}\n")
+                publish(listOf(staging to archive, stagedDigest to digest))
+            }
         }
+    }
+
+    private fun withStagedFile(
+        destination: Path,
+        action: (Path) -> Unit,
+    ) {
+        Files.createDirectories(destination.parent)
+        val staging = Files.createTempFile(destination.parent, ".portal-worker-", ".staging")
+        AutoCloseable { Files.deleteIfExists(staging) }.use { action(staging) }
     }
 
     private fun writeArchive(

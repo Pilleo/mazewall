@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 909
+*Total Active Issues:* 304 | *Total Resolved Issues:* 910
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-172859-240](resolved/issue-20261204-172859-240-publish-portal-worker-bundle-bytes-and-digest-toge.md) | Publish Portal worker bundle bytes and digest together | high | portal-codegen |
 | [issue-20261203-071023-106](issue-20261203-071023-106-assess-spring-jackson-portal-integration-after-the.md) | Assess Spring Jackson portal integration after the Micronaut pilot | medium | integrations |
 | Archived [issue-20261203-071022-754](resolved/issue-20261203-071022-754-qualify-the-inbound-property-projection-for-portal.md) | Qualify the inbound property projection for portal DTOs | medium | portal-codegen |
 | [issue-20261203-071022-457](issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md) | Qualify portal DTO constructor equivalence | medium | portal-codegen |

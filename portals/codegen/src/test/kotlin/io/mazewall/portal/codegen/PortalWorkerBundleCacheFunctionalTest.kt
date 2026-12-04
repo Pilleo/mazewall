@@ -1,12 +1,15 @@
 package io.mazewall.portal.codegen
 
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
@@ -19,6 +22,60 @@ import kotlin.io.path.writeText
 class PortalWorkerBundleCacheFunctionalTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `invalid digest output preserves the previously published archive`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("digest-directory").createDirectories()
+        val priorArchive = byteArrayOf(1, 2, 3)
+        Files.write(archive, priorArchive)
+        digest.resolve("keep").writeText("old digest output")
+        val task = bundleTask(archive, digest)
+
+        assertThrows(IllegalArgumentException::class.java) { task.bundle() }
+
+        assertArrayEquals(priorArchive, Files.readAllBytes(archive))
+        assertEquals("old digest output", digest.resolve("keep").readText())
+    }
+
+    @Test
+    fun `failure moving the staged digest restores both prior bundle outputs`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("worker.zip.sha256")
+        val task = bundleTask(archive, digest)
+        task.bundle()
+        val originalArchive = Files.readAllBytes(archive)
+        val originalDigest = Files.readAllBytes(digest)
+        writeJar(root.resolve("input.jar"), SECOND_TIMESTAMP)
+
+        val failure = assertThrows(IOException::class.java) {
+            task.bundle { outputs ->
+                val stagedDigest = outputs.last().first
+                GeneratedOutputPublisher.publish(outputs, moveDirectory = { from, to ->
+                    if (from == stagedDigest) throw IOException("digest publication refused")
+                    Files.move(from, to)
+                })
+            }
+        }
+
+        assertEquals("digest publication refused", failure.message)
+        assertArrayEquals(originalArchive, Files.readAllBytes(archive))
+        assertArrayEquals(originalDigest, Files.readAllBytes(digest))
+    }
+
+    private fun bundleTask(
+        archive: Path,
+        digest: Path,
+    ): PortalWorkerBundleTask {
+        val jar = root.resolve("input.jar")
+        writeJar(jar, FIRST_TIMESTAMP)
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        return project.tasks.register("workerBundle", PortalWorkerBundleTask::class.java).get().apply {
+            workerJars.from(jar.toFile())
+            archiveFile.set(archive.toFile())
+            digestFile.set(digest.toFile())
+        }
+    }
 
     @Test
     fun `renaming a JAR invalidates the bundle and preserves its bytes under the new name`() {
