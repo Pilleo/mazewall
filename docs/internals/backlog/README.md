@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 330 | *Total Resolved Issues:* 883
+*Total Active Issues:* 329 | *Total Resolved Issues:* 884
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -592,7 +592,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati](issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md) | Bind approved synchronous Spring singleton operations and JDBC outcomes | high | spring-integration |
 | [issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv](issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv.md) | Prove actual Spring advisor placement on owned invocation chain | high | integrations |
 | Archived [issue-20261008-011223-216-isolate-git-local-commit-environment-from-gradle-f](resolved/issue-20261008-011223-216-isolate-git-local-commit-environment-from-gradle-f.md) | Isolate Git-local commit environment from Gradle foreign repository tests | high | core |
-| [issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei](issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md) | Bind Portal readiness to actual installation receipt and launch generation | high | core |
+| Archived [issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei](resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md) (resolved 2026-12-04) | Bind Portal readiness to actual installation receipt and launch generation | high | core |
 | [issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates](issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) | Stable packaged consumer compatibility gates | high | core |
 | Archived [issue-20261007-214327-867-require-parent-startup-authorization-before-portal](resolved/issue-20261007-214327-867-require-parent-startup-authorization-before-portal.md) (resolved 2026-12-04) | Require parent startup authorization before Portal guest construction | high | core |
 | Archived [issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native](resolved/issue-20261007-223139-618-observe-cancellation-inside-admitted-portal-native.md) (resolved 2026-12-04) | Observe cancellation inside admitted Portal native polling | high | core |

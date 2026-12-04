@@ -1,7 +1,7 @@
 ---
 title: "Bind portal readiness to actual installation receipt and launch generation"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portals"
@@ -46,12 +46,12 @@ Parent permit and ACK precede containment, but final readiness uses a stdout sen
 
 ## Recursive-review residuals — 2026-11-04
 
-The [recursive follow-up](../reviews/2026-11-04-repository-review-recursive.md)
+The [recursive follow-up](../../reviews/2026-11-04-repository-review-recursive.md)
 adds two **P2 source-confirmed residuals** under this issue's M1/I3 ownership.
 Preserve the implemented corrections and historical evidence above; neither case
 reopens the resolved reply-loop/transport issues or establishes a native leak.
 
-- **[PRT-08](../reviews/2026-11-04-repository-review-recursive.md#prt-08), M1:**
+- **[PRT-08](../../reviews/2026-11-04-repository-review-recursive.md#prt-08), M1:**
   `PortalWorkerDriver.kt:47–52` suppresses transport-close Error under an ordinary
   receive/send failure. Outer receipt finalization does not promote that suppressed
   fatal. Fold outcomes with existing `CleanupFailures.merge`; preserve exact fatal
@@ -59,7 +59,7 @@ reopens the resolved reply-loop/transport issues or establishes a native leak.
   driver test must inject IOException then a distinct close Error, plus reversed,
   fatal/fatal and identical-object controls. This is the inverse order missing from
   the existing driver tests, not the already-correct receipt fold.
-- **[PRT-09](../reviews/2026-11-04-repository-review-recursive.md#prt-09), I3:**
+- **[PRT-09](../../reviews/2026-11-04-repository-review-recursive.md#prt-09), I3:**
   `PortalGenerationCaptures.kt:26–29` registers before final authority check/start.
   Concurrent cancellation sees NEW (`:128–132`); physical-end accepts NEW (`:95`),
   then retirement removes the owner and joins its never-produced result (`:47–49`).
@@ -75,6 +75,14 @@ These schedules were source-reviewed, not executed. Required focused host/worker
 regressions and affected native/full gates remain with implementation. Existing
 physical source/cancellation joins, exact receipt lifetime and stable-cache
 association keep their credit; C4 concurrent pinning remains separate.
+
+## Verification (2026-12-04)
+
+PRT-08 and PRT-09 both reproduced against the preceding revision. The worker regression observed an ordinary write failure in place of the fatal close error. The host regression timed out while retirement waited for the unpublished result of a registered capture held before start.
+
+The worker now uses the shared fatal-first cleanup fold. The native-free tests verify exact throwable identity and suppression for both orderings, distinct fatal errors, and a repeated identical error, with one close and no appended frame. Capture start and cancellation now share a transition, and a cancellation that wins before start publishes a terminal outcome. The barrier test verifies deadline-bounded retirement, zero action entries, and zero retained owners. Existing running-capture, interrupt callback, and unobserved-fatal controls still pass.
+
+Sixteen runtime unit, 12 worker driver, and 40 runtime integration tests passed with no failures or skips. The integration cases cover broker lifecycle, launch generation, stable cache integrity, and actual worker receipt lifetime. Both modules' ktlint and main Detekt checks passed.
 
 ---
 <!-- id: issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei  file: issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md -->

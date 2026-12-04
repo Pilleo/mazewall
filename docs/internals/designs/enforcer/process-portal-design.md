@@ -347,6 +347,8 @@ in a separately registered physical platform-thread owner; interruptible FileCha
 are cancelled on expiry/close. Since Thread.interrupt can itself synchronously run a
 blocking channel-close callback, cancellation has its own registered physical thread;
 both capture and cancellation threads must terminate/join before ownership retires.
+Capture start and cancellation share one transition. Cancellation before start
+publishes a terminal outcome and permanently prevents that capture from starting.
 Result timeout never proves physical I/O end: an operation
 which does not respond to interruption remains owned and prevents Closed until later
 retirement succeeds. An interrupted physical retirement wait preserves the caller's

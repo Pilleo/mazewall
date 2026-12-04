@@ -102,7 +102,7 @@ justifies expanding retention910 rather than filing a competing issue.
 ### PRT-08
 
 **Ordinary driver failure masks later fatal transport cleanup.** Child ID: C1-NEW-01.
-Owner: [readiness816, M1](../backlog/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md).
+Owner: [readiness816, M1](../backlog/resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md).
 
 `W/PortalWorkerDriver.kt:47–52` always suppresses close failure under an existing
 primary. Receive IOException followed by transport-close Error therefore throws
@@ -120,7 +120,7 @@ receipt fold. This is separate from PCG-10's declared-exception reconstruction.
 ### PRT-09
 
 **Pre-dispatch cancellation can wait forever for an unpublished capture result.**
-Child ID: C1-NEW-02. Owner: [readiness816, I3](../backlog/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md).
+Child ID: C1-NEW-02. Owner: [readiness816, I3](../backlog/resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md).
 
 `R/PortalGenerationCaptures.kt:26–29` registers before final authority check/start.
 Pause there; concurrent cancellation observes NEW (`:128–132`). Physical-end accepts

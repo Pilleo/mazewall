@@ -47,6 +47,7 @@ class PortalWorkerDriverTest {
             override fun close(): Unit = throw fatal
         }) { _, _, _ -> ByteArray(0) }
         assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
+        assertTrue(fatal.suppressed.isEmpty())
         assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
@@ -149,8 +150,45 @@ class PortalWorkerDriverTest {
         assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
 
         assertEquals(1, transport.sendAttempts)
+        assertEquals(1, transport.closeAttempts)
         assertEquals(PortalWorkerState.Stopped, driver.state)
         assertEquals(listOf(cleanup), fatal.suppressed.toList())
+    }
+
+    @Test
+    fun `fatal transport close outranks ordinary reply failure`() {
+        val writeFailure = IOException("partial reply write")
+        val fatal = AssertionError("transport close invariant failed")
+        val transport = FakeTransport(
+            listOf(PortalWorkerReceive.Frame(request())),
+            sendFailure = writeFailure,
+            closeFailure = fatal,
+        )
+        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
+
+        assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
+        assertEquals(listOf(writeFailure), fatal.suppressed.toList())
+        assertEquals(1, transport.sendAttempts)
+        assertEquals(1, transport.closeAttempts)
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+    }
+
+    @Test
+    fun `first fatal transport failure outranks a distinct fatal close failure`() {
+        val fatal = AssertionError("reply write invariant failed")
+        val cleanup = AssertionError("transport close invariant failed")
+        val transport = FakeTransport(
+            listOf(PortalWorkerReceive.Frame(request())),
+            sendFailure = fatal,
+            closeFailure = cleanup,
+        )
+        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
+
+        assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
+        assertEquals(listOf(cleanup), fatal.suppressed.toList())
+        assertEquals(1, transport.sendAttempts)
+        assertEquals(1, transport.closeAttempts)
+        assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
     @Test
@@ -260,13 +298,14 @@ class PortalWorkerDriverTest {
     private class FakeTransport(
         receives: List<PortalWorkerReceive>,
         private val sendFailure: Throwable? = null,
-        private val closeFailure: IOException? = null,
+        private val closeFailure: Throwable? = null,
     ) : PortalWorkerTransport {
         private val remaining = ArrayDeque(receives)
         val sent = mutableListOf<PortalFrame>()
         var sendAttempts = 0
         var receiveAttempts = 0
-        var closed = false
+        var closeAttempts = 0
+        val closed: Boolean get() = closeAttempts > 0
 
         override fun receive(): PortalWorkerReceive {
             receiveAttempts++
@@ -280,7 +319,7 @@ class PortalWorkerDriverTest {
         }
 
         override fun close() {
-            closed = true
+            closeAttempts++
             closeFailure?.let { throw it }
         }
     }
