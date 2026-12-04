@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 913
+*Total Active Issues:* 304 | *Total Resolved Issues:* 914
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-173954-325](resolved/issue-20261204-173954-325-preserve-portal-snapshot-spill-cleanup-failures.md) | Preserve Portal snapshot spill cleanup failures | high | portal-runtime |
 | Archived [issue-20261204-173755-749](resolved/issue-20261204-173755-749-enforce-portal-catalog-byte-limits-before-publicat.md) | Enforce Portal catalog byte limits before publication | high | portal-codegen |
 | Archived [issue-20261204-173500-275](resolved/issue-20261204-173500-275-reject-malformed-utf-8-in-portal-classpath-catalog.md) | Reject malformed UTF-8 in Portal classpath catalogs | high | portal-runtime |
 | Archived [issue-20261204-173256-509](resolved/issue-20261204-173256-509-verify-staged-portal-worker-bytes-before-publishin.md) | Verify staged Portal worker bytes before publishing metadata | high | portal-codegen |
