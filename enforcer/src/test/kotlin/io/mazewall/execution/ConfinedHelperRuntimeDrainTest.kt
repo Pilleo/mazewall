@@ -616,7 +616,7 @@ class ConfinedHelperRuntimeDrainTest {
                 }
                 kotlin.system.exitProcess(0)
             } catch (failure: Throwable) {
-                failure.printStackTrace()
+                System.err.print(failure.stackTraceToString())
                 kotlin.system.exitProcess(1)
             }
         }

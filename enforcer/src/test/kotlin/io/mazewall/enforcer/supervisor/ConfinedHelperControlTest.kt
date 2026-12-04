@@ -803,7 +803,9 @@ class ConfinedHelperControlTest {
                                     try {
                                         connection.loopEnded.get(1, TimeUnit.SECONDS)
                                     } catch (controlFailure: java.util.concurrent.ExecutionException) {
-                                        throw requireNotNull(controlFailure.cause)
+                                        val cause = controlFailure.cause ?: controlFailure
+                                        if (cause !== failure) cause.addSuppressed(failure)
+                                        throw cause
                                     }
                                     throw failure
                                 }

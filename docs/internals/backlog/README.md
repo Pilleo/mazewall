@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 308 | *Total Resolved Issues:* 905
+*Total Active Issues:* 307 | *Total Resolved Issues:* 906
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -574,7 +574,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261011-160846-071-compile-canonical-owned-runtime-and-coverage-prese](resolved/issue-20261011-160846-071-compile-canonical-owned-runtime-and-coverage-prese.md) | Compile canonical owned-runtime and coverage-preserving profile recipes | high | core |
 | Archived [issue-20261009-064529-480-preserve-fatal-first-cancellation-and-physical-own](resolved/issue-20261009-064529-480-preserve-fatal-first-cancellation-and-physical-own.md) (resolved 2026-12-04) | Preserve fatal-first cancellation and physical ownership in native test harness cleanup | high | core |
 | [issue-20261009-051311-338-collect-owned-boot-child-coverage-and-bind-nonempt](issue-20261009-051311-338-collect-owned-boot-child-coverage-and-bind-nonempt.md) | Collect owned Boot child coverage and bind nonempty kernel coverage classes | high | core |
-| [issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek](issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek.md) | Clear existing shared-test and enforcer test Detekt errors without weakening native verification | high | core |
+| Archived [issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek](resolved/issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek.md) (resolved 2026-12-04) | Clear existing shared-test and enforcer test Detekt errors without weakening native verification | high | core |
 | Archived [issue-20261009-013010-665-clear-final-candidate-detekt-zip-constants-and-por](resolved/issue-20261009-013010-665-clear-final-candidate-detekt-zip-constants-and-por.md) (resolved 2026-12-04) | Clear final candidate Detekt ZIP constants and Portal declaration naming findings | high | core |
 | Archived [issue-20261009-014853-723-classify-transient-unreadable-descriptor-observati](resolved/issue-20261009-014853-723-classify-transient-unreadable-descriptor-observati.md) | Classify transient unreadable descriptor observations in ForeignFdGuard | high | core |
 | [issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr](issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr.md) | Adopt typed prepared ordinary-JAR resources in Spring and prove native JDBC lifecycle | high | spring-integration |

@@ -49,7 +49,15 @@ class ProcessFilterInstallerTest {
                             } else {
                                 LinuxNative.SyscallResult.Success(0L)
                             }
-                        else -> LinuxNative.SyscallResult.Success(0L)
+                        PrctlCommand.GetNoNewPrivs,
+                        is PrctlCommand.SetNoNewPrivs,
+                        is PrctlCommand.SetName,
+                        is PrctlCommand.GetName,
+                        is PrctlCommand.SetPdeathsig,
+                        is PrctlCommand.SetMm,
+                        is PrctlCommand.CapAmbient,
+                        is PrctlCommand.SetPtracer,
+                        -> LinuxNative.SyscallResult.Success(0L)
                     }
                 }
                 onSyscall = { _, _, _, arg3, _, _, _ ->

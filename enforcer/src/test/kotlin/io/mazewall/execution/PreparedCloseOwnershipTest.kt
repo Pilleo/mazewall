@@ -1849,7 +1849,7 @@ internal object PreparedCloseOwnershipProbe {
                         try {
                             method.invoke(runtime, policy.definition, DomainLimits(1, 1), null, null, legacy, configuration)
                         } catch (failure: java.lang.reflect.InvocationTargetException) {
-                            throw checkNotNull(failure.cause)
+                            throw (failure.cause ?: failure)
                         }
                     } finally {
                         if (child.isAlive) child.destroyForcibly()

@@ -67,7 +67,7 @@ internal object PreparedLandlockRetainedProbe {
             // UNKNOWN retains a non-daemon owner by design; child process exit is test teardown only.
             exitProcess(0)
         } catch (failure: Throwable) {
-            failure.printStackTrace()
+            System.err.print(failure.stackTraceToString())
             exitProcess(1)
         }
     }

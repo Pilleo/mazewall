@@ -1,7 +1,7 @@
 ---
 title: "Clear existing shared-test and enforcer test Detekt errors without weakening native verification"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -25,6 +25,10 @@ Focused descriptor-guard verification reveals17 shared-test and22 enforcer test 
 `:detektSharedTest` reports zero errors. The Enforcer analysis found three remaining errors in the historical fixture set, all in the no-new-privileges test doubles in `PureJavaBpfEngineReproductionTest`. The doubles now handle the sealed command cases explicitly, and all seven focused tests and Enforcer test formatting passed. The updated Enforcer report has zero errors in the historical fixture set.
 
 `:enforcer:detektTest` still reports 12 errors in the newer confined-helper, prepared-close and Landlock, packaged scoping, and process-filter installer fixtures. Keep this item open until the combined test analysis passes.
+
+## Verification (2026-12-04)
+
+The twelve remaining Enforcer test Detekt errors were removed across eight fixtures. The changes preserve exhaustive command handling, failure causes, interruption, existing assertions, and the original cleanup owners. Both `:detektSharedTest` and `:enforcer:detektTest` report zero errors, Enforcer test formatting passed, and the seven affected test classes report 251 cases with zero failures, errors, or skips.
 
 ---
 <!-- id: issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek  file: issue-20261009-043520-499-clear-existing-shared-test-and-enforcer-test-detek.md -->
