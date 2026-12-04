@@ -39,11 +39,7 @@ public open class PortalCheckTask : DefaultTask() {
         val configured = serviceIds.get()
         if (configured.isEmpty()) return
         val archive = workerArchive.get().asFile.toPath()
-        val digest = workerDigest
-            .get()
-            .asFile
-            .readText()
-            .trim()
+        val digest = readWorkerBundleDigest(workerDigest.get().asFile.toPath())
         val scratch = Files.createTempDirectory(temporaryDir.toPath(), "preflight-")
         AutoCloseable { check(scratch.toFile().deleteRecursively()) { "failed to retire portal preflight directory $scratch" } }.use { _ ->
             val bundle = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(archive, digest), scratch)

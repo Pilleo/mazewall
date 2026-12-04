@@ -103,6 +103,63 @@ class PortalWorkerBundleCacheFunctionalTest {
         }
     }
 
+    @Test
+    fun `worker metadata and portal check bound and validate the same digest sidecar`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("worker.zip.sha256")
+        bundleTask(archive, digest).bundle()
+        val expectedDigest = digest.readText().trim()
+        val output = root.resolve("resources")
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        val registration = PortalServiceRegistration(
+            "service",
+            "fixture.Service",
+            "fixture.Implementation",
+            "group",
+            PortalInstanceMode.STATELESS,
+            "profile",
+            "artifact",
+        )
+        val task = project.tasks.register("workerMetadata", PublishPortalWorkerArtifactMetadataTask::class.java).get().apply {
+            registrations.set(listOf(registration))
+            archiveFile.set(archive.toFile())
+            digestFile.set(digest.toFile())
+            outputDirectory.set(output.toFile())
+        }
+        task.publish()
+
+        val check = project.tasks.register("portalCheck", PortalCheckTask::class.java).get().apply {
+            serviceIds.set(listOf("service"))
+            workerArchive.set(archive.toFile())
+            workerDigest.set(digest.toFile())
+        }
+
+        digest.writeText(" \t" + expectedDigest.uppercase() + "\r\n" + " ".repeat(4096 - 68))
+        task.publish()
+        val index = output.resolve("META-INF/mazewall/portal/worker-artifacts.index")
+        val prior = Files.readAllBytes(index)
+
+        for ((contents, diagnostic) in listOf(
+            expectedDigest + " ".repeat(4096 - 63) to "exceeds 4096 bytes",
+            "x" + expectedDigest.drop(1) to "64 hexadecimal characters",
+            "\u00A0$expectedDigest" to "64 hexadecimal characters",
+        )) {
+            digest.writeText(contents)
+            for (validate in listOf(task::publish, check::verify)) {
+                val failure = assertThrows(IllegalArgumentException::class.java) { validate() }
+                assertTrue(failure.message.orEmpty().contains(diagnostic), failure.message)
+                assertTrue(failure.message.orEmpty().contains("worker.zip.sha256"), failure.message)
+            }
+            assertArrayEquals(prior, Files.readAllBytes(index))
+        }
+
+        URLClassLoader(arrayOf(output.toUri().toURL()), null).use { loader ->
+            val artifact = PortalWorkerArtifactCatalog.load(loader, root.resolve("cache")).getValue("artifact")
+            assertEquals(expectedDigest, artifact.sha256)
+            assertArrayEquals(Files.readAllBytes(archive), Files.readAllBytes(artifact.path))
+        }
+    }
+
     private fun bundleTask(
         archive: Path,
         digest: Path,

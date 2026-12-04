@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 922
+*Total Active Issues:* 304 | *Total Resolved Issues:* 923
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-184417-621](resolved/issue-20261204-184417-621-bound-portal-worker-digest-sidecar-reads.md) | Bound Portal worker digest sidecar reads | high | portal-codegen |
 | Archived [issue-20261204-184312-137](resolved/issue-20261204-184312-137-reject-unpaired-surrogates-in-portal-metadata.md) | Reject unpaired surrogates in Portal metadata | high | portal-runtime |
 | Archived [issue-20261204-184223-283](resolved/issue-20261204-184223-283-preflight-portal-worker-artifact-catalogs-before-c.md) | Preflight Portal worker artifact catalogs before caching | high | portal-runtime |
 | Archived [issue-20261204-184048-968](resolved/issue-20261204-184048-968-unify-portal-worker-artifact-key-validation.md) | Unify Portal worker artifact key validation | high | portal-runtime |
