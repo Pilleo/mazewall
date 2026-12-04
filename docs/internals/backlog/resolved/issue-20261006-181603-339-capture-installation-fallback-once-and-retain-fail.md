@@ -1,7 +1,7 @@
 ---
 title: "Capture installation fallback once and retain failed-stage evidence"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -40,6 +40,10 @@ C3: fallback is reread across native stages and receipt construction, allowing c
 - Fresh-JVM allow-list checks initially exposed cold progress/failure classes loading after restrictive installation. Added both classes to the existing preloading closure; the two actual-kernel `AllowListTest` cases then passed without granting additional paths or syscalls.
 - `./gradlew build integrationTest integrationTestFreshJvm` passed: 272 tasks, 81 executed, 191 up-to-date. Full caller-mapped Docker gate passed in 48s. Fresh packaged Java/Kotlin consumer/scope compiles and dependency-lock refresh passed.
 - Application-owned capability/native-engine/runtime snapshots, full CET outcomes, and failed-worker quarantine/retirement remain C3/C7 work. This issue stays open for repository review.
+
+## Verification (2026-12-04)
+
+The existing attempt-scoped fallback and receipt evidence were reverified with 32 host cases across `CapturedInstallationFallbackTest`, `InstallationReceiptTest`, `RequiredInstallationReceiptTest`, and `InstallationReceiptMatrixTest`. All four native `AllowListTest` cases also ran and passed in `:enforcer:integrationTestFreshJvm` on the BASELINE lane. The host cases cover mutations during native/probe stages and preserve the original failure and irreversible stage evidence. The native cases exercise receipt construction after the restrictive filter is installed. There were zero failures, errors, or skips.
 
 ---
 <!-- id: issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail  file: issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail.md -->
