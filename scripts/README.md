@@ -8,5 +8,8 @@
 
 The [retired orchestrator](run_orchestrator.sh) and [Paperclip loop](run_paperclip_loop.sh)
 print migration guidance and exit. Use `./scripts/adkw` for local backlog work.
+Run `./scripts/adkw check-backlog` after adjusting issue files or their index.
+The ADK compile and test commands invoke Gradle for a selected module. For shell
+and Python changes, run the owning regression from [the script tests](tests/).
 The [supervisor ACK repeat script](repeat_supervisor_ack.init.gradle) owns its
 diagnostic task registration.

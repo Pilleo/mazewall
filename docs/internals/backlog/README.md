@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 317 | *Total Resolved Issues:* 896
+*Total Active Issues:* 316 | *Total Resolved Issues:* 897
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -682,7 +682,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli](issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md) | Eliminate Tier E CPU-global perf tracepoint sampling | high | profiler |
 | [issue-20260922-214822-357-tier-e-hybrid-coverage-recovery-and-transport-meas](issue-20260922-214822-357-tier-e-hybrid-coverage-recovery-and-transport-meas.md) | Tier E hybrid coverage recovery and transport measurement | high | profiler |
 | [issue-20260923-235327-744-qualify-real-tier-e-guest-host-pid-reuse-against-a](issue-20260923-235327-744-qualify-real-tier-e-guest-host-pid-reuse-against-a.md) | Qualify real Tier E guest-host PID reuse against a rootful collector | high | profiler |
-| [issue-20260923-235424-297-remove-misleading-adk-compile-and-delivery-guard-w](issue-20260923-235424-297-remove-misleading-adk-compile-and-delivery-guard-w.md) | Remove misleading ADK compile and delivery guard wiring | high | core |
+| Archived [issue-20260923-235424-297-remove-misleading-adk-compile-and-delivery-guard-w](resolved/issue-20260923-235424-297-remove-misleading-adk-compile-and-delivery-guard-w.md) (resolved 2026-12-04) | Remove misleading ADK compile and delivery guard wiring | high | core |
 | [issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test](issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) | Prevent root-owned outputs from containerized tests and Tier E gates | high | testing |
 | [issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema](issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema.md) | Move active Tier E experiment controllers and remaining analysis to typed Kotlin tooling | high | core |
 | [issue-019-refactor-profiler-daemon-to-use-coroutines-structured-concur](code_health/issue-019-refactor-profiler-daemon-to-use-coroutines-structured-concur.md) | Refactor Profiler Daemon to use Coroutines (Structured Concurrency) | low | profiler |
