@@ -1036,6 +1036,62 @@ class ProcessBrokerIntegrationTest {
     }
 
     @Test
+    fun `failed replacement readiness spends the permit while two losses contend`() {
+        val receipts = ChildReceipts()
+        val replacementEntered = CountDownLatch(1)
+        val releaseReplacement = CountDownLatch(1)
+        val launcher = object : ProcessLauncher by receipts {
+            override fun startProcess(
+                args: List<String>,
+                redirectErrorStream: Boolean,
+                preparation: io.mazewall.platform.process.JvmLaunchPreparation,
+            ): Process {
+                if (receipts.children.size != 2) return receipts.startProcess(args, redirectErrorStream, preparation)
+                replacementEntered.countDown()
+                check(releaseReplacement.await(5, TimeUnit.SECONDS))
+                val child = receipts.startProcess(args, redirectErrorStream, preparation)
+                // End the actual process before the broker can authorize or publish it.
+                child.destroyForcibly()
+                return child
+            }
+        }
+        val policy = PortalBrokerPolicy(restartBudget = PortalRestartBudget(1, java.time.Duration.ofMinutes(1)))
+        ProcessBroker(launcher = launcher, policy = policy, limits = PortalRuntimeLimits(workers = 2)).use { broker ->
+            broker.start()
+            val originals = receipts.children.toList()
+            assertEquals(2, originals.size)
+            broker.crashIdleWorkerProcess()
+            broker.crashIdleWorkerProcess()
+            originals.forEach { it.onExit().get(5, TimeUnit.SECONDS) }
+            val start = CountDownLatch(1)
+            val calls = (1..2).map { callId ->
+                CompletableFuture.supplyAsync {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    assertThrows(PortalCallException::class.java) { broker.echo("failed call $callId") }
+                }
+            }
+            try {
+                start.countDown()
+                assertTrue(replacementEntered.await(5, TimeUnit.SECONDS))
+                assertEquals(2, receipts.children.size)
+                calls.forEach { assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, it.get(5, TimeUnit.SECONDS).evidence) }
+            } finally {
+                releaseReplacement.countDown()
+            }
+
+            awaitCondition(description = "second retired worker cannot exceed the consumed restart budget") {
+                broker.lifecycleState() is ProcessBrokerLifecycle.Failed
+            }
+            val refused = assertThrows(PortalCallException::class.java) { broker.echo("no worker") }
+            assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
+            assertTrue(refused.message.orEmpty().contains("restart budget"))
+            assertEquals(3, receipts.children.size)
+            assertTrue(receipts.children.none(Process::isAlive))
+            assertEquals(0, broker.idleSize())
+        }
+    }
+
+    @Test
     fun `close destroys checked-out workers instead of orphaning them`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
         val receipts = ChildReceipts()
