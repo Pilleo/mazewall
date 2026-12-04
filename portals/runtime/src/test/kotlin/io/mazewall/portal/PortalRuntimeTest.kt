@@ -83,9 +83,11 @@ class PortalRuntimeTest {
     }
 
     @Test
-    fun `overlapping stateful invocation rejects before body entry and cannot pass terminal loss`() {
+    fun `stateful admission and terminal loss apply across services in the same group`() {
         val gate = PortalStatefulInvocationGate()
         val manifest = sampleManifest("worker")
+        val sameGroup = manifest.copy(serviceId = PortalServiceId("second"))
+        val otherGroup = sameGroup.copy(isolationGroup = "independent")
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val extraCalls = AtomicInteger()
@@ -99,13 +101,16 @@ class PortalRuntimeTest {
                     }
                 }
                 check(entered.await(5, TimeUnit.SECONDS))
-                val refused = assertThrows(PortalCallException::class.java) { gate.invoke(manifest) { extraCalls.incrementAndGet() } }
+                val refused = assertThrows(PortalCallException::class.java) { gate.invoke(sameGroup) { extraCalls.incrementAndGet() } }
                 assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
                 assertEquals(0, extraCalls.get())
+                assertEquals("independent", gate.invoke(otherGroup) { "independent" })
                 release.countDown()
                 assertThrows(java.util.concurrent.ExecutionException::class.java) { active.get(5, TimeUnit.SECONDS) }
-                assertThrows(PortalStateLostException::class.java) { gate.invoke(manifest) { extraCalls.incrementAndGet() } }
+                assertThrows(PortalStateLostException::class.java) { gate.invoke(sameGroup) { extraCalls.incrementAndGet() } }
                 assertEquals(0, extraCalls.get())
+                assertEquals(PortalServiceHealthState.STATE_LOST, gate.health(sameGroup).state)
+                assertEquals(PortalServiceHealthState.AVAILABLE, gate.health(otherGroup).state)
             } finally {
                 release.countDown()
             }
