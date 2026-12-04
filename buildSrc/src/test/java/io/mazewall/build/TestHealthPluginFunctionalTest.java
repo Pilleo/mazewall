@@ -14,11 +14,13 @@ public final class TestHealthPluginFunctionalTest {
     private TestHealthPluginFunctionalTest() {}
 
     public static void main(String[] args) throws Exception {
+        verifyMalformedAggregate();
         verifyRelocatedCache();
     }
 
     static void verify() {
         try {
+            verifyMalformedAggregate();
             Path root = Files.createTempDirectory("test-health-plugin-");
             Files.writeString(root.resolve("settings.gradle"), "rootProject.name = 'fixture'\n");
             Files.writeString(root.resolve("build.gradle"), """
@@ -173,6 +175,32 @@ public final class TestHealthPluginFunctionalTest {
             verifyRelocatedCache();
         } catch (Exception failure) {
             throw new AssertionError("Test-health Gradle wiring contract failed", failure);
+        }
+    }
+
+    private static void verifyMalformedAggregate() throws Exception {
+        Path root = Files.createTempDirectory("test-health-malformed-");
+        try {
+            Path fragments = Files.createDirectory(root.resolve("fragments"));
+            Path report = root.resolve("aggregate.json");
+            String invocation = "current";
+            Files.writeString(fragments.resolve("valid.json"),
+                "{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\"}");
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(true, Files.isRegularFile(report));
+
+            Files.writeString(fragments.resolve("malformed.json"), "{}");
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("The aggregator accepted a malformed fragment");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains("Malformed test-health fragment"));
+            }
+            if (Files.exists(report)) throw new AssertionError("Malformed input left the old aggregate visible");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
         }
     }
 

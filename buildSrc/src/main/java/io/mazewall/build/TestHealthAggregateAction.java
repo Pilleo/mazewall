@@ -49,6 +49,8 @@ public final class TestHealthAggregateAction implements Action<Task> {
     }
 
     static void aggregate(File fragments, File output, List<String> expectedTasks, String invocationToken) throws IOException {
+        var aggregate = output.toPath();
+        Files.deleteIfExists(aggregate);
         List<String> reports = new ArrayList<>();
         Set<String> executed = new HashSet<>();
         Set<String> staleTasks = new HashSet<>();
@@ -73,7 +75,6 @@ public final class TestHealthAggregateAction implements Action<Task> {
         }
         List<String> absent = expectedTasks.stream().filter(task -> !executed.contains(task)).sorted().toList();
         if (!staleTasks.isEmpty()) {
-            Files.deleteIfExists(output.toPath());
             throw new IllegalStateException(
                 "Stale test-health fragments from another build invocation: current tasks "
                     + executed.stream().sorted().toList()
@@ -88,13 +89,22 @@ public final class TestHealthAggregateAction implements Action<Task> {
             + "],\n  \"cachedOrNotExecutedTasks\": ["
             + absent.stream().map(TestHealthAggregateAction::quote).collect(java.util.stream.Collectors.joining(", "))
             + "]\n}\n";
-        Files.createDirectories(output.toPath().getParent());
-        var temporary = Files.createTempFile(output.toPath().getParent(), output.getName(), ".tmp");
-        Files.writeString(temporary, json, StandardCharsets.UTF_8);
+        Files.createDirectories(aggregate.getParent());
+        var temporary = Files.createTempFile(aggregate.getParent(), output.getName(), ".tmp");
         try {
-            Files.move(temporary, output.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException unsupported) {
-            Files.move(temporary, output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(temporary, json, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, aggregate, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, aggregate, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException failure) {
+            try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException | RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
         }
     }
 
