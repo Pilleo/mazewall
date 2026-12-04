@@ -146,7 +146,12 @@ class ResultsTest(unittest.TestCase):
     def suite(self, name, *, skipped=0, cases=1, filename=None):
         (self.path / (filename or f"TEST-{name}.xml")).write_text(
             f'<testsuite name="{name}" tests="{cases}" failures="0" errors="0" skipped="{skipped}">'
-            + "".join(f'<testcase classname="{name}" name="case{i}"/>' for i in range(cases))
+            + "".join(
+                f'<testcase classname="{name}" name="case{i}">'
+                + ("<skipped/>" if i < skipped else "")
+                + "</testcase>"
+                for i in range(cases)
+            )
             + "</testsuite>"
         )
 
@@ -186,7 +191,7 @@ class ResultsTest(unittest.TestCase):
     def test_baseline_disjoint_and_missing(self):
         with self.assertRaises(ValueError):
             results.verify("baseline", self.path)
-        self.suite("ordinary", skipped=1)
+        self.suite("ordinary", skipped=1, cases=2)
         results.verify("baseline", self.path)
         target = self.path / "TEST-ordinary.xml"
         target.write_text(target.read_text().replace('failures="0"', 'failures="1"'))
@@ -197,6 +202,22 @@ class ResultsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             results.verify("baseline", self.path)
 
+    def test_baseline_requires_accurate_skips_and_at_least_one_executed_case(self):
+        self.suite("only-skips", skipped=1)
+        with self.assertRaisesRegex(ValueError, "no executed baseline testcase"):
+            results.verify("baseline", self.path)
+
+        self.suite("ordinary", skipped=1, cases=2)
+        results.verify("baseline", self.path)
+
+        target = self.path / "TEST-ordinary.xml"
+        original = target.read_text()
+        for claimed in ('skipped="0"', 'skipped="2"'):
+            with self.subTest(claimed=claimed):
+                target.write_text(original.replace('skipped="1"', claimed))
+                with self.assertRaisesRegex(ValueError, "inconsistent baseline skips"):
+                    results.verify("baseline", self.path)
+
     def test_rejects_failure_error_empty_and_malformed(self):
         self.all_suites()
         name = next(iter(results.CLASSES))
@@ -206,7 +227,7 @@ class ResultsTest(unittest.TestCase):
             original.replace('failures="0"', 'failures="1"'),
             original.replace('errors="0"', 'errors="1"'),
             original.replace('tests="1"', 'tests="0"'),
-            original.replace('/>', '><failure/></testcase>'),
+            original.replace('</testcase>', '<failure/></testcase>'),
             '<testsuite',
         ):
             target.write_text(mutation)

@@ -91,6 +91,7 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         raise ValueError("no test result XML")
     seen = set()
     retained = []
+    baseline_executed = 0
     for path in paths:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as source:
@@ -114,6 +115,10 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
                 raise ValueError(f"empty, inconsistent or failed baseline suite: {path.name}")
             if any(case.find(tag) is not None for case in cases for tag in ("failure", "error")):
                 raise ValueError(f"failed baseline testcase: {path.name}")
+            skipped = sum(case.find("skipped") is not None for case in cases)
+            if skipped != counts["skipped"]:
+                raise ValueError(f"inconsistent baseline skips: {path.name}")
+            baseline_executed += len(cases) - skipped
             continue
         if since_ns is None or info.st_mtime_ns < since_ns:
             raise ValueError(f"stale test result: {path.name}")
@@ -131,6 +136,8 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         names = [case.get("name") for case in cases]
         if any(not name for name in names) or len(names) != len(set(names)):
             raise ValueError(f"ambiguous testcase identity: {path.name}")
+    if mode == "baseline" and baseline_executed == 0:
+        raise ValueError("no executed baseline testcase")
     if mode == "confined" and seen != CLASSES:
         raise ValueError("missing confined suite: " + ", ".join(sorted(CLASSES - seen)))
     if mode == "confined" and copy_to is not None:
