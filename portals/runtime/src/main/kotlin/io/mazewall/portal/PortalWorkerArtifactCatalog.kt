@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import java.net.URL
 import java.nio.file.Path
 
 /**
@@ -42,7 +43,7 @@ public object PortalWorkerArtifactCatalog {
                     require(keys.add(key)) { "portal worker artifact index has duplicate artifact key: $key" }
                 }
         }
-        return keys.sorted().associateWith { key ->
+        val resolved = keys.sorted().associateWith { key ->
             val resourceName = "$RESOURCE_ROOT/$key"
             val resources = loader.getResources(resourceName).toList()
             require(resources.size == 1) {
@@ -51,9 +52,17 @@ public object PortalWorkerArtifactCatalog {
             val (bundleResource, digest) = decode(PortalCatalogResource.read(resources.single(), "portal worker artifact"))
             val bundles = loader.getResources(bundleResource).toList()
             require(bundles.size == 1) { "portal worker bundle $bundleResource must resolve exactly once, found ${bundles.size}" }
-            WorkerArtifactResourceMaterializer.materialize(bundles.single(), digest, cacheDirectory)
+            ResolvedArtifact(bundles.single(), digest)
+        }
+        return resolved.mapValues { (_, artifact) ->
+            WorkerArtifactResourceMaterializer.materialize(artifact.resource, artifact.digest, cacheDirectory)
         }
     }
+
+    private class ResolvedArtifact(
+        val resource: URL,
+        val digest: String,
+    )
 
     /** Encodes a stable resource record emitted by the code-generation plugin. */
     public fun encodeResource(

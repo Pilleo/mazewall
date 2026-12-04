@@ -180,6 +180,46 @@ class PortalServiceManifestTest {
     }
 
     @Test
+    fun `worker artifact catalog preflights every indexed record before writing the cache`() {
+        val content = "opaque worker resource"
+        val hash = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(content.toByteArray())
+        val digest = java.util.HexFormat
+            .of()
+            .formatHex(hash)
+        val name = "META-INF/mazewall/portal/worker-bundles/$digest.zip"
+        val artifact = temporaryDir.resolve(name)
+        artifact.parent.createDirectories()
+        artifact.writeText(content)
+        val artifactResources = temporaryDir.resolve("META-INF/mazewall/portal/worker-artifacts").createDirectories()
+        val record = PortalWorkerArtifactCatalog.encodeResource(name, digest)
+        artifactResources.resolve("a-valid").writeText(record)
+        artifactResources.resolveSibling("worker-artifacts.index").writeText("a-valid\nz-missing\n")
+        val cache = temporaryDir.resolve("cache")
+
+        URLClassLoader(arrayOf(temporaryDir.toUri().toURL()), null).use { loader ->
+            val failure = assertThrows(IllegalArgumentException::class.java) { PortalWorkerArtifactCatalog.load(loader, cache) }
+            assertTrue(failure.message.orEmpty().contains("z-missing"), failure.message)
+            assertTrue(Files.notExists(cache), "the first record must not create cache entries before catalog preflight")
+        }
+
+        artifactResources.resolve("z-missing").writeText(record)
+        URLClassLoader(arrayOf(temporaryDir.toUri().toURL()), null).use { loader ->
+            val artifacts = PortalWorkerArtifactCatalog.load(loader, cache)
+            assertEquals(setOf("a-valid", "z-missing"), artifacts.keys)
+            val loaded = artifacts.getValue("a-valid")
+            assertEquals(loaded, artifacts.getValue("z-missing"))
+            assertEquals(digest, loaded.sha256)
+            assertEquals(
+                content,
+                java.nio.file.Files
+                .readString(loaded.path),
+            )
+        }
+    }
+
+    @Test
     fun `runtime configuration discovers generated manifest and worker artifact together`() {
         val content = "opaque worker resource"
         val digest = java.security.MessageDigest

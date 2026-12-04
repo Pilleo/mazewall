@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 920
+*Total Active Issues:* 304 | *Total Resolved Issues:* 921
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261204-184223-283](resolved/issue-20261204-184223-283-preflight-portal-worker-artifact-catalogs-before-c.md) | Preflight Portal worker artifact catalogs before caching | high | portal-runtime |
 | Archived [issue-20261204-184048-968](resolved/issue-20261204-184048-968-unify-portal-worker-artifact-key-validation.md) | Unify Portal worker artifact key validation | high | portal-runtime |
 | Archived [issue-20261204-183944-585](resolved/issue-20261204-183944-585-report-portal-worker-bundle-staging-cleanup-failur.md) | Report Portal worker bundle staging cleanup failures | high | portal-runtime |
 | Archived [issue-20261204-183644-791](resolved/issue-20261204-183644-791-verify-extracted-portal-worker-bundles-before-publ.md) | Verify extracted Portal worker bundles before publication | high | portal-runtime |
