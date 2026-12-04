@@ -48,6 +48,23 @@ confined_lane_blocker() {
   return 1
 }
 
+# The runner image has no checkout inputs.
+build_runner_image() (
+  local root=$1 containerfile_sha=$2 engine=$3 context
+  shift 3
+  local -a options=()
+  if [[ "$engine" == podman ]]; then
+    options+=(--pull=missing --cache-from=mazewall-test-runner)
+  fi
+  context=$(mktemp -d)
+  trap 'rm -rf -- "$context"' EXIT
+  cp -- "$root/infra/dev/Containerfile" "$context/Containerfile"
+  # With Docker, an external Buildx selection can bypass the pinned daemon.
+  BUILDX_BUILDER=default "$@" build "${options[@]}" \
+    --label "io.mazewall.containerfile.sha256=$containerfile_sha" \
+    -t mazewall-test-runner -f "$context/Containerfile" "$context"
+)
+
 run_confined_build_lane() {
   local canonical_root containerfile_sha image_sha image_id project_key toolchain_key confined_gradle_home
   local -a docker_cmd=(docker --host unix:///var/run/docker.sock)
@@ -56,9 +73,7 @@ run_confined_build_lane() {
   image_sha=$("${docker_cmd[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
   if [[ "$image_sha" != "$containerfile_sha" ]]; then
     echo "==> Building mazewall-test-runner image for CONFINED kernel lane..."
-    "${docker_cmd[@]}" build \
-      --label "io.mazewall.containerfile.sha256=$containerfile_sha" \
-      -t mazewall-test-runner -f "$canonical_root/infra/dev/Containerfile" "$canonical_root"
+    build_runner_image "$canonical_root" "$containerfile_sha" docker "${docker_cmd[@]}"
   fi
   image_id=$("${docker_cmd[@]}" image inspect --format '{{.Id}}' mazewall-test-runner)
   project_key=$(printf '%s' "$canonical_root" | sha256sum | cut -c1-12)
