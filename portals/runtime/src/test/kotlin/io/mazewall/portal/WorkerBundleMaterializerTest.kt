@@ -99,6 +99,23 @@ class WorkerBundleMaterializerTest {
     }
 
     @Test
+    fun `bundle without worker libraries leaves only the previous verified cache entry`() {
+        val valid = zipOf("lib/worker.jar" to byteArrayOf(1))
+        val artifact = PortalWorkerArtifact(valid, sha256(valid))
+        val cache = root.resolve("cache")
+        val previous = WorkerBundleMaterializer.materialize(artifact, cache)
+        val invalid = zipOf("metadata.txt" to byteArrayOf(2))
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(invalid, sha256(invalid)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("lib directory"), failure.message)
+        assertTrue(Files.list(cache).use { it.toList() } == listOf(previous.directory))
+        assertTrue(WorkerBundleMaterializer.materialize(artifact, cache) == previous)
+    }
+
+    @Test
     fun `rejects bundles with too many entries without publishing them`() {
         val artifact = zipOf(*(0..256).map { "lib/$it.jar" to byteArrayOf(it.toByte()) }.toTypedArray())
         val cache = Files.createTempDirectory("portal-cache")

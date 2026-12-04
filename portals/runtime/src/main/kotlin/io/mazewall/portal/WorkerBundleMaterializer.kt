@@ -40,8 +40,12 @@ public object WorkerBundleMaterializer {
         try {
             extractBundle(source, staging)
             Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase())
-            publish(staging, destination, artifact.sha256)
-            return verifiedMaterialization(source, destination, artifact.sha256)
+            verifiedMaterialization(source, staging, artifact.sha256)
+            return if (publish(staging, destination, artifact.sha256)) {
+                materializedBundle(destination, artifact.sha256)
+            } else {
+                verifiedMaterialization(source, destination, artifact.sha256)
+            }
         } catch (failure: Throwable) {
             staging.toFile().deleteRecursively()
             throw failure
@@ -105,16 +109,18 @@ public object WorkerBundleMaterializer {
         staging: Path,
         destination: Path,
         digest: String,
-    ) {
+    ): Boolean {
         try {
             try {
                 Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(staging, destination)
             }
+            return true
         } catch (_: java.nio.file.FileAlreadyExistsException) {
             verifiedPublishedBundle(destination, digest)
             staging.toFile().deleteRecursively()
+            return false
         }
     }
 
