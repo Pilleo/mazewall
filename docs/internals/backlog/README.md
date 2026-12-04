@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 312 | *Total Resolved Issues:* 901
+*Total Active Issues:* 311 | *Total Resolved Issues:* 902
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -405,7 +405,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261031-143810-764](issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c.md) | Fix cold Spring verification and reduce CI cache churn | high | core |
 | [issue-20261030-225329-595](issue-20261030-225329-595-replace-pitch-only-measurements-with-optional-glob.md) | Replace pitch-only measurements with optional global benchmark workflow | medium | core |
 | [issue-20261030-220307-069](issue-20261030-220307-069-keep-initial-integration-clone-diagnostics-in-dura.md) | Keep initial integration clone diagnostics in durable evidence | low | core |
-| [issue-20261030-203016-468](issue-20261030-203016-468-retain-producer-and-legacy-integration-failure-rep.md) | Retain producer and legacy integration failure reports | medium | core |
+| Archived [issue-20261030-203016-468](resolved/issue-20261030-203016-468-retain-producer-and-legacy-integration-failure-rep.md) (resolved 2026-12-04) | Retain producer and legacy integration failure reports | medium | core |
 | [issue-20261030-160604-049](issue-20261030-160604-049-make-optional-integration-ci-single-pass-and-diagn.md) | Make optional integration CI single pass and diagnosable | high | core |
 | [issue-20261030-144907-661](issue-20261030-144907-661-cancel-live-incident-http-requests-at-the-agent-de.md) | Cancel live incident HTTP requests at the agent deadline | high | integrations |
 | [issue-20261030-144907-939](issue-20261030-144907-939-keep-measured-spring-candidate-stdout-separate-fro.md) | Keep measured Spring candidate stdout separate from diagnostics | high | integrations |

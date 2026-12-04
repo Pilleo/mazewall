@@ -1,7 +1,7 @@
 ---
 title: "Retain producer and legacy integration failure reports"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -32,9 +32,13 @@ acceptance is printed only after collection succeeds.
 
 Real failing cloned-JUnit and multi-module alias/error regressions passed. Hosted
 [run41126859334](https://github.com/Pilleo/mazewall/actions/runs/41126859334) and
-[current qualification](issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md) retain32producer/legacy XML reports with169passing cases
+[current qualification](../issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md) retain32producer/legacy XML reports with169passing cases
 plus HTML. No workflow expansion, dependency, budget or test-selection change.
 Open pending managed landing; no merge or package publication.
+
+## Verification (2026-12-04)
+
+Ran all 11 `ConsumerFixtureTest` cases through `:consumerHarnessTest` in the current checkout with zero failures, errors, or skips. The suite includes an actual JUnit failure in a disposable producer clone, checks XML and HTML retained outside that clone, and proves multi-module collection continues after a retention refusal without masking the original failure. The integrated collector uses the existing upload rule. The hosted artifact inventory above records the earlier CI qualification.
 
 ---
 <!-- id: issue-20261030-203016-468-retain-producer-and-legacy-integration-failure-rep  file: issue-20261030-203016-468-retain-producer-and-legacy-integration-failure-rep.md -->
