@@ -946,9 +946,13 @@ class ProcessBrokerIntegrationTest {
     }
 
     @Test
-    fun `stateful timeout retires worker without recreating guest state`() {
+    fun `stateful timeout never recreates guest state even with a restart budget`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON)).use { broker ->
+        val policy = PortalBrokerPolicy(
+            instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
+            restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1)),
+        )
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), policy = policy).use { broker ->
             broker.start()
             val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
             val failed = assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
