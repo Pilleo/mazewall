@@ -101,7 +101,7 @@ PRT-01 has JDK 25 evidence for harmless cross-process signal refusal and
 same-worker delivery, interruption, and GC.
 [PRT-01 resolution](issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md)
 
-[PRT-02](../issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
+[PRT-02](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md)
 has a real broker integration control for retention after a retryable cleanup
 failure. The [PRT-04 resolution](issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) verifies one close deadline
 across maintenance and worker reaps, with retry of the same retained owners.

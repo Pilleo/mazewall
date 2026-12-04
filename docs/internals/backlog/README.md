@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 347 | *Total Resolved Issues:* 866
+*Total Active Issues:* 346 | *Total Resolved Issues:* 867
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -235,7 +235,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235251-822](resolved/issue-20261103-235251-822-keep-autonomous-hotspot-deadline-enforcement-activ.md) | Keep autonomous HotSpot deadline enforcement active through finishing | medium | profiler |
 | Archived [issue-20261103-235252-265](resolved/issue-20261103-235252-265-reject-duplicate-decoded-keys-at-the-hotspot-kotli.md) | Reject duplicate decoded keys at the HotSpot Kotlin wire boundary | medium | profiler |
 | Archived [issue-20261103-235252-762](resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md) | Isolate cross-process signals in the required Portal worker baseline (resolved 2026-12-03) | high | portal-runtime |
-| [issue-20261103-235253-262](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) | Retain replacement worker ownership across broker close races | high | portal-runtime |
+| Archived [issue-20261103-235253-262](resolved/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) | Retain replacement worker ownership across broker close races (resolved 2026-12-04) | high | portal-runtime |
 | Archived [issue-20261103-235253-722](resolved/issue-20261103-235253-722-reject-fifo-portal-grants-without-blocking-before-.md) | Reject FIFO Portal grants without blocking before file-type validation (resolved 2026-11-21) | medium | portal-runtime |
 | Archived [issue-20261103-235254-202](resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) | Dispatch legal Object-name Portal service overloads to the guest (resolved 2026-11-21) | high | portal-runtime |
 | Archived [issue-20261103-235254-619](resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md) | Preserve fatal failures during Portal declared-exception reconstruction (resolved 2026-11-21) | medium | portal-runtime |

@@ -1,7 +1,7 @@
 ---
 title: "Retain replacement worker ownership across broker close races"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "portal-runtime"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: HIGH]: Retain replacement worker ownership across broker close races
 
 **Context:**
-Repository-wide review, 2026-11-04: [PRT-02](../reviews/2026-11-04-repository-review-findings.md#prt-02). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [PRT-02](../../reviews/2026-11-04-repository-review-findings.md#prt-02). The original review identified a gap in replacement ownership during broker close.
 
 **P1 · lifecycle/concurrency · NEW expansion of an existing ownership invariant · high source confidence · release boundary: Portal runtime**
 
@@ -49,6 +49,11 @@ the first close reports the original failure, both children are reaped, and
 the retry closes only the retained listener. The replacement and initial
 startup rollback controls, runtime unit tests, ABI validation and lint also
 passed on JDK 25.
+
+**Requalification (2026-12-04):** The fix landed in `b637d73b1`. The real-child
+test `replacement rejected during close remains owned after a retryable cleanup failure`
+passed again on JDK 25. The fix is also an ancestor of the candidate used for the
+[Portal usage and shutdown qualification](issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md#repository-review-acceptance-links--2026-11-04-p13).
 
 ---
 <!-- id: issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-  file: issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md -->
