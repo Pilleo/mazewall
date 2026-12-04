@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 324 | *Total Resolved Issues:* 889
+*Total Active Issues:* 323 | *Total Resolved Issues:* 890
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -429,7 +429,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261025-223944-611](issue-20261025-223944-611-qualify-owned-koog-tools-inside-deterministic-real.md) | Qualify owned Koog tools inside deterministic real agent loops | high | integrations |
 | [issue-20261025-121925-834](issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md) | Await execution end before reusing single admission demo domain | high | demos |
 | [issue-20261025-111413-642](issue-20261025-111413-642-publish-final-report-lifecycle-state-only-after-ac.md) | Publish final report lifecycle state only after actual owner close | high | demos |
-| [issue-20261025-111426-953](issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md) | Declare Clang BPF prerequisites for source built core quickstart | high | docs |
+| Archived [issue-20261025-111426-953](resolved/issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md) (resolved 2026-12-04) | Declare Clang BPF prerequisites for source built core quickstart | high | docs |
 | [issue-20261025-010324-590](issue-20261025-010324-590-make-core-koog-and-spring-examples-independently-r.md) | Make core Koog and Spring examples independently runnable and copyable | high | demos |
 | Archived [issue-20261024-153357-714](resolved/issue-20261024-153357-714-qualify-published-koog-to-spring-security-and-jdbc.md) | Qualify published Koog to Spring Security and JDBC invocation | high | integrations |
 | [issue-20261021-115502-293](issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md) | Require path-gated agentless Go tests and vulnerability checks in CI | high | ci |

@@ -1,7 +1,7 @@
 ---
 title: "Declare Clang BPF prerequisites for source built core quickstart"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "docs"
@@ -51,6 +51,12 @@ finds no Critical, Important or Minor issues in the compiler requirement, probe 
 container-input guidance. The source-bound full optional aggregate also passes on
 `3126b772995c5779c86ebb6706d295f8e44b0af7`, followed by the full build in 5m20s.
 Updated exact-head CI remains required, not a reason to remove the explicit prerequisite.
+
+## Verification (2026-12-04)
+
+The Maven-local installation route now links to the build-time Clang BPF probe before publishing Profiler. The source-built CLI, root demo and presenter guides already carry the prerequisite from the previously reviewed implementation in 3126b7729.
+
+On this checkout the documented exact C compiler probe passed, Gradle executed generateInvocationStateBtf, and runWorkspaceExample executed its approved and denied reads and verified worker/fixture retirement. The existing isolated cold red/green evidence remains the cold-output check. This entry is qualified locally without making a downstream CI or release claim.
 
 ---
 <!-- id: issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c  file: issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md -->

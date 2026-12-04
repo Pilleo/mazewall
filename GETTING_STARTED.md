@@ -141,6 +141,13 @@ Platform, Enforcer, and Profiler artifacts to your local Maven repository:
 ```bash
 git clone https://github.com/Pilleo/mazewall.git
 cd mazewall
+```
+
+Building Profiler from source requires Clang with a BPF backend. Run the
+[compiler probe](demos/cli-demo/README.md#start-here-an-owned-workspace-read)
+from the checkout before publishing:
+
+```bash
 ./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :profiler:publishToMavenLocal
 ```
 

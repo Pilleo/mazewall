@@ -155,7 +155,7 @@ the engineering checks. No Critical or Minor findings were reported.
 
 The user requested remediation of two additional findings on PR559:
 [stale final lifecycle state](issue-20261025-111413-642-publish-final-report-lifecycle-state-only-after-ac.md)
-and [undeclared Clang/BPF source-build prerequisites](issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md).
+and [undeclared Clang/BPF source-build prerequisites](resolved/issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md).
 These are tracked separately with their actual reproductions and unchanged-budget
 corrections. Updated exact-head qualification is required before merge; earlier
 green CI is not used to waive either finding.
