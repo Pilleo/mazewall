@@ -56,9 +56,30 @@ chmod +x "$fixture/compiler/gcc"
 PATH="$fixture/compiler:$PATH" run_fixture compiler_changed
 require_compiled compiler_changed
 
+PATH="$fixture/compiler:$PATH" run_fixture compiler_warm
+rg -q '^> Task :compileVulnerableRop UP-TO-DATE' "$fixture/compiler_warm.log"
+printf '\n# changed wrapper at the same path\n' >> "$fixture/compiler/gcc"
+PATH="$fixture/compiler:$PATH" run_fixture compiler_rewritten
+require_compiled compiler_rewritten
+PATH="$fixture/compiler:$PATH" run_fixture compiler_rewritten_warm
+rg -q '^> Task :compileVulnerableRop UP-TO-DATE' "$fixture/compiler_rewritten_warm.log"
+
+mkdir "$fixture/include-first" "$fixture/include-second"
+printf '#define OVERLAY_VALUE 11\n' > "$fixture/include-first/cache_overlay.h"
+printf '#define OVERLAY_VALUE 22\n' > "$fixture/include-second/cache_overlay.h"
+printf '\n#include <cache_overlay.h>\nint cache_overlay_value = OVERLAY_VALUE;\n' >> "$fixture/enforcer/src/test/c/libvulnerable_rop.c"
+CPATH="$fixture/include-first" run_fixture first_include_path
+require_compiled first_include_path
+CPATH="$fixture/include-first" run_fixture first_include_path_warm
+rg -q '^> Task :compileVulnerableRop UP-TO-DATE' "$fixture/first_include_path_warm.log"
+CPATH="$fixture/include-second" run_fixture second_include_path
+require_compiled second_include_path
+CPATH="$fixture/include-second" run_fixture second_include_path_warm
+rg -q '^> Task :compileVulnerableRop UP-TO-DATE' "$fixture/second_include_path_warm.log"
+
 rm "$fixture/libvulnerable_rop.so"
-run_fixture output_missing
+CPATH="$fixture/include-second" run_fixture output_missing
 require_compiled output_missing
-run_fixture final_warm
+CPATH="$fixture/include-second" run_fixture final_warm
 rg -q '^> Task :compileVulnerableRop UP-TO-DATE' "$fixture/final_warm.log"
-printf 'CET fixture cache: unchanged reuse, source/header invalidation and missing-output rebuild passed.\n'
+printf 'CET fixture cache: unchanged reuse, source/header, compiler and include path invalidation, and missing-output rebuild passed.\n'

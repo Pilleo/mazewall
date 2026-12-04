@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 305 | *Total Resolved Issues:* 908
+*Total Active Issues:* 304 | *Total Resolved Issues:* 909
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -605,7 +605,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl](resolved/issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl.md) (resolved 2026-12-04) | Own Portal broker acquisition and retain failed close resources transactionally | high | core |
 | Archived [issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo](resolved/issue-20261007-180300-646-freeze-portal-runtime-configuration-before-lazy-wo.md) (resolved 2026-12-04) | Freeze Portal runtime configuration before lazy worker startup | high | core |
 | Archived [issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina](resolved/issue-20261007-174835-824-make-stateful-portal-admission-atomic-with-termina.md) (resolved 2026-12-04) | Make stateful Portal admission atomic with terminal state loss | high | core |
-| [issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl](issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl.md) | Reuse unchanged CET fixture compilation with complete local toolchain inputs | high | core |
+| Archived [issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl](resolved/issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl.md) (resolved 2026-12-04) | Reuse unchanged CET fixture compilation with complete local toolchain inputs | high | core |
 | [issue-20261007-153727-017-bind-reviewed-operation-documents-to-trusted-appro](issue-20261007-153727-017-bind-reviewed-operation-documents-to-trusted-appro.md) | Bind reviewed operation documents to trusted approval and exact configured identity | high | core |
 | [issue-20261007-144342-750-serialize-canonical-fixed-scope-policies-with-expl](issue-20261007-144342-750-serialize-canonical-fixed-scope-policies-with-expl.md) | Serialize canonical fixed-scope policies with explicit filesystem intent and strict versioning | high | core |
 | [issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain](issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md) | Enforce exact nested domain transitions and retain observed invocation failure | high | core |

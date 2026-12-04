@@ -1,7 +1,7 @@
 ---
 title: "Reuse unchanged CET fixture compilation with complete local toolchain inputs"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -33,6 +33,10 @@ Performance inspection found compileVulnerableRop is an Exec without declared in
 - Focused existing CET kernel acceptance passed (`run-3745b995e06d`); no new positive CET prerequisite claim is made. One shared merge checkpoint passed in 5m42s, 265 tasks (86 executed, 179 up-to-date), `run-b303371e7eee`, after correcting scaffolded issue membership before the rerun.
 
 This improves local producer reuse and verification selection. It does not claim a shorter full kernel gate or cache native protection evidence. Issue remains open for repository review.
+
+## Verification (2026-12-04)
+
+The executable Gradle fixture now proves that changing an existing compiler wrapper at the same path invalidates the native output, and that switching between two CPATH directories with different effective headers invalidates it again. Each matching warm run reports UP-TO-DATE. The missing-output check now keeps the same effective include path, so the deletion is the only changed input. The full isolated cache regression passed. Kernel test execution and caching were not changed.
 
 ---
 <!-- id: issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl  file: issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl.md -->
