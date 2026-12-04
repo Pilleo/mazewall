@@ -347,9 +347,14 @@ application deliberately copies or grants across the Portal boundary.
 - Values are copied. Host object identity, static fields, DI instances, thread-local
   context and transactions do not cross. Pass required context as explicit bounded
   DTO fields; those fields do not automatically authenticate a caller.
-- `STATELESS` workers still reuse their own service instances and caches. Calls have
-  no worker affinity or per-call reset. Keep request/tenant state local; choose the
-  existing singleton mode deliberately when the application needs retained state.
+- `STATELESS` pools workers. Each worker can reuse its service instances, statics
+  and caches across calls. Calls have no worker affinity, per-call reset or
+  retained-state recovery guarantee. Keep request and tenant state local to the call.
+- `STATEFUL_SINGLETON` keeps one worker-side instance and admits one invocation
+  at a time. If the runtime reports state loss, create a new runtime only after
+  the application has decided how to recover.
+- Instance mode is the only lifetime setting. It cannot be combined with a
+  recycle, one-shot or process-per-call setting.
 - A timeout or cancellation does not undo work. Use invocation evidence; never infer
   that an unknown call is safe to retry. Result delivery and physical execution end
   are different, including when a future has already completed exceptionally.

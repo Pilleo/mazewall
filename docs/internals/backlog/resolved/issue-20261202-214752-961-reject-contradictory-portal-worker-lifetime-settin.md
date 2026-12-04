@@ -1,7 +1,7 @@
 ---
 title: "Document current portal worker lifetime modes"
 severity: "LOW"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "docs"
@@ -27,3 +27,10 @@ Do not add `Reusable`, `Recycled`, or `OneShot` here. That would rename the curr
 **Acceptance:**
 - The guide does not describe `STATELESS` as one-shot or recycled.
 - No new setting, rejection API, or process-per-call behavior.
+
+## Verification (2026-12-04)
+
+The usage guide now describes both supported modes, including the retained JVM
+statics and caches in pooled stateless workers. The runtime exposes one instance
+mode and has no separate process-recycling setting. The existing published
+singleton counter and the real two-worker usage test demonstrate state locality.
