@@ -1,7 +1,7 @@
 ---
 title: "Use application visible loader for explicit Spring proxy assembly"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "integrations"
@@ -71,6 +71,12 @@ and passed. Earlier feature code is not re-audited by this scoped fix review.
 The author's inspected exact-source/full results supply the review's pending gates.
 No deferred review findings remain. Nothing was pushed, merged or published;
 the issue stays open for the ordinary approved landing path.
+
+## Verification (2026-12-04)
+
+The reviewed application-loader correction cbd04e308 is present. The packaged parent-interface/child-application fixture now creates two proxy instances of the same class sharing the target, loader, and advisors. Approval of the unregistered instance is refused, correct singleton approval succeeds, and the unregistered instance cannot invoke the target even afterward.
+
+The complete opted-in Spring module suite ran 127 tests with zero failures or skips, including the packaged loader case. Spring SpotBugs and backlog validation passed.
 
 ---
 <!-- id: issue-20261026-011129-611-use-application-visible-loader-for-explicit-spring  file: issue-20261026-011129-611-use-application-visible-loader-for-explicit-spring.md -->

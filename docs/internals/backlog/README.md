@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 319 | *Total Resolved Issues:* 894
+*Total Active Issues:* 318 | *Total Resolved Issues:* 895
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -424,7 +424,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261029-112338-058](issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md) | Qualify copied pitch consumers measurements and honest rehearsal handoff | high | integrations |
 | [issue-20261029-112338-060](issue-20261029-112338-060-support-bounded-conventional-java-record-results-b.md) | Support bounded conventional Java record results before Spring transaction commit | medium | integrations |
 | [issue-20261026-085810-974](issue-20261026-085810-974-qualify-multi-step-and-queued-koog-agent-invocatio.md) | Qualify multi step and queued Koog agent invocations | high | integrations |
-| [issue-20261026-011129-611](issue-20261026-011129-611-use-application-visible-loader-for-explicit-spring.md) | Use application visible loader for explicit Spring proxy assembly | high | integrations |
+| Archived [issue-20261026-011129-611](resolved/issue-20261026-011129-611-use-application-visible-loader-for-explicit-spring.md) (resolved 2026-12-04) | Use application visible loader for explicit Spring proxy assembly | high | integrations |
 | [issue-20261025-223935-632](issue-20261025-223935-632-simplify-explicit-approved-spring-jdbc-proxy-wirin.md) | Simplify explicit approved Spring JDBC proxy wiring | high | integrations |
 | [issue-20261025-223944-611](issue-20261025-223944-611-qualify-owned-koog-tools-inside-deterministic-real.md) | Qualify owned Koog tools inside deterministic real agent loops | high | integrations |
 | [issue-20261025-121925-834](issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md) | Await execution end before reusing single admission demo domain | high | demos |

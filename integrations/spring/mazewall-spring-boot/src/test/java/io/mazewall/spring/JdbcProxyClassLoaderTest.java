@@ -98,12 +98,20 @@ class JdbcProxyClassLoaderTest {
                 assertEquals(0, target.calls);
                 beans.registerSingleton("operation", proxy);
                 assertThrows(IllegalStateException.class, () -> binder.validateRequiredBindings(List.of("operation")));
+                var phases = Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION);
+                SharedOperation sameTargetProxy = binder.createJdbcProxy(SharedOperation.class, target, authorization);
+                assertNotSame(proxy, sameTargetProxy);
+                assertSame(proxy.getClass(), sameTargetProxy.getClass());
+                assertThrows(IllegalStateException.class, () -> binder.bind(new SpringOperationBinder.Approval(
+                        artifact, sameTargetProxy, Service.class.getClassLoader(), RuntimeProfile.HOTSPOT_JIT,
+                        "resources-v1", phases)));
+                assertEquals(0, target.calls);
                 binder.bind(new SpringOperationBinder.Approval(artifact, proxy, Service.class.getClassLoader(),
-                        RuntimeProfile.HOTSPOT_JIT, "resources-v1", Set.of(SpringOperationBinder.Phase.BODY,
-                        SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
+                        RuntimeProfile.HOTSPOT_JIT, "resources-v1", phases));
                 binder.validateRequiredBindings(List.of("operation"));
                 assertSame(proxy, beans.getBean("operation"));
                 assertSame(manager, beans.getBean("jdbc"));
+                assertThrows(IllegalStateException.class, sameTargetProxy::run);
                 assertEquals("shared API result", proxy.run());
                 assertEquals(1, target.calls);
             }
