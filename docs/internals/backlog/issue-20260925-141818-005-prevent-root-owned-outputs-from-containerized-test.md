@@ -168,5 +168,10 @@ proved that remote or unresolved routes make no build or mount calls. Existing
 output ownership and UID-map checks remain in force. This checkpoint covers
 TOOL-01 and leaves the broader ownership and Tier E work open.
 
+The runner also validates its checkout, cache, ownership-probe temporary base,
+and optional CI runner directory before building or launching. The Docker and
+Podman fixture rejects ambiguous bind paths before any build, run, or cache
+creation. Paths containing spaces travel as a single bind argument.
+
 ---
 <!-- id: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test  file: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md -->

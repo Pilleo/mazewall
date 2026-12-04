@@ -6,7 +6,9 @@ set -euo pipefail
 # preferred, but Docker is supported when it is the available container
 # engine.
 
-PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# Preserve a trailing newline in the actual path so validation can reject it.
+PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && printf '%s.' "$PWD")
+PROJECT_ROOT=${PROJECT_ROOT%.}
 SECCOMP_PROFILE="${PROJECT_ROOT}/infra/dev/podman-seccomp.json"
 CONTAINER_NAME="mazewall-integration-tests-$$-$(date +%s)"
 CALLER_UID=$(id -u)
@@ -20,9 +22,25 @@ for argument in "$@"; do
 done
 if [[ "${QUERY_COUNT}" -gt 0 ]]; then
     [[ "${QUERY_COUNT}" == 1 && "$#" == 1 ]] || { echo '--print-cache-home must be the only argument' >&2; exit 2; }
-    CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-    [[ "${CACHE_BASE}" == /* ]] || { echo 'XDG_CACHE_HOME must be absolute for --print-cache-home' >&2; exit 2; }
     PRINT_CACHE_HOME=true
+fi
+
+validate_bind_path() {
+    local label=$1 path=$2
+    if [[ "$path" != /* || "$path" == *:* || "$path" == *$'\n'* || "$path" == *$'\r'* ]]; then
+        printf 'Invalid bind-mount path for %s: %q\n' "$label" "$path" >&2
+        exit 2
+    fi
+}
+
+CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
+validate_bind_path checkout "$PROJECT_ROOT"
+validate_bind_path XDG_CACHE_HOME "$CACHE_BASE"
+if [[ "$PRINT_CACHE_HOME" == false ]]; then
+    validate_bind_path TMPDIR "${TMPDIR:-/tmp}"
+    if [[ "${GITHUB_ACTIONS:-false}" == true && -n "${RUNNER_TEMP:-}" ]]; then
+        validate_bind_path RUNNER_TEMP "$RUNNER_TEMP"
+    fi
 fi
 
 # A previous interrupted root build can poison host compilation before the
@@ -119,8 +137,8 @@ fi
 PROJECT_KEY=$(printf '%s' "${PROJECT_ROOT}" | sha256sum | cut -c1-12)
 TOOLCHAIN_KEY=$(sha256sum "${PROJECT_ROOT}/gradle/wrapper/gradle-wrapper.properties" \
     "${PROJECT_ROOT}/infra/dev/Containerfile" | sha256sum | cut -c1-12)
-CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
-NVD_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/mazewall/nvd-db"
+CACHE_HOME="${CACHE_BASE}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
+NVD_CACHE="${CACHE_BASE}/mazewall/nvd-db"
 if [[ "${PRINT_CACHE_HOME}" == true ]]; then
     printf '%s\n' "${CACHE_HOME}"
     exit 0
