@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 348 | *Total Resolved Issues:* 865
+*Total Active Issues:* 347 | *Total Resolved Issues:* 866
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -289,7 +289,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-095309-827](resolved/issue-20261103-095309-827-reject-overlapping-portal-generated-output-destina.md) | Reject overlapping Portal generated-output destinations before publication (resolved 2026-11-21) | high | portal-codegen |
 | [issue-20261103-090025-581](issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | Simplify Portal registration and single-project worker packaging | high | portal-codegen |
 | [issue-20261103-090025-919](issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) | Expose cancellation-aware coroutine awaits for owned invocation handles | high | core |
-| [issue-20261103-090026-112](issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | Add explicit Portal warm-up through existing group lifecycle owners | high | portal-runtime |
+| Archived [issue-20261103-090026-112](resolved/issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | Add explicit Portal warm-up through existing group lifecycle owners (resolved 2026-12-04) | high | portal-runtime |
 | [issue-20261103-090026-291](issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md) | Provide bounded Portal batching over explicit batch contracts | medium | portal-runtime |
 | [issue-20261103-090026-517](issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | Qualify actor-style stateful Portal bindings on the existing queue | medium | portal-runtime |
 | [issue-20261103-090026-932](issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md) | Bound stateless Portal worker replacement with an explicit restart budget | medium | portal-runtime |
