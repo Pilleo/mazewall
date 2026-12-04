@@ -54,9 +54,11 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         }
     }
 
+    @OptIn(MazewallInternal::class)
     private fun writeMetadata(output: Path) {
         val registrationsByArtifact = registrations.get().groupBy { it.workerArtifact }
         if (registrationsByArtifact.isEmpty()) return
+        val index = PortalWorkerArtifactCatalog.encodeIndex(registrationsByArtifact.keys)
         val root = output.resolve("META-INF/mazewall/portal/worker-artifacts")
         Files.createDirectories(root)
         val digest = Files.readString(digestFile.get().asFile.toPath()).trim()
@@ -73,7 +75,7 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         }
         Files.writeString(
             output.resolve("META-INF/mazewall/portal/worker-artifacts.index"),
-            registrationsByArtifact.keys.sorted().joinToString(separator = "\n", postfix = if (registrationsByArtifact.isEmpty()) "" else "\n"),
+            index,
         )
     }
 

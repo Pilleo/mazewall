@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Immutable generated description of one service relocated into a portal worker.
  *
@@ -106,12 +108,10 @@ public object PortalServiceManifestCodec {
             appendLine("instanceMode=${manifest.instanceMode.name}")
             appendLine("policyProfile=${manifest.policyProfile}")
             appendLine("workerArtifact=${manifest.workerArtifact}")
-        }
+        }.also { PortalCatalogResource.requireTextSize(it, "portal service manifest ${manifest.serviceId.value}") }
 
     public fun decode(resource: String): PortalServiceManifest {
-        require(resource.toByteArray(Charsets.UTF_8).size <= PortalCatalogResource.MAX_BYTES) {
-            "portal service manifest exceeds ${PortalCatalogResource.MAX_BYTES} bytes"
-        }
+        PortalCatalogResource.requireTextSize(resource, "portal service manifest")
         require('\r' !in resource) { "portal service manifest must use LF line endings" }
         val values = linkedMapOf<String, String>()
         resource.removeSuffix("\n").lineSequence().forEach { line ->
@@ -148,6 +148,9 @@ public object PortalServiceManifestCatalog {
     private const val RESOURCE_ROOT: String = "META-INF/mazewall/portal"
     private const val INDEX_RESOURCE: String = "$RESOURCE_ROOT/services.index"
     private const val SERVICE_RESOURCE_ROOT: String = "$RESOURCE_ROOT/services"
+
+    @MazewallInternal
+    public fun encodeIndex(serviceIds: Collection<String>): String = PortalCatalogResource.encodeIndex(serviceIds, "portal service manifest index")
 
     public fun load(loader: ClassLoader): List<PortalServiceManifest> {
         val serviceIds = linkedSetOf<PortalServiceId>()

@@ -6,7 +6,19 @@ import java.nio.charset.CharacterCodingException
 
 /** Byte bound and strict text decoding for Portal classpath catalogs. */
 internal object PortalCatalogResource {
-    const val MAX_BYTES = 4_096
+    private const val MAX_BYTES = 4_096
+
+    fun requireTextSize(
+        text: String,
+        label: String,
+    ) {
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes" }
+    }
+
+    fun encodeIndex(
+        keys: Collection<String>,
+        label: String,
+    ): String = keys.sorted().joinToString(separator = "\n", postfix = "\n").also { requireTextSize(it, label) }
 
     fun read(
         resource: URL,

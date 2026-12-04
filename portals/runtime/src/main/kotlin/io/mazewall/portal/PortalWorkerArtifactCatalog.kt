@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.nio.file.Path
 
 /**
@@ -12,6 +13,9 @@ public object PortalWorkerArtifactCatalog {
     private const val RESOURCE_ROOT: String = "META-INF/mazewall/portal/worker-artifacts"
     private const val INDEX_RESOURCE: String = "$RESOURCE_ROOT.index"
     private val expectedKeys: Set<String> = setOf("format", "resource", "sha256")
+
+    @MazewallInternal
+    public fun encodeIndex(artifactKeys: Collection<String>): String = PortalCatalogResource.encodeIndex(artifactKeys, "portal worker artifact index")
 
     /** Loads every explicitly indexed artifact visible to [loader]. */
     public fun load(
