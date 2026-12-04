@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 315 | *Total Resolved Issues:* 898
+*Total Active Issues:* 314 | *Total Resolved Issues:* 899
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -365,7 +365,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261106-035256-415](issue-20261106-035256-415-investigate-timed-out-consumer-stderr-loss-before-.md) | Investigate timed-out consumer stderr loss before evidence drain | high | core |
 | Archived [issue-20261106-021835-047](resolved/issue-20261106-021835-047-assert-installed-no-new-privileges-state-in-confin.md) | Assert installed no-new-privileges state in confined ancestry characterization (resolved 2026-11-21) | high | core |
 | [issue-20261106-013649-338](issue-20261106-013649-338-retain-failed-prepared-acquisition-rollback-owners.md) | Retain failed prepared acquisition rollback owners for explicit retry | high | core |
-| [issue-20261105-223351-669](issue-20261105-223351-669-preserve-prepared-resource-ownership-on-predispatc.md) | Preserve prepared resource ownership on predispatch close exceptions | high | core |
+| Archived [issue-20261105-223351-669](resolved/issue-20261105-223351-669-preserve-prepared-resource-ownership-on-predispatc.md) (resolved 2026-12-04) | Preserve prepared resource ownership on predispatch close exceptions | high | core |
 | [issue-20261105-213712-210](issue-20261105-213712-210-retain-unobserved-confined-drain-sweep-fatal-failu.md) | Retain unobserved confined drain sweep fatal failures before replacement | high | core |
 | [issue-20261105-213711-928](issue-20261105-213711-928-preserve-fatal-rollback-identity-after-ordinary-co.md) | Preserve fatal rollback identity after ordinary confined helper setup failure | high | core |
 | [issue-20261105-213711-642](issue-20261105-213711-642-retire-confined-conversation-after-terminal-accept.md) | Retire confined conversation after terminal accepted socket close failure | high | core |

@@ -326,11 +326,11 @@ internal object PreparedCloseOwnershipProbe {
         var target = -1
         var armed = false
         var syntheticError = false
-        val attempts = mutableListOf<Int>()
+        val attempts = mutableListOf<FileDescriptor<*, FdState.Open, FdOwnership.Owned>>()
         val native = object : NativeEngine by real {
             override val fileSystem = object : NativeFileSystem by real.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    attempts.add(fd.value)
+                    attempts.add(fd)
                     if (fd.value == target && armed) {
                         armed = false
                         throw failure
@@ -352,7 +352,9 @@ internal object PreparedCloseOwnershipProbe {
         check(Files.readAttributes(selected.descriptorPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey() == identity)
         resources.close()
         check(!selected.descriptor.isLiveForIo())
-        check(attempts.count { it == target } == 2)
+        val selectedAttempts = attempts.filter { it.value == target }
+        check(selectedAttempts.size == 2)
+        check(selectedAttempts.all { it === selected.descriptor }) { "retry must use the exact acquired owner" }
 
         val terminal = PreparedPath.open(path, native)
         target = terminal.descriptor.value
@@ -362,6 +364,7 @@ internal object PreparedCloseOwnershipProbe {
         check(!terminal.descriptor.isLiveForIo())
         check(runCatching { terminal.close() }.exceptionOrNull() === closeFailure)
         check(attempts.size == before + 1) { "dispatched generation must not be closed twice" }
+        check(attempts.last() === terminal.descriptor)
     }
 
     private fun legacyPreReturnRace338(directory: Path) {
