@@ -46,3 +46,19 @@ requests to an external service that can launch programs on your behalf.
 - [Startup placement and runtime profiles](../GETTING_STARTED.md#startup-placement--runtime-profiles)
 - [Support and preset contracts](../STABILITY.md)
 - [Public API](../docs/public-api.md)
+
+## Test against an outer OCI filter
+
+With the local rootful Docker daemon and a JDK 25 runner image already present,
+run from the repository root.
+
+```bash
+./gradlew :lockdown:prepareLockdownOciFixtures
+bash scripts/test_lockdown_oci_matrix.sh
+```
+
+The matrix runs the packaged library in a fresh container per case. It checks
+the default Docker profile, pre-set `no_new_privs` with its setter blocked, and
+TSYNC installation denied with `EPERM`, `EACCES`, or `EINVAL`. It defaults to
+the local `mazewall-test-runner` image. Set `MAZEWALL_LOCKDOWN_OCI_IMAGE` to
+select another locally available JDK 25 image.

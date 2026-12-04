@@ -331,6 +331,14 @@ fun Test.configureLockdownIntegrationPrerequisites() {
 val lockdownJarTask = tasks.named<org.gradle.jvm.tasks.Jar>("jar")
 val lockdownJarFile = lockdownJarTask.flatMap { it.archiveFile }
 
+tasks.register<Sync>("prepareLockdownOciFixtures") {
+    description = "Stages packaged inputs for the fresh-container lockdown matrix."
+    into(layout.buildDirectory.dir("lockdown-oci-fixtures"))
+    from(lockdownJarFile)
+    from(configurations.runtimeClasspath)
+    from("src/integrationTest/fixtures/LockdownOciProbe.java")
+}
+
 abstract class LockdownJarArgumentProvider : CommandLineArgumentProvider {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
