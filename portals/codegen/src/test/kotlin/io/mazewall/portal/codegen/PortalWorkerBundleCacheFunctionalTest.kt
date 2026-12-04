@@ -68,6 +68,28 @@ class PortalWorkerBundleCacheFunctionalTest {
     }
 
     @Test
+    fun `bundle refuses a JAR that changes between hashing and copying`() {
+        val archive = root.resolve("worker.zip")
+        val digest = root.resolve("worker.zip.sha256")
+        val task = bundleTask(archive, digest)
+        task.bundle()
+        val priorArchive = Files.readAllBytes(archive)
+        val priorDigest = Files.readAllBytes(digest)
+        val jar = Files.readAllBytes(root.resolve("input.jar"))
+        for (replacement in listOf(jar.copyOf().apply { this[0] = 0 }, jar + 0.toByte(), jar.copyOf(jar.size - 1))) {
+            var opens = 0
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                task.bundle(openJar = { (if (++opens == 1) jar else replacement).inputStream() }) {
+                    error("Changed JAR inputs must be rejected before publication")
+                }
+            }
+            assertTrue(failure.message.orEmpty().contains("input.jar"), failure.message)
+            assertArrayEquals(priorArchive, Files.readAllBytes(archive))
+            assertArrayEquals(priorDigest, Files.readAllBytes(digest))
+        }
+    }
+
+    @Test
     fun `worker metadata refuses a stale digest and retains the previously published resources`() {
         val archive = root.resolve("worker.zip")
         val digest = root.resolve("worker.zip.sha256")
