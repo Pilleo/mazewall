@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 343 | *Total Resolved Issues:* 870
+*Total Active Issues:* 342 | *Total Resolved Issues:* 871
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -183,7 +183,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261120-170351-066-secure-crash-recovery](issue-20261120-170351-066-secure-crash-recovery.md) | Secure crash recovery | high | portal-runtime |
 | Archived [issue-20261120-170350-698-resource-containment](resolved/issue-20261120-170350-698-resource-containment.md) | Resource containment (resolved 2026-12-02) | high | portal-runtime |
 | [issue-20261120-170350-203-restrict-inherited-file-descriptors](issue-20261120-170350-203-restrict-inherited-file-descriptors.md) | Restrict inherited file descriptors | high | portal-runtime |
-| [issue-20261120-170313-809-secure-portal-ipc](issue-20261120-170313-809-secure-portal-ipc.md) | Secure Portal IPC | high | portal-runtime |
+| Archived [issue-20261120-170313-809-secure-portal-ipc](resolved/issue-20261120-170313-809-secure-portal-ipc.md) (resolved 2026-12-04) | Secure Portal IPC | high | portal-runtime |
 | [issue-20261120-170313-531-prevent-secret-inheritance](issue-20261120-170313-531-prevent-secret-inheritance.md) | Prevent secret inheritance | high | portal-runtime |
 | Archived [issue-20261120-170313-197-portal-process-isolation](resolved/issue-20261120-170313-197-portal-process-isolation.md) | Portal process isolation (resolved 2026-12-03) | high | portal-runtime |
 | [issue-20261120-170312-895-reliable-no-exec-protection](issue-20261120-170312-895-reliable-no-exec-protection.md) | Reliable no-exec protection | high | enforcer |

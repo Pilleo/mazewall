@@ -114,6 +114,13 @@ The host receiver owns four separate decisions.
 | Locally selected reconstruction | Use the selected method's local contract to choose the schema and construction operations. A protected parsing path requires the selected serializer's supported field and construction mechanisms, pinned to a verified configuration. Unsupported paths stay unavailable. |
 | Independent business authorization | Validate result data in the host's application context. Source roles, credentials and grants from trusted host state. Omit ignored and process-local state from the transfer and recompute derived fields where the host owns their meaning. |
 
+Both response and error headers must declare zero descriptors. The channel
+applies the configured response cap to the header before reading the body.
+Generated decoders consume the complete reply within the local decode budget
+before constructing the result. A reply that fails these checks retires the
+affected worker and surfaces the call failure to the application. Worker
+replacement does not replay the failed call.
+
 A well-formed response establishes structural validity. Parser invocation and
 fidelity to the original input are outside that guarantee. An ordinary shared
 worker pool is one confidentiality domain. A worker can retain data and return
