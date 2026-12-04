@@ -1,5 +1,8 @@
 package io.mazewall.build
 
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -48,6 +51,13 @@ object GradleSourceInventoryTest {
             },
             "unreadable_untracked_source_directory_still_fails" to { deny(write("integrations/private-source/build.gradle.kts", ACTION).parent); failure("integrations/private-source") },
             "unreadable_source_file_still_fails" to { deny(write("tests/probe/build.gradle.kts", ACTION)); failure("tests/probe/build.gradle.kts") },
+            "non_regular_script_is_rejected_before_reading" to {
+                val script = root.resolve("socket.gradle.kts")
+                ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { listener ->
+                    listener.bind(UnixDomainSocketAddress.of(script))
+                    failure("socket.gradle.kts: expected a regular Gradle source file")
+                }
+            },
             "unreadable_tracked_ignored_source_still_fails" to { val p = write("tracked-source/build.gradle.kts", ACTION); git("add", "--", relative(p)); write(".gitignore", "/tracked-source/\n"); deny(p); failure("tracked-source/build.gradle.kts") },
             "alternate_index_cannot_hide_ignored_tracked_eager_source" to {
                 val p = write("tracked-source/build.gradle.kts", EAGER); git("add", "--", relative(p)); write(".gitignore", "/tracked-source/\n")

@@ -1,7 +1,7 @@
 ---
 title: "Restrict Gradle resolution discovery to checkout source inventory"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -172,6 +172,12 @@ and preserve their config/excludes bytes and caller environment. Final GREEN,
 unchanged locked-hook and private-commit evidence are in `final-fix-report.md`
 in the task-4 AO artifacts. Keep open for coordinator acceptance; native/runtime
 and operational caveats are not repaired by this inventory correction.
+
+## Verification (2026-12-04)
+
+The active Kotlin inventory now requires a regular file before reading any selected Gradle source, including indexed paths. A real Unix socket named as a Gradle script reproduced an attempted read and a device error on the preceding revision. The corrected scanner gives the source path and type diagnostic before reading. This preserves existing ignore, alias, permission and stable-checkout assumptions.
+
+All 53 real filesystem inventory cases passed, as did the current checkout's checkGradleLazyResolution task. Historical evidence refers to the previous shell/Python implementation, which has since been replaced by the Kotlin task.
 
 ---
 <!-- id: issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s  file: issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s.md -->

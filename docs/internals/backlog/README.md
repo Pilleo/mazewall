@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 325 | *Total Resolved Issues:* 888
+*Total Active Issues:* 324 | *Total Resolved Issues:* 889
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -582,7 +582,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261008-072510-298-bind-supported-exploded-and-boot-deployment-origin](issue-20261008-072510-298-bind-supported-exploded-and-boot-deployment-origin.md) | Bind supported exploded and Boot deployment origins to genuine prepared owners | high | enforcer |
 | [issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-](issue-20261008-104505-709-root-verification-graph-must-select-grouping-java-.md) | Root verification graph must select grouping Java and Kotlin quality gates by plugin | high | core |
 | [issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-](issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-.md) | Prove clean executable Boot singleton report with reviewed typed resources | high | spring-integration |
-| [issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s](issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s.md) | Restrict Gradle resolution discovery to checkout source inventory | high | core |
+| Archived [issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s](resolved/issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s.md) (resolved 2026-12-04) | Restrict Gradle resolution discovery to checkout source inventory | high | core |
 | [issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-](issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-.md) | Diagnose EPERM executable mmap crashing iterative profiler task JVM | high | profiler |
 | [issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-](issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-.md) | Investigate intermittent interrupted broker close cleanup classification | medium | portal-runtime |
 | [issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver](issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver.md) | Investigate AO SIGQUIT during monitored native verification and preserve no-replay recovery | high | profiler |
