@@ -2,7 +2,10 @@ package io.mazewall.build;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.gradle.testkit.runner.GradleRunner;
 
 /** Exercises production lane routing with real JUnit discovery in a small fixture. */
@@ -78,7 +81,18 @@ final class ConfinedHelperLaneFunctionalTest {
         assertRun(fixture, testKit, null, List.of("fixture.OrdinaryTest", CONFINED.get(0), CONFINED.get(1), CONFINED.get(2)), false);
         assertRun(fixture, testKit, "ALL", List.of("fixture.OrdinaryTest", CONFINED.get(0), CONFINED.get(1), CONFINED.get(2)), false);
         assertRun(fixture, testKit, "BASELINE", List.of("fixture.OrdinaryTest"), false);
+        var baselineReports = snapshotReports(fixture, "integrationTest");
         assertRun(fixture, testKit, "CONFINED", CONFINED, false);
+        var retainedReports = snapshotReports(fixture, "integrationTest");
+        if (!baselineReports.keySet().equals(retainedReports.keySet())) {
+            throw new AssertionError("Confined run changed the baseline report inventory");
+        }
+        for (var report : baselineReports.entrySet()) {
+            if (!Arrays.equals(report.getValue(), retainedReports.get(report.getKey()))) {
+                throw new AssertionError("Confined run rewrote a baseline report: " + report.getKey());
+            }
+        }
+        snapshotReports(fixture, "integrationTestConfined");
         assertRun(fixture, testKit, "INVALID", List.of(), true);
     }
 
@@ -101,8 +115,10 @@ final class ConfinedHelperLaneFunctionalTest {
             if (!result.getOutput().contains("mazewallKernelLane")) throw new AssertionError("Invalid mode failed for another reason: " + result.getOutput());
             return;
         }
-        Path ordinary = fixture.resolve("build/test-results/integrationTest");
-        try (var files = Files.list(ordinary)) {
+        String reportName = "CONFINED".equals(mode) ? "integrationTestConfined" : "integrationTest";
+        Path results = fixture.resolve("build/test-results").resolve(reportName);
+        if (!Files.isDirectory(results)) throw new AssertionError("Missing " + mode + " XML report directory: " + results);
+        try (var files = Files.list(results)) {
             List<String> actual = files.map(path -> path.getFileName().toString()).filter(name -> name.startsWith("TEST-") && name.endsWith(".xml"))
                 .map(name -> name.substring(5, name.length() - 4)).sorted().toList();
             if (!actual.equals(expected.stream().sorted().toList())) throw new AssertionError("Wrong " + mode + " selection: " + actual);
@@ -110,6 +126,27 @@ final class ConfinedHelperLaneFunctionalTest {
         if (!Files.isRegularFile(fixture.resolve("build/test-results/integrationTestFreshJvm/TEST-fixture.FreshTest.xml"))) {
             throw new AssertionError("Fresh JVM partition was lost for " + mode);
         }
+    }
+
+    private static Map<Path, byte[]> snapshotReports(Path fixture, String reportName) throws Exception {
+        Path results = fixture.resolve("build/test-results").resolve(reportName);
+        Path html = fixture.resolve("build/reports/tests").resolve(reportName);
+        if (!Files.isRegularFile(html.resolve("index.html"))) {
+            throw new AssertionError("Missing HTML report for " + reportName);
+        }
+        var reports = new HashMap<Path, byte[]>();
+        for (Path directory : List.of(results, html)) {
+            try (var paths = Files.walk(directory)) {
+                for (Path file : paths.filter(Files::isRegularFile).toList()) {
+                    reports.put(fixture.relativize(file), Files.readAllBytes(file));
+                }
+            }
+        }
+        Path binary = fixture.relativize(results.resolve("binary"));
+        if (reports.keySet().stream().noneMatch(path -> path.startsWith(binary))) {
+            throw new AssertionError("Missing binary results for " + reportName);
+        }
+        return reports;
     }
 
     private static void writeTest(Path fixture, String name, boolean fresh) throws Exception {

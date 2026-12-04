@@ -195,12 +195,13 @@ set -e
 python3 "$root/scripts/verify_confined_helper_results.py" state --input "$receipt/success-state.json"
 python3 "$root/scripts/verify_confined_helper_results.py" identity --input "$receipt/workload-status.txt" --uid "$uid" --gid "$gid"
 python3 "$root/scripts/verify_confined_helper_results.py" namespace --input "$receipt/workload-userns.txt" --host-namespace "$receipt/host-userns.txt" --uid-map "$receipt/workload-uid-map.txt"
-foreign=$(find "$root/enforcer/build/test-results/integrationTest" -xdev ! -uid "$uid" -print -quit)
+confined_results="$root/enforcer/build/test-results/integrationTestConfined"
+foreign=$(find "$confined_results" -xdev ! -uid "$uid" -print -quit)
 [[ -z "$foreign" ]] || { echo "non-caller-owned test output: $foreign" >&2; exit 1; }
 python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$gradle_home" --uid "$uid"
-python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$root/enforcer/build/test-results/integrationTest" --uid "$uid" --recursive
+python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$confined_results" --uid "$uid" --recursive
 set +e
-python3 "$root/scripts/verify_confined_helper_results.py" confined --results "$root/enforcer/build/test-results/integrationTest" --since-ns "$started" --copy-to "$receipt/xml" > "$receipt/validator.log" 2>&1
+python3 "$root/scripts/verify_confined_helper_results.py" confined --results "$confined_results" --since-ns "$started" --copy-to "$receipt/xml" > "$receipt/validator.log" 2>&1
 validator=$?
 set -e
 printf '%s\n' "$validator" > "$receipt/validator-exit.txt"

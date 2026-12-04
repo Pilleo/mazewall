@@ -780,6 +780,13 @@ engine. A missing runner or failed kernel test is recorded as a failed/unavailab
 gate, never as passing coverage. Documentation-only changes require reference/link checks,
 `git diff --check`, and backlog validation; executable or build-wiring changes
 require their focused tests and final build.
+
+After a split build, find Enforcer's baseline XML and binary results in
+`enforcer/build/test-results/integrationTest` and its HTML report in
+`enforcer/build/reports/tests/integrationTest`. The confined lane uses
+`integrationTestConfined` under the same two parent directories. The confined
+runner also retains the validated XML in its receipt.
+
 The runner requests an init/reaper
 so observed orphan descendants are actually reaped. Without it, fresh supervised tests
 can leave zombies under container PID 1 and correctly fail termination assertions.

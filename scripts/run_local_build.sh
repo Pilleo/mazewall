@@ -39,7 +39,7 @@ if blocker=$(confined_lane_blocker "$root"); then
   exit 1
 fi
 
-# Both lanes write the same Enforcer results. Serialize explicit split builds.
+# Keep both phases together while they share the checkout's build outputs.
 exec 9>/tmp/mazewall-precommit-test.lock
 flock -w 900 9
 echo '==> Running the BASELINE build on the host...'
