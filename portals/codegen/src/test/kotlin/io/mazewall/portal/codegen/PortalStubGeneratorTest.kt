@@ -547,6 +547,62 @@ class PortalStubGeneratorTest {
     }
 
     @Test
+    fun `publisher retains the same failure and rolls back earlier outputs`() {
+        val root = createTempDirectory("portal-publisher-repeated-failure-")
+        try {
+            val first = dirWithFile(root.resolve("first"), "old", "first")
+            val last = dirWithFile(root.resolve("last"), "old", "last")
+            val firstStage = dirWithFile(root.resolve("stage-first"), "new", "first")
+            val lastStage = dirWithFile(root.resolve("stage-last"), "new", "last")
+            val failure = IOException("publication and rollback refused")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = listOf(firstStage to first, lastStage to last),
+                    moveDirectory = { from, to ->
+                        if (from == lastStage || (to == last && ".backup-" in from.fileName.toString())) throw failure
+                        Files.move(from, to)
+                    },
+                )
+            }
+            assertSame(failure, thrown)
+            assertTrue(thrown.suppressed.isEmpty())
+            assertTrue(Files.readString(first.resolve("old")) == "first")
+            assertFalse(Files.exists(first.resolve("new")))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `publisher records the same rollback exception only once`() {
+        val root = createTempDirectory("portal-publisher-duplicate-failure-")
+        try {
+            val outputs = (1..3).map { index ->
+                dirWithFile(root.resolve("stage-$index"), "new", "$index") to dirWithFile(root.resolve("output-$index"), "old", "$index")
+            }
+            val publishFailure = IOException("last publication refused")
+            val rollbackFailure = IOException("rollback refused twice")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = outputs,
+                    moveDirectory = { from, to ->
+                        if (from == outputs.last().first) throw publishFailure
+                        if (".backup-" in from.fileName.toString() && to != outputs.first().second) throw rollbackFailure
+                        Files.move(from, to)
+                    },
+                )
+            }
+            assertSame(publishFailure, thrown)
+            assertSame(rollbackFailure, thrown.suppressed.single())
+            assertTrue(Files.readString(outputs.first().second.resolve("old")) == "1")
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `publisher preserves prior sentinels on move failures and preserves primary and fatal errors across cleanup`() {
         val root = createTempDirectory("portal-publisher-faults-")
         try {

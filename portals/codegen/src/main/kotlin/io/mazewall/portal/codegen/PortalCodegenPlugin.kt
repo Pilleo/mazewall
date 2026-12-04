@@ -1,5 +1,6 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.PortalServiceManifestCatalog
@@ -177,9 +178,8 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         val cleanupFailure = runCatching { deleteTree(stagingRoot) }.exceptionOrNull()
         val failure =
             when {
-                primaryFailure != null && cleanupFailure != null ->
-                    GeneratedOutputPublisher.preferFatal(primaryFailure, cleanupFailure)
-                else -> primaryFailure ?: cleanupFailure
+                cleanupFailure != null -> CleanupFailures.merge(primaryFailure, cleanupFailure)
+                else -> primaryFailure
             }
         if (failure != null) throw failure
     }
@@ -263,7 +263,7 @@ internal object GeneratedOutputPublisher {
             if (entry.backedUp) {
                 val deletionFailure = runCatching { deleteDirectory(entry.backup) }.exceptionOrNull()
                 if (deletionFailure != null) {
-                    cleanupFailure = cleanupFailure?.let { preferFatal(it, deletionFailure) } ?: deletionFailure
+                    cleanupFailure = CleanupFailures.merge(cleanupFailure, deletionFailure)
                 }
             }
         }
@@ -344,7 +344,7 @@ internal object GeneratedOutputPublisher {
         var failure = original
         entries.asReversed().forEach { entry ->
             val cleanup = cleanupFailure(entry, moveDirectory, deleteDirectory)
-            if (cleanup != null) failure = preferFatal(failure, cleanup)
+            if (cleanup != null) failure = CleanupFailures.merge(failure, cleanup)
         }
         throw failure
     }
@@ -358,18 +358,6 @@ internal object GeneratedOutputPublisher {
             if (entry.published) deleteDirectory(entry.destination)
             if (entry.backedUp && Files.exists(entry.backup, NOFOLLOW_LINKS)) moveDirectory(entry.backup, entry.destination)
         }.exceptionOrNull()
-
-    internal fun preferFatal(
-        current: Throwable,
-        cleanup: Throwable,
-    ): Throwable =
-        if (cleanup is Error && current !is Error) {
-            cleanup.addSuppressed(current)
-            cleanup
-        } else {
-            current.addSuppressed(cleanup)
-            current
-        }
 
     private data class PublishedOutput(
         val staged: Path,
