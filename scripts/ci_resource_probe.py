@@ -13,6 +13,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -380,9 +381,12 @@ def main(argv: Sequence[str]) -> int:
     def save(verdict, reason):
         try:
             args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(_receipt(
-                command, exit_code, time.monotonic() - started, samples, verdict, reason
-            ), indent=2) + "\n", encoding="utf-8")
+            with tempfile.TemporaryDirectory(prefix=f".{args.output.name}-", dir=args.output.parent) as staging:
+                pending = Path(staging) / args.output.name
+                pending.write_text(json.dumps(_receipt(
+                    command, exit_code, time.monotonic() - started, samples, verdict, reason
+                ), indent=2) + "\n", encoding="utf-8")
+                os.replace(pending, args.output)
             return True
         except OSError as error:
             print(f"ci_resource_probe: cannot write receipt: {error}", file=sys.stderr)

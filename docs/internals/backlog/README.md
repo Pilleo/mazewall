@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 303 | *Total Resolved Issues:* 952
+*Total Active Issues:* 303 | *Total Resolved Issues:* 953
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-131519-113](resolved/issue-20261205-131519-113-publish-ci-resource-receipts-atomically.md) | Publish CI resource receipts atomically | high | ci |
 | Archived [issue-20261205-131512-814](resolved/issue-20261205-131512-814-publish-measurement-summaries-only-for-completed-r.md) | Publish measurement summaries only for completed runs | high | build |
 | Archived [issue-20261205-131503-920](resolved/issue-20261205-131503-920-honor-local-gradle-inspection-flags-in-either-argu.md) | Honor local Gradle inspection flags in either argument order | high | build |
 | Archived [issue-20261205-131238-240](resolved/issue-20261205-131238-240-reject-duplicate-service-ids-in-portalcheck.md) | Reject duplicate service IDs in portalCheck | high | portal-codegen |
