@@ -1,7 +1,7 @@
 ---
 title: "Own prepared Portal invocation cancellation through physical retirement"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -11,6 +11,7 @@ target_files:
   - "portals/runtime/src/main/kotlin/io/mazewall/portal/OwnedPortalInvocation.kt"
   - "portals/runtime/src/main/kotlin/io/mazewall/portal/PortalInvocationRetirement.kt"
   - "portals/runtime/src/main/kotlin/io/mazewall/portal/ProcessBroker.kt"
+  - "portals/runtime/src/main/kotlin/io/mazewall/portal/PortalChannel.kt"
   - "portals/runtime/src/test/kotlin/io/mazewall/portal/PreparedPortalOperationTest.kt"
   - "portals/runtime/src/test/kotlin/io/mazewall/portal/PortalRetirementAdmissionTest.kt"
 target_symbols:
@@ -38,12 +39,12 @@ Approved P2 requires public PreparedPortalOperation.submit and minimal Invocatio
 
 ## Recursive-review residuals — 2026-11-04
 
-Three **P2 residuals** in the [recursive follow-up](../reviews/2026-11-04-repository-review-recursive.md)
+Three **P2 residuals** in the [recursive follow-up](../../reviews/2026-11-04-repository-review-recursive.md)
 extend this existing physical-retirement/fatal-outcome owner. Existing cancellation,
 minimal-stage, admission and exact worker-slot retirement corrections remain valid;
 the high-priority owner is neither closed nor replaced.
 
-- **[PRT-10](../reviews/2026-11-04-repository-review-recursive.md#prt-10):**
+- **[PRT-10](../../reviews/2026-11-04-repository-review-recursive.md#prt-10):**
   `PortalInvocationRetirement.kt:75–82` stores the first failure only; ordinary then
   fatal retention loses the fatal. `OwnedPortalInvocation.kt:79–104` samples retained
   failure only after successful mapping, so a caught retained fatal followed by an
@@ -53,7 +54,7 @@ the high-priority owner is neither closed nor replaced.
   Merge retained observations fatal-first and include them on exceptional mapping
   exit. Assert exact Error identity for both orders, successful-return single-fatal
   control, pending physical retirement/admission and cancellation-result/fatal-end.
-- **[PRT-11](../reviews/2026-11-04-repository-review-recursive.md#prt-11):**
+- **[PRT-11](../../reviews/2026-11-04-repository-review-recursive.md#prt-11):**
   `PortalChannel.kt:119–123` transfers received reply capabilities to the broker.
   A pre-native close failure leaves the exact capability in broker retention
   (`ProcessBroker.kt:495–506`), while the slot future checks only its seven own
@@ -64,7 +65,7 @@ the high-priority owner is neither closed nor replaced.
   invocation retirement, or explicitly specify/qualify a separate required owner.
   Use a genuinely acquired received descriptor with one pre-native close failure,
   successful slot retirement, held capability retry and terminal-native-close control.
-- **[PRT-12](../reviews/2026-11-04-repository-review-recursive.md#prt-12):**
+- **[PRT-12](../../reviews/2026-11-04-repository-review-recursive.md#prt-12):**
   Ordinary RPC failure retains a slot future. Maintenance cleanup Error leaves it
   pending and is logged (`ProcessBroker.kt:738–755,767–838`); only resource flags
   survive. Successful later close uses a fresh collector and completes Unit
@@ -103,6 +104,19 @@ successful close retry lost the fatal outcome. The slot now carries cleanup
 history through the retry and completes the original end with the same fatal
 throwable and the ordinary context. All six owning integration cases, runtime
 formatting, and the production warning ratchet passed.
+
+## PRT-11 resolution — 2026-12-05
+
+The broker now validates the incoming frame direction and zero-descriptor limit
+before reading its body. A request received by the broker is a terminal protocol
+error. The broker no longer receives or retains reply descriptors, so invocation
+retirement continues to use the exact worker slot and its channel. Worker request
+receipt still accepts grants.
+
+The runtime fixture covers descriptor-free responses and errors, and checks that
+the broker rejects a header in the request direction without waiting for the
+body. Existing coverage checks descriptor counts on both reply kinds, ordinary
+prepared calls, and a real worker round trip with a request grant.
 
 ---
 <!-- id: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug  file: issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md -->

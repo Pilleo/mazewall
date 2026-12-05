@@ -112,8 +112,6 @@ public class ProcessBroker internal constructor(
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private val acceptedHandoffs: MutableSet<AcceptedSocketHandoff> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
-    private val retainedCapabilities: MutableSet<Capability.ReadFd> =
-        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private val startupRetirement = StartupRetirement(sockets, cgroupController)
     private val workerOwnership = WorkerOwnership()
     private val startupHandshake = StartupHandshake()
@@ -445,8 +443,7 @@ public class ProcessBroker internal constructor(
                 .evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request))
                 .state
             slot.channel.sendCapabilities(request, fds, deadline)
-            val (reply, extra) = slot.channel.receive(deadline)
-            retireCapabilities(retainedCapabilities, extra).failureOrNull()?.let(::raiseBrokerFailure)
+            val reply = slot.channel.receiveReply(deadline)
             val transition = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.ReplyReceived(reply))
             callState = transition.state
             dispatchBrokerCallEffect(
@@ -583,7 +580,6 @@ public class ProcessBroker internal constructor(
         cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
         val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)
-        retireRetainedCapabilities(retainedCapabilities, cleanup)
         workerOwnership.retireHandoffs(cleanup)
         if (startupToJoin?.count == 1L) {
             provisionalSlots.toList().forEach { slot ->
@@ -717,7 +713,6 @@ public class ProcessBroker internal constructor(
                 provisionalSlots.isEmpty() &&
                 provisionalAttempts.isEmpty() &&
                 acceptedHandoffs.isEmpty() &&
-                retainedCapabilities.isEmpty() &&
                 cleanup.outcome().complete
     }
 
@@ -1540,26 +1535,6 @@ private fun awaitMaintenance(
     val stopped = result.getOrDefault(false)
     if (!stopped) logger.warning("portal maintenance did not terminate before broker cleanup")
     return stopped
-}
-
-private fun retireCapabilities(
-    retainedCapabilities: MutableSet<Capability.ReadFd>,
-    capabilities: List<Capability.ReadFd>,
-): CapabilityRetirementOutcome {
-    retainedCapabilities.addAll(capabilities)
-    val outcome = Capability.retireAll(capabilities)
-    capabilities.filter(Capability.ReadFd::isRetired).forEach(retainedCapabilities::remove)
-    return outcome
-}
-
-private fun retireRetainedCapabilities(
-    retainedCapabilities: MutableSet<Capability.ReadFd>,
-    cleanup: CleanupCollector,
-) {
-    if (retainedCapabilities.isEmpty()) return
-    cleanup.attempt("received portal capabilities") {
-        retireCapabilities(retainedCapabilities, retainedCapabilities.toList()).failureOrNull()?.let(::raiseBrokerFailure)
-    }
 }
 
 @Suppress("TooGenericExceptionCaught") // Separates protocol validation failures from trusted host exceptions while keeping checkout owned.

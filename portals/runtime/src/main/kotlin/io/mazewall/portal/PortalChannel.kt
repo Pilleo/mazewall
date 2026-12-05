@@ -100,6 +100,8 @@ internal class PortalChannel(
         return receiveBounded(deadline, receivePayloadLimit, capabilityLimit)
     }
 
+    internal fun receiveReply(deadline: Deadline): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true).first
+
     internal fun sendControl(
         frame: PortalFrame,
         deadline: Deadline,
@@ -156,9 +158,11 @@ internal class PortalChannel(
         deadline: Deadline,
         payloadLimit: Int,
         fdLimit: Int,
+        replyOnly: Boolean = false,
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(deadline) {
             val header = PortalFrame.parseHeader(io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true))
+            require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
             repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }

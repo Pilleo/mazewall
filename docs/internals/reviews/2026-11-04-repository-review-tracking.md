@@ -12,7 +12,7 @@ extends [retention910](../backlog/issue-20260926-121456-910-bound-user-notif-ses
 [PRT-08/09](2026-11-04-repository-review-recursive.md#prt-08) extend
 [readiness816](../backlog/resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md);
 [PRT-10/11/12](2026-11-04-repository-review-recursive.md#prt-10) extend
-[prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
+[prepared888](../backlog/resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
 All six residuals are P2; existing high-priority owners retain their priorities.
 No new issue/dependency/closure was added by the retry. The first-pass counts below
 remain historical accounting, with the same active/resolved inventory.

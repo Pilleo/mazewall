@@ -262,6 +262,32 @@ class PortalRetirementAdmissionTest {
         }
     }
 
+    @Test
+    fun `broker receive accepts descriptor-free responses and errors`() {
+        withPair { channel, _, peer ->
+            for (kind in listOf(PortalKind.Response, PortalKind.Error)) {
+                val payload = byteArrayOf(42)
+                val frame = PortalFrame(kind, 1, PortalMethod.Echo, payload, 0)
+                write(peer, frame.headerBytes() + payload)
+                assertEquals(frame, channel.receiveReply(Deadline.afterMillis(500)))
+            }
+        }
+    }
+
+    @Test
+    fun `broker receive rejects the request direction before reading its body`() {
+        withPair { channel, _, peer ->
+            val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, byteArrayOf(42), 0)
+            write(peer, request.headerBytes())
+
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                channel.receiveReply(Deadline.afterMillis(500))
+            }
+            assertEquals("expected a Portal worker reply", failure.message)
+            assertThrows(IllegalStateException::class.java) { channel.receiveReply(Deadline.afterMillis(500)) }
+        }
+    }
+
     private fun withPair(
         sockets: SocketManager = RealSocketManager,
         action: (PortalChannel, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit,

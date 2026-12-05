@@ -225,7 +225,9 @@ See [the portal lifecycle diagram](../../../diagrams/portal_lifecycle.puml).
 ## Architecture
 
 Broker request transmission produces `AwaitReply`, and response frames enter `ValidatingReply`
-while the broker still holds exclusive ownership of the checked-out worker slot. Generated host
+while the broker still holds exclusive ownership of the checked-out worker slot. The broker reads
+only response and error frames and requires zero descriptors before reading the frame body.
+Request descriptors remain supported on the worker receive path. Generated host
 stubs execute wire decoding and complete payload exhaustion (`PortalCodec.Reader.requireExhausted()`)
 inside `ProcessBroker.invokeValidated` before releasing the worker back to the idle pool, while
 deferring trusted host DTO construction until after wire validation completes. Wire validation

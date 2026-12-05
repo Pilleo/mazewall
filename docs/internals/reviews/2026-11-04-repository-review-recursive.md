@@ -140,7 +140,7 @@ not an observed JVM deadlock. Preserve actual source/cancellation thread joins.
 ### PRT-10
 
 **Already observed broker fatal can disappear from both invocation stages.** Child
-ID: C1a-01. Owner: [prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
+ID: C1a-01. Owner: [prepared888](../backlog/resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
 
 `R/PortalInvocationRetirement.kt:75–82` retains the first failure only. Mapping that
 catches ordinary then fatal broker failures and returns loses the fatal. Separately,
@@ -162,7 +162,7 @@ stateless-broker fault control. Preserve separate delivery and physical end.
 ### PRT-11
 
 **Invocation end excludes a failed received-capability retirement.** Child ID:
-C1a-02. Owner: [prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md),
+C1a-02. Owner: [prepared888](../backlog/resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md),
 coordinated with [P08](../backlog/resolved/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md).
 
 `R/PortalChannel.kt:119–123` transfers received descriptors to the broker. A pre-native
@@ -181,10 +181,14 @@ or explicitly specify and qualify a separately required owner. Use a genuinely
 received FD, one pre-native close failure, successful slot retirement and held
 capability retry; preserve terminal native-close behavior. Physical fixture unrun.
 
+**Resolution (2026-12-05):** The broker now rejects requests during reply
+header validation and accepts zero reply descriptors. Its worker-slot retirement
+covers the channel, and worker request grants remain supported.
+
 ### PRT-12
 
 **Successful cleanup retry erases an earlier fatal cleanup outcome.** Child ID:
-C1a-03. Owner: [prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
+C1a-03. Owner: [prepared888](../backlog/resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
 
 After ordinary RPC failure, maintenance cleanup Error leaves a slot future pending
 and is logged (`R/ProcessBroker.kt:738–755,767–838`). Only resource flags survive.

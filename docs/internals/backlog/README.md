@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 946
+*Total Active Issues:* 303 | *Total Resolved Issues:* 947
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -636,7 +636,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261007-221224-904-require-fresh-external-state-evidence-from-every-k](resolved/issue-20261007-221224-904-require-fresh-external-state-evidence-from-every-k.md) (resolved 2026-12-04) | Require fresh external-state evidence from every kernel integration gate | high | core |
 | Archived [issue-20261007-222045-309-align-shared-test-compiler-classpath-with-declared](resolved/issue-20261007-222045-309-align-shared-test-compiler-classpath-with-declared.md) | Align shared test compiler classpath with declared friend JARs | high | core |
 | Archived [issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in](resolved/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md) | Publish portable verified worker resources with independent dependency closure | high | core |
-| [issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug](issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md) | Own prepared Portal invocation cancellation through physical retirement | high | core |
+| Archived [issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug](resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md) (resolved 2026-12-05) | Own prepared Portal invocation cancellation through physical retirement | high | core |
 | Archived [issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am](resolved/issue-20261007-205309-190-prevent-stateful-portal-worker-recreation-after-am.md) (resolved 2026-12-04) | Prevent stateful Portal worker recreation after ambiguous loss | high | core |
 | Archived [issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an](resolved/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) | Expose finite Portal worker admission deadlines and transport limits | high | core |
 | Archived [issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl](resolved/issue-20261007-181510-737-own-portal-broker-acquisition-and-retain-failed-cl.md) (resolved 2026-12-04) | Own Portal broker acquisition and retain failed close resources transactionally | high | core |
