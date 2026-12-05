@@ -1,7 +1,7 @@
 ---
 title: "Define the supported operation contract for owned runtime integrations"
 severity: "MEDIUM"
-status: "resolved"
+status: "open"
 priority: high
 dependencies: []
 component: "integrations"
@@ -23,7 +23,7 @@ Architecture assessment finding 3: owned workers correctly model irreversible re
 ---
 ## Repository-review qualification — 2026-11-04
 
-[LIF-Q2](../../reviews/2026-11-04-repository-review-findings.md#lif-q2) remains an unresolved
+[LIF-Q2](../reviews/2026-11-04-repository-review-findings.md#lif-q2) remains an unresolved
 retirement boundary: worker death/core Complete drain can precede supervisor watcher/listener
 physical cleanup. Either include these owners in the advertised completion or name a separate
 required application owner with observable retirement. Hold actual watcher/listener cleanup

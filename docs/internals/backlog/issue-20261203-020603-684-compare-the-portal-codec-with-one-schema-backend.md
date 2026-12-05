@@ -53,7 +53,7 @@ HTTP interception and framework adapters stay deferred. [Reconstruction harness]
 Use documented backend mechanisms. If a required property depends on a fork,
 an undocumented hook, or application callbacks that the host contract cannot
 qualify, record that gap. Keep broader constructor equivalence, including
-non-idempotent normalization, under [#457](resolved/issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md).
+non-idempotent normalization, under [#457](issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md).
 
 **Acceptance:**
 

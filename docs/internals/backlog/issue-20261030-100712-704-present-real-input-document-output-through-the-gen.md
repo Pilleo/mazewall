@@ -30,7 +30,7 @@ limits and the launch-compatible process baseline are preserved.
 Native and installed-launcher checks require actual child death before output;
 [current qualification](issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md).
 Host acquisition is outside parser containment. The former failed-parser cache
-minor was fixed in [the cleanup follow-up](resolved/issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md).
+minor was fixed in [the cleanup follow-up](issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md).
 Open pending managed landing; no installation was replaced.
 
 ---

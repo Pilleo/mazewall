@@ -1,7 +1,7 @@
 ---
 title: "Align presentation deck and demo guidance with current feature evidence"
 severity: "HIGH"
-status: "resolved"
+status: "open"
 priority: high
 dependencies: []
 component: "docs"
@@ -25,7 +25,7 @@ The HTML deck1135-1227 presents eBPF/DWARF/ROP and dynamic kernel identity-map e
 ---
 ## Repository-review revalidation — 2026-11-04
 
-[KD-02](../../reviews/2026-11-04-repository-review-findings.md#kd-02): label deterministic
+[KD-02](../reviews/2026-11-04-repository-review-findings.md#kd-02): label deterministic
 mock tool calls as synthetic boundary inputs rather than a model/prompt-injection experiment.
 Keep presentation statements tied to actual executable controls and qualified outcomes; the
 review supplies no model-robustness or production-readiness result.

@@ -1,7 +1,7 @@
 ---
 title: "Stable packaged consumer compatibility gates"
 severity: "MEDIUM"
-status: "resolved"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -37,7 +37,7 @@ Fleet C0/R0 requires independent stable Kotlin and JDK22/25 proof; existing fixt
   worktree; all staging/checks held the fleet verification lock.
 - No stable metadata blocker was reproduced; no root/compiler/core patch is needed.
 
-See [the compatibility manifest](../../reviews/integration-compatibility-manifest.md)
+See [the compatibility manifest](../reviews/integration-compatibility-manifest.md)
 and `scripts/check_integration_consumers.sh`. Detailed private logs:
 `build/fleet-consumer-evidence/stage-no-cache.log` and
 `build/fleet-consumer-evidence/matrix-corrected/jdk{22,25}.log`.
@@ -47,7 +47,7 @@ release gates, not claimed by the policy-only host consumer fixtures.
 ---
 ## Repository-review reconciliation — 2026-11-04
 
-[DOCS-03/ARCH-01](../../reviews/2026-11-04-repository-review-findings.md#docs-03) require actual
+[DOCS-03/ARCH-01](../reviews/2026-11-04-repository-review-findings.md#docs-03) require actual
 supported package/value vocabulary and platform/serialization dependency guidance. The approved
 platform api edge is necessary for supported consumers; do not restore the obsolete implementation
 claim. Final current-source consumer qualification additionally consumes BUILD-01's optional

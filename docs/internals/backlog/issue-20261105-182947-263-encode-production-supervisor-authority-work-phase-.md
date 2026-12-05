@@ -68,7 +68,7 @@ The [resolved session-machine implementation](resolved/issue-20260907-081005-add
 and [resolved reactor reply/deadline owner](resolved/issue-20260910-225751-953-bound-user-notif-reactor-work-and-terminal-reply-o.md)
 remain positive existing work. They do not carry this production interpreter's
 payload phases. Do not sweep fixture work or shared pools into this low-priority
-design task. Coordinate [helper-capacity work](resolved/issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md)
+design task. Coordinate [helper-capacity work](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md)
 only if shared pool ownership is touched; no mandatory unrelated dependency.
 
 ---

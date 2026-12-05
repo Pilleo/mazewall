@@ -1,7 +1,7 @@
 ---
 title: "Remove outline caches after confirmed retirement on parser failure"
 severity: "MEDIUM"
-status: "resolved"
+status: "open"
 priority: high
 dependencies: []
 component: "integrations"
@@ -28,13 +28,13 @@ Uncertain retirement retains resources and fails; the original parser failure
 keeps retirement/deletion failures suppressed. No success artifact is displayed.
 
 The real129-heading failure/cleanup case and all four file-mode native tests pass;
-[current qualification](../issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md).
+[current qualification](issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md).
 The former confirmed-dead cache-retention minor is fixed. Open pending managed landing.
 
 ---
 ## Repository-review sibling-path expansion — 2026-11-04
 
-[KD-E1](../../reviews/2026-11-04-repository-review-findings.md#kd-e1) preserves the corrected
+[KD-E1](../reviews/2026-11-04-repository-review-findings.md#kd-e1) preserves the corrected
 actual-file OutlineFileApplication behavior. PortalExample, PortalDocumentAgent, DocumentAgent,
 ThreadReadExample and their two presentation fixtures still delete synthetic roots in outer
 finally after incomplete/exceptional close, skipping retirement checks and losing retry access.
