@@ -76,7 +76,14 @@ internal class HelperSecurityObservation(
                     "$key=$next"
                 }
             }
-            check(ancestry.canonical == expected) { "Helper ancestry differs from the known ${lineage.wire} layer" }
+            check(ancestry.canonical == expected) {
+                val changedFields = expected
+                    .lineSequence()
+                    .zip(ancestry.canonical.lineSequence())
+                    .filter { (expectedField, observedField) -> expectedField != observedField }
+                    .joinToString(", ") { (field, _) -> field.substringBefore('=') }
+                "Helper ancestry differs from the known ${lineage.wire} layer (fields: $changedFields)"
+            }
         }
     }
 
