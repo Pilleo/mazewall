@@ -24,6 +24,21 @@ class PortalServiceManifestTest {
     lateinit var temporaryDir: Path
 
     @Test
+    fun `catalog index encoders reject duplicate keys and invalid service IDs`() {
+        assertEquals("a\nz\n", PortalServiceManifestCatalog.encodeIndex(listOf("z", "a")))
+        assertEquals("a\nz\n", PortalWorkerArtifactCatalog.encodeIndex(listOf("z", "a")))
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalServiceManifestCatalog.encodeIndex(listOf("bad service"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalServiceManifestCatalog.encodeIndex(listOf("twice", "twice"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerArtifactCatalog.encodeIndex(listOf("twice", "twice"))
+        }
+    }
+
+    @Test
     fun `manifest retains worker names as metadata`() {
         val manifest =
             PortalServiceManifest(

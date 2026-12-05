@@ -27,7 +27,10 @@ internal object PortalCatalogResource {
     fun encodeIndex(
         keys: Collection<String>,
         label: String,
-    ): String = keys.sorted().joinToString(separator = "\n", postfix = "\n").also { requireTextSize(it, label) }
+    ): String {
+        require(keys.toSet().size == keys.size) { "$label contains duplicate entries" }
+        return keys.sorted().joinToString(separator = "\n", postfix = "\n").also { requireTextSize(it, label) }
+    }
 
     fun read(
         resource: URL,
