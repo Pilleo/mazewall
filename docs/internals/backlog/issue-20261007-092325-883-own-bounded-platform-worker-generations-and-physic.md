@@ -106,5 +106,12 @@ fixes one failure trigger, not health propagation after arbitrary channel loss.
 Existing diagnosis/retention obligations above remain intact; no second listener
 machine or mandatory idle-timeout dependency is introduced.
 
+## Listener health before the next action — 2026-12-05
+
+Body entry and exact-domain inline entry consult the current worker's installed
+health. A failed installation refuses the action and keeps the original failure
+as the refusal cause. `SupervisorInstallationLifetimeTest` covers that identity.
+Other generation-retention items above remain open.
+
 ---
 <!-- id: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic  file: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md -->

@@ -2038,6 +2038,7 @@ public class ManagedRuntime private constructor(
 
     @Suppress("TooGenericExceptionCaught") // nested body boundary uses canonical classification and retains observed enforcement failure
     private fun <T> callInline(action: Callable<T>): T = try {
+        RuntimeWorkerContext.invocation?.refuseUnhealthyInstallation()
         action.call()
     } catch (bodyFailure: Throwable) {
         val classified = containmentFailureForCaller(bodyFailure)

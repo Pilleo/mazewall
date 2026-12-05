@@ -63,6 +63,14 @@ internal class OwnedInvocation<T>(
         owner.fail(checkNotNull(primary))
     }
 
+    internal fun refuseUnhealthyInstallation() {
+        val unhealthy = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller.installationHealthFailure() ?: return
+        val refusal = IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", unhealthy)
+        observedFailure.updateAndGet { CleanupFailures.merge(it, refusal) }
+        owner.fail(unhealthy)
+        throw refusal
+    }
+
     private fun contextFailed(failure: Throwable) {
         val primary = observedFailure.updateAndGet {
             CleanupFailures.merge(it, failure)
@@ -229,6 +237,7 @@ internal class OwnedInvocation<T>(
         }
         var failure: Throwable? = null
         try {
+            refuseUnhealthyInstallation()
             val value = RuntimeWorkerContext.withInvocation(this) { action.call() }
             observedFailure.get()?.let { throw it }
             if (delivered.complete(value)) owner.invocationMetrics.recordDelivery()

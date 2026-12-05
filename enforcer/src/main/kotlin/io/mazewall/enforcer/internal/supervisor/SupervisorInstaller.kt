@@ -74,6 +74,12 @@ internal object SupervisorInstaller {
         liveInstallations.get().forEach { it.requireReusable() }
     }
 
+    internal fun installationHealthFailure(): Throwable? {
+        installations.get().forEach { it.healthFailure()?.let { failure -> return failure } }
+        liveInstallations.get().forEach { it.healthFailure()?.let { failure -> return failure } }
+        return null
+    }
+
     @Suppress("TooGenericExceptionCaught") // rollback releases acquired leases, then preserves the original failure
     internal fun acquireTaskSession(scopingPolicy: StacktraceScopingPolicy): SupervisorSession =
         acquireTaskSession(scopingPolicy, LinuxNative.snapshot())
@@ -523,8 +529,14 @@ private class LiveInstallationLifetime(
     @Volatile private var endpoint: io.mazewall.enforcer.internal.execution.LiveObservationEndpoint? = null
 
     @Synchronized
+    fun healthFailure(): Throwable? = failure
+
+    @Synchronized
     fun requireReusable() {
-        check(!stopped.get() && failure == null) { "Permanent Live supervisor installation failed or retired; use a new platform thread" }
+        val cause = failure
+        if (stopped.get() || cause != null) {
+            throw IllegalStateException("Permanent Live supervisor installation failed or retired; use a new platform thread", cause)
+        }
     }
 
     @Synchronized
