@@ -331,7 +331,7 @@ class ProcessBrokerIntegrationTest {
     @Test
     fun `interrupted close retains active acquisition for later cleanup`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
-        val launchEntered = CountDownLatch(1)
+        val launchEntered = CompletableFuture<Unit>()
         val releaseLaunch = CountDownLatch(1)
         var lateChild: Process? = null
         val socketReceipts = SocketReceipts()
@@ -341,18 +341,17 @@ class ProcessBrokerIntegrationTest {
                 redirectErrorStream: Boolean,
                 preparation: io.mazewall.platform.process.JvmLaunchPreparation,
             ): Process {
-                launchEntered.countDown()
-                assertTrue(releaseLaunch.await(5, TimeUnit.SECONDS))
+                launchEntered.complete(Unit)
+                // The fixture owns the release. A launcher timeout would settle the acquisition under test.
+                releaseLaunch.await()
                 return RealProcessLauncher.startProcess(args, redirectErrorStream, preparation).also { lateChild = it }
             }
         }
         val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(startupTimeoutMs = 5_000))
         val startup = CompletableFuture.runAsync { broker.start() }
         val closeReturned = CountDownLatch(1)
-        val closeResult = java.util.concurrent.atomic
-            .AtomicReference<Result<Unit>?>()
-        val closeInterrupted = java.util.concurrent.atomic
-            .AtomicBoolean()
+        val closeResult = AtomicReference<Result<Unit>?>()
+        val closeInterrupted = AtomicBoolean()
         val closer = Thread.ofPlatform().unstarted {
             try {
                 closeResult.set(runCatching { broker.close() })
@@ -361,14 +360,18 @@ class ProcessBrokerIntegrationTest {
                 closeReturned.countDown()
             }
         }
+        var primaryFailure: Throwable? = null
         try {
-            assertTrue(launchEntered.await(5, TimeUnit.SECONDS))
+            CompletableFuture.anyOf(launchEntered, startup).get(5, TimeUnit.SECONDS)
+            assertTrue(launchEntered.isDone, "startup finished before entering the launcher")
             closer.start()
             awaitCondition(java.time.Duration.ofSeconds(2), "close in awaitBrokerStartup for active launcher acquisition") {
                 val stack = closer.stackTrace
                 stack.any { it.className == "io.mazewall.portal.ProcessBrokerKt" && it.methodName.startsWith("awaitBrokerStartup") } &&
                     stack.any { it.className == "java.util.concurrent.CountDownLatch" && it.methodName == "await" }
             }
+            assertFalse(startup.isDone, "startup must still own the acquisition at interruption")
+            assertEquals(1, broker.provisionalWorkers())
             closer.interrupt()
             assertTrue(closeReturned.await(2, TimeUnit.SECONDS), "close did not return: state=${closer.state}, interrupt=${closer.isInterrupted}, failure=${closeResult.get()?.exceptionOrNull()}")
             val failure = requireNotNull(closeResult.get()).exceptionOrNull()
@@ -386,14 +389,20 @@ class ProcessBrokerIntegrationTest {
             assertFalse(requireNotNull(lateChild).isAlive, "retry must retire the actual late publication")
             assertEquals(0, broker.provisionalWorkers(), "retry must discharge retained acquisition ownership")
             socketReceipts.assertAllRetired()
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
             releaseLaunch.countDown()
-            closer.join(2000)
-            try {
-                startup.handle { _, _ -> Unit }.get(10, TimeUnit.SECONDS)
-            } finally {
-                broker.close()
-            }
+            finishLatePublicationFixture(
+                primaryFailure,
+                awaitStartup = {
+                    closer.join(2000)
+                    assertFalse(closer.isAlive, "interrupted close thread must exit")
+                    startup.handle { _, _ -> Unit }.get(10, TimeUnit.SECONDS)
+                },
+                closeBroker = { broker.close() },
+            )
         }
     }
 

@@ -21,5 +21,7 @@ The unchanged full scanner hook failed interrupted close retains active acquisit
 **Needed:**
 1. Reproduce the cleanup classification with retained failed and passing traces; inspect the startup/closer causal wait and exception, then add a meaningful deterministic regression before any source correction.
 
+**Fixture update (2026-12-05).** The test waits for launcher entry or surfaces an early startup failure. The fixture controls when the launcher resumes and verifies that startup still owns the acquisition immediately before interrupting the closer. Teardown retains the primary failure and attaches any cleanup failures. The pre-change focused case and all 35 post-change broker integration tests passed locally, along with integration test lint. The historical failure remains unreproduced.
+
 ---
 <!-- id: issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-  file: issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-.md -->
