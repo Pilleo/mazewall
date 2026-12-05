@@ -262,6 +262,13 @@ class ResultsTest(unittest.TestCase):
         for copy in retained.glob("TEST-*.xml"):
             self.assertEqual((self.path / copy.name).read_bytes(), copy.read_bytes())
 
+    def test_confined_requires_the_matching_suite_filename(self):
+        self.all_suites()
+        name = next(iter(results.CLASSES))
+        (self.path / f"TEST-{name}.xml").rename(self.path / "TEST-renamed.xml")
+        with self.assertRaisesRegex(ValueError, "confined suite name does not match"):
+            results.verify("confined", self.path, 0)
+
     def test_rejects_missing_skipped_stale_foreign_and_duplicate(self):
         self.all_suites()
         with self.assertRaises(ValueError):

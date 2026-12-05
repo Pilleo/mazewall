@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 942
+*Total Active Issues:* 304 | *Total Resolved Issues:* 943
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-114704-127](resolved/issue-20261205-114704-127-require-matching-filenames-for-confined-test-suite.md) | Require matching filenames for confined test suites | high | build |
 | Archived [issue-20261205-114656-914](resolved/issue-20261205-114656-914-require-fresh-baseline-xml-before-the-local-confin.md) | Require fresh baseline XML before the local confined build | high | build |
 | Archived [issue-20261205-114614-790](resolved/issue-20261205-114614-790-reject-unexpected-tasks-in-fresh-test-health-evide.md) | Reject unexpected tasks in fresh test-health evidence | high | build |
 | Archived [issue-20261205-114446-223](resolved/issue-20261205-114446-223-parse-test-health-fragments-as-structured-json.md) | Parse test-health fragments as structured JSON | high | build |
