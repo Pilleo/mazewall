@@ -19,6 +19,7 @@ final class BacklogIndexValidator {
     private static final Pattern SUMMARY = Pattern.compile(
         "^\\*Total Active Issues:\\* (\\d+) \\| \\*Total Resolved Issues:\\* (\\d+)$", Pattern.MULTILINE);
     private static final Pattern ROW = Pattern.compile("^\\| \\[[^]]+]\\(([^)]+\\.md)\\) \\|", Pattern.MULTILINE);
+    private static final Pattern ARCHIVED_ROW = Pattern.compile("^\\| Archived \\[[^]]+]\\(([^)]+\\.md)\\)[^\\r\\n|]*\\|", Pattern.MULTILINE);
     private static final Pattern STATUS = Pattern.compile("(?m)^status:\\s*[\"']?([^\"'\\s]+)");
     private static final Pattern ID = Pattern.compile("(?m)^<!-- id:\\s*([^\\s]+)");
 
@@ -68,9 +69,7 @@ final class BacklogIndexValidator {
         Set<Path> indexed = new HashSet<>();
         Matcher row = ROW.matcher(text);
         while (row.find()) {
-            Path target = backlog.resolve(row.group(1)).normalize();
-            if (!target.startsWith(backlog)) throw new IllegalArgumentException("Backlog link escapes index directory: " + row.group(1));
-            if (!Files.isRegularFile(target)) throw new IllegalArgumentException("Broken backlog link: " + row.group(1));
+            Path target = checkedIndexTarget(backlog, row.group(1));
             if (!indexed.add(target)) throw new IllegalArgumentException("Duplicate backlog index entry: " + row.group(1));
         }
 
@@ -83,7 +82,27 @@ final class BacklogIndexValidator {
             throw new IllegalArgumentException("Backlog index membership mismatch; missing=" + relative(backlog, missing)
                 + ", non-active=" + relative(backlog, stale));
         }
+        Set<Path> resolvedSet = Set.copyOf(resolved);
+        Set<Path> archived = new HashSet<>();
+        Matcher archivedRow = ARCHIVED_ROW.matcher(text);
+        while (archivedRow.find()) {
+            String link = archivedRow.group(1);
+            Path target = checkedIndexTarget(backlog, link);
+            if (!resolvedSet.contains(target)) {
+                throw new IllegalArgumentException("Archived backlog link is not a resolved issue: " + link);
+            }
+            if (!archived.add(target)) {
+                throw new IllegalArgumentException("Duplicate archived backlog index entry: " + link);
+            }
+        }
         return new Totals(active.size(), resolved.size());
+    }
+
+    private static Path checkedIndexTarget(Path backlog, String link) {
+        Path target = backlog.resolve(link).normalize();
+        if (!target.startsWith(backlog)) throw new IllegalArgumentException("Backlog link escapes index directory: " + link);
+        if (!Files.isRegularFile(target)) throw new IllegalArgumentException("Broken backlog link: " + link);
+        return target;
     }
 
     private record Totals(int active, int resolved) {}
