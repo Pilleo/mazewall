@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import capture_confined_build_log as capture_log
 import verify_confined_helper_results as results
@@ -272,6 +273,31 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(3, len(list(retained.glob("TEST-*.xml"))))
         for copy in retained.glob("TEST-*.xml"):
             self.assertEqual((self.path / copy.name).read_bytes(), copy.read_bytes())
+
+    def test_failed_confined_copy_cleans_only_its_created_destination(self):
+        self.all_suites()
+        retained = self.path / "retained"
+        open_path = Path.open
+        attempts = 0
+
+        def open_report(path, mode, *args, **kwargs):
+            nonlocal attempts
+            if path.parent == retained and mode == "xb":
+                attempts += 1
+                if attempts == 2:
+                    raise OSError("fixture copy failure")
+            return open_path(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", open_report):
+            with self.assertRaisesRegex(OSError, "fixture copy failure"):
+                results.verify("confined", self.path, 0, retained)
+        self.assertFalse(retained.exists(), "A failed XML copy kept its partial destination")
+        results.verify("confined", self.path, 0, retained)
+        original = {path.name: path.read_bytes() for path in retained.iterdir()}
+        self.assertEqual(len(original), 3)
+        with self.assertRaises(FileExistsError):
+            results.verify("confined", self.path, 0, retained)
+        self.assertEqual({path.name: path.read_bytes() for path in retained.iterdir()}, original)
 
     def test_confined_requires_the_matching_suite_filename(self):
         self.all_suites()

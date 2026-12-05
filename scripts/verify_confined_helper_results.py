@@ -154,10 +154,29 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
     if mode == "confined" and seen != CLASSES:
         raise ValueError("missing confined suite: " + ", ".join(sorted(CLASSES - seen)))
     if mode == "confined" and copy_to is not None:
-        copy_to.mkdir()
-        for filename, data in retained:
-            with (copy_to / filename).open("xb") as destination:
+        _copy_verified_reports(copy_to, retained)
+
+
+def _copy_verified_reports(copy_to: pathlib.Path, reports: list[tuple[str, bytes]]) -> None:
+    copy_to.mkdir()
+    created = []
+    try:
+        for filename, data in reports:
+            path = copy_to / filename
+            with path.open("xb") as destination:
+                created.append(path)
                 destination.write(data)
+    except OSError as failure:
+        for path in created:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as cleanup:
+                failure.add_note(f"Cannot remove incomplete report {path}: {cleanup}")
+        try:
+            copy_to.rmdir()
+        except OSError as cleanup:
+            failure.add_note(f"Cannot remove incomplete report directory {copy_to}: {cleanup}")
+        raise
 
 
 def main() -> int:

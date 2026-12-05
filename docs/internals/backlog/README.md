@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 303 | *Total Resolved Issues:* 955
+*Total Active Issues:* 303 | *Total Resolved Issues:* 956
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-131637-699](resolved/issue-20261205-131637-699-remove-incomplete-confined-xml-copies-after-failur.md) | Remove incomplete confined XML copies after failure | high | build |
 | Archived [issue-20261205-131613-305](resolved/issue-20261205-131613-305-validate-archived-backlog-links-and-duplicates.md) | Validate archived backlog links and duplicates | high | build |
 | Archived [issue-20261205-131551-961](resolved/issue-20261205-131551-961-reject-duplicate-keys-in-required-job-ci-evidence.md) | Reject duplicate keys in required-job CI evidence | high | ci |
 | Archived [issue-20261205-131519-113](resolved/issue-20261205-131519-113-publish-ci-resource-receipts-atomically.md) | Publish CI resource receipts atomically | high | ci |
