@@ -469,6 +469,18 @@ class ConfinedHelperRuntimeDrainTest {
             }
         }
 
+        fun awaitPhysicalRetirement(
+            actor: Thread,
+            reapAttempt: CountDownLatch,
+        ) {
+            val completionDeadline = System.nanoTime() + timeout.toNanos()
+            assertTrue(reapAttempt.await(timeout.toNanos(), TimeUnit.NANOSECONDS))
+            val remaining = completionDeadline - System.nanoTime()
+            assertTrue(remaining > 0, "retirement completion budget exhausted")
+            TimeUnit.NANOSECONDS.timedJoin(actor, remaining)
+            assertFalse(actor.isAlive, "original retirement actor must physically exit")
+        }
+
         fun helperPhysicallyRetired(): Boolean {
             val owner = checkNotNull(canonicalOwner)
             val operations = runtime.javaClass
@@ -3064,6 +3076,8 @@ class ConfinedHelperRuntimeDrainTest {
                     }.exceptionOrNull(),
                 )
             }
+            lateinit var actualRetirement: Thread
+            lateinit var reapAttempt: CountDownLatch
             try {
                 val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
                 val helper = fixture.relay.helper
@@ -3082,6 +3096,9 @@ class ConfinedHelperRuntimeDrainTest {
                 assertEquals(2, peerChecks.get())
                 assertEquals(1, installs.get())
                 assertTrue(reapEntered.await(5, TimeUnit.SECONDS))
+                actualRetirement = fixture.dedicatedRetirementThread()
+                reapAttempt = fixture.confinedReapAttempt()
+                assertFalse(actualRetirement === fixture.managerThread)
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
                 assertEquals(0, supportCloseCalls.get())
                 fixture.resources.validate()
@@ -3091,6 +3108,7 @@ class ConfinedHelperRuntimeDrainTest {
                 caller.join(6000)
                 assertFalse(caller.isAlive)
             }
+            fixture.awaitPhysicalRetirement(actualRetirement, reapAttempt)
             fixture.runtime.drain(timeout)
             assertEquals(1, fixture.relay.reaps.get())
             assertEquals(1, supportCloseCalls.get())
@@ -3171,12 +3189,7 @@ class ConfinedHelperRuntimeDrainTest {
             } finally {
                 releaseReap.countDown()
             }
-            val completionDeadline = System.nanoTime() + timeout.toNanos()
-            assertTrue(reapAttempt.await(timeout.toNanos(), TimeUnit.NANOSECONDS))
-            val remaining = completionDeadline - System.nanoTime()
-            assertTrue(remaining > 0, "retirement completion budget exhausted")
-            TimeUnit.NANOSECONDS.timedJoin(actualRetirement, remaining)
-            assertFalse(actualRetirement.isAlive, "original retirement actor must physically exit")
+            fixture.awaitPhysicalRetirement(actualRetirement, reapAttempt)
             val second = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
             assertSame(failure, second.cleanupFailure)
             assertEquals(1, fixture.relay.reaps.get())
@@ -7275,7 +7288,7 @@ class ConfinedHelperRuntimeDrainTest {
         }
         blocked.get(2, TimeUnit.SECONDS)
         assertTrue(quiescence.await(2, TimeUnit.SECONDS))
-        f.manager.submit {}.get(2, TimeUnit.SECONDS)
+        assertTrue(f.manager.queue.isEmpty(), "cancelled preparation must leave the bounded queue")
         assertEquals(DrainReport.Complete, f.runtime.drain(timeout))
         assertFalse(f.managerThread.isAlive)
         f.resources.validate()

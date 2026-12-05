@@ -29,5 +29,7 @@ Authentic CI RED at PR head `b356c8e301da43e0114b0019f0233b767b7bfc2a`, run `437
 **Needed:**
 1. Use the retained JUnit XML and CI artifact to preserve both exact failures, then prove the test fixture can observe the existing queued-task quiescence latch and actual dedicated retirement actor without adding production hooks; retain original assertions and deadlines.
 
+**Fixture update (2026-12-05).** The cancelled preparation test uses the existing quiescence latch and verifies that the bounded queue is empty before the final drain. The blocked-connect and Ready-revalidation tests use the same bounded wait for the observed reap attempt and join the dedicated retirement thread before asserting support closure. Local verification passed all 129 tests in the class and test lint. The selected pre-change tests also passed locally. Fresh CI confirmation is pending.
+
 ---
 <!-- id: issue-20261115-220004-725-separate-confined-helper-drain-observations-from-p  file: issue-20261115-220004-725-separate-confined-helper-drain-observations-from-p.md -->
