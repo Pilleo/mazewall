@@ -58,6 +58,11 @@ internal class OwnedInvocation<T>(
         observedFailure.compareAndSet(null, failure)
     }
 
+    internal fun retainInlineFatal(failure: Error) {
+        val primary = observedFailure.updateAndGet { CleanupFailures.merge(it, failure) }
+        owner.fail(checkNotNull(primary))
+    }
+
     private fun contextFailed(failure: Throwable) {
         val primary = observedFailure.updateAndGet {
             CleanupFailures.merge(it, failure)

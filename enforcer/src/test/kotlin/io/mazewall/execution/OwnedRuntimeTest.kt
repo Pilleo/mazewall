@@ -1089,6 +1089,37 @@ class OwnedRuntimeTest {
     }
 
     @Test
+    fun `caught plain nested fatal cannot return success or reuse the worker`() {
+        open().use { runtime ->
+            val domain = runtime.prepare(policy(), DomainLimits(1, 1))
+            val fatal = LinkageError("plain nested")
+            val later = IllegalArgumentException("later business")
+            val ordinary = AccessDeniedException("earlier ordinary")
+            val handle = runtime.submit(
+                domain,
+                Callable {
+                    assertFailsWith<ContainmentViolationException> {
+                        Mazewall.callContained(runtime, domain, Callable<Int> { throw ordinary })
+                    }
+                    try {
+                        Mazewall.callContained(runtime, domain, Callable<Int> { throw fatal })
+                    } catch (caught: LinkageError) {
+                        assertSame(fatal, caught)
+                    }
+                    throw later
+                },
+            )
+            val delivered = assertFailsWith<java.util.concurrent.ExecutionException> {
+                handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS)
+            }.cause
+            assertSame(fatal, delivered)
+            assertTrue(fatal.suppressed.any { it === ordinary || it === later })
+            assertTrue(assertIs<ExecutionEnd.Finished>(handle.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)).failure === fatal)
+            assertFailsWith<RejectedExecutionException> { runtime.submit(domain, Callable { 0 }) }
+        }
+    }
+
+    @Test
     fun `caught nested fatal with clean restoration still retires generation and retains original evidence`() {
         open().use { runtime ->
             val domain = runtime.prepare(policy(), DomainLimits(1, 1))

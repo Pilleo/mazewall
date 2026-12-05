@@ -2041,7 +2041,9 @@ public class ManagedRuntime private constructor(
         action.call()
     } catch (bodyFailure: Throwable) {
         val classified = containmentFailureForCaller(bodyFailure)
-        if (classified is ContainmentViolationException) RuntimeWorkerContext.invocation?.recordObservedFailure(classified)
+        val invocation = RuntimeWorkerContext.invocation
+        if (classified is Error) invocation?.retainInlineFatal(classified)
+        else if (classified is ContainmentViolationException) invocation?.recordObservedFailure(classified)
         throw classified
     }
 
