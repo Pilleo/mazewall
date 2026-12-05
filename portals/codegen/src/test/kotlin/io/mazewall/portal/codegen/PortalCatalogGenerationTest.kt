@@ -24,6 +24,28 @@ class PortalCatalogGenerationTest {
     lateinit var root: Path
 
     @Test
+    fun `portal check names missing bundle properties before inspecting inputs`() {
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        val task = project.tasks.register("portalCheck", PortalCheckTask::class.java).get()
+        task.verify()
+        task.serviceIds.set(listOf("service"))
+
+        fun checkMissing(vararg properties: String) {
+            val failure = assertThrows(IllegalStateException::class.java) { task.verify() }
+            properties.forEach { property ->
+                assertTrue(property in failure.message.orEmpty(), failure.message)
+            }
+        }
+
+        checkMissing("workerArchive", "workerDigest")
+        task.workerArchive.set(root.resolve("worker.zip").toFile())
+        checkMissing("workerDigest")
+        task.workerArchive.unset()
+        task.workerDigest.set(root.resolve("worker.zip.sha256").toFile())
+        checkMissing("workerArchive")
+    }
+
+    @Test
     fun `service manifests are bounded by encoded bytes before generation is published`() {
         val task = generator()
         val initial = registration("service").copy(isolationGroup = "a")
