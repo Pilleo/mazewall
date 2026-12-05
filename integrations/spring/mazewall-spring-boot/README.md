@@ -16,6 +16,15 @@ delegation, narrow upstream method authorization, conditional class absence and 
 [normal-JAR starter](../mazewall-spring-boot-starter/README.md). Security **7.1.1** is
 compile-only in this integration and is never forced on a plain consumer.
 
+## Supervisor retirement is a separate owner
+
+`ManagedRuntime` drain `Complete` means registered workers and their receipts
+finished. It does not join the supervisor watcher or validation listener.
+`SupervisorInstallationLifetime` owns that cleanup. Callers tell it is finished
+only when `retirementComplete()` is true after `close()`; a live watcher is
+still incomplete. Do not treat framework timeout or drain `Complete` as that
+signal.
+
 ## Programmatic entry
 
 Bootstrap and prepare a `ManagedRuntime` and `InProcessDomain` explicitly using
