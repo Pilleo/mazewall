@@ -122,6 +122,14 @@ class BuildLogTest(unittest.TestCase):
             _, errors = wrapper.communicate(timeout=10)
         self.assertEqual(0, wrapper.returncode, errors)
 
+    def test_log_open_failure_does_not_start_the_build(self):
+        (self.receipt / "build.log").mkdir()
+        marker = self.receipt / "child-started"
+        command = [sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).touch()", marker]
+        with self.assertRaises(IsADirectoryError):
+            capture_log.capture(self.receipt, command)
+        self.assertFalse(marker.exists())
+
     def test_capture_keeps_the_exit_code_and_reports_overflow(self):
         for size in (8, 131072):
             with self.subTest(size=size):

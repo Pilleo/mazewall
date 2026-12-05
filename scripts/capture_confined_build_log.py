@@ -11,8 +11,8 @@ MAX_LOG_BYTES = 16 * 1024 * 1024
 def capture(receipt: Path, command: list[str], limit: int = MAX_LOG_BYTES) -> int:
     used = 0
     overflow = False
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
-        with (receipt / "build.log").open("wb") as output:
+    with (receipt / "build.log").open("wb") as output:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
             while chunk := process.stdout.read1(65536):
                 remaining = limit - used
                 if remaining > 0:
@@ -20,7 +20,7 @@ def capture(receipt: Path, command: list[str], limit: int = MAX_LOG_BYTES) -> in
                     output.flush()
                 used += min(len(chunk), remaining)
                 overflow |= len(chunk) > remaining
-        result = process.wait()
+            result = process.wait()
     (receipt / "docker-start-exit.txt").write_text(f"{result}\n")
     (receipt / "log-overflow.txt").write_text(f"{str(overflow).lower()}\n")
     return 97 if overflow else result
