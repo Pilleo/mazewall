@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 940
+*Total Active Issues:* 304 | *Total Resolved Issues:* 941
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-114614-790](resolved/issue-20261205-114614-790-reject-unexpected-tasks-in-fresh-test-health-evide.md) | Reject unexpected tasks in fresh test-health evidence | high | build |
 | Archived [issue-20261205-114446-223](resolved/issue-20261205-114446-223-parse-test-health-fragments-as-structured-json.md) | Parse test-health fragments as structured JSON | high | build |
 | Archived [issue-20261205-114259-732](resolved/issue-20261205-114259-732-report-missing-bundle-inputs-in-portalcheck.md) | Report missing bundle inputs in portalCheck | high | portal-codegen |
 | Archived [issue-20261205-114052-742](resolved/issue-20261205-114052-742-bound-portal-index-construction-before-sorting.md) | Bound Portal index construction before sorting | high | portal-runtime |

@@ -203,6 +203,21 @@ public final class TestHealthPluginFunctionalTest {
                 }
                 if (Files.exists(report)) throw new AssertionError("Malformed input left the old aggregate visible");
             }
+
+            Path extra = fragments.resolve("malformed.json");
+            String valid = Files.readString(fragments.resolve("valid.json"));
+            Files.writeString(extra, valid.replace(":test", ":unknown"));
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("Unknown task appeared in a fresh aggregate");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains(":unknown"));
+            }
+            equal(false, Files.exists(report));
+
+            Files.writeString(extra, valid);
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(2L, Files.readString(report).lines().filter(line -> line.contains("\"executionStatus\"")).count());
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);

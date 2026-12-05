@@ -54,6 +54,7 @@ public final class TestHealthAggregateAction implements Action<Task> {
         Files.deleteIfExists(aggregate);
         List<String> reports = new ArrayList<>();
         Set<String> executed = new HashSet<>();
+        Set<String> knownTasks = Set.copyOf(expectedTasks);
         Set<String> staleTasks = new HashSet<>();
         if (fragments.isDirectory()) {
             try (var paths = Files.list(fragments.toPath())) {
@@ -68,6 +69,9 @@ public final class TestHealthAggregateAction implements Action<Task> {
                     if (!invocationToken.equals(invocation)) {
                         staleTasks.add(taskPath);
                     } else {
+                        if (!knownTasks.contains(taskPath)) {
+                            throw new IllegalArgumentException("Unexpected test-health task " + taskPath + " in " + path);
+                        }
                         executed.add(taskPath);
                         reports.add(JsonOutput.toJson(fields));
                     }
