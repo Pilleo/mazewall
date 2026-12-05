@@ -3,7 +3,10 @@
 Use `./scripts/measure_gradle.sh --label <name>` to capture cold, warm-prime,
 and warm measurements for `help`, `unitCheck`, and `build`. Reports are written
 only below `build/reports/gradle-baseline/<name>/`; CI uploads that directory as
-an informational artifact.
+an informational artifact. Choose a fresh label for each run. Labels start with
+an ASCII letter or digit and may also contain periods, underscores, and hyphens.
+Run `bash scripts/tests/measure_gradle_test.sh` to check report-directory handling
+with a stub Gradle runner.
 
 The CSV records elapsed time, peak resident memory, configured-project lines,
 actionable tasks, build-cache hits, and configuration-cache reuse. Compare runs

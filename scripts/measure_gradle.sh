@@ -7,8 +7,23 @@ if [[ $# -ne 2 || "$1" != "--label" ]]; then
 fi
 
 label="$2"
-output_dir="build/reports/gradle-baseline/${label}"
-mkdir -p "$output_dir"
+if [[ ! "$label" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    printf 'Invalid Gradle measurement label: %q\n' "$label" >&2
+    exit 64
+fi
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+cd "$root"
+reports=$(realpath -m -- "$root/build/reports/gradle-baseline")
+if [[ "$reports" != "$root/"* ]]; then
+    printf 'Gradle measurement reports must stay inside the checkout: %s\n' "$reports" >&2
+    exit 1
+fi
+mkdir -p -- "$reports"
+output_dir="$reports/$label"
+if ! mkdir -- "$output_dir"; then
+    printf 'Cannot create measurement directory %s. Choose a fresh label.\n' "$output_dir" >&2
+    exit 1
+fi
 printf '%s\n' 'task,mode,elapsed_seconds,peak_rss_kib,configured_projects,actionable_tasks,cache_hits,cache_reused' >"$output_dir/summary.csv"
 
 for task in help unitCheck build; do
