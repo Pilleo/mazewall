@@ -38,6 +38,14 @@ public open class PortalCheckTask : DefaultTask() {
     public fun verify() {
         val configured = serviceIds.get()
         if (configured.isEmpty()) return
+        val duplicates =
+            configured
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .sorted()
+        require(duplicates.isEmpty()) { "portalCheck has duplicate service IDs: ${duplicates.joinToString()}" }
         val archive = workerArchive.orNull
         val digestFile = workerDigest.orNull
         val missing = buildList {

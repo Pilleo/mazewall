@@ -24,6 +24,21 @@ class PortalCatalogGenerationTest {
     lateinit var root: Path
 
     @Test
+    fun `portal check reports duplicate service ids before bundle lookup`() {
+        val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
+        val task = project.tasks.register("portalCheck", PortalCheckTask::class.java).get()
+        task.serviceIds.set(listOf("b", "a", "b", "a"))
+        val duplicate = assertThrows(IllegalArgumentException::class.java) { task.verify() }
+        assertEquals("portalCheck has duplicate service IDs: a, b", duplicate.message)
+
+        task.serviceIds.set(listOf("a", "b"))
+        val missing = assertThrows(IllegalStateException::class.java) { task.verify() }
+        assertTrue(missing.message.orEmpty().contains("workerArchive"), missing.message)
+        task.serviceIds.set(emptyList())
+        task.verify()
+    }
+
+    @Test
     fun `portal check names missing bundle properties before inspecting inputs`() {
         val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
         val task = project.tasks.register("portalCheck", PortalCheckTask::class.java).get()
