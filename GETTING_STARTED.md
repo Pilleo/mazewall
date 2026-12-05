@@ -158,6 +158,13 @@ publish to a remote package service.
 
 In a **separate application project**, add the local repository and dependency:
 
+Java and Kotlin consumers use the same published coordinates and scopes as
+[`tests/consumers/java-api`](tests/consumers/java-api/build.gradle) and
+[`tests/consumers/kotlin-api`](tests/consumers/kotlin-api/build.gradle):
+`implementation` of `io.mazewall:enforcer`. `platform` arrives on the compile
+classpath through that artifact's `api` edge; do not redeclare it as
+`implementation`. Profiler stays `testImplementation` when a fixture opts in.
+
 ```kotlin
 // settings.gradle.kts
 dependencyResolutionManagement {
@@ -169,7 +176,7 @@ dependencyResolutionManagement {
     }
 }
 
-// build.gradle.kts
+// build.gradle.kts — same coordinates for a Java build.gradle
 dependencies {
     implementation("io.mazewall:enforcer:0.1.0-SNAPSHOT")
     testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")

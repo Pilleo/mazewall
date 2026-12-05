@@ -55,6 +55,13 @@ Kotlin lock/approval closure, TEST-04's scoped matrix/child budgets and ARCH-02'
 bridges where applicable. Existing historical source/JDK receipts remain valid for their pins,
 not current Kotlin2.4.21 native qualification. No blanket dependency/support expansion is authorized.
 
+## Setup guidance — 2026-12-05
+
+Java and Kotlin setup text now uses the fixture scope: `implementation` of the
+published enforcer or lockdown artifact. Platform stays the transitive `api`
+edge. Profiler stays test-only when a fixture opts in. Coordinator release
+gates above remain open.
+
 ## Progress Evidence — `0.1.0` `:lockdown` packaged consumer
 - Added standalone packaged consumer fixture `tests/consumers/lockdown/` (`java-classpath`, `java-jpms`, `kotlin-api`) and `./gradlew :lockdownConsumerCheck` (`LockdownPackagedConsumerTest`, tagged `lockdown-consumer`), staging only `io.mazewall:mazewall-lockdown` and running across JDK 22 and JDK 25 with Kotlin 2.4.21.
 
