@@ -474,6 +474,8 @@ internal class SocketHelperPool(
         private fun acquireHelper(): SocketHelper {
             val thread = Thread.currentThread()
             helpers[thread]?.let { return it }
+            // A replaced executor thread must not allocate while an unreaped helper still owns capacity.
+            check(helpers.size < executor.corePoolSize) { "Socket helper capacity is retained until reap" }
             try {
                 return SocketHelperSlot(factory()).also { helpers[thread] = it }
             } catch (expectedStartupFailure: Throwable) {
