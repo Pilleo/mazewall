@@ -23,5 +23,11 @@ An approved constructor may still change observable values when it receives alre
 2. Use final-value transfer only where equivalent. If the selected backend cannot preserve behavior, require a reviewed adapter or reject with a field/creator diagnostic. Consider typed creator-argument capture only if corpus evidence justifies it.
 3. Use the [standalone harness](resolved/issue-20261203-020603-081-add-a-standalone-portal-reconstruction-harness.md) for shared fixtures; leave passive-record effect checks with their [existing owner](issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md).
 
+## Current codec — 2026-12-05
+
+`PersonParserBaselineTest` covers one non-idempotent constructor, `MarkedName`.
+The current codec preserves values by copying parsed fields into `ParsedPerson`.
+Calling that constructor again does not. Other constructor shapes stay open.
+
 ---
 <!-- id: issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence  file: issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md -->

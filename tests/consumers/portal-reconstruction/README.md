@@ -16,6 +16,12 @@ from the repository root, then run the fixture against that repository.
 ./gradlew -p tests/consumers/portal-reconstruction check
 ```
 
+The current codec copies parsed fields into `ParsedPerson`. That copy preserves
+values. Calling a non-idempotent constructor again does not: `MarkedName`
+appends `!` on every construction, so a second construction changes an
+already-normalized name. `PersonParserBaselineTest` covers that pair. Other
+constructor shapes remain outside this codec.
+
 The same `Person` cases run with Micronaut Serde 2.15.1 directly and through
 the generated Portal client and packaged worker. The fixture uses a local bean
 matching the three properties of the [pinned corpus case](../../../docs/internals/reviews/2026-12-03-portal-micronaut-json-corpus.md).
