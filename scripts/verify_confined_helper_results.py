@@ -96,6 +96,8 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as source:
             info = os.fstat(source.fileno())
+            if (since_ns is None and mode == "confined") or (since_ns is not None and info.st_mtime_ns < since_ns):
+                raise ValueError(f"stale test result: {path.name}")
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_XML:
                 raise ValueError(f"nonregular or oversized XML: {path.name}")
             data = source.read(MAX_XML + 1)
@@ -122,8 +124,6 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
                 raise ValueError(f"inconsistent baseline skips: {path.name}")
             baseline_executed += len(cases) - skipped
             continue
-        if since_ns is None or info.st_mtime_ns < since_ns:
-            raise ValueError(f"stale test result: {path.name}")
         if name not in CLASSES or name in seen or case_classes != {name}:
             raise ValueError(f"foreign, duplicate or ambiguous suite: {path.name}")
         seen.add(name)

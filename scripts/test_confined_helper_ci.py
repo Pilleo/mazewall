@@ -218,6 +218,20 @@ done
         )
 
 
+    def test_old_baseline_xml_cannot_start_the_confined_lane(self):
+        report = self.root / "enforcer/build/test-results/integrationTest/TEST-fixture.xml"
+        report.parent.mkdir(parents=True)
+        report.write_bytes((self.root / "baseline.xml").read_bytes())
+        os.utime(report, ns=(1, 1))
+        gradlew = self.root / "gradlew"
+        gradlew.write_text("#!/usr/bin/env bash\nexit 0\n")
+
+        run = self.run_build("build", docker_available=True)
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("stale test result", run.stderr)
+        self.assertEqual(["preflight"], self.calls.read_text().splitlines())
+
+
 class ResultsTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
