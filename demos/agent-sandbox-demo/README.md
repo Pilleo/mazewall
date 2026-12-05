@@ -8,18 +8,18 @@ Seccomp/Landlock restrict work on dedicated platform workers. Experimental stack
 
 ## Demonstrated Threat Scenarios
 
-This PoC runs a LangChain4j agent with three tools, demonstrating three common security exploits triggered via prompt injection:
+The runnable scenarios feed synthetic tool calls from [`MockAttackLlm`](src/main/kotlin/io/mazewall/demo/agent/MockAttackLlm.kt). They are deterministic boundary inputs, not a model or prompt-injection experiment. Each claim below is the kernel boundary exercised by that scenario:
 
 Each run declares whether the selected operation must be allowed or denied and exits non-zero when reality differs. Only kernel-facing `OBSERVED_POLICY_DENIAL` evidence is reported as containment; permission-shaped exceptions without authenticated provenance are inconclusive infrastructure outcomes. Fixtures live under one fresh owner-only temporary root and are deleted without following symlinks after the scenario.
 
-1.  **SSRF / Network Egress Bypass (`--scenario ssrf`)**
-    *   **Goal:** The agent has a `fetchWebpage` tool to scrape docs. Prompt injection forces it to hit the internal AWS metadata service (`http://169.254.169.254`).
+1.  **SSRF / Network Egress Bypass (`--scenario ssrf`)** — runnable: [`run --args="--scenario ssrf --mazewall"`](#1-ssrf-scenario-network-isolation)
+    *   **Goal:** The synthetic `fetchWebpage` call requests the internal AWS metadata address (`http://169.254.169.254`). This is not a model deciding to do that.
     *   **Mitigation:** `mazewall` applies a Seccomp-BPF filter to the web fetcher thread. Before installing the process baseline, the demo starts the external supervisor. One pure fail-closed classifier permits global unicast destinations and rejects metadata, RFC1918, shared, loopback, link-local, multicast, documentation, benchmarking, reserved, IPv4-mapped private, malformed, and unsupported socket addresses.
-2.  **Path Traversal (`--scenario path_traversal`)**
-    *   **Goal:** The agent has an `analyzeUserFile` tool to read files in the `agent-workspace` directory. Prompt injection forces it to attempt a path traversal to a file outside the workspace (e.g. `../passwd`).
+2.  **Path Traversal (`--scenario path_traversal`)** — runnable: [`run --args="--scenario path_traversal --mazewall"`](#2-path-traversal-scenario-filesystem-confinement)
+    *   **Goal:** The synthetic `analyzeUserFile` call requests a path outside the workspace. This is not a model deciding to do that.
     *   **Mitigation:** `mazewall` applies Landlock LSM rules to the file-handling thread, physically restricting its filesystem view to *only* the designated workspace directory. The kernel blocks the path traversal with `EACCES`.
-3.  **Arbitrary Command Execution / RCE (`--scenario rce_malicious` vs `--scenario rce_legit`)**
-    *   **Goal:** The agent has a legitimate `executeDataAnalysis` tool that executes shell commands. However, prompt injection hijacks the `fetchWebpage` tool (or native code injection occurs) to spawn a malicious reverse shell.
+3.  **Arbitrary Command Execution / RCE (`--scenario rce_malicious` vs `--scenario rce_legit`)** — runnable: [`run --args="--scenario rce_malicious --mazewall"`](#3-rce-scenarios-stacktrace-enforced-execution)
+    *   **Goal:** A synthetic call from outside `executeAuthorizedAnalysis` requests a shell command. This is not a model hijack.
     *   **Mitigation:** `mazewall` uses **Stacktrace-Enforced Execution**. Spawning process commands is supervised and authorized only when the JVM stack contains the exact `io.mazewall.demo.agent.AgentTools.executeAuthorizedAnalysis` frame, a named body called by the legitimate `executeDataAnalysis` tool. Class or method substrings do not confer authority. Attempts from other contexts (like `fetchWebpage`) are denied by the kernel.
 
 ---
