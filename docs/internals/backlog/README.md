@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 303 | *Total Resolved Issues:* 950
+*Total Active Issues:* 303 | *Total Resolved Issues:* 951
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-131503-920](resolved/issue-20261205-131503-920-honor-local-gradle-inspection-flags-in-either-argu.md) | Honor local Gradle inspection flags in either argument order | high | build |
 | Archived [issue-20261205-131238-240](resolved/issue-20261205-131238-240-reject-duplicate-service-ids-in-portalcheck.md) | Reject duplicate service IDs in portalCheck | high | portal-codegen |
 | Archived [issue-20261205-131018-910](resolved/issue-20261205-131018-910-bound-test-health-fragment-reads-before-parsing.md) | Bound test-health fragment reads before parsing | high | build |
 | Archived [issue-20261205-130930-421](resolved/issue-20261205-130930-421-clear-stale-test-health-summaries-when-tests-start.md) | Clear stale test-health summaries when tests start | high | build |

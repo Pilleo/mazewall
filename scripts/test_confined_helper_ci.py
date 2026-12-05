@@ -191,6 +191,9 @@ done
         for args in (
             ("--help",), ("-h",), ("-?",), ("--version",), ("-v",),
             ("--dry-run", "build", "-Pfixture=a value"), ("-m",),
+            ("--offline", "build", "--dry-run"), ("--offline", "-m", "build"),
+            ("--help", "build"), ("build", "--help"), ("--offline", "-h", "build"),
+            ("--version", "build"), ("build", "--version"), ("--offline", "-v", "build"),
             ("build", "--dry-run", "--offline"), ("build", "-m"),
         ):
             with self.subTest(args=args):
