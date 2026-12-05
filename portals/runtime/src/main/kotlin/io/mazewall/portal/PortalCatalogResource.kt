@@ -13,23 +13,38 @@ internal object PortalCatalogResource {
         text: String,
         label: String,
     ) {
-        val size = try {
-            Charsets.UTF_8
+        require(encodedSize(text, label) <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes" }
+    }
+
+    private fun encodedSize(
+        text: String,
+        label: String,
+    ): Int {
+        require(text.length <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes" }
+        try {
+            return Charsets.UTF_8
                 .newEncoder()
                 .encode(CharBuffer.wrap(text))
                 .remaining()
         } catch (failure: CharacterCodingException) {
             throw IllegalArgumentException("$label contains text that cannot be encoded as UTF-8", failure)
         }
-        require(size <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes" }
     }
 
     fun encodeIndex(
         keys: Collection<String>,
         label: String,
+        validate: (String) -> Unit,
     ): String {
-        require(keys.toSet().size == keys.size) { "$label contains duplicate entries" }
-        return keys.sorted().joinToString(separator = "\n", postfix = "\n").also { requireTextSize(it, label) }
+        val accepted = mutableSetOf<String>()
+        var bytes = 0
+        for (key in keys) {
+            bytes += encodedSize(key, label) + 1
+            require(bytes <= MAX_BYTES) { "$label exceeds $MAX_BYTES bytes" }
+            validate(key)
+            require(accepted.add(key)) { "$label contains duplicate entry: $key" }
+        }
+        return accepted.sorted().joinToString(separator = "\n", postfix = "\n")
     }
 
     fun read(

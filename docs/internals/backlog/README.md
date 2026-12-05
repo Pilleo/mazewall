@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 304 | *Total Resolved Issues:* 937
+*Total Active Issues:* 304 | *Total Resolved Issues:* 938
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-114052-742](resolved/issue-20261205-114052-742-bound-portal-index-construction-before-sorting.md) | Bound Portal index construction before sorting | high | portal-runtime |
 | Archived [issue-20261205-113932-300](resolved/issue-20261205-113932-300-validate-portal-catalog-entries-before-encoding.md) | Validate Portal catalog entries before encoding | high | portal-runtime |
 | Archived [issue-20261204-233315-976](resolved/issue-20261204-233315-976-invalidate-old-test-health-aggregates-before-regen.md) | Invalidate old test-health aggregates before regeneration | high | build |
 | Archived [issue-20261204-233048-617](resolved/issue-20261204-233048-617-stream-confined-build-logs-to-their-receipt-as-out.md) | Stream confined build logs to their receipt as output arrives | high | build |

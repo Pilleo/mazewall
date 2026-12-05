@@ -16,10 +16,7 @@ public object PortalWorkerArtifactCatalog {
     private val expectedKeys: Set<String> = setOf("format", "resource", "sha256")
 
     @MazewallInternal
-    public fun encodeIndex(artifactKeys: Collection<String>): String {
-        artifactKeys.forEach(::requireSafeArtifactKey)
-        return PortalCatalogResource.encodeIndex(artifactKeys, "portal worker artifact index")
-    }
+    public fun encodeIndex(artifactKeys: Collection<String>): String = PortalCatalogResource.encodeIndex(artifactKeys, "portal worker artifact index", ::requireSafeArtifactKey)
 
     private fun requireSafeArtifactKey(key: String) {
         require(key.isNotBlank() && '\r' !in key && '\n' !in key && '/' !in key && '\\' !in key && ".." !in key) {

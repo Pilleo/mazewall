@@ -24,6 +24,25 @@ class PortalServiceManifestTest {
     lateinit var temporaryDir: Path
 
     @Test
+    fun `artifact indexes bound encoded bytes before collecting or sorting more keys`() {
+        val boundary = "é".repeat(2047) + "a"
+        assertEquals(boundary + "\n", PortalWorkerArtifactCatalog.encodeIndex(listOf(boundary)))
+        val oversized = object : AbstractCollection<String>() {
+            override val size: Int = 2
+
+            override fun iterator(): Iterator<String> =
+                sequence {
+                    yield(boundary + "a")
+                    error("an oversized index must not consume further entries")
+                }.iterator()
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerArtifactCatalog.encodeIndex(oversized)
+        }
+        assertTrue(failure.message.orEmpty().contains("exceeds 4096 bytes"), failure.message)
+    }
+
+    @Test
     fun `catalog index encoders reject duplicate keys and invalid service IDs`() {
         assertEquals("a\nz\n", PortalServiceManifestCatalog.encodeIndex(listOf("z", "a")))
         assertEquals("a\nz\n", PortalWorkerArtifactCatalog.encodeIndex(listOf("z", "a")))
