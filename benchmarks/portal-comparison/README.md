@@ -62,6 +62,11 @@ and direct, executor and HTTP baselines. Measurements avoid forcing GC. The
 retained-payload column records logical bytes held by the test and is separate
 from OS memory accounting.
 
+`cache-locality.tsv` records caller-observed elapsed nanoseconds for the first
+cache population and a later reuse call for each worker PID. Each phase must
+cover the same workers exactly once. Compare initialization and reuse separately
+and use the process memory rows to measure the cost of duplicated caches.
+
 Process RSS, PSS and private KiB come from readable `smaps_rollup` files.
 Sum PSS across a host and its children for a proportional deployment view.
 Summed RSS can double-count shared pages. Cgroup v2 current, peak and events

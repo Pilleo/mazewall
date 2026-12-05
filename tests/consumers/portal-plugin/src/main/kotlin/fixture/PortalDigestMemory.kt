@@ -52,12 +52,24 @@ fun main(args: Array<String>) {
             repeat(8) { check(expected.contentEquals(await(service.submit(input)))) }
         }
         measurements.record("portal_warm_idle", workers)
-        val cached = config.manifests.flatMap { manifest ->
-            val cache = runtime.bind(DigestPortalStub.WARMCACHE_OPERATION, manifest.serviceId)
-            List(workersPerGroup) { await(cache.submit(input)) }
-        }.toSet()
-        check(cached == workers.map(ProcessHandle::pid).toSet()) { "each observed worker must own one test cache" }
+        val cacheCalls = config.manifests.map { runtime.bind(DigestPortalStub.WARMCACHE_OPERATION, it.serviceId) }
+        val expectedPids = workers.map(ProcessHandle::pid).toSet()
+        val locality = mutableListOf("phase\tpid\telapsedNanos")
+        fun measureCachePass(phase: String) {
+            val pids = cacheCalls.flatMap { cache ->
+                List(workersPerGroup) {
+                    val start = System.nanoTime()
+                    val pid = await(cache.submit(input))
+                    locality += "$phase\t$pid\t${System.nanoTime() - start}"
+                    pid
+                }
+            }
+            check(pids.size == expectedPids.size && pids.toSet() == expectedPids) { "$phase must visit each worker cache once" }
+        }
+        measureCachePass("initialize")
         measurements.record("portal_worker_caches", workers)
+        measureCachePass("reuse")
+        Files.write(output.resolve("cache-locality.tsv"), locality)
         sampleBusy(measurements, workers, { digest.submit(input) }, expected)
         sampleHeldQueue(runtime, primary, workersPerGroup, input, expected, workers, measurements)
         val echo = runtime.bind(DigestPortalStub.ECHONESTED_OPERATION, primary)

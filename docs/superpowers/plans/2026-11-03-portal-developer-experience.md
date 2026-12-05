@@ -95,7 +95,7 @@ responsibility matches; do not split unrelated code or edit generated output.
 | P04 | [Coroutine result/end awaits](../../internals/backlog/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) | P03 for generated consumer qualification; helper can be developed against existing InvocationHandle |
 | P05 | [Explicit group warm-up](../../internals/backlog/resolved/issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | P03 for bind/close qualification; acquisition logic uses current runtime |
 | P06 | [Bounded batching](../../internals/backlog/issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md) | P01, P03 |
-| P07 | [Stateful actor-style bindings](../../internals/backlog/issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | P01, P03, P05 |
+| P07 | [Stateful actor-style bindings](../../internals/backlog/resolved/issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | P01, P03, P05 |
 | P08 | [Owned asynchronous file capabilities](../../internals/backlog/resolved/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md) | P01, P03 |
 | P09 | [Bounded stateless supervision](../../internals/backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md) | P05 for warm-up/close qualification; reducer can be developed against current lifecycle |
 | P10 | [Measured codec/transport optimization](../../internals/backlog/issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea.md) | P01, P03, P06 |

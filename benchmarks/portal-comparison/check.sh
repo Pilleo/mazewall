@@ -55,6 +55,14 @@ for run in "${cases[@]}"; do
         $1=="portal_results_retained" && $9==524288 { retained++ }
         END { exit (bad || warm != 3*workers || caches != 3*workers || !retained) }
     ' "$run/process-memory.tsv"
+    awk -F '\t' -v workers="$workers" '
+        NR == 1 { if ($0 != "phase\tpid\telapsedNanos") bad=1; next }
+        NF != 3 || $2 !~ /^[1-9][0-9]*$/ || $3 !~ /^[1-9][0-9]*$/ { bad=1 }
+        $1 == "initialize" { if (initialized[$2]++) bad=1; cold++; next }
+        $1 == "reuse" { if (!initialized[$2] || reused[$2]++) bad=1; warm++; next }
+        { bad=1 }
+        END { exit (bad || cold != workers || warm != workers) }
+    ' "$run/cache-locality.tsv"
     test -f "$run/cgroup-memory.tsv"
 done
 printf 'PORTAL_COMPARISON_ACCOUNTING_OK\n'

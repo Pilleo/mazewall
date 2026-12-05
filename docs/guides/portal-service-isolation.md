@@ -687,6 +687,17 @@ its queue when one caller needs enqueue order. For example, three successive
 same worker. A cancelled queued call that reports `ExecutionEnd.NotStarted` leaves
 that worker's state usable. A returned business error leaves the worker available.
 
+Bindings in the same stateful isolation group share a prepared queue and can
+share a worker-local collaborator through constructor injection. A cached
+dictionary can parse and validate an input and return a copied summary in one
+call. Independent groups construct their own collaborators. A synchronous
+`get()` call that overlaps an active singleton call can return `NOT_STARTED`.
+Use prepared submissions consistently when callers need to queue work.
+
+Each stateless worker can retain its own dictionary across calls. A later
+request can land on any available worker, so carry tenant and authorization
+inputs in every request.
+
 After worker loss, stop submitting to the failed group. Reconcile any
 unknown-completion operation with application-owned state, then open a fresh
 runtime and initialize the replacement group from an authoritative source. A new

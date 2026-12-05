@@ -15,12 +15,27 @@ interface ValidatedReplyService {
     fun call(mode: String): String
 }
 
+interface SecondaryReplyService : ValidatedReplyService
+
+class SecondaryReplyServicePortalStub(
+    broker: ProcessBroker,
+) : SecondaryReplyService {
+    private val delegate = ValidatedReplyServicePortalStub(broker)
+
+    override fun call(mode: String): String = delegate.callWithMethod(4243, mode)
+}
+
 class ValidatedReplyServicePortalStub(
     private val broker: ProcessBroker,
 ) : ValidatedReplyService {
-    override fun call(mode: String): String {
+    override fun call(mode: String): String = callWithMethod(4242, mode)
+
+    internal fun callWithMethod(
+        methodId: Int,
+        mode: String,
+    ): String {
         val value =
-            broker.invokeValidated(PortalMethod.Generated(4242), PortalCodec.encodeString(mode)) { bytes ->
+            broker.invokeValidated(PortalMethod.Generated(methodId), PortalCodec.encodeString(mode)) { bytes ->
                 val reader = PortalCodec.Reader(bytes, "io.mazewall.portal.ValidatedReplyService.call.return")
                 val decoded = reader.string()
                 reader.requireExhausted()
@@ -59,14 +74,34 @@ internal fun validatedReplyWorkerBundle(
     val classes = Files.createDirectory(work.resolve("fixture-classes"))
     val sources = mutableMapOf(
         "ValidatedReplyService.java" to "package io.mazewall.portal; public interface ValidatedReplyService { String call(String mode); }",
+        "ReplyDictionary.java" to """
+            package fixture;
+            import java.util.Map;
+            import java.util.concurrent.atomic.AtomicInteger;
+            public final class ReplyDictionary {
+                private final AtomicInteger calls = new AtomicInteger();
+                private final Map<String, Integer> weights = Map.of("red", 1, "blue", 2);
+                public int nextCall() { return calls.incrementAndGet(); }
+                public String summarize(String input) {
+                    int total = 0;
+                    String[] words = input.split(",", -1);
+                    for (String word : words) {
+                        Integer weight = weights.get(word.strip());
+                        if (weight == null) throw new IllegalArgumentException("unknown dictionary entry");
+                        total += weight;
+                    }
+                    return "entries=" + words.length + ",total=" + total;
+                }
+            }
+        """.trimIndent(),
         "ValidatedReplyImpl.java" to """
             package fixture;
-            import java.util.concurrent.atomic.AtomicInteger;
             public class ValidatedReplyImpl implements io.mazewall.portal.ValidatedReplyService {
-                private final AtomicInteger calls = new AtomicInteger();
-                public ValidatedReplyImpl() {}
+                private final ReplyDictionary dictionary;
+                public ValidatedReplyImpl(ReplyDictionary dictionary) { this.dictionary = dictionary; }
                 public String call(String mode) {
-                    return "pid=" + ProcessHandle.current().pid() + ",calls=" + calls.incrementAndGet() + ",mode=" + mode;
+                    if (mode.startsWith("summarize:")) return dictionary.summarize(mode.substring("summarize:".length()));
+                    return "pid=" + ProcessHandle.current().pid() + ",calls=" + dictionary.nextCall() + ",mode=" + mode;
                 }
             }
         """.trimIndent(),
@@ -115,7 +150,12 @@ internal fun validatedReplyWorkerBundle(
     )
     if (additionalManifests.isNotEmpty()) {
         sources["SecondaryReplyService.java"] = "package io.mazewall.portal; public interface SecondaryReplyService extends ValidatedReplyService {}"
-        sources["SecondaryReplyImpl.java"] = "package fixture; public class SecondaryReplyImpl extends ValidatedReplyImpl implements io.mazewall.portal.SecondaryReplyService {}"
+        sources["SecondaryReplyImpl.java"] = """
+            package fixture;
+            public class SecondaryReplyImpl extends ValidatedReplyImpl implements io.mazewall.portal.SecondaryReplyService {
+                public SecondaryReplyImpl(ReplyDictionary dictionary) { super(dictionary); }
+            }
+        """.trimIndent()
         sources["SecondaryReplyPortalDispatcher.java"] = """
             package fixture;
             public class SecondaryReplyPortalDispatcher extends ValidatedReplyPortalDispatcher {
@@ -179,6 +219,7 @@ internal fun validatedReplyBrokerFixture(
     limits: PortalRuntimeLimits = PortalRuntimeLimits(),
     launchProfiles: Map<String, PortalLaunchProfile> = emptyMap(),
     secondaryServiceId: PortalServiceId? = null,
+    secondaryIsolationGroup: String? = null,
 ): ValidatedReplyBrokerFixture {
     val manifest = PortalServiceManifest(
         PortalServiceId("validated-reply"),
@@ -197,6 +238,7 @@ internal fun validatedReplyBrokerFixture(
             contractName = "io.mazewall.portal.SecondaryReplyService",
             implementationName = "fixture.SecondaryReplyImpl",
             dispatcherName = "fixture.SecondaryReplyPortalDispatcher",
+            isolationGroup = secondaryIsolationGroup ?: manifest.isolationGroup,
         )
     }
     val additionalManifests = listOfNotNull(secondaryManifest)
