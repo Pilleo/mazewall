@@ -195,6 +195,10 @@ def main() -> int:
     parser.add_argument("--uid-map", type=pathlib.Path)
     parser.add_argument("--recursive", action="store_true")
     args = parser.parse_args()
+    if args.mode == "confined" and args.since_ns is None:
+        parser.error("confined mode requires --since-ns")
+    if args.copy_to is not None and args.mode != "confined":
+        parser.error("--copy-to is available only in confined mode")
     try:
         if args.mode in ("baseline", "confined"):
             if args.results is None:

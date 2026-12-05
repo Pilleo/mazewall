@@ -299,6 +299,25 @@ class ResultsTest(unittest.TestCase):
             results.verify("confined", self.path, 0, retained)
         self.assertEqual({path.name: path.read_bytes() for path in retained.iterdir()}, original)
 
+    def test_result_cli_requires_a_confined_timestamp_and_scopes_copy_to(self):
+        self.suite("baseline")
+        verifier = Path(results.__file__)
+
+        def verify(*args):
+            return subprocess.run(
+                [sys.executable, verifier, *args, "--results", self.path],
+                text=True, capture_output=True, check=False,
+            )
+
+        missing_timestamp = verify("confined")
+        self.assertEqual(missing_timestamp.returncode, 2, "Missing confined timestamp lacked an argument error")
+        self.assertIn("confined mode requires --since-ns", missing_timestamp.stderr)
+        baseline_copy = verify("baseline", "--copy-to", self.path / "retained")
+        self.assertEqual(baseline_copy.returncode, 2)
+        self.assertIn("--copy-to is available only in confined mode", baseline_copy.stderr)
+        self.assertEqual(verify("baseline").returncode, 0)
+        self.assertEqual(verify("baseline", "--since-ns", "0").returncode, 0)
+
     def test_confined_requires_the_matching_suite_filename(self):
         self.all_suites()
         name = next(iter(results.CLASSES))
