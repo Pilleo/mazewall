@@ -8,6 +8,9 @@ an ASCII letter or digit and may also contain periods, underscores, and hyphens.
 Run `bash scripts/tests/measure_gradle_test.sh` to check report-directory handling
 with a stub Gradle runner.
 
+A completed run publishes `summary.csv` after all nine measurements succeed.
+A failed run keeps the available logs and memory readings.
+
 The CSV records elapsed time, peak resident memory, configured-project lines,
 actionable tasks, build-cache hits, and configuration-cache reuse. Compare runs
 on the same machine and JDK. A change is acceptable when warm `help` reuses the

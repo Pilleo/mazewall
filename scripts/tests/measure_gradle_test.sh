@@ -11,6 +11,10 @@ cat > gradlew <<'GRADLE'
 #!/usr/bin/env bash
 echo ran >> calls
 echo '1 actionable task: 1 executed'
+if [[ ${FAIL_TASK:-} == "$1" ]]; then
+    echo 'Gradle fixture failed' >&2
+    exit 42
+fi
 GRADLE
 chmod +x gradlew
 measure() {
@@ -32,12 +36,25 @@ expect_rejection 'space separated'
 measure 'first.run-1'
 test "$(wc -l < calls)" = 9
 fixture_report=build/reports/gradle-baseline/first.run-1/summary.csv
+test "$(wc -l < "$fixture_report")" = 10
 cp "$fixture_report" first-run.csv
 expect_rejection 'first.run-1'
 test "$(wc -l < calls)" = 9
 cmp "$fixture_report" first-run.csv
+if FAIL_TASK=unitCheck measure 'unfinished'; then
+    echo 'Expected measurement run to fail' >&2
+    exit 1
+fi
+failed_run=build/reports/gradle-baseline/unfinished
+if [[ -e "$failed_run/summary.csv" ]]; then
+    echo 'An incomplete run published summary.csv' >&2
+    exit 1
+fi
+test -s "$failed_run/help-cold.rss"
+rg -q 'Gradle fixture failed' "$failed_run/unitCheck-cold.log"
+test "$(wc -l < calls)" = 13
 mv build/reports/gradle-baseline build/reports/original
 ln -s "$fixture/outside" build/reports/gradle-baseline
 expect_rejection 'elsewhere'
-test "$(wc -l < calls)" = 9
+test "$(wc -l < calls)" = 13
 [[ ! -e "$fixture/outside/elsewhere" ]]

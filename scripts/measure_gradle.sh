@@ -24,7 +24,10 @@ if ! mkdir -- "$output_dir"; then
     printf 'Cannot create measurement directory %s. Choose a fresh label.\n' "$output_dir" >&2
     exit 1
 fi
-printf '%s\n' 'task,mode,elapsed_seconds,peak_rss_kib,configured_projects,actionable_tasks,cache_hits,cache_reused' >"$output_dir/summary.csv"
+summary="$output_dir/summary.csv"
+pending="$output_dir/summary.csv.tmp"
+trap 'rm -f -- "$pending"' EXIT
+printf '%s\n' 'task,mode,elapsed_seconds,peak_rss_kib,configured_projects,actionable_tasks,cache_hits,cache_reused' >"$pending"
 
 for task in help unitCheck build; do
     for run in cold warm-prime warm; do
@@ -49,8 +52,9 @@ for task in help unitCheck build; do
         fi
         printf '%s,%s,%s,%s,%s,%s,%s,%s\n' \
             "$task" "$run" "$elapsed" "$peak_rss" "$configured_projects" "$executed_tasks" "$cache_hits" "$cache_reused" \
-            >>"$output_dir/summary.csv"
+            >>"$pending"
     done
 done
 
-echo "Wrote $output_dir/summary.csv"
+mv -- "$pending" "$summary"
+echo "Wrote $summary"
