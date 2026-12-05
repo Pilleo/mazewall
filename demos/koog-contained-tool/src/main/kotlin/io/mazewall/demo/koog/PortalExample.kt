@@ -14,7 +14,6 @@ import io.mazewall.portal.PortalWorkerLifecycleState
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Comparator
 
 /** This fresh JVM starts its Portal worker before installing the host baseline. */
 internal object PortalExample {
@@ -22,10 +21,15 @@ internal object PortalExample {
     fun main(args: Array<String>) = runBlocking {
         require(args.isEmpty()) { "Usage: PortalExample (uses a private worker cache)" }
         val root = Files.createTempDirectory("mazewall-koog-portal-")
+        var retired = false
+        val workspace = DemoWorkspace(root) { retired }
         try {
             runPortalExample(root.resolve("worker-cache"))
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+            retired = true
+            workspace.close()
+        } catch (failure: Throwable) {
+            if (!retired) retainWorkspace(workspace, failure)
+            throw failure
         }
     }
 }

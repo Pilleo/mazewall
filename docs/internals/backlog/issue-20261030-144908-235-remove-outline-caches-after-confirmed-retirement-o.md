@@ -53,5 +53,12 @@ failure with cleanup context, and deletion after confirmed retry. All four
 The packaged offline demo ran and printed its retirement marker after cleanup.
 Other sibling demo lifecycles in the review expansion remain open.
 
+## PortalExample and ThreadReadExample — 2026-12-05
+
+Both mains now keep a `DemoWorkspace` owner and delete only after retirement is
+confirmed. A failed close stays suppressed on the original failure and leaves the
+root in place for a later close. `DemoWorkspaceTest` covers retention and retry.
+DocumentAgent and the two presentation fixtures still delete in an outer finally.
+
 ---
 <!-- id: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o  file: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md -->

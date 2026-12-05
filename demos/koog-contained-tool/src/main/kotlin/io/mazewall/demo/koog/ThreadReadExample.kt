@@ -15,7 +15,6 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.time.Duration
-import java.util.Comparator
 import java.util.concurrent.Callable
 
 /** Run separately from Portal: this application's permanent baseline forbids child launch. */
@@ -24,6 +23,8 @@ internal object ThreadReadExample {
     fun main(args: Array<String>) {
         require(args.isEmpty()) { "Usage: ThreadReadExample (uses private synthetic files only)" }
         val root = Files.createTempDirectory("mazewall-koog-thread-")
+        var retired = false
+        val workspace = DemoWorkspace(root) { retired }
         try {
             val allowed = Files.createDirectory(root.resolve("allowed"))
             val note = Files.writeString(allowed.resolve("note.txt"), "public é🙂")
@@ -57,9 +58,12 @@ internal object ThreadReadExample {
             worker.join(5000)
             check(!worker.isAlive && tool.diagnostics().state == ExecutionDiagnosticState.CLOSED && tool.diagnostics().retirementComplete)
             check(Files.readString(sibling) == "private sibling")
+            retired = true
+            workspace.close()
             println("CLEANUP: actual restricted platform worker retired; no fallback or replay")
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+        } catch (failure: Throwable) {
+            if (!retired) retainWorkspace(workspace, failure)
+            throw failure
         }
     }
 }
