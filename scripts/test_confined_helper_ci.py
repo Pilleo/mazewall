@@ -458,6 +458,19 @@ class SecurityReceiptTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 results.check_identity(bad, 1000, 1001)
 
+    def test_identity_requires_exactly_one_of_each_required_field(self):
+        fields = {"Uid": "1000 1000 1000 1000", "Gid": "1001 1001 1001 1001",
+                  "Groups": "", "NoNewPrivs": "1"}
+        fields.update((name, "0000010000000000") for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"))
+        lines = [f"{name}:\t{value}\n" for name, value in fields.items()]
+        results.check_identity("".join(lines), 1000, 1001)
+        for index, field in enumerate(fields):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, f"missing workload identity field: {field}"):
+                    results.check_identity("".join(lines[:index] + lines[index + 1:]), 1000, 1001)
+                with self.assertRaisesRegex(ValueError, f"duplicate workload identity field: {field}"):
+                    results.check_identity("".join([lines[index], *lines]), 1000, 1001)
+
     def test_state_refuses_nonzero_and_forced_retirement(self):
         valid = {"Status": "exited", "Running": False, "Pid": 0, "ExitCode": 0,
                  "OOMKilled": False, "Dead": False, "Error": ""}

@@ -45,12 +45,23 @@ def check_host(config: dict, policy: dict) -> None:
 
 
 def check_identity(status: str, uid: int, gid: int) -> None:
-    fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+    capabilities = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+    required = ("Uid", "Gid", "Groups", "NoNewPrivs", *capabilities)
+    fields = {}
+    for line in status.splitlines():
+        field, separator, value = line.partition(":")
+        if separator and field in required:
+            if field in fields:
+                raise ValueError(f"duplicate workload identity field: {field}")
+            fields[field] = value
+    for field in required:
+        if field not in fields:
+            raise ValueError(f"missing workload identity field: {field}")
     if fields.get("Uid", "").split() != [str(uid)] * 4 or fields.get("Gid", "").split() != [str(gid)] * 4:
         raise ValueError("unexpected workload identity")
     if fields.get("Groups", "").strip() or fields.get("NoNewPrivs", "").strip() != "1":
         raise ValueError("unexpected groups or privilege state")
-    for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+    for field in capabilities:
         if fields.get(field, "").strip() != "0000010000000000":
             raise ValueError("unexpected workload capability mask")
 
