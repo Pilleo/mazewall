@@ -94,7 +94,7 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | SUP-01 | P1 | W04 | [issue-20261103-235357-491](../backlog/resolved/issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md) |
 | SUP-02 | P1 | W04 | [issue-20261103-235357-847](../backlog/issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md) |
 | SUP-03 | P1 | W04 | [issue-20261103-235358-296](../backlog/resolved/issue-20261103-235358-296-preserve-and-validate-complete-openat2-arguments-b.md) |
-| SUP-04 | P2 | W04 | [issue-20261103-235358-819](../backlog/issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) |
+| SUP-04 | P2 | W04 | [issue-20261103-235358-819](../backlog/resolved/issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) |
 | SUP-05 | P2 | W04 | [issue-20261103-235359-257](../backlog/resolved/issue-20261103-235359-257-bound-supervisor-validation-and-daemon-diagnostic-.md) |
 | SUP-06 | P3 | W04 | [issue-20261103-235359-647](../backlog/resolved/issue-20261103-235359-647-preserve-typed-addfd-notification-gone-and-native-.md) |
 | EVID-04 | P2 | W14 | [issue-20261103-235400-034](../backlog/resolved/issue-20261103-235400-034-escape-observed-paths-as-kotlin-literals-in-genera.md) |
@@ -123,12 +123,12 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | BPF-05 | P1 | W02 | [issue-20261028-232810-687](../backlog/resolved/issue-20261028-232810-687-prevent-raw-policy-definitions-from-asserting-inva.md) |
 | BPF-08 | P2 | W02 | [issue-20261103-123347-795](../backlog/resolved/issue-20261103-123347-795-validate-bpf-inspection-fragment-exits-before-acce.md) |
 | BPF-09 / TEST-06 | P2 | W11 | [issue-20261103-123359-606](../backlog/resolved/issue-20261103-123359-606-fail-differential-seccomp-checks-when-simulator-ha.md) |
-| LIF-01 | P1 | W03 | [issue-20261007-092325-883](../backlog/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
-| LIF-02 | P1 | W03 | [issue-20261007-111005-986](../backlog/issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md) |
-| LIF-03 | P1 | W03 | [issue-20261007-092325-883](../backlog/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
+| LIF-01 | P1 | W03 | [issue-20261007-092325-883](../backlog/resolved/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
+| LIF-02 | P1 | W03 | [issue-20261007-111005-986](../backlog/resolved/issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md) |
+| LIF-03 | P1 | W03 | [issue-20261007-092325-883](../backlog/resolved/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
 | LIF-04 | P1 | W02 | [issue-20261028-232811-964](../backlog/resolved/issue-20261028-232811-964-reject-installation-receipts-containing-both-succe.md) |
 | LIF-Q1 | P1 | W03 | [issue-20261008-034648-678](../backlog/issue-20261008-034648-678-bind-prepared-core-resources-and-reviewed-operatio.md) |
-| LIF-Q2 | P1 | W03 | [issue-20261028-230730-555](../backlog/issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md) |
+| LIF-Q2 | P1 | W03 | [issue-20261028-230730-555](../backlog/resolved/issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md) |
 | PN05-03 | P1 | W05 | [issue-20260926-121505-981](../backlog/issue-20260926-121505-981-cancel-profiling-workloads-when-the-calling-thread.md) |
 | PN05-05 | P2 | W05 | [issue-20260926-121514-401](../backlog/issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-.md) |
 | PN-RETENTION | P1 | W05 | [issue-20260926-121456-910](../backlog/issue-20260926-121456-910-bound-user-notif-session-evidence-retention.md) |
@@ -153,14 +153,14 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | SPR-01 | P1 | W13 | [issue-20261008-033416-558](../backlog/issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md) |
 | SPR-03 | P1 | W13 | [issue-20261008-011322-838](../backlog/issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv.md) |
 | KD-01 | P1 | W15 | [issue-20261013-005317-053](../backlog/issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-.md) |
-| KD-02 | P1 | W15 | [issue-20261013-005318-944](../backlog/issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md) |
-| KD-E1 | P1 | W15 | [issue-20261030-144908-235](../backlog/issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md) |
-| KD-E3 | P1 | W13 | [issue-20261103-090025-919](../backlog/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) |
+| KD-02 | P1 | W15 | [issue-20261013-005318-944](../backlog/resolved/issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md) |
+| KD-E1 | P1 | W15 | [issue-20261030-144908-235](../backlog/resolved/issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md) |
+| KD-E3 | P1 | W13 | [issue-20261103-090025-919](../backlog/resolved/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) |
 | BUILD-04 | P1 | W11 | [issue-20261014-010000-140](../backlog/resolved/issue-20261014-010000-140-keep-executable-buildsrc-testkit-storage-checkout-.md) |
 | BUILD-04-RELATED | P1 | W11 | [issue-20261020-202040-181](../backlog/issue-20261020-202040-181-run-build-tool-regression-checks-once-while-preser.md) |
 | DOCS-01 | P1 | W18 | [issue-20261028-230623-718](../backlog/resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
 | DOCS-02 | P1 | W18 | [issue-20261028-230623-718](../backlog/resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
-| DOCS-03 | P1 | W18 | [issue-20261008-001530-668](../backlog/issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) |
+| DOCS-03 | P1 | W18 | [issue-20261008-001530-668](../backlog/resolved/issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) |
 | DOCS-04 | P1 | W18 | [issue-20261016-015032-003](../backlog/resolved/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) |
 | DOCS-05-CI | P1 | W18 | [issue-20261019-220939-759](../backlog/issue-20261019-220939-759-bound-mutation-worker-memory-before-isolating-ci-m.md) |
 | DOCS-05-STORAGE | P1 | W18 | [issue-20261020-145645-363](../backlog/issue-20261020-145645-363-persist-completed-security-data-before-analysis-in.md) |

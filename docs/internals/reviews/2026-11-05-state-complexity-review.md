@@ -327,7 +327,7 @@ sections and focused scope metadata. No resolved issue was reopened.
 | 2 / A-01 | EXTEND | [Effective installed actions](../backlog/resolved/issue-20261103-235912-106-install-effective-allow-list-narrowing-and-restric.md) |
 | 3 / C-02 | EXTEND | [Measured behavior binding](../backlog/issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md) |
 | 4 / D-01 | EXTEND | [Tier E resource ownership](../backlog/issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c.md) |
-| 5 / B-02 | EXTEND | [Owned worker generations](../backlog/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
+| 5 / B-02 | EXTEND | [Owned worker generations](../backlog/resolved/issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) |
 | 6 / D-02 | EXTEND | [Definition-source accounting](../backlog/issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-.md) |
 | 7 / D-03 | EXTEND | [Strict terminal identity](../backlog/issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md) |
 | 8 / D-04 | NEW, medium | [Native cache lifetime coverage](../backlog/issue-20261105-183230-840-require-complete-class-lifetime-coverage-before-na.md) |

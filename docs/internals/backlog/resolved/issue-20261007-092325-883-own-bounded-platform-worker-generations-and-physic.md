@@ -1,7 +1,7 @@
 ---
 title: "Own bounded platform worker generations and physical invocation completion"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -57,12 +57,12 @@ This slice is synchronous in-process ownership. C8 inline transitions/context/ev
 ---
 ## Repository-review expansion — 2026-11-04
 
-[LIF-01](../reviews/2026-11-04-repository-review-findings.md#lif-01) is a new P1 subcase:
+[LIF-01](../../reviews/2026-11-04-repository-review-findings.md#lif-01) is a new P1 subcase:
 a throwing matcher/exception accessor escapes classification inside OwnedInvocation's catch,
 leaving delivery unresolved while end/drain report success. Regress the public owned-runtime
 boundary with ordinary/fatal bodies and throwing diagnosis; preserve original and secondary
 failure identity, settle both stages, and stop unsafe reuse before releasing pending ownership.
-[LIF-03](../reviews/2026-11-04-repository-review-findings.md#lif-03) adds repeated explicit
+[LIF-03](../../reviews/2026-11-04-repository-review-findings.md#lif-03) adds repeated explicit
 failed-generation recovery: fully retired domains remain strongly retained after Complete drain.
 Release only cleanup-successful physically retired heavy owners; retain stale-token semantics
 and every live/cleanup-failed owner. Test callback/classloader reachability across recovery.
@@ -71,7 +71,7 @@ they do not supersede the dated acceptance above or supply native/release qualif
 
 ## Owned-generation installation-health follow-up — 2026-11-05
 
-[Recursive review B-02](../reviews/2026-11-05-state-complexity-review.md)
+[Recursive review B-02](../../reviews/2026-11-05-state-complexity-review.md)
 adds the missing listener-health-to-body-entry edge. `OwnedDomain.kt:97–119`
 installs/requires its receipt once; later `OwnedInvocation.kt:137–148` enters the
 body without the reusable-installation gate. `SupervisorInstaller.kt:128–139`
@@ -101,7 +101,7 @@ stale readiness/authorization, **not a demonstrated forbidden-syscall bypass**.
   then focused owner tests and the required full build at implementation completion.
 
 This source-confirmed schedule was not executed here. The
-[idle-listener owner](resolved/issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md)
+[idle-listener owner](issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md)
 fixes one failure trigger, not health propagation after arbitrary channel loss.
 Existing diagnosis/retention obligations above remain intact; no second listener
 machine or mandatory idle-timeout dependency is introduced.

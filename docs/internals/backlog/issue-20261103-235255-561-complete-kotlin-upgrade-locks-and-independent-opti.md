@@ -32,7 +32,7 @@ There is a downstream approval gap too: the four standalone metadata files under
 
 **Regression/qualification:** after an authorized dependency-state correction, the exact CI optional-adapter command must resolve/compile with strict locks, followed by source-bound `optionalIntegrationCheck` and its copied consumers. Retain a wrong/missing-checksum negative. Do not relabel the old Beta1/JDK22 matrix as current 2.4.21 evidence.
 
-**Tracking:** **NEW working-tree integration gap**; related to `issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c.md` and `issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md`. The Gradle-wrapper upgrade issue `20261101-164416-960` is not proof that this later compiler upgrade's whole consumer closure is complete. **Unblock first:** producer lock consistency precedes consumer approval/native acceptance.
+**Tracking:** **NEW working-tree integration gap**; related to `issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c.md` and `resolved/issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md`. The Gradle-wrapper upgrade issue `20261101-164416-960` is not proof that this later compiler upgrade's whole consumer closure is complete. **Unblock first:** producer lock consistency precedes consumer approval/native acceptance.
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.

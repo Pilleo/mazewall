@@ -1,7 +1,7 @@
 ---
 title: "Expose cancellation-aware coroutine awaits for owned invocation handles"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm"
@@ -34,7 +34,7 @@ Portal developer-experience plan P04: reuse the existing compile-only coroutine 
 3. Reuse the helper in Koog only while preserving argument/result validation and its cancellation races; qualify generated Kotlin calls and a coroutine-free Java consumer.
 
 **Plan and dependencies:**
-- [Implementation plan P04](../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [target API](../designs/portal/portal-developer-experience.md#2-target-application-surface).
+- [Implementation plan P04](../../../superpowers/plans/2026-11-03-portal-developer-experience.md) and [target API](../../designs/portal/portal-developer-experience.md#2-target-application-surface).
 - P03 is required for completed generated-consumer qualification; helper development can start against the existing `InvocationHandle`.
 
 **Acceptance:**
@@ -44,14 +44,14 @@ Portal developer-experience plan P04: reuse the existing compile-only coroutine 
 - Existing Java runtime APIs load and execute without a coroutine JAR. No new module or dependency is introduced.
 
 **Verification:**
-- [Junior implementation walkthrough: P04](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p04--coroutine-observation-and-cancellation) distinguishes fake-handle signals, cancellation races, optional runtime linkage and the Koog gate.
+- [Junior implementation walkthrough: P04](../../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p04--coroutine-observation-and-cancellation) distinguishes fake-handle signals, cancellation races, optional runtime linkage and the Koog gate.
 - Run `./gradlew :enforcer:test --tests '*InvocationHandleCoroutinesTest'` and affected Koog tests via `./scripts/koog-build.sh -- :integrations:koog:test` if its adapter changes.
 - Run the staged Java/Kotlin consumers. Use `./gradlew build` as the completion gate, or `./scripts/koog-build.sh -- build` to include Koog when its adapter changes; also validate backlog and whitespace.
 
 ---
 ## Repository-review acceptance expansion — 2026-11-04
 
-[KD-E3](../reviews/2026-11-04-repository-review-findings.md#kd-e3) is a concrete acceptance
+[KD-E3](../../reviews/2026-11-04-repository-review-findings.md#kd-e3) is a concrete acceptance
 case for this shared await: PortalToolAdapter's throw-capable invokeOnCancellation callback
 routes ordinary/fatal request failure to the global coroutine handler, unlike ThreadInvocationAwait's
 structured caller policy. Current actual handle/channel/source probes reproduce it. Move failure

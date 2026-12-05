@@ -32,7 +32,7 @@ whole agent or installs a candidate automatically.
 Review fixes reject unsafe terminal diagnostics and decoded invalid Unicode. The
 initially approved JDK transport was later replaced, with explicit operator
 approval, by [the cancellation-aware Ktor adapter](issue-20261030-144907-661-cancel-live-incident-http-requests-at-the-agent-de.md).
-The former failed-parser cache issue is [fixed](issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md).
+The former failed-parser cache issue is [fixed](resolved/issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md).
 
 [Current qualification](issue-20261029-112338-058-qualify-copied-pitch-consumers-measurements-and-ho.md) passed; old kits/installations were
 not replaced. Known bounds remain: duplicate JSON keys use last-value semantics,

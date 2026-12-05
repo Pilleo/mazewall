@@ -1,7 +1,7 @@
 ---
 title: "Retain supervisor helper capacity across fatal worker replacement"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "core"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: MEDIUM]: Retain supervisor helper capacity across fatal worker replacement
 
 **Context:**
-Repository-wide review, 2026-11-04: [SUP-04](../reviews/2026-11-04-repository-review-findings.md#sup-04). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [SUP-04](../../reviews/2026-11-04-repository-review-findings.md#sup-04). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
 
 **P2 · reproduced · high confidence · daemon-wide helper capacity.**
 

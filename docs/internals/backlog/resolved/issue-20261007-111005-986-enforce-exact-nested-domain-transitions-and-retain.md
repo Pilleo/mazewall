@@ -1,7 +1,7 @@
 ---
 title: "Enforce exact nested domain transitions and retain observed invocation failure"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -65,7 +65,7 @@ evidence, not stable-compiler, JDK22, framework or packaged-native acceptance.
 ---
 ## Repository-review expansion — 2026-11-04
 
-[LIF-02](../reviews/2026-11-04-repository-review-findings.md#lif-02): a plain **uncaptured**
+[LIF-02](../../reviews/2026-11-04-repository-review-findings.md#lif-02): a plain **uncaptured**
 inner Callable's Error crosses the library boundary but is not retained; an outer catch can
 return success and reuse the worker. The captured-context fix remains present. Apply the same
 fatal-first/quarantine path to plain inline nesting, testing caught-return, later outer failure
