@@ -189,14 +189,20 @@ public final class TestHealthPluginFunctionalTest {
             TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
             equal(true, Files.isRegularFile(report));
 
-            Files.writeString(fragments.resolve("malformed.json"), "{}");
-            try {
-                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
-                throw new AssertionError("The aggregator accepted a malformed fragment");
-            } catch (IllegalArgumentException expected) {
-                equal(true, expected.getMessage().contains("Malformed test-health fragment"));
+            for (String invalid : List.of(
+                    "",
+                    "{}",
+                    "{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\",\"unfinished\":",
+                    "{\"nested\":{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\"}}")) {
+                Files.writeString(fragments.resolve("malformed.json"), invalid);
+                try {
+                    TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                    throw new AssertionError("The aggregator accepted a malformed fragment");
+                } catch (IllegalArgumentException expected) {
+                    equal(true, expected.getMessage().contains("Malformed test-health fragment"));
+                }
+                if (Files.exists(report)) throw new AssertionError("Malformed input left the old aggregate visible");
             }
-            if (Files.exists(report)) throw new AssertionError("Malformed input left the old aggregate visible");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);

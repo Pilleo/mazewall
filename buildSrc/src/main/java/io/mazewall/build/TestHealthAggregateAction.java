@@ -1,17 +1,20 @@
 package io.mazewall.build;
 
+import groovy.json.JsonException;
+import groovy.json.JsonOutput;
+import groovy.json.JsonSlurper;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
 import org.gradle.api.provider.Provider;
@@ -19,9 +22,7 @@ import org.gradle.api.Task;
 
 /** Deterministically combines per-fork test-health fragments without treating old files as fresh. */
 public final class TestHealthAggregateAction implements Action<Task> {
-    private static final Pattern IDENTITY = Pattern.compile("\"taskPath\":\\s*\"([^\"]+)\"");
-    private static final Pattern INVOCATION = Pattern.compile("\"invocationToken\":\\s*\"([^\"]+)\"");
-    private static final Pattern EXECUTION_STATUS = Pattern.compile("\"executionStatus\":\\s*\"(completed|aborted|failed)\"");
+    private static final Set<String> EXECUTION_STATUSES = Set.of("completed", "aborted", "failed");
     private final File fragments;
     private final File output;
     private final List<String> expectedTasks;
@@ -58,17 +59,17 @@ public final class TestHealthAggregateAction implements Action<Task> {
             try (var paths = Files.list(fragments.toPath())) {
                 for (var path : paths.filter(candidate -> candidate.toString().endsWith(".json")).sorted().toList()) {
                     String report = Files.readString(path, StandardCharsets.UTF_8).trim();
-                    Matcher identity = IDENTITY.matcher(report);
-                    if (!identity.find()) throw new IllegalArgumentException("Malformed test-health fragment " + path);
-                    String taskPath = identity.group(1);
-                    Matcher invocation = INVOCATION.matcher(report);
-                    Matcher status = EXECUTION_STATUS.matcher(report);
-                    if (!status.find()) throw new IllegalArgumentException("Missing execution status in test-health fragment " + path);
-                    if (!invocation.find() || !invocationToken.equals(invocation.group(1))) {
+                    Map<?, ?> fields = parseFragment(path, report);
+                    String taskPath = requiredString(fields, "taskPath", path);
+                    String invocation = requiredString(fields, "invocationToken", path);
+                    if (!EXECUTION_STATUSES.contains(requiredString(fields, "executionStatus", path))) {
+                        throw new IllegalArgumentException("Malformed test-health fragment " + path + ": invalid executionStatus");
+                    }
+                    if (!invocationToken.equals(invocation)) {
                         staleTasks.add(taskPath);
                     } else {
                         executed.add(taskPath);
-                        reports.add(report);
+                        reports.add(JsonOutput.toJson(fields));
                     }
                 }
             }
@@ -106,6 +107,23 @@ public final class TestHealthAggregateAction implements Action<Task> {
             }
             throw failure;
         }
+    }
+
+    private static Map<?, ?> parseFragment(Path path, String report) {
+        if (report.isBlank()) {
+            throw new IllegalArgumentException("Malformed test-health fragment " + path + ": expected an object");
+        }
+        try {
+            if (new JsonSlurper().parseText(report) instanceof Map<?, ?> fields) return fields;
+        } catch (JsonException failure) {
+            throw new IllegalArgumentException("Malformed test-health fragment " + path, failure);
+        }
+        throw new IllegalArgumentException("Malformed test-health fragment " + path + ": expected an object");
+    }
+
+    private static String requiredString(Map<?, ?> fields, String name, Path path) {
+        if (fields.get(name) instanceof String value && !value.isBlank()) return value;
+        throw new IllegalArgumentException("Malformed test-health fragment " + path + ": missing or invalid " + name);
     }
 
     private static String quote(String value) {
