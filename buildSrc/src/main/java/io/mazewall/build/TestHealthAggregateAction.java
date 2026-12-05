@@ -5,6 +5,8 @@ import groovy.json.JsonOutput;
 import groovy.json.JsonSlurper;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -22,6 +24,7 @@ import org.gradle.api.Task;
 
 /** Deterministically combines per-fork test-health fragments without treating old files as fresh. */
 public final class TestHealthAggregateAction implements Action<Task> {
+    private static final int MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
     private static final Set<String> EXECUTION_STATUSES = Set.of("completed", "aborted", "failed");
     private final File fragments;
     private final File output;
@@ -59,7 +62,7 @@ public final class TestHealthAggregateAction implements Action<Task> {
         if (fragments.isDirectory()) {
             try (var paths = Files.list(fragments.toPath())) {
                 for (var path : paths.filter(candidate -> candidate.toString().endsWith(".json")).sorted().toList()) {
-                    String report = Files.readString(path, StandardCharsets.UTF_8).trim();
+                    String report = readFragment(path);
                     Map<?, ?> fields = parseFragment(path, report);
                     String taskPath = requiredString(fields, "taskPath", path);
                     String invocation = requiredString(fields, "invocationToken", path);
@@ -110,6 +113,21 @@ public final class TestHealthAggregateAction implements Action<Task> {
                 failure.addSuppressed(cleanupFailure);
             }
             throw failure;
+        }
+    }
+
+    private static String readFragment(Path path) throws IOException {
+        byte[] bytes;
+        try (var source = Files.newInputStream(path)) {
+            bytes = source.readNBytes(MAX_FRAGMENT_BYTES + 1);
+        }
+        if (bytes.length > MAX_FRAGMENT_BYTES) {
+            throw new IllegalArgumentException("Test-health fragment exceeds " + MAX_FRAGMENT_BYTES + " bytes: " + path);
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().trim();
+        } catch (CharacterCodingException failure) {
+            throw new IllegalArgumentException("Test-health fragment has invalid UTF-8: " + path, failure);
         }
     }
 

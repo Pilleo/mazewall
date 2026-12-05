@@ -218,6 +218,32 @@ public final class TestHealthPluginFunctionalTest {
             Files.writeString(extra, valid);
             TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
             equal(2L, Files.readString(report).lines().filter(line -> line.contains("\"executionStatus\"")).count());
+
+            int maxBytes = 8 * 1024 * 1024;
+            String exact = valid + " ".repeat(maxBytes - valid.length());
+            Files.writeString(extra, exact);
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(2L, Files.readString(report).lines().filter(line -> line.contains("\"executionStatus\"")).count());
+
+            Files.writeString(extra, exact + " ");
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("An oversized test-health fragment was accepted");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains("exceeds 8388608 bytes"));
+                equal(true, expected.getMessage().contains(extra.getFileName().toString()));
+            }
+            equal(false, Files.exists(report));
+
+            Files.write(extra, new byte[] {(byte) 0xC3, 0x28});
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("Invalid UTF-8 test-health fragment was accepted");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains("invalid UTF-8"));
+                equal(true, expected.getMessage().contains(extra.getFileName().toString()));
+            }
+            equal(false, Files.exists(report));
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);

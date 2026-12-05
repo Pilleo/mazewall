@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 303 | *Total Resolved Issues:* 948
+*Total Active Issues:* 303 | *Total Resolved Issues:* 949
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -142,6 +142,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 
 | Issue | Title | Priority | Component |
 |---|---|---|---|
+| Archived [issue-20261205-131018-910](resolved/issue-20261205-131018-910-bound-test-health-fragment-reads-before-parsing.md) | Bound test-health fragment reads before parsing | high | build |
 | Archived [issue-20261205-130930-421](resolved/issue-20261205-130930-421-clear-stale-test-health-summaries-when-tests-start.md) | Clear stale test-health summaries when tests start | high | build |
 | Archived [issue-20261205-114722-040](resolved/issue-20261205-114722-040-keep-gradle-measurements-in-separate-report-direct.md) | Keep Gradle measurements in separate report directories | high | build |
 | Archived [issue-20261205-114714-703](resolved/issue-20261205-114714-703-open-the-confined-build-log-before-launching-the-c.md) | Open the confined build log before launching the command | high | build |
