@@ -258,6 +258,11 @@ public final class TestHealthPluginFunctionalTest {
         equal(true, cached.matches("(?s).*\\\"freshForks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.matches("(?s).*\\\"currentTasks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.contains("\":test\""));
+        run(project, "test", "--max-workers=1");
+        if (Files.exists(report)) throw new AssertionError("A direct test kept the old health summary");
+        run(project, "check", "--max-workers=1");
+        equal(true, Files.readString(report).contains("\"currentTasks\""));
+
         var kernelArguments = new String[] {
             "test", "integrationTest", "integrationTestFreshJvm", "aggregateTestHealth", "--build-cache", "--max-workers=1"
         };
