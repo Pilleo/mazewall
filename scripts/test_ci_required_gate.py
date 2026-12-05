@@ -61,6 +61,21 @@ class RequiredGateTest(unittest.TestCase):
         self.assertEqual(unexpected.returncode, 1)
         self.assertIn("Unexpected required jobs", unexpected.stderr)
 
+    def test_duplicate_job_and_result_keys_are_rejected(self) -> None:
+        normal = json.dumps({lane: {"result": "success"} for lane in LANES})
+        job = '"core-quality": {"result": "success"}'
+        for raw in (
+            normal.replace(job, f"{job}, {job}"),
+            normal.replace(job, '"core-quality": {"result": "success", "result": "success"}'),
+        ):
+            with self.subTest(raw=raw):
+                env = dict(os.environ, CI_NEEDS=raw, GO_VARIABLE="", GO_INPUT="")
+                completed = subprocess.run(
+                    [sys.executable, str(GATE)], env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(completed.returncode, 1, "Duplicate CI evidence was accepted")
+                self.assertIn("duplicate key", completed.stderr)
+
     def test_invalid_result_envelopes_fail(self) -> None:
         needs = {lane: {"result": "success"} for lane in LANES}
         for invalid in ([], "", 7, None, {}):

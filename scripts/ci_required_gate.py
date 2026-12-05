@@ -50,11 +50,27 @@ def evaluate(lane: Lane, result: Result, go_enabled: bool) -> Outcome:
             assert_never(unreachable)
 
 
+class _DuplicateEvidenceKey(ValueError):
+    """The input repeated a key within one JSON object."""
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateEvidenceKey(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def main() -> int:
     try:
-        needs = json.loads(os.environ.get("CI_NEEDS", ""))
+        needs = json.loads(os.environ.get("CI_NEEDS", ""), object_pairs_hook=_unique_object)
     except json.JSONDecodeError:
         print("CI_NEEDS must contain valid JSON", file=sys.stderr)
+        return 1
+    except _DuplicateEvidenceKey as failure:
+        print(f"CI_NEEDS has a {failure}", file=sys.stderr)
         return 1
     if not isinstance(needs, dict):
         print("CI_NEEDS must be an object keyed by job ID", file=sys.stderr)
