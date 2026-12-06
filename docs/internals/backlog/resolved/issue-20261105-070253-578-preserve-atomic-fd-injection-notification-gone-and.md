@@ -1,7 +1,7 @@
 ---
 title: "Preserve atomic FD injection notification-gone and errno outcomes"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "enforcer"
@@ -33,6 +33,10 @@ B6 connected-source inventory confirmed that ADDFD failures omit ReplyFailed.out
 - Existing matrix114–127 checks failure type, atomic operation and close, but not the typed errno/gone result. Exception text still preserves errno; no FD leak, second reply or authorization bypass is established.
 
 Confirmed independently during B6 source inventory; intake is preserved at `.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/b6-source-findings-intake-001.md`. Filed after G4 preservation/authentication. Product repair and executed regressions remain pending.
+
+## Resolution (2026-12-06)
+
+Archived because the shared injection boundary already preserves `NotificationGone` for `ENOENT` and the original errno for other `ADDFD` failures, with no second reply. `SupervisorReplyInterpreterMatrixTest` covers success, `ENOENT`, `EACCES`, and exhausted `EINTR`. No new code change in this archive.
 
 ---
 <!-- id: issue-20261105-070253-578-preserve-atomic-fd-injection-notification-gone-and  file: issue-20261105-070253-578-preserve-atomic-fd-injection-notification-gone-and.md -->

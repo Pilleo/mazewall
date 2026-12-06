@@ -133,10 +133,10 @@ Cancellation removes queued work and retires active helpers. A slot is reusable
 only after its previous process is reaped. A process in uninterruptible kernel
 sleep may resist even SIGKILL: cleanup reports failure and retains capacity rather
 than creating unbounded replacements. Directory handles survive rename, but
-concurrent tracee mapping changes are not an atomic memory snapshot. Accept with a
-non-null peer-address output fails closed as explicitly unsupported; address-less
-accept is verified. The [open accept-capability backlog](../../backlog/issue-20260910-171157-430-restore-accept-peer-address-writes-through-identit.md)
-must not be represented as a completed feature.
+concurrent tracee mapping changes are not an atomic memory snapshot. Approved
+accept continues in the tracee, so the kernel copies peer output and enforces
+EFAULT. The helper does not write that memory. Open and connect continuation
+remains forbidden.
 
 ![Installation and admission](../../../diagrams/supervisor_installation.svg)
 

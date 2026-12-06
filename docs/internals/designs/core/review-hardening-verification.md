@@ -55,9 +55,9 @@ The optional RefactorFirst report remains at
 
 ## Remaining capability limits
 
-- Accept with peer-address output remains explicitly unsupported and fail-closed;
-  [the identity-bound write capability](../../backlog/issue-20260910-171157-430-restore-accept-peer-address-writes-through-identit.md)
-  is open. Address-less accept has native integration evidence.
+- Approved accept continues in the tracee. Peer-address output is a kernel write
+  with ordinary EFAULT semantics, not a helper memory write. Open and connect
+  continuation remains forbidden.
 - SIGKILL cannot guarantee immediate reaping of an uninterruptible kernel task.
   Unreaped helpers retain occupied capacity and cleanup failure is visible.
 - Tracee mapping validation is bounded evidence, not an atomic snapshot against

@@ -1,7 +1,7 @@
 ---
 title: "Align authorized accept routes with authority helper execution"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "enforcer"
@@ -35,6 +35,10 @@ B6 inventory confirmed the JVM reducer selects Continue for allowed accept/accep
 - [Historical accept resolution](resolved/issue-20260910-171157-430-restore-accept-peer-address-writes-through-identit.md):27–29 specifies kernel-mediated accept continuation for peer-output/EFAULT semantics. Current liveness prose122–125 retains older unsupported-output guidance.
 
 Source-confirmed authorized-accept denial, not an executed runtime reproduction or a permission bypass. Independent inventory/intake lives under `.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/`; this separate issue does not expand B6's read-only-open implementation scope.
+
+## Resolution (2026-12-06)
+
+Closed by the same route correction as [issue 847](issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md). The connected reducer-to-executor regression covers both approved verdicts, denial, and continued refusal for open, exec, connect, and unknown. No helper peer-memory write was added.
 
 ---
 <!-- id: issue-20261105-070301-281-align-authorized-accept-routes-with-authority-help  file: issue-20261105-070301-281-align-authorized-accept-routes-with-authority-help.md -->

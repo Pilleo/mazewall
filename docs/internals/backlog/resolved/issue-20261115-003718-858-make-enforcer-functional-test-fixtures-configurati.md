@@ -1,7 +1,7 @@
 ---
 title: "Make enforcer functional-test fixtures configuration-cache safe and offline"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "enforcer"
@@ -90,3 +90,7 @@ The normal offline full gate also passed with strict configuration-cache
 checking. The host `build` completed in 9m07s and the confined Docker kernel
 lane completed in 3m12s. Fresh hosted CI and a successful security scan remain
 open.
+
+## Resolution (2026-12-06)
+
+Archived on operator request. The configuration-cache replay and the cold offline fixture are already recorded as passed in this issue. Fresh hosted CI was not rerun for this archive.

@@ -1,7 +1,7 @@
 ---
 title: "Align approved accept routing with tracee authority execution"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -39,6 +39,10 @@ Repository-wide review, 2026-11-04: [SUP-02](../reviews/2026-11-04-repository-re
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Resolution (2026-12-06)
+
+Approved accept/accept4 `Continue` now continues in the tracee. Open, connect, exec, and unknown `Continue` still return `EPERM`. Denial stays an error reply. Fresh-JVM controls passed for addressless accept, a writable peer address copied by the kernel, and read-only peer output returning `EFAULT`. Hosted CI and published-artifact qualification are not claimed. The same route closes [issue 281](issue-20261105-070301-281-align-authorized-accept-routes-with-authority-help.md).
 
 ---
 <!-- id: issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit  file: issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md -->

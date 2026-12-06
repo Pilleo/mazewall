@@ -1,7 +1,7 @@
 ---
 title: "Complete Kotlin upgrade locks and independent optional consumer approvals"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "build"
@@ -36,6 +36,10 @@ There is a downstream approval gap too: the four standalone metadata files under
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Resolution (2026-12-06)
+
+Archived because the Koog and Spring producer locks, and the four standalone consumer metadata files, already select Kotlin 2.4.21. Historical candidate lock directories still pin Beta1; those approvals were preserved, not refreshed. The optional CI lane was not rerun for this archive.
 
 ---
 <!-- id: issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti  file: issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti.md -->

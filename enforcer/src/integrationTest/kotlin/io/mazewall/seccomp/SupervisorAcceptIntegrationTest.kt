@@ -43,12 +43,17 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test @EnabledIfLinuxAndSupported
-    fun `supervised addressless accept is denied when no identity-bound authority is available`() = exercise(peerMemory = false)
+    fun `approved addressless accept continues in the tracee`() = exercise(Peer.NONE)
 
     @Test @EnabledIfLinuxAndSupported
-    fun `supervised peer address output is denied when no identity-bound authority is available`() = exercise(peerMemory = true)
+    fun `approved writable peer output is copied by the kernel`() = exercise(Peer.WRITABLE)
 
-    private fun exercise(peerMemory: Boolean) {
+    @Test @EnabledIfLinuxAndSupported
+    fun `approved read-only peer output returns EFAULT`() = exercise(Peer.READ_ONLY)
+
+    private enum class Peer { NONE, WRITABLE, READ_ONLY }
+
+    private fun exercise(peer: Peer) {
         val authorized = AtomicInteger()
         val scopingPolicy = object : StacktraceScopingPolicy {
             override val handlers = mapOf<Syscall, ScopingHandler>(
@@ -65,6 +70,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
             .allow(Syscall.ACCEPT, Syscall.ACCEPT4)
             .build()
         val raw = Executors.newSingleThreadExecutor()
+        val readOnly = if (peer == Peer.READ_ONLY) LinuxNative.fileSystem.mmap(0, 4096, MmapProt(1), MmapFlags(0x22), FileDescriptor.ANON, 0).getOrThrow("mmap") else 0L
         try {
             listeningSocket().use { listener ->
                 Socket("127.0.0.1", port(listener)).use { client ->
@@ -75,21 +81,37 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
                         class LegitContext {
                             fun run() =
                                 NativeArena.ofConfined().use { arena ->
-                                val address = if (peerMemory) arena.allocate(128L) else ManagedSegment.NULL
-                                val length = if (peerMemory) arena.allocate(4L).also { it.writeInt(0, 128) } else ManagedSegment.NULL
-                                LinuxNative.networking.accept4(listener.handle, address, length, 524288)
+                                val address = when (peer) {
+                                    Peer.NONE -> ManagedSegment.NULL
+                                    Peer.WRITABLE -> arena.allocate(128L)
+                                    Peer.READ_ONLY -> ManagedSegment.ofAddress(readOnly, 16)
+                                }
+                                val length = if (peer == Peer.NONE) ManagedSegment.NULL else arena.allocate(4L).also { it.writeInt(0, if (peer == Peer.WRITABLE) 128 else 16) }
+                                val accepted = if (peer == Peer.NONE) {
+                                    LinuxNative.raw.syscall(Arch.current().accept.toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length))
+                                } else {
+                                    LinuxNative.networking.accept4(listener.handle, address, length, 524288)
+                                }
+                                if (peer == Peer.WRITABLE) assertEquals(2, address.readByte(0).toInt() and 255)
+                                accepted
                             }
                         }
                         LegitContext().run()
                         }
                     }
                     val result = future.get(20, TimeUnit.SECONDS)
-                    val denied = assertInstanceOf(SupervisorDescriptorResult.Denied::class.java, SupervisorDescriptorResult.from(result, LinuxNative))
-                    assertEquals(1, denied.errno)
+                    val observed = SupervisorDescriptorResult.from(result, LinuxNative)
+                    if (peer == Peer.READ_ONLY) {
+                        assertEquals(14, assertInstanceOf(SupervisorDescriptorResult.Denied::class.java, observed).errno)
+                    } else {
+                        assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, observed).descriptor.close()
+                    }
                     assertTrue(authorized.get() > 0, "JVM policy must authorize the request before helper execution")
+                    client.shutdownOutput()
                 }
             }
         } finally {
+            if (peer == Peer.READ_ONLY) LinuxNative.raw.syscall(Arch.current().munmap.toLong(), NativeArg.LongArg(readOnly), NativeArg.LongArg(4096)).getOrThrow("munmap")
             raw.shutdown()
             assertTrue(raw.awaitTermination(10, TimeUnit.SECONDS))
         }

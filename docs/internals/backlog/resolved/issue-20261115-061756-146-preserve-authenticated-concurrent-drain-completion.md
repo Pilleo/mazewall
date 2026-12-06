@@ -1,7 +1,7 @@
 ---
 title: "Preserve authenticated concurrent drain completion after closure"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "enforcer"
@@ -49,3 +49,7 @@ Current production source SHA-256 is `1278bec4a7b93fb39cd36f5b17f66e635cf51b9872
 **Current full-gate status (2026-11-15):** Full-incremental proposal 004 passed locally in 44m12s (248 tasks: 100 executed, 148 up-to-date; configuration cache stored), with source/index unchanged and runtime retired. The actual enforcer unit task reported 1,639 tests / 2 skipped / 0 failures or errors; integration reported 244 / 2 / 0; fresh-JVM integration reported 120 / 1 / 0. This is incremental evidence, not an all-fresh run. An independent inventory counted 678 XML files / 4,749 tests / 25 skipped / 0 failures or errors and includes up-to-date results. Full proposal 003 remains a recorded failed predecessor; proposal 004 is the passing current local gate. Keep this issue OPEN pending fresh required remote CI, including both required kernel lanes. The private frontier tests still do not force a public follower to pause at the exact live midpoint. Issue 752 remains UNKNOWN; Tier E remains paused, Live guards remain closed, and the NVD HTTP 503 is not a clean scan.
 
 Workspace-only receipt hashes: full proposal 004 log `cfc22e226fad7287bb15fdbff6cda8f7dc30e1411aa9757b923eb2560fdde657`; source manifest `c70116c46d8976a455758fe9607b6b28c5b9fcd3079ec2889c6ed49e93cd5abb`; independent inventory audit `c614966ab560fb95be4bb54a30a315e701fe106269644332a6c8d7a0952b2b3e`.
+
+## Resolution (2026-12-06)
+
+Archived on operator request. The identity-first `CLOSED` observation is already in `ManagedRuntime`, and the issue's own local gates passed. Fresh remote CI was not rerun for this archive. The private frontier tests still do not force the exact public scheduling instant.

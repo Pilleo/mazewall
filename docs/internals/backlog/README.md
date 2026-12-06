@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 302 | *Total Resolved Issues:* 958
+*Total Active Issues:* 295 | *Total Resolved Issues:* 965
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -287,7 +287,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235254-202](resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) | Dispatch legal Object-name Portal service overloads to the guest (resolved 2026-11-21) | high | portal-runtime |
 | Archived [issue-20261103-235254-619](resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md) | Preserve fatal failures during Portal declared-exception reconstruction (resolved 2026-11-21) | medium | portal-runtime |
 | Archived [issue-20261103-235255-089](resolved/issue-20261103-235255-089-tie-spring-lifecycle-completion-to-physical-retire.md) | Tie Spring lifecycle completion to physical retirement and retained dependencies (resolved 2026-12-01) | medium | spring |
-| [issue-20261103-235255-561](issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti.md) | Complete Kotlin upgrade locks and independent optional consumer approvals | high | build |
+| Archived [issue-20261103-235255-561](resolved/issue-20261103-235255-561-complete-kotlin-upgrade-locks-and-independent-opti.md) | Complete Kotlin upgrade locks and independent optional consumer approvals (resolved 2026-12-06) | high | build |
 | Archived [issue-20261103-235256-009](resolved/issue-20261103-235256-009-select-existing-api-abi-and-package-topology-check.md) | Select existing API ABI and package topology checks in required CI (resolved 2026-11-21) | medium | build |
 | Archived [issue-20261103-235256-471](resolved/issue-20261103-235256-471-restore-intended-enforcer-and-profiler-mutation-ta.md) | Restore intended enforcer and profiler mutation target inventories (resolved 2026-11-25) | medium | build |
 | Archived [issue-20261103-235256-949](resolved/issue-20261103-235256-949-make-the-kill-thread-kernel-oracle-reject-survival.md) | Make the KILL_THREAD kernel oracle reject survival and setup failures (resolved 2026-11-21) | medium | core |
@@ -299,7 +299,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261103-235259-662](issue-20261103-235259-662-preserve-canonical-issue-identities-in-any-retaine.md) | Preserve canonical issue identities in any retained standalone ingestion | medium | tooling |
 | [issue-20261103-235300-192](issue-20261103-235300-192-return-failure-after-unsuccessful-or-ambiguous-ret.md) | Return failure after unsuccessful or ambiguous retained ingestion writes | medium | tooling |
 | Archived [issue-20261103-235357-491](resolved/issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md) | Keep healthy supervisor listeners alive across idle request intervals | high | core |
-| [issue-20261103-235357-847](issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md) | Align approved accept routing with tracee authority execution | high | core |
+| Archived [issue-20261103-235357-847](resolved/issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md) | Align approved accept routing with tracee authority execution (resolved 2026-12-06) | high | core |
 | Archived [issue-20261103-235358-296](resolved/issue-20261103-235358-296-preserve-and-validate-complete-openat2-arguments-b.md) | Preserve and validate complete openat2 arguments before supervised effects (resolved 2026-11-27) | high | core |
 | [issue-20261103-235358-819](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement | medium | core |
 | Archived [issue-20261103-235400-034](resolved/issue-20261103-235400-034-escape-observed-paths-as-kotlin-literals-in-genera.md) | Escape observed paths as Kotlin literals in generated policy DSL | medium | profiler |
@@ -368,15 +368,15 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261102-001737-121](issue-20261102-001737-121-verify-controlled-cli-permission-refusals-without-.md) | Verify controlled CLI permission refusals without claiming authenticated denial | high | core |
 | Archived [issue-20261101-211554-659](resolved/issue-20261101-211554-659-enable-gradle-build-and-configuration-caching-in-t.md) | Enable Gradle build and configuration caching in the pre-commit hook | high | core |
 | [issue-20261116-072155-079](issue-20261116-072155-079-retire-consumed-tier-e-a4-one-shot-live-diagnostic.md) | Retire consumed Tier E A4 one-shot live diagnostic path | medium | profiler |
-| [issue-20261116-002649-322](issue-20261116-002649-322-align-codegen-kotlin-reflection-runtime-with-proje.md) | Align Codegen Kotlin reflection runtime with project Kotlin version | high | core |
+| Archived [issue-20261116-002649-322](resolved/issue-20261116-002649-322-align-codegen-kotlin-reflection-runtime-with-proje.md) | Align Codegen Kotlin reflection runtime with project Kotlin version (resolved 2026-12-06) | high | core |
 | [issue-20261115-220004-725](issue-20261115-220004-725-separate-confined-helper-drain-observations-from-p.md) | Separate confined-helper drain observations from physical retirement | high | enforcer |
 | [issue-20261115-215930-225](issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe.md) | Investigate Codegen Yarn Audit I/O failure in Dependency-Check CI | high | core |
 | [issue-20261115-193140-602](issue-20261115-193140-602-expand-mandatory-dependency-check-coverage-to-defa.md) | Expand mandatory Dependency-Check coverage to default SDK production dependencies | high | core |
 | Archived [issue-20261115-132820-021](resolved/issue-20261115-132820-021-decouple-mandatory-security-scans-from-nvd-updates.md) | Decouple mandatory security scans from NVD updates with fresh trusted snapshots | high | core |
-| [issue-20261115-061756-146](issue-20261115-061756-146-preserve-authenticated-concurrent-drain-completion.md) | Preserve authenticated concurrent drain completion after closure | high | enforcer |
+| Archived [issue-20261115-061756-146](resolved/issue-20261115-061756-146-preserve-authenticated-concurrent-drain-completion.md) | Preserve authenticated concurrent drain completion after closure (resolved 2026-12-06) | high | enforcer |
 | [issue-20261115-054348-515](issue-20261115-054348-515-patch-current-go-vulnerability-findings-in-both-ag.md) | Patch current Go vulnerability findings in both agentless modules | high | profiler |
 | [issue-20261115-024924-787](issue-20261115-024924-787-preserve-full-kernel-coverage-across-baseline-and-.md) | Preserve full kernel coverage across baseline and confined CI lanes | high | core |
-| [issue-20261115-003718-858](issue-20261115-003718-858-make-enforcer-functional-test-fixtures-configurati.md) | Make enforcer functional-test fixtures configuration-cache safe and offline | medium | enforcer |
+| Archived [issue-20261115-003718-858](resolved/issue-20261115-003718-858-make-enforcer-functional-test-fixtures-configurati.md) | Make enforcer functional-test fixtures configuration-cache safe and offline (resolved 2026-12-06) | medium | enforcer |
 | [issue-20261114-192453-295](issue-20261114-192453-295-add-a-native-only-wrapper-for-private-argument-mat.md) | Duplicate native match-wrapper proposal deferred in favor of issue 192340 | high | profiler |
 | [issue-20261114-192340-328](issue-20261114-192340-328-add-a-native-only-wrapper-for-private-argument-mat.md) | Add a native-only wrapper for private argument matching | high | profiler |
 | [issue-20261114-174301-368](issue-20261114-174301-368-bind-native-open-arguments-to-the-live-publication.md) | Bind native open arguments to the live publication | high | profiler |
@@ -425,8 +425,8 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261105-075010-660](issue-20261105-075010-660-investigate-tier-e-diagnostic-shared-fd-generation.md) | Investigate diagnostic shared-FD generation ambiguity across overlapping close/open | medium | profiler |
 | [issue-20261105-074955-139](issue-20261105-074955-139-b4-d1-implement-real-prestarted-confined-read-help.md) | Implement real prestarted confined read helper with staged ownership | high | enforcer |
 | Archived [issue-20261105-070311-459](resolved/issue-20261105-070311-459-propagate-all-target-workload-worker-failures-befo.md) | Propagate all-target workload worker failures before completion markers | medium | profiler |
-| [issue-20261105-070301-281](issue-20261105-070301-281-align-authorized-accept-routes-with-authority-help.md) | Align authorized accept routes with authority helper execution | medium | enforcer |
-| [issue-20261105-070253-578](issue-20261105-070253-578-preserve-atomic-fd-injection-notification-gone-and.md) | Preserve atomic FD injection notification-gone and errno outcomes | medium | enforcer |
+| Archived [issue-20261105-070301-281](resolved/issue-20261105-070301-281-align-authorized-accept-routes-with-authority-help.md) | Align authorized accept routes with authority helper execution (resolved 2026-12-06) | medium | enforcer |
+| Archived [issue-20261105-070253-578](resolved/issue-20261105-070253-578-preserve-atomic-fd-injection-notification-gone-and.md) | Preserve atomic FD injection notification-gone and errno outcomes (resolved 2026-12-06) | medium | enforcer |
 | [issue-20261105-055732-509](issue-20261105-055732-509-preserve-static-syscall-denials-when-adding-scopin.md) | Preserve static syscall denials when adding scoping notifications | high | enforcer |
 | [issue-20261105-003742-653](issue-20261105-003742-653-b4-discriminate-owned-o-path-proc-fd-regular-file-.md) | Discriminate owned O_PATH/proc-FD regular-file reopen under Landlock | medium | enforcer |
 | [issue-20261104-122636-957](issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md) | Establish safe Java reentry handling for live native open snapshots | high | profiler |

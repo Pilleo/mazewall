@@ -80,7 +80,12 @@ internal class TraceeAuthorityExecution(
     context(arena: NativeArena) fun execute(decision: TraceeAuthorityDecision): SupervisorReplyEffect =
         when (val route = decision.route) {
         is SupervisorRoute.Abort -> SupervisorReplyEffect.Error(route.errno)
-        SupervisorRoute.Continue -> if (kind is SupervisedKind.Spawn) SupervisorReplyEffect.Continue else SupervisorReplyEffect.Error()
+        SupervisorRoute.Continue ->
+            if (kind is SupervisedKind.Spawn || kind is SupervisedKind.Accept) {
+                SupervisorReplyEffect.Continue
+            } else {
+                SupervisorReplyEffect.Error()
+            }
         SupervisorRoute.AskJvm -> SupervisorReplyEffect.Error()
         // accept(2) must execute in the tracee so the kernel, under the original
         // task identity, copies peer output and enforces writable-page semantics.

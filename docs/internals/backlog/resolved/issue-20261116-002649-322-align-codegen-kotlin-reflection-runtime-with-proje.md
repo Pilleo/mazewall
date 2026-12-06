@@ -1,7 +1,7 @@
 ---
 title: "Align Codegen Kotlin reflection runtime with project Kotlin version"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -24,6 +24,10 @@ A new Codegen Dependency-Check report identifies org.jetbrains.kotlin:kotlin-ref
 2. Verify the resolved Codegen runtime graph and a published-artifact consumer use the aligned version, and retain focused functional/runtime coverage.
 3. Run the mandatory security scan and inspect the Codegen report. Treat the Dependency-Check CPE/CVSS match as a finding requiring investigation, not proof that `kotlin-reflect` is vulnerable; the related GHSA concerns KGP/KAPT and does not establish applicability to this artifact.
 4. Preserve existing dependency verification hashes and all unrelated owner checks. Keep the issue open until implementation and CI evidence are reviewed.
+
+## Resolution (2026-12-06)
+
+Archived because Codegen already has one production `runtimeOnly(kotlin("reflect"))` declaration and the resolved runtime graph uses 2.4.21, not 2.1.21. No suppression was added. Applicability of CVE-2026-53914 to `kotlin-reflect` remains unconfirmed.
 
 ---
 <!-- id: issue-20261116-002649-322-align-codegen-kotlin-reflection-runtime-with-proje  file: issue-20261116-002649-322-align-codegen-kotlin-reflection-runtime-with-proje.md -->
