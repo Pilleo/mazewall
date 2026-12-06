@@ -49,9 +49,7 @@ internal object BpfSimulator {
                             val shift = if ((inst.k - SECCOMP_DATA_ARGS_OFFSET) % 8 == 4) 32 else 0
                             ((args.getOrElse(idx) { 0L } ushr shift) and 0xFFFFFFFFL).toInt()
                         }
-                        else -> throw IllegalStateException(
-                            "BpfSimulator cannot load seccomp_data offset ${inst.k} at pc=$pc",
-                        )
+                        else -> error("BpfSimulator cannot load seccomp_data offset ${inst.k} at pc=$pc")
                     }
                     pc++
                 }

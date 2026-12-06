@@ -239,7 +239,7 @@ internal class SeccompDaemonEngine(
     }
 
     /** Records the errno, stops admission, then throws. EINTR is not a failure. */
-    private fun failPoll(where: String, errno: Int): Nothing {
+    private val failPoll: (String, Int) -> Nothing = { where, errno ->
         val failure = IllegalStateException("seccomp daemon $where poll failed with errno=$errno")
         if (fatalPollFailure.compareAndSet(null, failure)) {
             System.err.println("[SECCOMP-DAEMON] ${failure.message}")
