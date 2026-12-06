@@ -78,7 +78,7 @@ internal class SupervisorInstallationLifetime(
     }
 
     @Synchronized
-    fun retirementComplete(): Boolean = retired && retirement.count == 0L && (watcher == null || !watcher!!.isAlive)
+    fun retirementComplete(): Boolean = retired && retirement.count == 0L && watcher?.isAlive != true
 
     @Synchronized
     override fun close() {

@@ -377,9 +377,11 @@ internal class OwnedDomain(
             recorded
         }
         if (!hasActiveLiveTask) {
-            executor.shutdownNow()
-            retirement?.request()
             pending.toList().forEach { it.generationFailed(first) }
+            if (pending.none { it.isRunning() }) {
+                executor.shutdownNow()
+                retirement?.request()
+            }
             return
         }
         var cleanup: Throwable? = null
@@ -956,7 +958,10 @@ internal class OwnedDomain(
 
     internal val isLiveScoping: Boolean get() = scoping is FrozenStackScoping.Live
 
-    fun initialLiveRetirementEnded(): Boolean = scoping is FrozenStackScoping.Live && initialConfinedRetirementEnded()
+    internal fun blockedEntryFailure(): Throwable? =
+        synchronized(lock) {
+            failure?.takeIf { phase != GenerationPhase.READY && phase != GenerationPhase.DRAINING }
+        }
 
     fun retryConfinedRetirement(deadline: ConfinedDeadline) {
         check(initialConfinedRetirementEnded()) { "Initial helper retirement still owns cleanup" }
@@ -1228,6 +1233,10 @@ internal class OwnedDomain(
         if (removeQueued) executor.remove(task)
         check(pending.remove(task)) { "Invocation admission already released" }
         admission.release()
+        if (pending.isEmpty() && synchronized(lock) { failure != null }) {
+            executor.shutdown()
+            retirement?.request()
+        }
     }
 }
 

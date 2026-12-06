@@ -25,6 +25,15 @@ only when `retirementComplete()` is true after `close()`; a live watcher is
 still incomplete. Do not treat framework timeout or drain `Complete` as that
 signal.
 
+A fully retired generation whose cleanup succeeded is dropped from the runtime
+map. A live generation, or one whose cleanup failed, stays. A token for a
+dropped generation is stale and cannot be submitted again.
+
+Spring's phase timeout can destroy beans even if `stop(Runnable)` withholds its
+callback. The application must keep both the runtime and the dependencies the
+worker still uses until `retirementComplete()` is true. Withholding the callback
+is not that retention.
+
 ## Programmatic entry
 
 Bootstrap and prepare a `ManagedRuntime` and `InProcessDomain` explicitly using

@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.koog.ThreadToolAdapter
 import io.mazewall.platform.syscall.Syscall
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -14,7 +15,6 @@ import kotlinx.serialization.json.Json
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.time.Duration
-import java.util.Comparator
 import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
 
@@ -32,13 +32,15 @@ object DocumentAgent {
         check(!Thread.currentThread().isVirtual)
         println("MODEL: scripted (offline); no model account or prompt-injection-resistance claim")
         val root = Files.createTempDirectory("mazewall-document-agent-")
-        try {
+        var retired = false
+        PortalOutlineWorkspace(root) { retired }.use {
             val documents = Files.createDirectory(root.resolve("documents"))
             val content = "Project: Launch\nOwner: Ada é🙂"
             Files.writeString(documents.resolve("note.md"), content)
             val privateFile = Files.writeString(root.resolve("private.txt"), "DUMMY_PRIVATE_CANARY")
             val budget = Duration.ofSeconds(10)
             lateinit var worker: Thread
+            lateinit var read: ThreadToolAdapter<ReadDocumentArguments, String>
             ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, budget, budget).use { runtime ->
                 val policy = WorkerPolicyBuilder
                     .denyList(RuntimeProfile.HOTSPOT_JIT)
@@ -52,7 +54,7 @@ object DocumentAgent {
                     .result()
                     .toCompletableFuture()
                     .get(10, TimeUnit.SECONDS)
-                val read = documentReadTool(runtime, domain, documents)
+                read = documentReadTool(runtime, domain, documents)
                 val allowed = Json.encodeToString(ReadDocumentArguments("note.md"))
                 val forbidden = Json.encodeToString(ReadDocumentArguments("../private.txt"))
                 runBlocking {
@@ -82,10 +84,10 @@ object DocumentAgent {
             }
             worker.join(5000)
             check(!worker.isAlive && !worker.isVirtual)
+            check(read.diagnostics().retirementComplete)
             check(Files.readString(privateFile) == "DUMMY_PRIVATE_CANARY")
             println("RETIRED: actual owned platform worker stopped; process baseline stays permanent")
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+            retired = true
         }
     }
 }

@@ -78,8 +78,11 @@ outputs with mocked installation, not a fresh native gate. Historical acceptance
 `callInline` now retains a plain nested `Error` with the existing fatal-first
 merge and quarantines the generation. An outer catch cannot return success or
 reuse the worker. `OwnedRuntimeTest` covers an earlier ordinary violation, the
-caught fatal, and a later ordinary failure. Fresh native qualification remains
-separate.
+caught fatal, and a later ordinary failure.
+
+## Still open
+
+Fresh native qualification was not run. Framework-specific bridges remain their own gates.
 
 ---
 <!-- id: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain  file: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md -->

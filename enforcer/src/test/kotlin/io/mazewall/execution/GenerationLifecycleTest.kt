@@ -17,4 +17,12 @@ class GenerationLifecycleTest {
         assertEquals(GenerationPhase.CLOSED, GenerationLifecycle.evaluate(GenerationPhase.CLOSED, GenerationEvent.PREPARED))
         assertEquals(GenerationPhase.CLOSED, GenerationLifecycle.evaluate(GenerationPhase.CLOSED, GenerationEvent.FAILED))
     }
+
+    @Test
+    fun `only cleanup-successful retired generations are releasable`() {
+        val clean = DomainDrainSnapshot(true, 0, 0, null)
+        val live = DomainDrainSnapshot(false, 1, 0, null)
+        val failed = DomainDrainSnapshot(true, 0, 0, IllegalStateException("cleanup"))
+        assertEquals(setOf(7L), DrainLifecycle.releasableGenerations(listOf(7L to clean, 8L to live, 9L to failed)))
+    }
 }

@@ -17,10 +17,10 @@ from the repository root, then run the fixture against that repository.
 ```
 
 The current codec copies parsed fields into `ParsedPerson`. That copy preserves
-values. Calling a non-idempotent constructor again does not: `MarkedName`
-appends `!` on every construction, so a second construction changes an
-already-normalized name. `PersonParserBaselineTest` covers that pair. Other
-constructor shapes remain outside this codec.
+values. Calling a non-idempotent constructor again does not. `PersonParserBaselineTest`
+covers `MarkedName`, an omitted default age, a factory-only creator, and a
+constructor that counts calls. A second constructor call is not equivalent.
+Hostile-reply checks stay with their existing owner.
 
 The same `Person` cases run with Micronaut Serde 2.15.1 directly and through
 the generated Portal client and packaged worker. The fixture uses a local bean

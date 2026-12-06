@@ -26,4 +26,15 @@ internal object DrainLifecycle {
             DrainReport.Incomplete(unfinished, live, failure)
         }
     }
+
+    /** Cleanup-successful physical retirement may drop its heavy owner. Live and failed cleanup stay. */
+    fun releasableGenerations(generations: List<Pair<Long, DomainDrainSnapshot>>): Set<Long> =
+        generations
+            .filter { (_, snap) -> snap.retired && snap.liveWorkers == 0 && snap.unfinished == 0 && snap.cleanupFailure == null }
+            .map { it.first }
+            .toSet()
+}
+
+internal fun releaseCleanupSuccessful(domains: MutableMap<Long, OwnedDomain>) {
+    DrainLifecycle.releasableGenerations(domains.values.map { it.generation to it.drainSnapshot() }).forEach { domains.remove(it) }
 }

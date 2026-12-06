@@ -36,7 +36,11 @@ retention after framework timeout. These are bounded contract additions, not a g
 
 The Spring guide names `SupervisorInstallationLifetime` as the watcher/listener
 owner. Drain `Complete` is not that cleanup. Callers observe it with
-`retirementComplete()` after `close()`. LIF-03 and SPR-02 remain open.
+`retirementComplete()` after `close()`. The Spring guide now also states that a
+cleanup-successful retired generation is dropped, and that Spring's phase timeout
+does not retain worker dependencies. `OwnerBoundDomainLifecycleTest` already
+holds a worker, withholds the Spring callback, and keeps the owner alive across
+context close. Coordinator publication is not this issue.
 
 ---
 <!-- id: issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-  file: issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md -->

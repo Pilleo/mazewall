@@ -111,7 +111,12 @@ machine or mandatory idle-timeout dependency is introduced.
 Body entry and exact-domain inline entry consult the current worker's installed
 health. A failed installation refuses the action and keeps the original failure
 as the refusal cause. `SupervisorInstallationLifetimeTest` covers that identity.
-Other generation-retention items above remain open.
+
+## Still open
+
+- LIF-01 is contained in `containmentFailureForCaller`: a throwing matcher is merged onto the body failure and does not escape diagnosis. The owned-runtime settle path uses that function. A live body/drain reproduction was not added.
+- LIF-03 map release is wired for cleanup-successful retirement. A live repeated-recovery and classloader-reachability run was not added.
+- The held-body listener-failure barrier and fresh-JVM channel-loss qualification remain open.
 
 ---
 <!-- id: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic  file: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md -->

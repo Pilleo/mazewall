@@ -58,7 +58,7 @@ Other sibling demo lifecycles in the review expansion remain open.
 Both mains now keep a `DemoWorkspace` owner and delete only after retirement is
 confirmed. A failed close stays suppressed on the original failure and leaves the
 root in place for a later close. `DemoWorkspaceTest` covers retention and retry.
-DocumentAgent and the two presentation fixtures still delete in an outer finally.
+`DocumentAgent`, `PortalPresentationTest` and `ThreadReadPresentationTest` now delete only after retirement is confirmed. A failed close keeps the root. Native presentation runs were not repeated here.
 
 ---
 <!-- id: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o  file: issue-20261030-144908-235-remove-outline-caches-after-confirmed-retirement-o.md -->

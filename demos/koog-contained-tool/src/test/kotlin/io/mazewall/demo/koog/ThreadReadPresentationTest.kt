@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.time.Duration
-import java.util.Comparator
 import java.util.concurrent.Callable
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -43,7 +42,8 @@ class ThreadReadPresentationTest {
     @Suppress("unused")
     fun readerBody() = runBlocking {
         val root = Files.createTempDirectory("mazewall-koog-thread-test-")
-        try {
+        var retired = false
+        DemoWorkspace(root) { retired }.use {
             val allowed = Files.createDirectory(root.resolve("allowed"))
             val note = Files.writeString(allowed.resolve("note.txt"), "public é🙂")
             val sibling = Files.writeString(root.resolve("sibling.txt"), "private sibling")
@@ -82,8 +82,7 @@ class ThreadReadPresentationTest {
             assertEquals("private sibling", Files.readString(sibling))
             println("RESULT: real read_note registry; bounded validation before admission; approved read and actual sibling denial")
             println("CLEANUP: actual platform worker retired; caller can still read the sibling")
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+            retired = true
         }
     }
 }

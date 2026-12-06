@@ -22,4 +22,5 @@ expect 'other directory' 1 "$app" /tmp build
 if ORG_GRADLE_PROJECT_mazewallKernelLane=ALL sh "$pred" "$app" "$app" build; then
   fail 'environment lane should not split'
 fi
+grep -q 'exec bash "$APP_HOME/scripts/run_local_build.sh"' "$root/gradlew" || fail 'gradlew lost the host-build split'
 echo PASS

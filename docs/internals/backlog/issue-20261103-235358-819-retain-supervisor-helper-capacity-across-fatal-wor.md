@@ -51,8 +51,11 @@ cleanup retry released both owners; no native helpers were started
 `acquireHelper` refuses a new helper while unreaped owners already fill the
 configured active capacity, including after the executor replaces the failed
 thread. `SocketHelperPoolTest` combines fatal execution, a failed first close,
-replacement, a second admission, and a later successful reap. Native helper
-qualification remains separate.
+replacement, a second admission, and a later successful reap.
+
+## Still open
+
+Native helper qualification was not run. The host capacity regression is the landed slice.
 
 ---
 <!-- id: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor  file: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md -->

@@ -771,6 +771,73 @@ class OwnedRuntimeTest {
     }
 
     @Test
+    fun `queued work does not enter after the held generation fails`() {
+        open().use { runtime ->
+            val domain = runtime.prepare(policy(), DomainLimits(1, 2))
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val entries = AtomicInteger()
+            val first = runtime.submit(
+                domain,
+                Callable {
+                    entries.incrementAndGet()
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    1
+                },
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val second = runtime.submit(domain, Callable { entries.incrementAndGet() })
+            val listener = IllegalStateException("listener failed")
+            domain.resource.fail(listener)
+            val queued = assertIs<ExecutionEnd.NotStarted>(second.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(listener, queued.failure)
+            assertEquals(1, entries.get())
+            assertFailsWith<RejectedExecutionException> { runtime.submit(domain, Callable { entries.incrementAndGet() }) }
+            assertFailsWith<RejectedExecutionException> {
+                Mazewall.callContained(runtime, domain, Callable { entries.incrementAndGet() })
+            }
+            assertIs<DrainReport.Incomplete>(runtime.drain(Duration.ofMillis(50)))
+            release.countDown()
+            assertEquals(1, entries.get())
+            first.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+            assertEquals(DrainReport.Complete, runtime.drain(timeout))
+        }
+    }
+
+    @Test
+    fun `a domain dropped from the runtime map still submits while the runtime is open`() {
+        open().use { runtime ->
+            val domain = runtime.prepare(policy(), DomainLimits(1, 1))
+            val shared = ManagedRuntime::class.java
+                .getDeclaredField("shared")
+                .apply { isAccessible = true }
+                .get(runtime)
+
+            @Suppress("UNCHECKED_CAST")
+            val domains = shared.javaClass
+                .getDeclaredField("domains")
+                .apply { isAccessible = true }
+                .get(shared) as MutableMap<Long, Any>
+            assertTrue(domains.remove(domain.generation) != null)
+            assertEquals(ExecutionDiagnosticState.READY, domain.diagnostics().state)
+            assertEquals(
+                7,
+                runtime
+                    .submit(domain, Callable { 7 })
+                    .result()
+                    .toCompletableFuture()
+                    .get(5, TimeUnit.SECONDS),
+            )
+            domains[domain.generation] = domain.resource
+            assertEquals(DrainReport.Complete, runtime.drain(timeout))
+            assertEquals(ExecutionDiagnosticState.CLOSED, domain.diagnostics().state)
+            val closed = assertFailsWith<RejectedExecutionException> { runtime.submit(domain, Callable { 0 }) }
+            assertEquals("Runtime is not admitting", closed.message)
+        }
+    }
+
+    @Test
     fun `diagnostics retain failed generation identity after fatal delivery`() {
         open().use { runtime ->
             val domain = runtime.prepare(policy(), DomainLimits(1, 1))

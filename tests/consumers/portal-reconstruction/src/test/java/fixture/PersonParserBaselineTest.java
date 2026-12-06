@@ -44,6 +44,56 @@ class PersonParserBaselineTest {
     }
 
     @Test
+    void fieldCopyPreservesDefaultsImmutableCreatorsAndConstructorEffects() throws IOException {
+        var omittedAge = new PersonParserWorker().parse(PersonCases.ACCEPTED.get(0).body());
+        assertEquals(0, omittedAge.age());
+        assertEquals(omittedAge, copyFields(omittedAge));
+
+        var minted = SealedLabel.create(" kept ");
+        assertEquals(1, SealedLabel.creations);
+        assertEquals("kept", minted.value());
+        assertEquals("kept", minted.value());
+        assertEquals(1, SealedLabel.creations);
+        assertEquals("kept", SealedLabel.create(minted.value()).value());
+        assertEquals(2, SealedLabel.creations);
+
+        var observed = new CountingName(" Ada ");
+        assertEquals(1, CountingName.constructions);
+        assertEquals("Ada", observed.name());
+        assertEquals("Ada", observed.name());
+        assertEquals(1, CountingName.constructions);
+        assertEquals(2, new CountingName(observed.name()).constructions());
+    }
+
+    private static PersonParser.ParsedPerson copyFields(PersonParser.ParsedPerson parsed) {
+        return new PersonParser.ParsedPerson(parsed.firstName(), parsed.lastName(), parsed.age());
+    }
+
+    /** Factory is the normalizing creator. Copying the field does not call it again. */
+    record SealedLabel(String value) {
+        static int creations;
+
+        static SealedLabel create(String raw) {
+            creations++;
+            return new SealedLabel(raw.trim());
+        }
+    }
+
+    /** Compact constructor has an observable effect. A second call is not equivalent. */
+    record CountingName(String name) {
+        static int constructions;
+
+        CountingName {
+            constructions++;
+            name = name.trim();
+        }
+
+        int constructions() {
+            return constructions;
+        }
+    }
+
+    @Test
     void pinnedParserRejectsInvalidAge() {
         var parser = new PersonParserWorker();
         var failure = assertThrows(IOException.class, () -> parser.parse(PersonCases.invalidAge()));

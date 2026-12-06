@@ -1115,6 +1115,11 @@ public abstract interface class io/mazewall/enforcer/api/execution/InvocationHan
 	public abstract fun result ()Ljava/util/concurrent/CompletionStage;
 }
 
+public final class io/mazewall/enforcer/api/execution/InvocationHandleCoroutinesKt {
+	public static final fun awaitExecutionEnd (Lio/mazewall/enforcer/api/execution/InvocationHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun awaitResult (Lio/mazewall/enforcer/api/execution/InvocationHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class io/mazewall/enforcer/api/execution/ManagedRuntime : java/lang/AutoCloseable {
 	public static final field Companion Lio/mazewall/enforcer/api/execution/ManagedRuntime$Companion;
 	public final fun captureInvocation (Lio/mazewall/enforcer/api/execution/InProcessDomain;Lio/mazewall/enforcer/api/execution/InvocationContextBridge;Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;

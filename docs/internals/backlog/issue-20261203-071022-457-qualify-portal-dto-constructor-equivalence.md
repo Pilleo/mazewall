@@ -27,7 +27,7 @@ An approved constructor may still change observable values when it receives alre
 
 `PersonParserBaselineTest` covers one non-idempotent constructor, `MarkedName`.
 The current codec preserves values by copying parsed fields into `ParsedPerson`.
-Calling that constructor again does not. Other constructor shapes stay open.
+Calling that constructor again does not. The same field copy covers an omitted default age, a factory-only creator, and a constructor that counts calls. A second constructor call is not equivalent. Hostile-reply checks stay with their existing owner. A selected schema backend is still #684.
 
 ---
 <!-- id: issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence  file: issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md -->

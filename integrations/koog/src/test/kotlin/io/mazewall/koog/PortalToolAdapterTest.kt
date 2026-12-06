@@ -156,7 +156,9 @@ class PortalToolAdapterTest {
             { require(it.length <= 8) },
         )
 
-    private class TestHandle(private val cancellationFailure: Throwable? = null) : InvocationHandle<String> {
+    private class TestHandle(
+        private val cancellationFailure: Throwable? = null,
+    ) : InvocationHandle<String> {
         val delivery = CompletableFuture<String>()
         val ended = CompletableFuture<ExecutionEnd>()
         var cancellations = 0
