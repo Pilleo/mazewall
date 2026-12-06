@@ -140,6 +140,13 @@ class PortalWorkerProfileTest {
         runtime.close()
     }
 
+    @Test
+    fun `started worker lifecycle requires a positive pid`() {
+        assertFailsWith<IllegalArgumentException> { PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED) }
+        assertFailsWith<IllegalArgumentException> { PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, 0L) }
+        assertEquals(7L, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, 7L).pid)
+    }
+
     private fun sampleManifest(): PortalServiceManifest =
         PortalServiceManifest(
             serviceId = PortalServiceId("profile-test"),
