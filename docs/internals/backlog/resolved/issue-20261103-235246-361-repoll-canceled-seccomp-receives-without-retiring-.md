@@ -1,7 +1,7 @@
 ---
 title: "Repoll canceled seccomp receives without retiring a live listener"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "core"
@@ -41,6 +41,10 @@ The session test injects one canceled receive and checks that the next readiness
 event can deliver one normal reply on the same listener. `UserNotifReceive` now
 returns `RetryAfterPoll` for `ENOENT`, preserving the existing send-side behavior.
 The isolated native cancellation schedule remains open for qualification.
+
+## Resolution (2026-12-06)
+
+`UserNotifReceive` returns `RetryAfterPoll` for `ENOENT` and `EINTR`. The session test injects one canceled receive and delivers the next notification on the same listener. The isolated native two-tracee cancellation schedule is not claimed.
 
 ---
 <!-- id: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-  file: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md -->

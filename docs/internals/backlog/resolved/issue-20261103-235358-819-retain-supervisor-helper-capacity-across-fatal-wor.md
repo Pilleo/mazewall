@@ -1,7 +1,7 @@
 ---
 title: "Retain supervisor helper capacity across fatal worker replacement"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "core"
@@ -53,9 +53,9 @@ configured active capacity, including after the executor replaces the failed
 thread. `SocketHelperPoolTest` combines fatal execution, a failed first close,
 replacement, a second admission, and a later successful reap.
 
-## Still open
+## Resolution (2026-12-06)
 
-Native helper qualification was not run. The host capacity regression is the landed slice.
+`acquireHelper` refuses a new helper while unreaped owners fill the configured capacity, including after the executor replaces the failed thread. `SocketHelperPoolTest` covers fatal execution, a failed first close, replacement, a second admission, and a later reap. Native helper qualification is not claimed.
 
 ---
 <!-- id: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor  file: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md -->

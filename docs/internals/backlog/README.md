@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 293 | *Total Resolved Issues:* 967
+*Total Active Issues:* 289 | *Total Resolved Issues:* 971
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -264,8 +264,8 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235244-414](resolved/issue-20261103-235244-414-preserve-descriptor-generations-through-typed-scm-.md) | Preserve descriptor generations through typed SCM_RIGHTS transmission (resolved 2026-11-26) | high | core |
 | Archived [issue-20261103-235245-104](resolved/issue-20261103-235245-104-validate-managed-prctl-pointer-arguments-before-na.md) | Validate managed prctl pointer arguments before native dispatch (resolved 2026-11-21) | medium | core |
 | Archived [issue-20261103-235245-538](resolved/issue-20261103-235245-538-roll-back-eventfd-ownership-when-notification-sess.md) | Roll back eventfd ownership when notification session construction fails (resolved 2026-11-26) | medium | core |
-| [issue-20261103-235246-003](issue-20261103-235246-003-serialize-eventfd-completion-signaling-with-native.md) | Serialize eventfd completion signaling with native retirement | medium | core |
-| [issue-20261103-235246-361](issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md) | Repoll canceled seccomp receives without retiring a live listener | medium | core |
+| Archived [issue-20261103-235246-003](resolved/issue-20261103-235246-003-serialize-eventfd-completion-signaling-with-native.md) | Serialize eventfd completion signaling with native retirement (resolved 2026-12-06) | medium | core |
+| Archived [issue-20261103-235246-361](resolved/issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md) | Repoll canceled seccomp receives without retiring a live listener (resolved 2026-12-06) | medium | core |
 | Archived [issue-20261103-235246-772](resolved/issue-20261103-235246-772-route-every-profiler-executor-admission-through-co.md) | Route every profiler executor admission through collector installation (resolved 2026-11-26) | high | profiler |
 | Archived [issue-20261103-235247-255](resolved/issue-20261103-235247-255-keep-published-profiler-events-awaiting-ack-during.md) | Keep published profiler events awaiting ACK during pass-through requests (resolved 2026-11-26) | medium | profiler |
 | Archived [issue-20261103-235247-666](resolved/issue-20261103-235247-666-propagate-profiler-listener-handshake-failure-befo.md) | Propagate profiler listener handshake failure before installation readiness (resolved 2026-11-26) | medium | profiler |
@@ -301,7 +301,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235357-491](resolved/issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md) | Keep healthy supervisor listeners alive across idle request intervals | high | core |
 | Archived [issue-20261103-235357-847](resolved/issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md) | Align approved accept routing with tracee authority execution (resolved 2026-12-06) | high | core |
 | Archived [issue-20261103-235358-296](resolved/issue-20261103-235358-296-preserve-and-validate-complete-openat2-arguments-b.md) | Preserve and validate complete openat2 arguments before supervised effects (resolved 2026-11-27) | high | core |
-| [issue-20261103-235358-819](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement | medium | core |
+| Archived [issue-20261103-235358-819](resolved/issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement (resolved 2026-12-06) | medium | core |
 | Archived [issue-20261103-235400-034](resolved/issue-20261103-235400-034-escape-observed-paths-as-kotlin-literals-in-genera.md) | Escape observed paths as Kotlin literals in generated policy DSL | medium | profiler |
 | Archived [issue-20261103-235400-350](resolved/issue-20261103-235400-350-hide-incomplete-conversion-test-seams-from-ordinar.md) | Hide incomplete-conversion test seams from ordinary Java consumers | medium | profiler |
 | [issue-20261103-235400-690](issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel.md) | Own late-created strace descendants through cancellation and retirement | medium | profiler |
@@ -655,7 +655,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl](resolved/issue-20261007-162843-691-reuse-unchanged-cet-fixture-compilation-with-compl.md) (resolved 2026-12-04) | Reuse unchanged CET fixture compilation with complete local toolchain inputs | high | core |
 | [issue-20261007-153727-017-bind-reviewed-operation-documents-to-trusted-appro](issue-20261007-153727-017-bind-reviewed-operation-documents-to-trusted-appro.md) | Bind reviewed operation documents to trusted approval and exact configured identity | high | core |
 | [issue-20261007-144342-750-serialize-canonical-fixed-scope-policies-with-expl](issue-20261007-144342-750-serialize-canonical-fixed-scope-policies-with-expl.md) | Serialize canonical fixed-scope policies with explicit filesystem intent and strict versioning | high | core |
-| [issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain](issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md) | Enforce exact nested domain transitions and retain observed invocation failure | high | core |
+| Archived [issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain](resolved/issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md) | Enforce exact nested domain transitions and retain observed invocation failure (resolved 2026-12-06) | high | core |
 | [issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic](issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md) | Own bounded platform worker generations and physical invocation completion | high | core |
 | [issue-20261007-090049-044-retain-one-installation-environment-across-dedicat](issue-20261007-090049-044-retain-one-installation-environment-across-dedicat.md) | Retain one installation environment across dedicated process preflight and install | high | core |
 | [issue-20261007-083749-261-capture-supervisor-daemon-lifecycle-backend-and-so](issue-20261007-083749-261-capture-supervisor-daemon-lifecycle-backend-and-so.md) | Capture supervisor daemon lifecycle backend and socket ownership | high | core |

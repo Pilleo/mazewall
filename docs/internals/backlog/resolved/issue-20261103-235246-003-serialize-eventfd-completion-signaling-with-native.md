@@ -1,7 +1,7 @@
 ---
 title: "Serialize eventfd completion signaling with native retirement"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "core"
@@ -30,6 +30,10 @@ Repository-wide review, 2026-11-04: [PLAT-07](../reviews/2026-11-04-repository-r
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Resolution (2026-12-06)
+
+Signal and drain take an admitted-operation lease. Close stays pending until that operation exits, then closes the descriptor once. `EventFdCompletionWakeupTest` covers an admitted write and an admitted drain against close, and a retired wakeup does not write a reused descriptor number. The wrong-resource kernel schedule was not observed.
 
 ---
 <!-- id: issue-20261103-235246-003-serialize-eventfd-completion-signaling-with-native  file: issue-20261103-235246-003-serialize-eventfd-completion-signaling-with-native.md -->
