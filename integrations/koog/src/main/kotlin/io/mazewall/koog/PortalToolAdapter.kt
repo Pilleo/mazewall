@@ -5,11 +5,12 @@ import ai.koog.serialization.TypeToken
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticsSource
 import io.mazewall.enforcer.api.execution.InvocationHandle
+import io.mazewall.enforcer.api.execution.awaitResult
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PreparedPortalOperation
-import kotlinx.coroutines.suspendCancellableCoroutine
-import java.util.concurrent.CompletionException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 /**
  * A host-selected Koog tool bound to one owned Portal operation.
@@ -34,25 +35,12 @@ public class PortalToolAdapter<A, R>(
 
     override fun diagnostics(): ExecutionDiagnostics = operation.diagnostics()
 
+    @OptIn(MazewallInternal::class)
     override suspend fun execute(args: A): R {
         validateArguments(args)
-        return suspendCancellableCoroutine { continuation ->
-            if (!continuation.isActive) return@suspendCancellableCoroutine
-            val handle = operation.submit(args)
-            continuation.invokeOnCancellation { handle.requestCancellation() }
-            handle.result().whenComplete { value, failure ->
-                if (failure != null) {
-                    continuation.resumeWithException(unwrapCompletion(failure))
-                } else {
-                    val checked = runCatching {
-                        validateResult(value)
-                        value
-                    }
-                    checked.fold(continuation::resume, continuation::resumeWithException)
-                }
-            }
-        }
+        if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled before submission")
+        val value = operation.submit(args).awaitResult()
+        validateResult(value)
+        return value
     }
 }
-
-private fun unwrapCompletion(failure: Throwable): Throwable = if (failure is CompletionException && failure.cause != null) unwrapCompletion(checkNotNull(failure.cause)) else failure

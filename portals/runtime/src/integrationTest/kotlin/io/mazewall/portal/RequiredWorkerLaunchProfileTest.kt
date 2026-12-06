@@ -1,10 +1,15 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
@@ -142,6 +147,105 @@ class RequiredWorkerLaunchProfileTest {
             assertTrue(process.waitFor(5, TimeUnit.SECONDS))
         }
     }
+
+    @Test
+    fun `strict launch allows only selected nonsecret settings and refuses unexpected environment before guest entry`() {
+        val worker = fixture()
+        val profile = PortalLaunchProfile.strict(mapOf(PortalLaunchMarker.APPROVED to "approved"), activeProcessorCount = 2)
+        for (introduceAfterPreparation in listOf(false, true)) {
+            val receipts = Receipts { args, preparation ->
+                args to JvmLaunchPreparation { builder ->
+                    builder.environment()[HOST] = "synthetic-host-only"
+                    preparation.prepare(builder)
+                    if (introduceAfterPreparation) builder.environment()["MAZEWALL_UNEXPECTED_TEST_ENTRY"] = "synthetic-extra"
+                }
+            }
+            ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = profile).use { broker ->
+                if (introduceAfterPreparation) {
+                    val failure = assertFailsWith<Exception> { broker.start() }
+                    val diagnostics = failure.stackTraceToString()
+                    assertTrue("strict worker environment contains unexpected entries" in diagnostics, diagnostics)
+                    assertFalse("GUEST_ENTERED" in diagnostics)
+                    assertEquals(0, broker.spawnedWorkers())
+                } else {
+                    broker.start()
+                    val reply = broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList())
+                    assertEquals("GUEST_ENTERED:approved:null", reply.toString(Charsets.UTF_8))
+                }
+            }
+            receipts.assertRetired()
+        }
+    }
+
+    @Test
+    fun `strict worker starts with a genuinely open non cloexec descriptor in the launcher`() {
+        val worker = fixture()
+        val file = Files.writeString(directory.resolve("host-descriptor"), "owned launcher resource")
+        val identity = PortalDescriptorIdentity.measure(file)
+        val descriptor = NativeArena.ofConfined().use { arena ->
+            LinuxNative.fileSystem.open(arena.allocateFrom(file.toString()), OpenFlags(NativeConstants.O_RDONLY)).getFdOrThrow("open launcher canary")
+        }
+        try {
+            val flags = Files.readAllLines(Path.of("/proc/self/fdinfo/${descriptor.value}")).single { it.startsWith("flags:") }
+            assertEquals(0, flags.substringAfter(':').trim().toInt(8) and NativeConstants.O_CLOEXEC)
+            assertEquals(identity, PortalDescriptorIdentity.measure(Path.of("/proc/self/fd/${descriptor.value}")))
+            val receipts = Receipts()
+            receipts.beforeReturn = { child ->
+                val reader = child.inputStream.bufferedReader()
+                assertEquals("MAZEWALL_PORTAL_PARENT_AUTH_PENDING", CompletableFuture.supplyAsync(reader::readLine).get(5, TimeUnit.SECONDS))
+                assertFalse(childHasDescriptor(child, identity))
+            }
+            ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = PortalLaunchProfile.strict()).use { broker ->
+                broker.start()
+                assertEquals("alive", broker.echo("alive"))
+            }
+            receipts.assertRetired()
+        } finally {
+            RealSocketManager.close(descriptor)
+        }
+    }
+
+    @Test
+    fun `strict launch rejects an undeclared open startup descriptor before guest entry`() {
+        val worker = fixture()
+        val canary = Files.writeString(directory.resolve("startup-canary"), "owned startup resource")
+        val identity = PortalDescriptorIdentity.measure(canary)
+        val receipts = Receipts { args, preparation ->
+            val altered = args.toMutableList()
+            altered[altered.indexOf("io.mazewall.portal.worker.PortalWorkerMain")] = "fixture.LaunchFixture"
+            altered.add(1, "-Dfixture.canary=$canary")
+            altered to preparation
+        }
+        receipts.beforeReturn = { child ->
+            val reader = child.inputStream.bufferedReader()
+            assertEquals("CANARY_OBSERVABLE", CompletableFuture.supplyAsync(reader::readLine).get(5, TimeUnit.SECONDS))
+            assertTrue(childHasDescriptor(child, identity))
+            child.outputStream.write(1)
+            child.outputStream.flush()
+        }
+        ProcessBroker(launcher = receipts, sockets = receipts.sockets, workerClasspath = worker, launchProfile = PortalLaunchProfile.strict()).use { broker ->
+            val failure = assertFailsWith<Exception> { broker.start() }
+            val diagnostics = failure.stackTraceToString()
+            assertTrue("strict worker descriptor inventory rejected" in diagnostics, diagnostics)
+            assertFalse("GUEST_ENTERED" in diagnostics)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    private fun childHasDescriptor(
+        child: Process,
+        identity: PortalDescriptorIdentity,
+    ): Boolean =
+        Files.newDirectoryStream(Path.of("/proc/${child.pid()}/fd")).use { entries ->
+            entries.any { path ->
+                try {
+                    PortalDescriptorIdentity.measure(path) == identity
+                } catch (_: java.nio.file.NoSuchFileException) {
+                    false
+                }
+            }
+        }
 
     @Test
     fun `selected synthetic environment and acquired forbidden resource permit genuine worker and guest`() {
@@ -304,27 +408,10 @@ class RequiredWorkerLaunchProfileTest {
 
     @Test
     fun `owned delegated cgroup applies finite controls before permit and retires real guest`() {
-        val supplied = System.getenv("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
-        assumeTrue(supplied != null, "PREREQUISITE: fresh owned delegated cgroup v2 unit with cpu and memory controllers")
-        val root = Path.of(requireNotNull(supplied))
-        assertEquals("cgroup2", Files.getFileStore(root).type(), "explicit required root must be genuine cgroup v2")
-        val hostMembership = Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::")
-        assertEquals(root.resolve("runner"), Path.of("/sys/fs/cgroup$hostMembership"), "test JVM must belong to the supplied owned unit's runner subgroup")
-        val receipts = Receipts()
+        val root = delegatedCgroupRoot()
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
         var attached: Path? = null
         var checkedBeforePermit = false
-        receipts.beforeReturn = { child ->
-            try {
-                assertEquals(
-                    "MAZEWALL_PORTAL_PARENT_AUTH_PENDING",
-                    CompletableFuture.supplyAsync { child.inputStream.bufferedReader().readLine() }.get(5, TimeUnit.SECONDS),
-                )
-            } catch (failure: Throwable) {
-                child.destroyForcibly()
-                assertTrue(child.waitFor(5, TimeUnit.SECONDS))
-                throw failure
-            }
-        }
         val sockets = object : SocketManager by receipts.sockets {
             override fun accept(
                 serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -335,11 +422,14 @@ class RequiredWorkerLaunchProfileTest {
                 attached = group
                 assertEquals("268435456", Files.readString(group.resolve("memory.max")).trim())
                 assertEquals("50000 100000", Files.readString(group.resolve("cpu.max")).trim())
+                assertEquals("512", Files.readString(group.resolve("pids.max")).trim())
+                assertTrue(Files.readString(group.resolve("pids.current")).trim().toInt() in 1..512)
                 assertEquals(listOf(pid.toString()), Files.readAllLines(group.resolve("cgroup.procs")))
                 val membership = Files.readString(Path.of("/proc/$pid/cgroup"))
-                assertEquals("0::/${Path.of("/sys/fs/cgroup").relativize(group)}\n", membership)
+                val parent = workerTestMembership().parent
+                assertEquals("0::${parent.resolve(group.fileName)}\n", membership)
                 checkedBeforePermit = true
-                println("CGROUP_BEFORE_PERMIT pid=$pid directory=$group memory.max=268435456 cpu.max=50000,100000 membership=${membership.trim()}")
+                println("CGROUP_BEFORE_PERMIT pid=$pid directory=$group memory.max=268435456 cpu.max=50000,100000 pids.max=512 membership=${membership.trim()}")
                 return receipts.sockets.accept(serverFd)
             }
         }
@@ -353,14 +443,26 @@ class RequiredWorkerLaunchProfileTest {
                 maxHeapBytes = 64L * 1024 * 1024,
                 memoryMaxBytes = 256L * 1024 * 1024,
                 cpuLimit = PortalCpuLimit(java.time.Duration.ofMillis(50), java.time.Duration.ofMillis(100)),
+                maxTasks = 512,
             ),
         )
         broker.use {
             broker.start() // Validates the worker's independent membership in ACK and format-2 readiness.
             assertTrue(checkedBeforePermit)
             assertEquals(1, broker.spawnedWorkers())
-            assertEquals(requireNotNull(attached).toString(), broker.cgroupUsage().single().directory)
+            assertEquals(requireNotNull(attached).toString(), broker.cgroupUsage.single().directory)
             assertEquals("GUEST_ENTERED:approved:null", broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList()).toString(Charsets.UTF_8))
+            val group = requireNotNull(attached)
+            val before = Files.readString(group.resolve("memory.current")).trim().toLong()
+            val retained = broker.call(PortalMethod.Generated(102030), byteArrayOf(42), emptyList()).toString(Charsets.UTF_8)
+            assertEquals("RETAINED_BYTES=8388608", retained)
+            val current = Files.readString(group.resolve("memory.current")).trim().toLong()
+            val peakFile = group.resolve("memory.peak")
+            val peak = if (Files.notExists(peakFile)) null else Files.readString(peakFile).trim().toLong()
+            assertTrue(current in 1..268435456)
+            if (peak != null) assertTrue(peak >= current)
+            assertTrue("oom_kill 0" in Files.readAllLines(group.resolve("memory.events")))
+            println("CGROUP_BOUNDED_MEMORY pid=${requireNotNull(receipts.child).pid()} $retained before=$before current=$current peak=$peak")
             println("CGROUP_READY_AND_GUEST pid=${requireNotNull(receipts.child).pid()} resources=${PortalParentResources.measure(requireNotNull(receipts.child).pid(), true)}")
         }
         receipts.assertRetired()
@@ -373,6 +475,174 @@ class RequiredWorkerLaunchProfileTest {
                 receipts.child,
             ).pid()} childExit=${requireNotNull(receipts.child).exitValue()} sockets=${receipts.retired.size} pump=ended endpoint=deleted cgroup=deleted",
         )
+    }
+
+    @Test
+    fun `task cap below live JVM thread count rejects before permit and removes child cgroup`() {
+        val root = delegatedCgroupRoot()
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(maxTasks = 1),
+        ).use { broker ->
+            val failure = assertFailsWith<PortalCgroupUnavailableException> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("exceeds pids.max=1"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+            assertEquals(0, broker.provisionalWorkers())
+        }
+        receipts.assertRetired()
+        val prefix = "portal-${requireNotNull(receipts.child).pid()}-"
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { it.fileName.toString().startsWith(prefix) } })
+    }
+
+    private fun delegatedCgroupRoot(): Path {
+        val supplied = System.getenv("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+        assumeTrue(supplied != null, "PREREQUISITE: fresh owned delegated cgroup v2 unit with cpu, memory, and pids controllers")
+        val root = Path.of(requireNotNull(supplied))
+        assertEquals("cgroup2", Files.getFileStore(root).type(), "explicit required root must be genuine cgroup v2")
+        assertEquals("runner", workerTestMembership().fileName.toString())
+        val runnerPids = Files.readAllLines(root.resolve("runner/cgroup.procs"))
+        assertTrue(ProcessHandle.current().pid().toString() in runnerPids, "test JVM must belong to the supplied owned unit's runner subgroup")
+        return root
+    }
+
+    private fun workerTestMembership(): Path = Path.of(Files.readString(Path.of("/proc/self/cgroup")).trim().removePrefix("0::"))
+
+    private fun awaitPendingAuthorization(child: Process) {
+        try {
+            assertEquals(
+                "MAZEWALL_PORTAL_PARENT_AUTH_PENDING",
+                CompletableFuture.supplyAsync { child.inputStream.bufferedReader().readLine() }.get(5, TimeUnit.SECONDS),
+            )
+        } catch (failure: Throwable) {
+            child.destroyForcibly()
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS))
+            throw failure
+        }
+    }
+
+    @Test
+    fun `worker open file cap applies both limits before parent authorization without cgroup delegation`() {
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val sockets = object : SocketManager by receipts.sockets {
+            override fun accept(
+                serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                val pid = requireNotNull(receipts.child).pid()
+                val row = Files.readAllLines(Path.of("/proc/$pid/limits")).single { it.startsWith("Max open files") }
+                val limits = row
+                    .removePrefix("Max open files")
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .take(2)
+                assertTrue(limits.size == 2 && limits.all { (it.toIntOrNull() ?: 0) in 1..256 }, row)
+                return receipts.sockets.accept(serverFd)
+            }
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = sockets,
+            workerClasspath = fixture(),
+            launchProfile = selectedProfile(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 256)),
+        ).use { broker ->
+            broker.start()
+            assertEquals(1, broker.spawnedWorkers())
+            assertEquals("alive", broker.echo("alive"))
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `missing worker file cap cannot authorize a worker`() {
+        val receipts = Receipts { args, preparation ->
+            val altered = args.toMutableList()
+            val cap = altered.indexOf("--worker-max-open-files")
+            if (cap >= 0) {
+                repeat(2) { altered.removeAt(cap) }
+            }
+            altered to preparation
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 1)),
+        ).use { broker ->
+            val failure = assertFailsWith<Exception> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("open-file limit"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `worker file cap too small for startup fails closed and reaps child`() {
+        val receipts = Receipts()
+        ProcessBroker(
+            launcher = receipts,
+            sockets = receipts.sockets,
+            workerClasspath = fixture(),
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 1)),
+        ).use { broker ->
+            assertFailsWith<Exception> { broker.start() }
+            assertEquals(0, broker.spawnedWorkers())
+            assertEquals(0, broker.provisionalWorkers())
+        }
+        receipts.assertRetired()
+    }
+
+    @Test
+    fun `delegated block device rates are visible before permit and a nonexistent device rejects startup`() {
+        val root = delegatedCgroupRoot()
+        val device = System.getenv("MAZEWALL_TEST_BLOCK_IO_DEVICE")
+        assumeTrue(device != null, "PREREQUISITE: whole block device for native io.max verification")
+        val identity = requireNotNull(device).split(':').map(String::toInt)
+        val requested = PortalBlockIoLimit(identity[0], identity[1], readBytesPerSecond = 1024L * 1024L, writeOperationsPerSecond = 128)
+        val receipts = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val sockets = object : SocketManager by receipts.sockets {
+            override fun accept(
+                serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                val pid = requireNotNull(receipts.child).pid()
+                val matching = Files.list(root).use { paths -> paths.filter { it.fileName.toString().startsWith("portal-$pid-") }.toList().single() }
+                val rates = Files.readAllLines(matching.resolve("io.max"))
+                assertTrue(rates.any { it.startsWith("$device ") && "rbps=1048576" in it && "wiops=128" in it }, rates.toString())
+                return receipts.sockets.accept(serverFd)
+            }
+        }
+        ProcessBroker(
+            launcher = receipts,
+            sockets = sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = listOf(requested))),
+        ).use { broker ->
+            broker.start()
+            assertEquals("alive", broker.echo("alive"))
+        }
+        receipts.assertRetired()
+
+        assertFalse(Files.exists(Path.of("/sys/dev/block/4095:1048575")))
+        val rejected = Receipts().apply { beforeReturn = ::awaitPendingAuthorization }
+        val nonexistent = PortalBlockIoLimit(4095, 1048575, readBytesPerSecond = 4096)
+        ProcessBroker(
+            launcher = rejected,
+            sockets = rejected.sockets,
+            workerClasspath = fixture(),
+            cgroupRoot = root,
+            workerProfile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = listOf(nonexistent))),
+        ).use { broker ->
+            val failure = assertFailsWith<PortalCgroupUnavailableException> { broker.start() }
+            assertTrue(failure.message.orEmpty().contains("create or attach worker cgroup"), failure.message)
+            assertEquals(0, broker.spawnedWorkers())
+        }
+        rejected.assertRetired()
+        val prefix = "portal-${requireNotNull(rejected.child).pid()}-"
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { it.fileName.toString().startsWith(prefix) } })
     }
 
     @Test
@@ -533,13 +803,22 @@ class RequiredWorkerLaunchProfileTest {
                 }
                 public interface Contract { String region(); }
                 public static class Guest implements Contract {
+                    private byte[] sample;
                     public Guest() { System.out.println("GUEST_ENTERED"); System.out.flush(); }
                     public String region() { return System.getenv("MAZEWALL_DEPLOYMENT_REGION"); }
+                    public int retainSample() {
+                        sample = new byte[8 * 1024 * 1024];
+                        java.util.Arrays.fill(sample, (byte) 1);
+                        return sample.length;
+                    }
                 }
                 public static class Dispatcher {
                     public static final Dispatcher INSTANCE = new Dispatcher();
                     public int[] getMETHOD_IDS() { return new int[] {102030}; }
                     public byte[] handle(Contract guest, PortalMethod.Generated method, byte[] payload, java.util.List<?> fds) {
+                        if (payload.length == 1 && payload[0] == 42) {
+                            return ("RETAINED_BYTES=" + ((Guest) guest).retainSample()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        }
                         if (payload.length != 0) return guest.region().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                         return ("GUEST_ENTERED:" + System.getenv("$APPROVED") + ":" + System.getenv("$HOST")).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                     }

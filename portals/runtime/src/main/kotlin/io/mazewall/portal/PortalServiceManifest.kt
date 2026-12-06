@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Immutable generated description of one service relocated into a portal worker.
  *
@@ -54,6 +56,8 @@ public data class PortalServiceManifest(
 }
 
 /** Stable explicit selector for an intentional implementation of a contract. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class PortalServiceId(
     public val value: String,
@@ -77,7 +81,6 @@ public enum class PortalInstanceMode {
 public object PortalServiceManifestCodec {
     private const val FORMAT_KEY: String = "format"
     private const val FORMAT_VALUE: String = "1"
-    private const val MAX_RESOURCE_BYTES: Int = 4_096
 
     private val expectedKeys: Set<String> =
         setOf(
@@ -105,12 +108,10 @@ public object PortalServiceManifestCodec {
             appendLine("instanceMode=${manifest.instanceMode.name}")
             appendLine("policyProfile=${manifest.policyProfile}")
             appendLine("workerArtifact=${manifest.workerArtifact}")
-        }
+        }.also { PortalCatalogResource.requireTextSize(it, "portal service manifest ${manifest.serviceId.value}") }
 
     public fun decode(resource: String): PortalServiceManifest {
-        require(resource.toByteArray(Charsets.UTF_8).size <= MAX_RESOURCE_BYTES) {
-            "portal service manifest exceeds $MAX_RESOURCE_BYTES bytes"
-        }
+        PortalCatalogResource.requireTextSize(resource, "portal service manifest")
         require('\r' !in resource) { "portal service manifest must use LF line endings" }
         val values = linkedMapOf<String, String>()
         resource.removeSuffix("\n").lineSequence().forEach { line ->
@@ -147,7 +148,9 @@ public object PortalServiceManifestCatalog {
     private const val RESOURCE_ROOT: String = "META-INF/mazewall/portal"
     private const val INDEX_RESOURCE: String = "$RESOURCE_ROOT/services.index"
     private const val SERVICE_RESOURCE_ROOT: String = "$RESOURCE_ROOT/services"
-    private const val MAX_INDEX_BYTES: Int = 4_096
+
+    @MazewallInternal
+    public fun encodeIndex(serviceIds: Collection<String>): String = PortalCatalogResource.encodeIndex(serviceIds, "portal service manifest index") { PortalServiceId(it) }
 
     public fun load(loader: ClassLoader): List<PortalServiceManifest> {
         val serviceIds = linkedSetOf<PortalServiceId>()
@@ -156,7 +159,8 @@ public object PortalServiceManifestCatalog {
             .toList()
             .sortedBy { it.toExternalForm() }
             .forEach { resource ->
-                readBounded(resource, MAX_INDEX_BYTES, "portal service manifest index")
+                PortalCatalogResource
+                    .read(resource, "portal service manifest index")
                     .removeSuffix("\n")
                     .lineSequence()
                     .forEach { line ->
@@ -173,22 +177,11 @@ public object PortalServiceManifestCatalog {
                 require(resources.size == 1) {
                     "portal service manifest $resourceName must resolve exactly once, found ${resources.size}"
                 }
-                val manifest = PortalServiceManifestCodec.decode(readBounded(resources.single(), 4_096, "portal service manifest"))
+                val manifest = PortalServiceManifestCodec.decode(PortalCatalogResource.read(resources.single(), "portal service manifest"))
                 require(manifest.serviceId == serviceId) {
                     "portal service manifest $resourceName declares ${manifest.serviceId.value}"
                 }
                 manifest
             }
     }
-
-    private fun readBounded(
-        resource: java.net.URL,
-        limit: Int,
-        label: String,
-    ): String =
-        resource.openStream().use { stream ->
-            val bytes = stream.readNBytes(limit + 1)
-            require(bytes.size <= limit) { "$label exceeds $limit bytes: $resource" }
-            bytes.toString(Charsets.UTF_8)
-        }
 }

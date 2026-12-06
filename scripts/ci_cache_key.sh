@@ -21,9 +21,10 @@ while IFS= read -r -d '' path; do
     case "$path" in
         *.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|gradle.lockfile|*/gradle.lockfile|\
         gradle/libs.versions.toml|gradle/verification-metadata.xml|\
+        gradlew|gradlew.bat|buildSrc/src/main/*|\
         gradle/wrapper/gradle-wrapper.jar|gradle/wrapper/gradle-wrapper.properties|\
         Containerfile|*/Containerfile|.github/workflows/ci.yml|\
-        scripts/ci_cache_key.sh|scripts/run_containerized_tests.sh) ;;
+        scripts/ci_cache_key.sh|scripts/run_containerized_tests.sh|scripts/confined_build_lane.sh) ;;
         *) continue ;;
     esac
     realpath -ze -- "$path" > "$temporary/resolved"

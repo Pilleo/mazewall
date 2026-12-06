@@ -14,6 +14,21 @@ class PortalWorkerReadyTest {
     }
 
     @Test
+    fun `direct and isolated launches reject the previous unscoped baseline`() {
+        val isolated = ready.copy(isolatedLaunch = PortalIsolatedLaunchIdentity(java.util.UUID(0, 1), 456))
+        for (expected in listOf(ready, isolated)) {
+            val current = expected.frame()
+            val oldRecord = current.payload
+                .copyToByteArray()
+                .toString(Charsets.US_ASCII)
+                .replace(Regex("(?m)^policy=.*$"), "policy=hotspot-jit-filesystem-no-process-no-network-v2")
+            val old = PortalFrame(PortalKind.Response, 0, PortalWorkerReady.METHOD, oldRecord.toByteArray(Charsets.US_ASCII), 0)
+            assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(old, expected) }
+            assertEquals(expected, PortalWorkerReady.accept(current, expected))
+        }
+    }
+
+    @Test
     fun `malformed unknown mismatched and legacy records reject`() {
         val text = ready
             .frame()

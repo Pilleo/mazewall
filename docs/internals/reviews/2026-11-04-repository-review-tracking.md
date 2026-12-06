@@ -10,9 +10,9 @@ smallest correction and required regression/qualification detail.
 **Recursive follow-up:** [PN-DEDUP](2026-11-04-repository-review-recursive.md#pn-dedup)
 extends [retention910](../backlog/issue-20260926-121456-910-bound-user-notif-session-evidence-retention.md);
 [PRT-08/09](2026-11-04-repository-review-recursive.md#prt-08) extend
-[readiness816](../backlog/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md);
+[readiness816](../backlog/resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md);
 [PRT-10/11/12](2026-11-04-repository-review-recursive.md#prt-10) extend
-[prepared888](../backlog/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
+[prepared888](../backlog/resolved/issue-20261007-211004-888-own-prepared-portal-invocation-cancellation-throug.md).
 All six residuals are P2; existing high-priority owners retain their priorities.
 No new issue/dependency/closure was added by the retry. The first-pass counts below
 remain historical accounting, with the same active/resolved inventory.
@@ -74,8 +74,8 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | HS09-03 | P2 | W10 | [issue-20261103-235251-281](../backlog/issue-20261103-235251-281-validate-strict-hotspot-finalization-and-selected-.md) |
 | HS09-04 | P2 | W10 | [issue-20261103-235251-822](../backlog/resolved/issue-20261103-235251-822-keep-autonomous-hotspot-deadline-enforcement-activ.md) |
 | HS09-05 | P2 | W10 | [issue-20261103-235252-265](../backlog/resolved/issue-20261103-235252-265-reject-duplicate-decoded-keys-at-the-hotspot-kotli.md) |
-| PRT-01 | P1 | W06 | [issue-20261103-235252-762](../backlog/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md) |
-| PRT-02 | P1 | W06 | [issue-20261103-235253-262](../backlog/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) |
+| PRT-01 | P1 | W06 | [issue-20261103-235252-762](../backlog/resolved/issue-20261103-235252-762-isolate-cross-process-signals-in-the-required-port.md) |
+| PRT-02 | P1 | W06 | [issue-20261103-235253-262](../backlog/resolved/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md) |
 | PRT-03 | P2 | W06 | [issue-20261103-235253-722](../backlog/resolved/issue-20261103-235253-722-reject-fifo-portal-grants-without-blocking-before-.md) |
 | PRT-05 | P1 | W07 | [issue-20261103-235254-202](../backlog/resolved/issue-20261103-235254-202-dispatch-legal-object-name-portal-service-overload.md) |
 | PCG-10 | P2 | W07 | [issue-20261103-235254-619](../backlog/resolved/issue-20261103-235254-619-preserve-fatal-failures-during-portal-declared-exc.md) |
@@ -87,7 +87,7 @@ Each owner link resolves to its exact path under `docs/internals/backlog/`.
 | TEST-03 | P2 | W19 | [issue-20261103-235257-446](../backlog/resolved/issue-20261103-235257-446-reject-benchmark-throughput-inconsistent-with-its-.md) |
 | TEST-04 | P2 | W16 | [issue-20261103-235257-865](../backlog/resolved/issue-20261103-235257-865-align-packaged-consumer-matrix-deadline-with-owned.md) |
 | TEST-05 | P2 | W11 | [issue-20261103-235258-396](../backlog/resolved/issue-20261103-235258-396-invalidate-the-c-abi-oracle-when-effective-native-.md) |
-| ARCH-02 | P2 | W16 | [issue-20261103-235258-789](../backlog/issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) |
+| ARCH-02 | P2 | W16 | [issue-20261103-235258-789](../backlog/resolved/issue-20261103-235258-789-guard-supported-portal-binary-compatibility-with-t.md) |
 | TOOL-02 | P2 | W18 | [issue-20261103-235259-123](../backlog/resolved/issue-20261103-235259-123-retire-removed-orchestrator-entrypoints-before-con.md) |
 | TOOL-03 | P2 | W18 | [issue-20261103-235259-662](../backlog/issue-20261103-235259-662-preserve-canonical-issue-identities-in-any-retaine.md) |
 | TOOL-04 | P2 | W18 | [issue-20261103-235300-192](../backlog/issue-20261103-235300-192-return-failure-after-unsuccessful-or-ambiguous-ret.md) |
@@ -140,16 +140,16 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | TE-08 | P2 | W09 | [issue-20260926-122447-716](../backlog/issue-20260926-122447-716-bind-cached-tier-e-terminal-results-to-admitted-sn.md) |
 | HS-02 | P1 | W11 | [issue-20261021-115502-293](../backlog/issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md) |
 | HS-QUAL | P1 | W10 | [issue-20261005-193140-042](../backlog/issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-.md) |
-| PRT-04 | P1 | W06 | [issue-20261007-201438-646](../backlog/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) |
+| PRT-04 | P1 | W06 | [issue-20261007-201438-646](../backlog/resolved/issue-20261007-201438-646-expose-finite-portal-worker-admission-deadlines-an.md) |
 | CG01 | P1 | W07 | [issue-20261103-095305-625](../backlog/resolved/issue-20261103-095305-625-make-accepted-portal-byte-array-and-list-contracts.md) |
 | CG02 | P1 | W07 | [issue-20261103-095306-294](../backlog/resolved/issue-20261103-095306-294-validate-complete-portal-dto-shapes-before-source-.md) |
-| CG03 | P1 | W07 | [issue-20261103-095306-992](../backlog/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) |
+| CG03 | P1 | W07 | [issue-20261103-095306-992](../backlog/resolved/issue-20261103-095306-992-fingerprint-the-complete-versioned-portal-wire-sch.md) |
 | CG04 | P1 | W07 | [issue-20261103-095307-699](../backlog/resolved/issue-20261103-095307-699-reject-noncanonical-and-incompletely-consumed-gene.md) |
 | CG05 | P1 | W07 | [issue-20261103-095308-453](../backlog/resolved/issue-20261103-095308-453-keep-portal-worker-checkout-owned-through-generate.md) |
 | CG06 | P1 | W07 | [issue-20261103-095309-136](../backlog/resolved/issue-20261103-095309-136-bound-generated-portal-encoding-before-allocation-.md) |
 | CG07 | P1 | W07 | [issue-20261103-095309-827](../backlog/resolved/issue-20261103-095309-827-reject-overlapping-portal-generated-output-destina.md) |
-| PCG-08 | P1 | W12 | [issue-20261007-213121-162](../backlog/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md) |
-| PCG-09 | P1 | W12 | [issue-20261103-090025-581](../backlog/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) |
+| PCG-08 | P1 | W12 | [issue-20261007-213121-162](../backlog/resolved/issue-20261007-213121-162-publish-portable-verified-worker-resources-with-in.md) |
+| PCG-09 | P1 | W12 | [issue-20261103-090025-581](../backlog/resolved/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) |
 | SPR-01 | P1 | W13 | [issue-20261008-033416-558](../backlog/issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md) |
 | SPR-03 | P1 | W13 | [issue-20261008-011322-838](../backlog/issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv.md) |
 | KD-01 | P1 | W15 | [issue-20261013-005317-053](../backlog/issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-.md) |
@@ -158,15 +158,15 @@ remain those in the detailed finding register; a mapping is not a closure claim.
 | KD-E3 | P1 | W13 | [issue-20261103-090025-919](../backlog/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) |
 | BUILD-04 | P1 | W11 | [issue-20261014-010000-140](../backlog/resolved/issue-20261014-010000-140-keep-executable-buildsrc-testkit-storage-checkout-.md) |
 | BUILD-04-RELATED | P1 | W11 | [issue-20261020-202040-181](../backlog/issue-20261020-202040-181-run-build-tool-regression-checks-once-while-preser.md) |
-| DOCS-01 | P1 | W18 | [issue-20261028-230623-718](../backlog/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
-| DOCS-02 | P1 | W18 | [issue-20261028-230623-718](../backlog/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
+| DOCS-01 | P1 | W18 | [issue-20261028-230623-718](../backlog/resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
+| DOCS-02 | P1 | W18 | [issue-20261028-230623-718](../backlog/resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) |
 | DOCS-03 | P1 | W18 | [issue-20261008-001530-668](../backlog/issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) |
-| DOCS-04 | P1 | W18 | [issue-20261016-015032-003](../backlog/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) |
+| DOCS-04 | P1 | W18 | [issue-20261016-015032-003](../backlog/resolved/issue-20261016-015032-003-repair-first-time-library-installation-guidance.md) |
 | DOCS-05-CI | P1 | W18 | [issue-20261019-220939-759](../backlog/issue-20261019-220939-759-bound-mutation-worker-memory-before-isolating-ci-m.md) |
 | DOCS-05-STORAGE | P1 | W18 | [issue-20261020-145645-363](../backlog/issue-20261020-145645-363-persist-completed-security-data-before-analysis-in.md) |
 | TOOL-01 | P1 | W18 | [issue-20260925-141818-005](../backlog/issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) |
-| ARCH-01 | P1 | W16 | [issue-20261006-152422-003](../backlog/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) |
-| ARCH-03 | P1 | W17 | [issue-20261028-230731-061](../backlog/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) |
+| ARCH-01 | P1 | W16 | [issue-20261006-152422-003](../backlog/resolved/issue-20261006-152422-003-establish-packaged-java-and-kotlin-integration-con.md) |
+| ARCH-03 | P1 | W17 | [issue-20261028-230731-061](../backlog/resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) |
 | ARCH-04 | P1 | W16 | [issue-20261028-230731-560](../backlog/issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md) |
 | ARCH-05 | P1 | W16 | [issue-20261028-230730-359](../backlog/issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) |
 | ARCH-06 | P1 | W17 | [issue-20261028-230730-812](../backlog/issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) |
@@ -211,11 +211,11 @@ they are not additional newly scaffolded findings in this register.
   Landlock ordering/native-envelope qualification. **BUILD-PROVENANCE** is included
   in that exact-input contract and [ARCH-04/issue560](../backlog/issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md)'s
   promotion acceptance.
-- [P03 generated operations](../backlog/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md)
+- [P03 generated operations](../backlog/resolved/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md)
   consumes PRT-05/PCG-10 helper corrections and ARCH-02 compatibility evidence alongside CG04–06.
 - [P09 replacement budgets](../backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md)
   consumes PRT-02's continuous replacement ownership before lifecycle qualification.
-- [P13 process-boundary consumers](../backlog/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md)
+- [P13 process-boundary consumers](../backlog/resolved/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md)
   joins PRT-01 signal and PRT-02/04 retirement evidence; abrupt-host-death acceptance remains separate.
 - [Portal implementation plan](../../superpowers/plans/2026-11-03-portal-developer-experience.md)
   owns P01/P10/P11; [adoption805](../backlog/issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md)

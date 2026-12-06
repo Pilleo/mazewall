@@ -91,6 +91,7 @@ class ContainerizedTestRunnerOwnershipTest {
             Files.createDirectories(project.resolve("gradle/wrapper"))
             Files.createDirectories(project.resolve("infra/dev"))
             Files.copy(root.resolve("scripts/run_containerized_tests.sh"), project.resolve("scripts/run_containerized_tests.sh"))
+            Files.copy(root.resolve("scripts/confined_build_lane.sh"), project.resolve("scripts/confined_build_lane.sh"))
             Files.copy(root.resolve("gradle/wrapper/gradle-wrapper.properties"), project.resolve("gradle/wrapper/gradle-wrapper.properties"))
             Files.copy(root.resolve("infra/dev/Containerfile"), project.resolve("infra/dev/Containerfile"))
             val fake = scratch.resolve(engine)
@@ -99,6 +100,7 @@ class ContainerizedTestRunnerOwnershipTest {
                 """#!/bin/bash
 printf '%s\n' "${'$'}*" >> "${'$'}MAZEWALL_FAKE_LOG"
 case "${'$'}*" in
+  'context inspect '* ) printf '%s\n' 'unix:///var/run/docker.sock' ;;
   *'--format'* ) printf '%s\n' false ;;
   *'image inspect'* | *'image exists'* ) exit 0 ;;
   *'run '* )
@@ -124,7 +126,10 @@ esac
                     environment()["MAZEWALL_CONTAINER_ENGINE"] = engine
                     environment()["XDG_CACHE_HOME"] = if (relativeCacheHome) "relative-cache" else scratch.resolve("container-cache").toString()
                     environment()["MAZEWALL_FAKE_LOG"] = log.toString()
+                    environment().remove("MAZEWALL_DOCKER_HOST")
+                    environment().remove("DOCKER_CONTEXT")
                     environment().remove("DOCKER_HOST")
+                    environment().remove("CONTAINER_CONNECTION")
                     environment().remove("CONTAINER_HOST")
                 }.start()
             assertTrue(env.waitFor(15, TimeUnit.SECONDS), "runner must be bounded")

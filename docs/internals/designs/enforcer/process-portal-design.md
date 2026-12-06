@@ -39,8 +39,10 @@ Presentation context: [article0a-history.md](../../../presentation/article0a-his
 
 ## Authoritative lifecycles
 
-The application runtime snapshots manifest, artifact and profile selectors before lazy
-startup. Broker acquisition is registered before construction and the broker is owned
+The classpath configuration loader validates the service catalog and isolation groups
+before it materializes generated artifacts into the worker cache. The application runtime
+snapshots manifest, artifact and profile selectors before lazy startup. Broker acquisition
+is registered before construction and the broker is owned
 before start. Runtime closing stops publication/invocation admission, cancels visible
 startup through the existing broker lifecycle and joins late acquisition. Failed
 retirement retains ownership for retry; Closed is published only after acquisitions
@@ -118,7 +120,7 @@ The existing three JVM option-injector exclusions remain unchanged. Merged JDK p
 owned RPC socket and no launch-time application-FD transfer remain required. Existing
 resource-profile APIs and original public entry/default bridges stay unchanged.
 
-Environment preparation belongs to an explicit trusted operator `JvmLaunchPreparation`
+The compatibility launch can use an explicit trusted operator `JvmLaunchPreparation`
 callback supplied in the profile, before the library acquires the child. The library never
 selects, replaces, enumerates or attests arbitrary environment entries or credential values.
 There is no credential discovery, sanitizer, automatic export or total-environment secrecy
@@ -141,14 +143,29 @@ operator callback sets only `MAZEWALL_APPROVED_MARKER` and removes only the know
 `PortalLaunchProfile.jvmArgs` snapshots explicit JVM arguments at the same launch owner;
 command/generation/runtime checks and the required static baseline still apply.
 
+`PortalLaunchProfile.strict()` constructs a fresh child environment from the
+selected noncredential settings and supports one typed optional JVM processor
+count. It includes a distinct preparation mode in the canonical launch contract.
+The worker checks the selected entries and the exact entry count before acknowledging
+authorization. Unexpected entries reject without being named or logged.
+
+Before acknowledging authorization, the strict worker also checks its live descriptor
+inventory. It permits the three expected standard I/O pipes, the exact owned Unix control
+socket, and one read-only descriptor per identity for its JVM runtime image, regular
+files in its launch classpath, and the two JVM entropy character devices. Other live
+descriptors reject startup. Startup does not
+accept request capabilities. The broker grants capabilities over the authenticated
+channel for individual requests after readiness. The inventory measures the pre-guest
+descriptor table. It cannot determine the history of a descriptor of the same identity
+and access mode, or constrain files opened later by the verified worker baseline.
+
 `PortalDescriptorIdentity.measure` reads device/inode from an operator-acquired resource;
 it is an observation, never a closeable FD token. The operator retains that resource through
 startup to prevent identity reuse. The profile's forbidden-resource set is checked against
 actual child descriptors by the parent before permit and independently by the worker before
 containment/guest construction. Both sides also check actual FD 0/1/2 are merged pipes.
-These are declared resource exclusions, not an inventory-wide FD allowlist or revocation
-of descriptors opened later. JDK exec closure alone is not the negative control: the native
-fixture opens a canary in the child, proves that same resource observable from both processes,
+The compatibility constructors retain the declared resource exclusions. The native fixture
+opens a canary in the child, proves that same resource observable from both processes,
 and then reaches real required rejection with no guest entry. A separate disposable host
 probe proves operator preparation of the known synthetic marker while preserving the
 inherited deployment marker. Real-guest public constructor/load controls exercise both the
@@ -162,7 +179,9 @@ identity alongside the genuine installation receipt. Required cgroup setup addit
 rejects ordinary filesystems, attaches using the existing controller before permit, and binds
 independently measured `/proc/<pid>/cgroup` membership in authorization and readiness.
 The worker measures membership after receiving the frame, so it cannot race ahead of parent
-attachment. An unbounded resource profile explicitly records `resources=none`; an unavailable
+attachment. When a file cap is requested, the broker and worker bind the procfs-observed
+soft and hard open-file limits into the same resource identity. The worker installs those
+limits before connecting. A profile without required measurements records `resources=none`; an unavailable
 required cgroup has no weaker fallback. Positive delegated-cgroup attachment/retirement and
 production launch review require actual operator authority; filesystem fixtures are not that proof.
 
@@ -206,7 +225,9 @@ See [the portal lifecycle diagram](../../../diagrams/portal_lifecycle.puml).
 ## Architecture
 
 Broker request transmission produces `AwaitReply`, and response frames enter `ValidatingReply`
-while the broker still holds exclusive ownership of the checked-out worker slot. Generated host
+while the broker still holds exclusive ownership of the checked-out worker slot. The broker reads
+only response and error frames and requires zero descriptors before reading the frame body.
+Request descriptors remain supported on the worker receive path. Generated host
 stubs execute wire decoding and complete payload exhaustion (`PortalCodec.Reader.requireExhausted()`)
 inside `ProcessBroker.invokeValidated` before releasing the worker back to the idle pool, while
 deferring trusted host DTO construction until after wire validation completes. Wire validation
@@ -217,7 +238,9 @@ remote business exceptions (`PortalRemoteCallException`) and post-wire trusted D
 failures preserve their exact exception identity and keep healthy workers reusable. Worker events after `Stopped` produce a
 `PostTerminalObservation` without another send or close effect. The single worker evaluator
 owns dispatch-result transitions. Resource cleanup shares platform's fatal-first,
-identity-deduplicating failure fold while each owner retains its own cleanup deadlines.
+identity-deduplicating failure fold. Each broker close attempt uses one deadline
+for joins, reaping, and retirement locks across all its owners. Cleanup that
+exceeds that deadline remains owned for a subsequent close attempt.
 
 ```
 Broker JVM                         Worker JVM (pool member)
@@ -230,14 +253,72 @@ app → generated stub
                                    openat/connect blocked; uses granted FDs
 ```
 
-Spawn workers **before** the broker calls `installOnProcess`. Children inherit seccomp; `SupervisorDaemonManager.refuseSpawnIfParentIsFiltered()` already encodes this.
+This release keeps one fixed worker baseline for broker-managed startup.
+Production worker and Codegen artifacts resolve without Profiler. The developer-only
+`profileDiagnostics` source set supplies the standalone `--complete-profile`
+launcher. It uses Profiler's typed converter and the same contained worker loop.
+
+`PortalWorkerProfile` configures JVM
+heap and cgroup resources. Named sandbox presets, general per-workload policy
+configuration, and an adaptive worker pool are deferred.
+
+Spawn workers **before** the broker JVM applies a MazeWall seccomp filter. Children
+inherit seccomp. This rule covers startup and replacement, and an outer OCI
+seccomp filter alone does not trigger the MazeWall spawn guard. Once the guard
+refuses acquisition, the Portal fails closed without executing the call in the
+broker or launching via a separate supervisor.
+[Release launch rule](../../backlog/resolved/issue-20261201-233514-786-refuse-portal-worker-spawn-after-this-jvm-applies-.md)
+
+The compatibility launcher starts the worker as a direct child with inherited OS
+credentials and namespaces. The broker and worker can share a UID, GID,
+PID namespace, mount namespace, and procfs view. The per-worker resource
+cgroup and strict launch checks provide separate controls. For the strict
+baseline, the startup descriptor inventory accepts standard streams, the
+owned control socket, and read-only bootstrap descriptors for the JVM image,
+verified classpath files, and entropy devices. Other startup descriptors
+cause rejection before guest execution. Capabilities granted after startup
+use the Portal protocol.
+
+The opt-in isolated launcher is an operator-owned root service. It authenticates
+one configured broker UID/GID with `SO_PEERCRED` and selects all executables,
+immutable artifacts, resource profiles, reserved credentials, and cgroup paths
+from a root-owned registry. The worker receives a dedicated UID/GID, cleared
+groups and capabilities, no-new-privileges, a private child PID namespace, and
+procfs mounted for that namespace. It is PID 1 internally. The launcher
+attaches the observed JVM to an owned cgroup before permit and preserves a
+post-credential parent-death kill signal through exec.
+
+The launch request carries registered selectors, the broker's remaining startup
+budget, canonical resource/launch identities, and measured worker generation;
+it cannot select commands, paths, credentials, or a wider deadline. A launch
+UUID, kernel-observed broker-visible PID, worker-local PID, request digest, and
+service-selected generation bind the one-shot descriptor handoff, permit,
+acknowledgement, and READY. The authenticated broker/service socket remains a
+lifetime token. Its close retires the worker; credentials are not reused until
+the process tree, cgroup, endpoint, and output owner are retired.
+
+A persistent root-owned file lock excludes concurrent launchers. Restart after
+an abrupt service death reconciles only strictly named, root-owned, empty worker
+cgroups and endpoints after proving the reserved identities unused. Live or
+unrecognized state fails startup. The deployment and remaining shared-kernel
+surface are documented in the
+[operator guide](../../../guides/portal-service-isolation.md#dedicated-identity-launcher-preview)
+and [process-isolation evidence](../../evidence/portal-isolated-launch-qualification/README.md).
 
 After IPC connection and channel initialization, the worker installs one permanent baseline
-through `ContainedExecutors.installOnDedicatedProcess`: the classpath/`java.home` filesystem
-allowlist plus `denyProcessCreation` and `denyNetwork`. This internal entry requires Landlock
-TSYNC (ABI 8+) and rejects fallback configuration. The ordinary installer applies Landlock
-before Seccomp, records each irreversible stage, and synchronizes both across existing JVM
-threads. Older kernels fail worker startup; there is no thread-only worker baseline.
+through `ContainedExecutors.installOnSignalIsolatedDedicatedProcess`: the classpath/`java.home` filesystem
+allowlist, process-creation and network denials, and explicit denials for
+cross-process memory access, tracing, and descriptor acquisition. The Landlock
+ruleset also scopes outgoing signals to the worker's own domain and its nested
+domains. Same-worker JVM signals remain available, and incoming supervisor signals
+remain subject to the sender's kernel permissions. The internal
+installer requires Landlock TSYNC (ABI 8+) and rejects fallback configuration.
+Landlock applies before Seccomp, and both synchronize across existing JVM threads.
+The installed receipt records the signal scope only after the scoped Landlock
+TSYNC succeeds. Both launch modes require that proof and advertise
+`hotspot-jit-filesystem-no-process-no-network-signal-scope-v3` in READY. The
+record formats and RPC schema stay compatible within that baseline; upgrade
+the broker runtime and worker bundle together.
 Dispatcher validation and guest construction follow containment. Any initialization or readiness
 publication failure closes the owned channel, preserving the original failure and suppressing
 cleanup failures. Only after required readiness succeeds does transport ownership pass to the execution driver.
@@ -250,6 +331,16 @@ driver embeddings retire at their synchronous execution end. Receipt closure can
 undo installed Seccomp/Landlock, which remain for the OS process lifetime. No reconstructed
 receipt or parent-provided protection flag substitutes for actual installer evidence.
 
+Optional Landlock denial observation leaves the installation receipt and RPC
+outcome unchanged. The parent registers a worker with an authenticated local
+collector before authorizing startup. After validating the receipt and before
+guest construction, the worker attempts to open a broker-created canary in its
+private endpoint directory. The collector binds the resulting audit access
+record to a kernel domain allocation and the live worker's PID identity.
+The host can require this binding at startup and require active coverage before
+dispatch. Source loss and reader overflow are explicit gaps. Evidence belongs
+to the physical worker and carries no request or user identifier.
+
 Cached launch files are checked against per-entry SHA-256 values measured from the verified
 archive, including the complete expected file set and exact sorted `lib/*.jar` classpath.
 Stable extra, missing, replaced or symlinked cache entries reject before generation capture.
@@ -260,6 +351,8 @@ in a separately registered physical platform-thread owner; interruptible FileCha
 are cancelled on expiry/close. Since Thread.interrupt can itself synchronously run a
 blocking channel-close callback, cancellation has its own registered physical thread;
 both capture and cancellation threads must terminate/join before ownership retires.
+Capture start and cancellation share one transition. Cancellation before start
+publishes a terminal outcome and permanently prevents that capture from starting.
 Result timeout never proves physical I/O end: an operation
 which does not respond to interruption remains owned and prevents Closed until later
 retirement succeeds. An interrupted physical retirement wait preserves the caller's
@@ -352,6 +445,11 @@ admission and execution-end until the exact retired worker is reaped and all its
 owners finish retirement. Pre-native cleanup failure leaves that end pending and the
 broker owns retry; it cannot be hidden by stateless capacity replenishment. Runtime
 close stops/cancels owned dispatch before retirement and joins it under the close budget.
+Broker failures retained during host mapping are folded fatal-first. A retained
+fatal remains observable on exceptional mapping exit and at physical execution
+end, including when cancellation already completed the caller's result.
+Worker slot cleanup folds failures across attempts. A successful retry completes
+physical retirement and surfaces the recorded failure to the original call's end.
 Closing from its own operation mapping is rejected. Converted result/end futures do not
 own the execution, and a prepared operation has no independent pool lifecycle.
 
@@ -440,6 +538,14 @@ only after every configured interface validates and every file is generated, rep
 with atomic same-filesystem moves. A removed interface therefore removes its old generated files;
 a validation or generation failure leaves all previously published trees intact. Generated wire
 IDs and frame bytes are unaffected.
+
+The versioned schema fingerprint covers the same resolved model used to generate
+codecs. It includes nested component order and scalar kinds, method nullability,
+snapshot and collection limits, enum wire names, and the declared exception name
+set. Enum declaration order and exception declaration order do not affect the
+fingerprint. Regenerate and deploy the broker and worker artifacts together when
+migrating from the method-signature fingerprint. Mixed schema identities fail
+required generation validation before guest dispatch.
 
 Hand-written stub must work before KotlinPoet so protocol bugs are not hidden in generated code.
 

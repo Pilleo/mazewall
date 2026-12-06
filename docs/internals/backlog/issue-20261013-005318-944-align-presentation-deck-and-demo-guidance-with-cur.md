@@ -30,5 +30,14 @@ mock tool calls as synthetic boundary inputs rather than a model/prompt-injectio
 Keep presentation statements tied to actual executable controls and qualified outcomes; the
 review supplies no model-robustness or production-readiness result.
 
+## Synthetic inputs — 2026-12-05
+
+Koog tool arguments and the agent demo's `MockAttackLlm` calls are labeled
+synthetic. Each agent scenario links to its runnable Gradle command.
+
+## Still open
+
+The broader presentation rewrite remains open: executable receipts for every current-feature claim, offline deck checks, and the five-demo index. Synthetic labeling is the landed slice.
+
 ---
 <!-- id: issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur  file: issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md -->

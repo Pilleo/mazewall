@@ -138,6 +138,7 @@ internal object Landlock {
 
     private const val ABI_V3 = 3
     private const val ABI_V5 = 5
+    private const val ABI_IPC_SCOPING = 6
 
     // ── Filesystem access flags ─────────────────────────────────────────
     // Each flag corresponds to a bit in the kernel's `handled_access_fs` / `allowed_access`
@@ -271,9 +272,10 @@ internal object Landlock {
         fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
         native: NativeEngine = LinuxNative.snapshot(),
         capabilities: KernelFeatureSnapshot = Platform.featureSnapshot,
+        ipcScope: LandlockIpcScope = LandlockIpcScope.NONE,
         onRestrictionApplied: () -> Unit = {},
     ): LandlockApplyResult {
-        val session = LandlockSession(policy, processWide, onRestrictionApplied, fallback, native, capabilities)
+        val session = LandlockSession(policy, processWide, onRestrictionApplied, fallback, native, capabilities, ipcScope)
         return session.tryApplyRuleset()
     }
 
@@ -686,11 +688,13 @@ internal object Landlock {
         accessMaskNet: Long,
         abi: Int,
         native: NativeEngine = LinuxNative.snapshot(),
+        ipcScope: LandlockIpcScope = LandlockIpcScope.NONE,
     ): LandlockFdOutcome {
+        require(ipcScope == LandlockIpcScope.NONE || abi >= ABI_IPC_SCOPING) { "Landlock IPC scoping requires ABI 6+" }
         val rulesetAttr = LandlockRulesetAttrSegment.allocate()
         rulesetAttr.setHandledAccessFs(accessMaskFs)
         rulesetAttr.setHandledAccessNet(accessMaskNet)
-        rulesetAttr.setScoped(0L)
+        rulesetAttr.setScoped(ipcScope.kernelMask)
         val size = rulesetAttrSize(abi)
         val res = native.raw.syscall(
             NativeConstants.LANDLOCK_CREATE_RULESET_NR,

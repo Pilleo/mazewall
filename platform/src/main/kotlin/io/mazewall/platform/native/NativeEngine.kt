@@ -224,6 +224,12 @@ internal interface NativeNetworking {
 internal interface NativeProcess {
     fun gettid(): io.mazewall.platform.lifecycle.Tid
 
+    fun setOpenFileLimit(
+        soft: Long,
+        hard: Long,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     fun prctl(command: io.mazewall.platform.syscall.PrctlCommand): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     fun pidfdOpen(

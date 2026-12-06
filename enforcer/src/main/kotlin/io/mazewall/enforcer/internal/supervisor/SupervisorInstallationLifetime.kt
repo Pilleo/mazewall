@@ -29,13 +29,18 @@ internal class SupervisorInstallationLifetime(
 ) : AutoCloseable {
     private var retired = false
     private var installationFailure: Throwable? = null
+    private val retirement = java.util.concurrent.CountDownLatch(1)
     private var listener: AutoCloseable? = null
     private var watcher: Thread? = null
 
     @Synchronized
+    fun healthFailure(): Throwable? = installationFailure
+
+    @Synchronized
     fun requireReusable() {
-        check(!retired && installationFailure == null) {
-            "Permanent supervisor installation failed or retired; use a new platform thread"
+        val failure = installationFailure
+        if (retired || failure != null) {
+            throw IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", failure)
         }
     }
 
@@ -73,6 +78,9 @@ internal class SupervisorInstallationLifetime(
     }
 
     @Synchronized
+    fun retirementComplete(): Boolean = retired && retirement.count == 0L && watcher?.isAlive != true
+
+    @Synchronized
     override fun close() {
         if (retired) return
         retired = true
@@ -82,6 +90,7 @@ internal class SupervisorInstallationLifetime(
         } finally {
             listener = null
             if (watcher !== Thread.currentThread()) watcher?.interrupt()
+            retirement.countDown()
         }
     }
 }

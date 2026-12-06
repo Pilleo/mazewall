@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.enforcer.diagnostics.ViolationMatcher
+import io.mazewall.enforcer.internal.containmentFailureForCaller
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.native.*
@@ -20,12 +21,23 @@ import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ContainmentViolationDetectorExtensibilityTest {
     @AfterEach
     fun teardown() {
         ContainmentViolationDetector.resetToDefaults()
+    }
+
+    @Test
+    fun `a throwing matcher stays on the caller failure instead of escaping diagnosis`() {
+        val body = IllegalStateException("body")
+        val diagnosis = AssertionError("matcher")
+        ContainmentViolationDetector.registerMatcher { throw diagnosis }
+        val observed = containmentFailureForCaller(body)
+        assertSame(diagnosis, observed)
+        assertSame(body, observed.suppressed.single())
     }
 
     @Test

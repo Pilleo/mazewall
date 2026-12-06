@@ -87,7 +87,8 @@ Profiler setup, event loss, daemon failure and incomplete drain must be typed ou
 
 `ProfilingResult.toProfileDocumentJson()` persists a versioned `ProfileDocument` that contains
 both its `BillOfBehavior` and the measured `ProfilingCoverage`. `ProfileDocument.fromJson(...)`
-is the only decoder for this format. Portal `--complete-profile` accepts this document only when
-its measured coverage is complete; it rejects a plain SBoB JSON document, the removed
-`mazewallComplete` marker, legacy formats, and incomplete results. The document is auditable
-operator-controlled evidence rather than a signed or tamper-proof assertion.
+is the only decoder for this format. The standalone Portal diagnostics launcher
+uses the Profiler converter directly for `--complete-profile`. It requires
+complete measured coverage and rejects plain SBoB JSON,
+the removed `mazewallComplete` marker, legacy formats, and incomplete results.
+The document is operator-controlled evidence without a signature.

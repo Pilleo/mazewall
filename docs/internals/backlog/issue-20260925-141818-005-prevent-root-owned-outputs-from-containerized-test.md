@@ -158,5 +158,20 @@ Test explicit/default local and remote endpoint cases with no build effect on re
 UID-map/writable-bind protection is present. No secret content was inspected, transferred or
 observed in an image; this finding is not a reproduced leak or a request to handle credentials.
 
+## Container runner locality — 2026-12-04
+
+The local runner resolves the effective Docker or Podman endpoint before
+building or mounting and pins the command to the selected local endpoint.
+Both local build paths stage just the Containerfile as the runner-image build
+context. The disposable CLI fixture passed local Docker and Podman cases and
+proved that remote or unresolved routes make no build or mount calls. Existing
+output ownership and UID-map checks remain in force. This checkpoint covers
+TOOL-01 and leaves the broader ownership and Tier E work open.
+
+The runner also validates its checkout, cache, ownership-probe temporary base,
+and optional CI runner directory before building or launching. The Docker and
+Podman fixture rejects ambiguous bind paths before any build, run, or cache
+creation. Paths containing spaces travel as a single bind argument.
+
 ---
 <!-- id: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test  file: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md -->

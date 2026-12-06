@@ -765,9 +765,12 @@ this is a cooperative test harness, not an arbitrary-process containment boundar
 completion gate for included modules: formatting, lint/static analysis, tests,
 and configured coverage thresholds. Its task graph already selects kernel and
 fresh-JVM integration suites. Use `./scripts/run_local_build.sh` from the checkout
-root. On a Linux host without `CAP_CHECKPOINT_RESTORE`, it runs the baseline on the
-host and the confined tests through the project's rootful Docker runner. Both
-must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
+root. Standalone `--help` and `--version` requests and `--dry-run` (`-m`) at the
+start of the command or immediately after `build` go directly to Gradle without
+checking Docker. On a Linux host without `CAP_CHECKPOINT_RESTORE`, an executing
+build runs the baseline on the host and the confined tests through the project's
+rootful Docker runner. The driver validates fresh host baseline XML before starting
+Docker. Both lanes must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
 Gradle lane. An unset lane is `ALL`; if this host cannot open `/proc/self/map_files`,
 that lane fails before the confined-helper classes run. Select
 owning-module integration tasks for focused iteration, or use
@@ -778,10 +781,19 @@ engine. A missing runner or failed kernel test is recorded as a failed/unavailab
 gate, never as passing coverage. Documentation-only changes require reference/link checks,
 `git diff --check`, and backlog validation; executable or build-wiring changes
 require their focused tests and final build.
+
+After a split build, find Enforcer's baseline XML and binary results in
+`enforcer/build/test-results/integrationTest` and its HTML report in
+`enforcer/build/reports/tests/integrationTest`. The confined lane uses
+`integrationTestConfined` under the same two parent directories. The confined
+runner also retains the validated XML in its receipt.
+
 The runner requests an init/reaper
 so observed orphan descendants are actually reaped. Without it, fresh supervised tests
 can leave zombies under container PID 1 and correctly fail termination assertions.
 Do not treat zombies as completed ownership or relax cleanup checks to hide that failure.
+The confined runner records its final container state before removing the
+stopped container by ID. The receipt retains the removal output and exit status.
 
 `refactorFirstReport` remains optional manual architectural analysis at version
 0.10.0. It analyzes committed production sources in an isolated history-preserving

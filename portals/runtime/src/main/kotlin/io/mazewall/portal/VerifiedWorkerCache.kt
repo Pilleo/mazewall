@@ -7,6 +7,7 @@ import java.nio.file.Path
 internal object VerifiedWorkerCache {
     fun directory(configured: Path): Path {
         val path = configured.toAbsolutePath().normalize()
+        PortalWorkerBundleFormat.requireClasspathEntry(path)
         requireNoSymlink(path)
         Files.createDirectories(path)
         requireNoSymlink(path)

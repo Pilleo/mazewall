@@ -16,6 +16,7 @@ import kotlin.reflect.jvm.kotlinFunction
 
 internal object BoundaryTypes {
     const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
+    private const val MAX_SCHEMA_DEPTH = 32
 
     private val scalarValueKinds: Map<Class<*>?, Kind.Value> =
         mapOf(
@@ -80,6 +81,7 @@ internal object BoundaryTypes {
 
         data class EnumT(
             val typeName: ClassName,
+            val wireNames: List<String>,
         ) : Value
 
         data object ReadFd : Parameter
@@ -219,13 +221,15 @@ internal object BoundaryTypes {
         type: Type,
         context: PathContext = PathContext.unspecified(type.typeName),
         stack: MutableSet<String> = mutableSetOf(),
-    ): Kind.Value =
-        when (type) {
+    ): Kind.Value {
+        require(context.fields.size <= MAX_SCHEMA_DEPTH) { "portal boundary ${context.path}: schema nesting exceeds $MAX_SCHEMA_DEPTH levels" }
+        return when (type) {
             is Class<*> -> classValueKind(type, context, stack)
             is ParameterizedType -> parameterizedValueKind(type, context, stack)
             is TypeVariable<*> -> throw IllegalArgumentException("portal boundary ${context.path}: unresolved generic type variable $type")
             else -> throw IllegalArgumentException("portal boundary ${context.path}: forbids unresolved generic type $type")
         }
+    }
 
     fun kindOf(
         type: Type,
@@ -257,7 +261,13 @@ internal object BoundaryTypes {
         }
         scalarValueKinds[type]?.let { return it }
         return when {
-            type.isEnum -> Kind.EnumT(type.asClassName())
+            type.isEnum -> Kind.EnumT(
+                type.asClassName(),
+                type.declaredFields
+                .filter { it.isEnumConstant }
+                .map { it.name }
+                .sorted(),
+            )
             else -> structuredKind(type, context, stack)
         }
     }
@@ -278,8 +288,12 @@ internal object BoundaryTypes {
             }
             java.util.Map::class.java -> {
                 require(arguments.size == 2) { "portal boundary ${context.path}: map $type must have key and value types" }
+                val key = scalarValueKinds[arguments[0]]
+                require(key != null && key != Kind.BytesT) {
+                    "portal boundary ${context.mapKey().path}: map key ${arguments[0].typeName} requires a built-in value scalar"
+                }
                 Kind.MapT(
-                    kindOfValue(arguments[0], context.mapKey(), stack),
+                    key,
                     kindOfValue(arguments[1], context.mapValue(), stack),
                 )
             }

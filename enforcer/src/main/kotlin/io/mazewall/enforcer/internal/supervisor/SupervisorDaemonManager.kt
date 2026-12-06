@@ -1,10 +1,11 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.internal.HelperSecurityObservation
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.LinuxNative
@@ -20,7 +21,6 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
-import io.mazewall.seccomp.SeccompInstallationState
 import java.nio.file.Path
 import java.util.logging.Logger
 
@@ -109,7 +109,7 @@ internal class SupervisorDaemonManager(
     internal fun prepareConfinedReadBootstrap(): SupervisorContext {
         requirePlatformThread()
         synchronized(daemonLock) {
-            refuseSpawnIfParentIsFiltered()
+            ContainmentChildLaunch.requireUnfiltered("SupervisorDaemon")
             return getOrSpawn(PoolProvisioning.PrestartedConfined, engine)
         }
     }
@@ -192,6 +192,10 @@ internal class SupervisorDaemonManager(
     }
 
     private fun cleanupDaemon(context: SupervisorContext) {
+        if (provisioning == PoolProvisioning.PrestartedConfined) {
+            cleanupConfinedDaemon(context)
+            return
+        }
         DaemonPtracer.retire(engine, context.daemonProcess)
         val resources = ownedResources ?: return
         check(resources.process === context.daemonProcess) { "Daemon resource ownership mismatch" }
@@ -202,6 +206,23 @@ internal class SupervisorDaemonManager(
         ownedResources = null
     }
 
+    private fun cleanupConfinedDaemon(context: SupervisorContext) {
+        val resources = checkNotNull(ownedResources)
+        val process = context.daemonProcess
+        check(resources.process === process) { "Daemon resource ownership mismatch" }
+        daemonHandle = DaemonHandle.NotStarted
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { DaemonPtracer.retire(engine, process) }
+        cleanup.attempt {
+            if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
+        }
+        cleanup.attempt {
+            resources.close()
+            ownedResources = null
+        }
+        cleanup.finish()
+    }
+
     private fun retirePendingResources() {
         pendingStartup?.close()
         if (provisioning != PoolProvisioning.PrestartedConfined) pendingStartup = null
@@ -209,25 +230,8 @@ internal class SupervisorDaemonManager(
         ownedResources = null
     }
 
-    private fun refuseSpawnIfParentIsFiltered() {
-        // PR_GET_SECCOMP==2 is also the outer OCI/podman profile. The daemon is meant
-        // to run inside that profile. Only refuse after *this JVM* applied a mazewall filter
-        // (the child would inherit it and could not operate).
-        val merged = ContainmentStateRegistry.resolveCurrentState()
-        val mazewallApplied =
-            merged.filterDepth > 0 ||
-                merged.engineState is SeccompInstallationState.Verified ||
-                merged.engineState is SeccompInstallationState.SystemCallApplied ||
-                merged.engineState is SeccompInstallationState.FallbackPrctlApplied
-        check(!mazewallApplied) {
-            "Cannot spawn SupervisorDaemon after mazewall seccomp is installed on this JVM " +
-                "(filterDepth=${merged.filterDepth}). Spawn the daemon before installOnProcess, " +
-                "or run this test in an isolated JVM."
-        }
-    }
-
     private fun spawnDaemon(): SupervisorContext {
-        refuseSpawnIfParentIsFiltered()
+        ContainmentChildLaunch.requireUnfiltered("SupervisorDaemon")
         val startup = when (provisioning) {
             PoolProvisioning.Legacy -> ChildStartupTransaction(processLauncher, "mazewall-supervisor-", "supervisor.sock")
             PoolProvisioning.PrestartedConfined -> ChildStartupTransaction.confined(processLauncher, "mazewall-supervisor-", "supervisor.sock")

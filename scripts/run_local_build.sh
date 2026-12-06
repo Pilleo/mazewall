@@ -15,6 +15,13 @@ while IFS= read -r name; do
   unset "$name"
 done <<< "$local_git_names"
 
+for arg in "$@"; do
+  case "$arg" in
+    --) break ;;
+    --help|-h|-\?|--version|-v|--dry-run|-m) exec ./gradlew "$@" ;;
+  esac
+done
+
 if has_cap_checkpoint_restore || ! grep -Eq '^[[:space:]]*include\(":enforcer"\)' settings.gradle.kts; then
   exec ./gradlew "$@" -PmazewallKernelLane=ALL
 fi
@@ -25,10 +32,13 @@ if blocker=$(confined_lane_blocker "$root"); then
   exit 1
 fi
 
-# Both lanes write the same Enforcer results. Serialize explicit split builds.
+# Keep both phases together while they share the checkout's build outputs.
 exec 9>/tmp/mazewall-precommit-test.lock
 flock -w 900 9
+baseline_started=$(date +%s%N)
 echo '==> Running the BASELINE build on the host...'
 ./gradlew "$@" -PmazewallKernelLane=BASELINE --no-parallel
+python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest \
+  --since-ns "$baseline_started"
 echo '==> Running the CONFINED kernel lane in rootful Docker...'
 run_confined_build_lane "$root"

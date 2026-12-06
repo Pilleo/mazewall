@@ -10,6 +10,7 @@ import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.native.LiveSetup
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
@@ -371,8 +372,8 @@ internal object OwnedStackScopingPackagedBridge {
             println("MANAGED_T4_OPENAT_PREPARED")
         } catch (failure: Throwable) {
             primary = failure
-            throw failure
-        } finally {
+        }
+        run {
             try {
                 java.nio.file.Files
                     .delete(fixture)
@@ -388,6 +389,7 @@ internal object OwnedStackScopingPackagedBridge {
                 }
             }
         }
+        primary?.let { throw it }
     }
 
     private fun buildCheckedFixtureIdentity(
@@ -666,15 +668,19 @@ internal object OwnedStackScopingPackagedBridge {
                 println("T4_HISTORY_CONCURRENT_UNKNOWN_OK")
             } catch (failure: Throwable) {
                 raceFailure = failure
-                throw failure
-            } finally {
-                release.countDown()
+            }
+            release.countDown()
+            try {
                 stopThread.join(10_000)
                 if (stopThread.isAlive) {
                     val aliveFailure = AssertionError("history helper stopper thread still alive")
-                    if (raceFailure == null) throw aliveFailure else raceFailure.addSuppressed(aliveFailure)
+                    throw aliveFailure
                 }
+            } catch (teardown: Throwable) {
+                if (teardown is InterruptedException) Thread.currentThread().interrupt()
+                raceFailure = CleanupFailures.merge(raceFailure, teardown)
             }
+            raceFailure?.let { throw it }
             gateFailure.get()?.let { throw it }
             stopperFailure.get()?.let { throw it }
             val stoppedStatus = (stopped.get() ?: throw AssertionError("history helper stopper returned null")) as ManagedRuntimeAcquisitionStatus.Unknown
@@ -690,8 +696,8 @@ internal object OwnedStackScopingPackagedBridge {
             println("T4_HISTORY_HELPER_RETIRED_OK")
         } catch (failure: Throwable) {
             primary = failure
-            throw failure
-        } finally {
+        }
+        run {
             entered.countDown()
             release.countDown()
             var retirementFailure: Throwable? = null
@@ -742,8 +748,9 @@ internal object OwnedStackScopingPackagedBridge {
                     }
                 }
             }
-            if (selected != null && selected !== primary) throw selected
+            primary = selected
         }
+        primary?.let { throw it }
     }
 
     private fun checkedFixture(mode: String) {
@@ -1052,11 +1059,11 @@ internal object OwnedStackScopingPackagedBridge {
             runtime = actualRuntime
             check(owner.ownsRuntime(actualRuntime))
             if (helperMode) originalHelper = captureOriginalHelper(owner)
-            try {
+            run workload@{
                 ProductionDeploymentVerifier.observe(identity)
                 println("PROTECTED_PRODUCER_READY_FOR_PARENT")
                 check(System.`in`.read() == 71) { "missing protected parent handoff" }
-                if (measureOnly) return
+                if (measureOnly) return@workload
                 val entry = OwnedStackScopingPackagedWorkload::class.java.getMethod("call")
                 val dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher")
                 val open = dispatcher.getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
@@ -1083,7 +1090,7 @@ internal object OwnedStackScopingPackagedBridge {
                         listOf(entry, open, openat),
                         listOf(listOf(open, entry), listOf(openat, entry)),
                     )
-                    return
+                    return@workload
                 }
                 val wrapper = requireReady(
                     "main producer",
@@ -1170,13 +1177,11 @@ internal object OwnedStackScopingPackagedBridge {
                 check(observedNullableField(release, "nativeOutcome") == null && observedNullableField(release, "failure") == null)
                 settled = true
                 println("PROTECTED_MAIN_PRODUCER_B6_REFUSED_ORIGINAL_RETIRED")
-            } finally {
-                // The retained acquisition owns this exact runtime on both success and failure.
             }
         } catch (failure: Throwable) {
             primary = failure
-            throw failure
-        } finally {
+        }
+        run {
             if (!isolatedUnknown && !frontierHandled) {
             var retirementFailure: Throwable? = null
             var resourceFailure: Throwable? = null
@@ -1234,9 +1239,10 @@ internal object OwnedStackScopingPackagedBridge {
                     }
                 }
             }
-            if (selected != null && selected !== primary) throw selected
+            primary = selected
             }
         }
+        primary?.let { throw it }
     }
 
     private fun captureOriginalHelper(owner: ManagedRuntimeAcquisitionOwner): OriginalHelperObservation {

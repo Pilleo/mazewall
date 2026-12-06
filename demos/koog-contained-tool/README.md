@@ -11,7 +11,7 @@ bash scripts/koog-build.sh --console=plain -- \
   :demos:koog-contained-tool:runThreadExample
 ```
 
-The application creates private synthetic files, prepares one owned platform
+The tool arguments are synthetic deterministic inputs, not a model or prompt-injection experiment. The application creates private synthetic files, prepares one owned platform
 worker and registers only `read_note`. It prints `RESULT: read_note = public é🙂`,
 proves an actual denied sibling-file open while the host can still read that file,
 and requires actual worker retirement before `CLEANUP`. Permission evidence is

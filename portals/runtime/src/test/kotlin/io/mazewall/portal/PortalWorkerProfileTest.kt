@@ -16,6 +16,54 @@ import kotlin.test.assertTrue
 
 class PortalWorkerProfileTest {
     @Test
+    fun `open file cap is positive and does not require cgroup delegation`() {
+        val profile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 128))
+
+        assertTrue(!profile.requiresCgroup)
+        assertEquals(128, profile.resources.maxOpenFiles)
+        assertFailsWith<IllegalArgumentException> { PortalWorkerResourceLimits.of(maxOpenFiles = 0) }
+    }
+
+    @Test
+    fun `block I O limits own devices and reject duplicates and unbounded entries`() {
+        val device = PortalBlockIoLimit(8, 0, readBytesPerSecond = 4096)
+        val source = mutableListOf(device)
+        val profile = PortalWorkerProfile(resources = PortalWorkerResourceLimits.of(blockIo = source))
+        source.clear()
+
+        assertEquals(listOf(device), profile.copy(maxTasks = 20).resources.blockIo)
+        assertTrue(profile.requiresCgroup)
+        assertFailsWith<IllegalArgumentException> { PortalWorkerResourceLimits.of(blockIo = listOf(device, device.copy(writeBytesPerSecond = 4096))) }
+        assertFailsWith<IllegalArgumentException> { PortalBlockIoLimit(8, 0) }
+        assertFailsWith<IllegalArgumentException> { PortalBlockIoLimit(8, 0, readOperationsPerSecond = 0) }
+        assertFailsWith<IllegalArgumentException> { PortalBlockIoLimit(4096, 0, readBytesPerSecond = 4096) }
+    }
+
+    @Test
+    fun `task-only profile requires delegation and retains limit when copying existing fields`() {
+        val profile = PortalWorkerProfile(maxTasks = 64)
+
+        assertTrue(profile.requiresCgroup)
+        assertEquals(64, profile.copy(cpuLimit = null).maxTasks)
+        assertEquals(32, profile.copy(maxTasks = 32).maxTasks)
+        assertEquals(null, PortalWorkerProfile().maxTasks)
+    }
+
+    @Test
+    fun `task limit rejects zero and negative values`() {
+        for (limit in listOf(0, -1)) {
+            assertFailsWith<IllegalArgumentException> { PortalWorkerProfile(maxTasks = limit) }
+        }
+    }
+
+    @Test
+    fun `heap headroom comparison cannot overflow`() {
+        assertFailsWith<IllegalArgumentException> {
+            PortalWorkerProfile(maxHeapBytes = Long.MAX_VALUE, memoryMaxBytes = Long.MAX_VALUE)
+        }
+    }
+
+    @Test
     fun `limited profile requires fixed JVM headroom`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             PortalWorkerProfile(

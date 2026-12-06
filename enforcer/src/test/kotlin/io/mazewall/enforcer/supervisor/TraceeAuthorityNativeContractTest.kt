@@ -11,6 +11,7 @@ import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.native.NativeProcess
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.seccomp.SupervisedKind
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
@@ -100,13 +101,48 @@ class TraceeAuthorityNativeContractTest {
                     } else {
                         assertEquals(SupervisorRoute.AskJvm, prepared.route)
                     }
+                    val continued = nr == Arch.current().clone || nr == Arch.current().accept4
                     assertEquals(
-                        if (nr == Arch.current().clone) SupervisorReplyEffect.Continue else SupervisorReplyEffect.Error(),
+                        if (continued) SupervisorReplyEffect.Continue else SupervisorReplyEffect.Error(),
                         execution.execute(TraceeAuthorityDecision(SupervisorRoute.Continue, null)),
                     )
                 }
             }
         }
+        }
+    }
+
+    @Test
+    fun `approved accept continues in the tracee and denial stays terminal`() {
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+                    for (nr in listOf(Arch.current().accept, Arch.current().accept4)) {
+                        for (peer in longArrayOf(0, 1)) {
+                            val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, longArrayOf(-1, peer, 0, 0, 0, 0)), emptyList())
+                            assertEquals(SupervisorRoute.AskJvm, execution.prepare().route)
+                            for (verdict in listOf(JvmVerdict.Allow, JvmVerdict.InjectFd)) {
+                                val decided = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(SupervisedKind.Accept, verdict))
+                                assertEquals(SupervisorRoute.Continue, decided)
+                                assertEquals(SupervisorReplyEffect.Continue, execution.execute(TraceeAuthorityDecision(decided, null)))
+                            }
+                            val denied = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(SupervisedKind.Accept, JvmVerdict.Deny(1)))
+                            assertEquals(SupervisorReplyEffect.Error(1), execution.execute(TraceeAuthorityDecision(denied, null)))
+                        }
+                    }
+                    for ((kind, nr) in listOf(
+                        SupervisedKind.Open to Arch.current().openat,
+                        SupervisedKind.Connect to Arch.current().connect,
+                        SupervisedKind.Exec to Arch.current().execve,
+                        SupervisedKind.Unknown to Int.MAX_VALUE,
+                    )) {
+                        val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, LongArray(6)), emptyList())
+                        val decided = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(kind, JvmVerdict.Allow))
+                        assertEquals(SupervisorReplyEffect.Error(), execution.execute(TraceeAuthorityDecision(SupervisorRoute.Continue, null)))
+                        assertNotEquals(SupervisorRoute.Continue, decided)
+                    }
+                }
+            }
         }
     }
 

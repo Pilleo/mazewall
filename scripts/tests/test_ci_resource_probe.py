@@ -312,23 +312,48 @@ class OwnedCommandTest(LinuxFixtureTest):
 
     def test_receipt_write_failure_cannot_replace_exit_42(self):
         receipt = self.root / "receipt.json"
-        read_text = Path.read_text
-        write_text = Path.write_text
+        replace = probe.os.replace
         writes = 0
 
-        def write(path, *args, **kwargs):
+        def publish(source, destination):
             nonlocal writes
-            if path == receipt:
+            if destination == receipt:
                 writes += 1
                 if writes > 1:
-                    raise OSError("receipt write failed")
-            return write_text(path, *args, **kwargs)
+                    raise OSError("receipt publication failed")
+            return replace(source, destination)
 
-        with patch.object(probe, "_PROC", self.proc), patch.object(Path, "write_text", write):
+        with patch.object(probe, "_PROC", self.proc), patch.object(probe.os, "replace", publish):
             with patch.object(sys, "stderr"):
                 status = probe.main(["--output", str(receipt), "--", sys.executable, "-c", "raise SystemExit(42)"])
         self.assertEqual(status, 42)
-        self.assertIsNone(json.loads(read_text(receipt))["command_exit_code"])
+        self.assertIsNone(json.loads(receipt.read_text())["command_exit_code"])
+
+    def test_partial_receipt_publication_preserves_prior_complete_evidence(self):
+        receipt = self.root / "receipt.json"
+        write_text = Path.write_text
+        replace = probe.os.replace
+        writes = 0
+
+        def write(path, *args, **kwargs):
+            if path == receipt and json.loads(args[0])["command_exit_code"] is not None:
+                write_text(path, "{")
+                raise OSError("partial receipt write")
+            return write_text(path, *args, **kwargs)
+
+        def publish(source, destination):
+            nonlocal writes
+            writes += 1
+            if writes > 1:
+                raise OSError("receipt publication failed")
+            return replace(source, destination)
+
+        with patch.object(probe, "_PROC", self.proc), patch.object(Path, "write_text", write):
+            with patch.object(probe.os, "replace", publish), patch.object(sys, "stderr"):
+                status = probe.main(["--output", str(receipt), "--", sys.executable, "-c", "raise SystemExit(42)"])
+        self.assertEqual(status, 42)
+        self.assertIsNone(json.loads(receipt.read_text())["command_exit_code"])
+        self.assertEqual(list(self.root.glob(".receipt.json-*")), [])
 
     def test_collection_exception_cannot_replace_exit_42(self):
         receipt = self.root / "receipt.json"
@@ -413,19 +438,19 @@ class OwnedCommandTest(LinuxFixtureTest):
 
     def test_sigterm_during_final_receipt_returns_143(self):
         receipt = self.root / "receipt.json"
-        write_text = Path.write_text
+        replace = probe.os.replace
         writes = 0
 
-        def write(path, *args, **kwargs):
+        def publish(source, destination):
             nonlocal writes
-            result = write_text(path, *args, **kwargs)
-            if path == receipt:
+            result = replace(source, destination)
+            if destination == receipt:
                 writes += 1
                 if writes == 2:
                     os.kill(os.getpid(), signal.SIGTERM)
             return result
 
-        with patch.object(probe, "_PROC", self.proc), patch.object(Path, "write_text", write):
+        with patch.object(probe, "_PROC", self.proc), patch.object(probe.os, "replace", publish):
             status = probe.main(["--output", str(receipt), "--", sys.executable, "-c", "raise SystemExit(0)"])
         self.assertEqual(status, 143)
         data = json.loads(receipt.read_text())

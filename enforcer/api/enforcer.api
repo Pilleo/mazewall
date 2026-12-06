@@ -78,6 +78,19 @@ public final class io/mazewall/enforcer/api/ContainedExecutors {
 	public final fun installOnProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
+public final class io/mazewall/enforcer/api/ContainedExecutorsKt {
+	public static final fun installOnSignalIsolatedDedicatedProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
+}
+
+public final class io/mazewall/enforcer/api/ContainmentChildLaunch {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/ContainmentChildLaunch;
+	public final fun requireUnfiltered (Ljava/lang/String;)V
+	public final fun startUnfiltered (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Process;
+}
+
+public final class io/mazewall/enforcer/api/ContainmentChildLaunch$Refused : java/lang/IllegalStateException {
+}
+
 public final class io/mazewall/enforcer/api/ContainmentViolationEvidence : java/lang/Enum {
 	public static final field INFERRED_PERMISSION_FAILURE Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
 	public static final field OBSERVED_POLICY_DENIAL Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
@@ -212,6 +225,7 @@ public final class io/mazewall/enforcer/api/InstallationReceipt : java/lang/Auto
 	public final fun isLandlockApplied ()Z
 	public final fun isProcessWide ()Z
 	public final fun requireInstalled ()Lio/mazewall/enforcer/api/InstallationReceipt;
+	public final fun requireProcessWideSignalIsolation ()Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
 public final class io/mazewall/enforcer/api/InstallationRejectedException : java/lang/IllegalStateException {
@@ -1099,6 +1113,11 @@ public abstract interface class io/mazewall/enforcer/api/execution/InvocationHan
 	public abstract fun executionEnd ()Ljava/util/concurrent/CompletionStage;
 	public abstract fun requestCancellation ()Lio/mazewall/enforcer/api/execution/CancellationDisposition;
 	public abstract fun result ()Ljava/util/concurrent/CompletionStage;
+}
+
+public final class io/mazewall/enforcer/api/execution/InvocationHandleCoroutinesKt {
+	public static final fun awaitExecutionEnd (Lio/mazewall/enforcer/api/execution/InvocationHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun awaitResult (Lio/mazewall/enforcer/api/execution/InvocationHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/mazewall/enforcer/api/execution/ManagedRuntime : java/lang/AutoCloseable {

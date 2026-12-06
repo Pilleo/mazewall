@@ -29,6 +29,7 @@ import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.internal.HelperSecurityObservation
@@ -558,6 +559,7 @@ public class ManagedRuntime private constructor(
                     check(candidate.canCommit()) { "Preparation waiter abandoned before domain commit" }
                     check(domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
                     check(action.domain.generation <= nextGeneration)
+                    releaseCleanupSuccessful(domains)
                     domains[action.domain.generation] = action.domain
                     action.ref.set(action.domain)
                     legacyControl.transfer(candidate, candidateKey)
@@ -1627,6 +1629,7 @@ public class ManagedRuntime private constructor(
                     val current = preparation.state as? ScopingPreparation.State.Claiming
                     check(current != null && current.acquisition === carrier && current.request is ScopingPreparation.PrepareRequest.Awaiting) { "Scoping claim cannot commit" }
                     check(shared.domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
+                    releaseCleanupSuccessful(shared.domains)
                     shared.domains[carrier.generation] = domain
                     try {
                         val decisionEffects = transitionScoping(shared.scopingPreparation, preparation, commit)
@@ -1990,7 +1993,10 @@ public class ManagedRuntime private constructor(
         action: Callable<T>,
     ): InvocationHandle<T> {
         val validation = synchronized(lock) {
-        require(domain.owner === this && domains[domain.generation] === domain.resource) { "Domain belongs to a different runtime" }
+        val registered = domains[domain.generation]
+        require(domain.owner === this && (registered == null || registered === domain.resource)) {
+            "Domain belongs to a different runtime"
+        }
         requireRuntimeOpen(phase == Phase.OPEN, domain.resource)
         if (RuntimeWorkerContext.current != null) {
             domain.resource.recordRejection()
@@ -2013,7 +2019,11 @@ public class ManagedRuntime private constructor(
 
     internal fun diagnostics(domain: InProcessDomain): ExecutionDiagnostics =
         synchronized(lock) {
-        require(domain.owner === this && domains[domain.generation] === domain.resource) { "Domain belongs to a different runtime" }
+        val registered = domains[domain.generation]
+        // Cleanup-successful retirement drops the map entry. The held domain still reports its snapshot.
+        require(domain.owner === this && (registered === domain.resource || registered == null)) {
+            "Domain belongs to a different runtime"
+        }
         domain.resource.diagnostics(phase == Phase.OPEN)
     }
 
@@ -2022,7 +2032,11 @@ public class ManagedRuntime private constructor(
         action: Callable<T>,
     ): T {
         synchronized(lock) {
-            require(domain.owner === this && domains[domain.generation] === domain.resource) { "Domain belongs to a different runtime" }
+            val registered = domains[domain.generation]
+            require(domain.owner === this && (registered == null || registered === domain.resource)) {
+                "Domain belongs to a different runtime"
+            }
+            if (registered == null) requireRuntimeOpen(phase == Phase.OPEN, domain.resource)
         }
         val current = RuntimeWorkerContext.current
         val local = ContainmentStateRegistry.threadState
@@ -2038,10 +2052,16 @@ public class ManagedRuntime private constructor(
 
     @Suppress("TooGenericExceptionCaught") // nested body boundary uses canonical classification and retains observed enforcement failure
     private fun <T> callInline(action: Callable<T>): T = try {
+        RuntimeWorkerContext.invocation?.refuseUnhealthyInstallation()
         action.call()
     } catch (bodyFailure: Throwable) {
         val classified = containmentFailureForCaller(bodyFailure)
-        if (classified is ContainmentViolationException) RuntimeWorkerContext.invocation?.recordObservedFailure(classified)
+        val invocation = RuntimeWorkerContext.invocation
+        if (classified is Error) {
+            invocation?.retainInlineFatal(classified)
+        } else if (classified is ContainmentViolationException) {
+            invocation?.recordObservedFailure(classified)
+        }
         throw classified
     }
 
@@ -2069,6 +2089,7 @@ public class ManagedRuntime private constructor(
                 if (history != null) {
                     DrainReport.Incomplete(0, 0, history)
                 } else {
+                    releaseCleanupSuccessful(domains)
                     phase = Phase.CLOSED
                     DrainReport.Complete
                 }
@@ -2405,7 +2426,7 @@ public class ManagedRuntime private constructor(
     @Suppress("TooGenericExceptionCaught") // The manager must retain a detached sweep's fatal failure before its future completes.
     private fun awaitHelperSweep(control: RuntimeLegacyControl, deadline: Deadline): Future<*>? {
         if (!operations.mayAwaitHelperSweep(operationsPermit, control)) return null
-        val liveRetryEligible = synchronized(lock) { domains.values.toList() }.filter { it.initialLiveRetirementEnded() }.toSet()
+        val liveRetryEligible = synchronized(lock) { domains.values.toList() }.filter { it.isLiveScoping && it.initialConfinedRetirementEnded() }.toSet()
         var launch: FutureTask<Unit>? = null
         var prior: Future<*>? = null
         val sweep = synchronized(lock) {
@@ -3538,7 +3559,7 @@ private fun canRetryConfined(
     liveRetryEligible: Set<OwnedDomain>,
 ): Boolean =
     if (resource.isLiveScoping) {
-        resource in liveRetryEligible && resource.initialLiveRetirementEnded()
+        resource in liveRetryEligible && resource.isLiveScoping && resource.initialConfinedRetirementEnded()
     } else {
         retry && resource.initialConfinedRetirementEnded()
     }

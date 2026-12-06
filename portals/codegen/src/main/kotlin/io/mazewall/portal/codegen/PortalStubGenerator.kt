@@ -2,6 +2,7 @@
 
 package io.mazewall.portal.codegen
 
+import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.FileSpec
@@ -33,6 +34,11 @@ import kotlin.reflect.KType
 import kotlin.reflect.KTypeParameter
 import kotlin.reflect.jvm.kotlinFunction
 
+internal data class PortalGeneratedSources(
+    val hostStub: FileSpec,
+    val workerDispatcher: FileSpec,
+)
+
 public object PortalStubGenerator {
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
@@ -41,15 +47,18 @@ public object PortalStubGenerator {
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
     private val portalCodec = ClassName("io.mazewall.portal", "PortalCodec")
     private val requestWriter = ClassName("io.mazewall.portal", "PortalRequestWriter")
-    private val declaredExceptionMapper = ClassName("io.mazewall.portal", "PortalDeclaredExceptionMapper")
-    private val remoteCallException = ClassName("io.mazewall.portal", "PortalRemoteCallException")
     private val capability = ClassName("io.mazewall.portal", "Capability")
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
 
     public fun generate(service: Class<*>): List<FileSpec> {
-        val schema = ResolvedPortalContract.compile(service)
-        return listOf(hostStub(schema), dispatcher(schema))
+        val sources = generate(ResolvedPortalContract.compile(service))
+        return listOf(sources.hostStub, sources.workerDispatcher)
+    }
+
+    internal fun generate(schema: PortalServiceSchema): PortalGeneratedSources {
+        val schemaId = PortalWireSchema.fingerprint(schema)
+        return PortalGeneratedSources(hostStub(schema, schemaId), dispatcher(schema, schemaId))
     }
 
     public fun write(
@@ -57,10 +66,9 @@ public object PortalStubGenerator {
         stubDir: File,
         dispatcherDir: File,
     ) {
-        generate(service).forEach { spec ->
-            val destination = if (spec.name.endsWith("PortalDispatcher")) dispatcherDir else stubDir
-            spec.writeTo(destination)
-        }
+        val sources = generate(ResolvedPortalContract.compile(service))
+        sources.hostStub.writeTo(stubDir)
+        sources.workerDispatcher.writeTo(dispatcherDir)
     }
 
     internal fun methodId(
@@ -71,7 +79,10 @@ public object PortalStubGenerator {
         return (key.hashCode() and Int.MAX_VALUE) % GENERATED_ID_MODULUS + GENERATED_ID_OFFSET
     }
 
-    private fun hostStub(schema: PortalServiceSchema): FileSpec {
+    private fun hostStub(
+        schema: PortalServiceSchema,
+        schemaId: String,
+    ): FileSpec {
         val service = schema.service
         val stubName = PortalGeneratedNames.stubBinaryName(service).substringAfterLast('.')
         val companionClass = ClassName(service.packageName, stubName).nestedClass("Companion")
@@ -94,9 +105,15 @@ public object PortalStubGenerator {
                         .build(),
                 )
         val companion = TypeSpec.companionObjectBuilder()
+        PortalOperationGenerator.addGrantRoots(schema, type, companion)
+        type.addSchemaIdentity(schemaId)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
+            if (method.request.parameters.none { it.kind is BoundaryTypes.Kind.InputSnapshot }) {
+                val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
+                companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
+            }
         }
         type.addType(companion.build())
         return FileSpec.builder(service.packageName, stubName).addType(type.build()).build()
@@ -112,8 +129,7 @@ public object PortalStubGenerator {
         val kotlinTypes = resolveMethodKotlinTypes(service, method.method)
         val names = NameAllocator()
         val parameterNames =
-            method.parameters.associateWith { parameter -> names.newName(parameter.sourceName, parameter) }
-        val payloadName = names.newName("payload", HostLocal.Payload)
+            method.request.parameters.associateWith { parameter -> names.newName(parameter.sourceName, parameter) }
         val resultName = names.newName("result", HostLocal.Result)
         val readerName = names.newName("reader", HostLocal.Reader)
         val decodedName = names.newName("decoded", HostLocal.Decoded)
@@ -122,26 +138,29 @@ public object PortalStubGenerator {
             FunSpec
                 .builder(method.method.name)
                 .addModifiers(KModifier.PUBLIC, KModifier.OVERRIDE)
-                .returns(typeName(method.returnType, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.returnNullable))
-        method.parameters.forEachIndexed { index, parameter ->
+                .returns(typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.reply.nullable))
+        method.request.parameters.forEachIndexed { index, parameter ->
             spec.addParameter(
                 parameterNames.getValue(parameter),
                 typeName(parameter.type, kotlinTypes.parameters.getOrNull(index), kotlinTypes.bindings).copy(nullable = parameter.nullable),
             )
         }
 
-        val encodedParameters = method.parameters.filterNot { it.kind is BoundaryTypes.Kind.ReadFd }
+        val encodedParameters = method.request.parameters.filterNot { it.kind is BoundaryTypes.Kind.ReadFd }
         val granted =
-            method.parameters
+            method.request.parameters
                 .filter { it.kind is BoundaryTypes.Kind.ReadFd }
                 .map { CodeBlock.of("%N", parameterNames.getValue(it)) }
-        if (encodedParameters.isEmpty()) {
-            spec.addStatement("val %N = ByteArray(0)", payloadName)
-        } else {
+        val invocation = CodeBlock.builder()
+        val entry = HostEntryPoint.select(spec, reconstruct = containsRecord(method.reply.kind), hasEncodedParameters = encodedParameters.isNotEmpty())
+        invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entry.methodName, portalMethod, companionClass, constantName)
+        if (entry == HostEntryPoint.VALIDATED) invocation.add(", ByteArray(0)")
+        granted.forEach { invocation.add(", %L", it) }
+        if (encodedParameters.isNotEmpty()) {
             val writerName = names.newName("writer", HostLocal.Writer)
-            spec.addStatement("val %N = this.%N.newRequestWriter()", writerName, brokerName)
+            invocation.add(", encode = { %N ->\n", writerName).indent()
             encodedParameters.forEach { parameter ->
-                spec.addCode(
+                invocation.add(
                     writeEncoded(
                         kind = parameter.kind,
                         writer = CodeBlock.of("%N", writerName),
@@ -152,18 +171,9 @@ public object PortalStubGenerator {
                     ),
                 )
             }
-            spec.addStatement("val %N = %N.toByteArray()", payloadName, writerName)
+            invocation.unindent().add("}")
         }
-        val invocationHeader =
-            CodeBlock
-                .builder()
-                .add("this.%N.invokeValidated(%T.Generated(%T.%N), %N", brokerName, portalMethod, companionClass, constantName, payloadName)
-                .apply { granted.forEach { add(", %L", it) } }
-                .add(") { %N ->\n", resultName)
-                .build()
-        val declaredExceptions = method.method.exceptionTypes
-        val remoteName = names.newName("remote", method)
-        if (declaredExceptions.isNotEmpty()) spec.beginControlFlow("try")
+        val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
         addHostInvocationBody(
             spec = spec,
             invocationHeader = invocationHeader,
@@ -175,22 +185,6 @@ public object PortalStubGenerator {
             decodedName = decodedName,
             returnContext = returnContext,
         )
-        if (declaredExceptions.isNotEmpty()) {
-            val allowed =
-                CodeBlock
-                    .builder()
-                    .add("arrayOf(")
-                    .apply {
-                        declaredExceptions.forEachIndexed { index, type ->
-                        if (index > 0) add(", ")
-                        add("%T::class.java", type.asClassName())
-                    }
-                    }.add(")")
-                    .build()
-            spec.nextControlFlow("catch (%N: %T)", remoteName, remoteCallException)
-            spec.addStatement("%T.rethrow(%N, %L)", declaredExceptionMapper, remoteName, allowed)
-            spec.endControlFlow()
-        }
         return spec.build()
     }
 
@@ -206,7 +200,7 @@ public object PortalStubGenerator {
         returnContext: String,
     ) {
         when {
-            method.returnKind is BoundaryTypes.Kind.UnitT -> {
+            method.reply.kind is BoundaryTypes.Kind.UnitT -> {
                 val block =
                     CodeBlock
                         .builder()
@@ -218,15 +212,14 @@ public object PortalStubGenerator {
                         .build()
                 spec.addCode(block)
             }
-            containsRecord(method.returnKind) -> {
-                val returnTypeName = typeName(method.returnType, kotlinTypes.returnType, kotlinTypes.bindings)
-                    .copy(nullable = method.returnNullable)
+            containsRecord(method.reply.kind) -> {
+                val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
+                    .copy(nullable = method.reply.nullable)
                 val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
-                val buildName = names.newName("build", HostLocal.Build)
                 val block =
                     CodeBlock
                         .builder()
-                        .add("val %N = %L", buildName, invocationHeader)
+                        .add("return %L", invocationHeader)
                         .indent()
                         .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
                         .addStatement(
@@ -234,9 +227,9 @@ public object PortalStubGenerator {
                             decodedName,
                             buildLambdaType,
                             decodeDeferred(
-                                method.returnKind,
+                                method.reply.kind,
                                 CodeBlock.of("%N", readerName),
-                                method.returnNullable,
+                                method.reply.nullable,
                                 kotlinTypes.returnType,
                                 kotlinTypes.bindings,
                                 names,
@@ -247,7 +240,6 @@ public object PortalStubGenerator {
                         .add("}\n")
                         .build()
                 spec.addCode(block)
-                spec.addStatement("return %N()", buildName)
             }
             else -> {
                 val block =
@@ -260,9 +252,9 @@ public object PortalStubGenerator {
                             "val %N = %L",
                             decodedName,
                             decode(
-                                method.returnKind,
+                                method.reply.kind,
                                 CodeBlock.of("%N", readerName),
-                                method.returnNullable,
+                                method.reply.nullable,
                                 kotlinTypes.returnType,
                                 kotlinTypes.bindings,
                             ),
@@ -276,7 +268,10 @@ public object PortalStubGenerator {
         }
     }
 
-    private fun dispatcher(schema: PortalServiceSchema): FileSpec {
+    private fun dispatcher(
+        schema: PortalServiceSchema,
+        schemaId: String,
+    ): FileSpec {
         val service = schema.service
         val name = PortalGeneratedNames.dispatcherBinaryName(service).substringAfterLast('.')
         val constants = constantNames(schema.methods)
@@ -321,6 +316,7 @@ public object PortalStubGenerator {
             TypeSpec
                 .objectBuilder(name)
                 .addModifiers(KModifier.PUBLIC)
+                .addSchemaIdentity(schemaId)
                 .apply {
                     schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id)) }
                 }.addProperty(idsProperty)
@@ -341,45 +337,51 @@ public object PortalStubGenerator {
     ) {
         val kotlinTypes = resolveMethodKotlinTypes(service, method.method)
         val names = outerNames.copy()
-        val argumentNames = method.parameters.associateWith { names.newName(it.sourceName, it) }
+        val argumentNames = method.request.parameters.associateWith { names.newName(it.sourceName, it) }
         val readerName = names.newName("reader", DispatcherLocal.Reader)
         val returnName = names.newName("ret", DispatcherLocal.Return)
         val methodContext = "${service.name}.${method.method.name}"
-        val expectedCapabilities = method.parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
         var descriptorIndex = 0
         handle.beginControlFlow("%N ->", constantName)
         handle.addStatement(
             "%T.requireCapabilityCount(%N.size, %L, %S)",
             portalCodec,
             grantedName,
-            expectedCapabilities,
+            method.request.capabilityCount,
             methodContext,
         )
         handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
-        method.parameters.forEachIndexed { index, parameter ->
+        val reader = CodeBlock.of("%N", readerName)
+        val arguments = method.request.parameters
+            .mapIndexed { index, parameter ->
             val argumentName = argumentNames.getValue(parameter)
-            if (parameter.kind is BoundaryTypes.Kind.ReadFd) {
-                handle.addComment("Capability slot %L: %N", descriptorIndex, argumentName)
-                handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
-            } else {
-                handle.addStatement(
-                    "val %N = %N.inContext(%S) { %L }",
-                    argumentName,
-                    readerName,
-                    parameter.sourceName,
-                    decode(
+            when {
+                parameter.kind is BoundaryTypes.Kind.ReadFd -> {
+                    handle.addComment("Capability slot %L: %N", descriptorIndex, argumentName)
+                    handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
+                    CodeBlock.of("%N", argumentName)
+                }
+                containsRecord(parameter.kind) -> {
+                    val decode = decodeDeferred(
                         parameter.kind,
-                        CodeBlock.of("%N", readerName),
+                        reader,
                         parameter.nullable,
                         kotlinTypes.parameters.getOrNull(index),
                         kotlinTypes.bindings,
-                    ),
-                )
+                        names,
+                    )
+                    handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
+                    CodeBlock.of("%N()", argumentName)
+                }
+                else -> {
+                    val decode = decode(parameter.kind, reader, parameter.nullable, kotlinTypes.parameters.getOrNull(index), kotlinTypes.bindings)
+                    handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
+                    CodeBlock.of("%N", argumentName)
+                }
             }
-        }
+        }.joinToCode()
         handle.addStatement("%N.requireExhausted()", readerName)
-        val arguments = argumentNames.values.map { CodeBlock.of("%N", it) }.joinToCode()
-        if (method.returnKind is BoundaryTypes.Kind.UnitT) {
+        if (method.reply.kind is BoundaryTypes.Kind.UnitT) {
             handle.addStatement("%N.%N(%L)", implName, method.method.name, arguments)
             handle.addStatement("return ByteArray(0)")
         } else {
@@ -387,7 +389,7 @@ public object PortalStubGenerator {
             handle.addStatement(
                 "val %N: %T = %N.%N(%L)",
                 returnName,
-                typeName(method.returnType, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.returnNullable),
+                typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.reply.nullable),
                 implName,
                 method.method.name,
                 arguments,
@@ -395,10 +397,10 @@ public object PortalStubGenerator {
             handle.addStatement("val %N = %T.forReply()", replyWriterName, requestWriter)
             handle.addCode(
                 writeEncoded(
-                    kind = method.returnKind,
+                    kind = method.reply.kind,
                     writer = CodeBlock.of("%N", replyWriterName),
                     expression = CodeBlock.of("%N", returnName),
-                    nullable = method.returnNullable,
+                    nullable = method.reply.nullable,
                     names = names,
                     isLocalVariable = true,
                 ),
@@ -420,7 +422,7 @@ public object PortalStubGenerator {
         id: Int,
     ): PropertySpec = PropertySpec.builder(name, Int::class, KModifier.PRIVATE, KModifier.CONST).initializer("%L", id).build()
 
-    private fun typeName(
+    internal fun typeName(
         type: Type,
         kotlinType: KType? = null,
         bindings: Map<KTypeParameter, KType> = emptyMap(),
@@ -457,7 +459,7 @@ public object PortalStubGenerator {
         }
     }
 
-    private fun resolveMethodKotlinTypes(
+    internal fun resolveMethodKotlinTypes(
         service: Class<*>,
         method: Method,
     ): MethodKotlinTypes {
@@ -531,7 +533,7 @@ public object PortalStubGenerator {
             else -> type.asTypeName()
         }
 
-    private fun writeEncoded(
+    internal fun writeEncoded(
         kind: BoundaryTypes.Kind,
         writer: CodeBlock,
         expression: CodeBlock,
@@ -716,7 +718,7 @@ public object PortalStubGenerator {
             is BoundaryTypes.Kind.Reader.Method -> CodeBlock.of("%L.%N()", receiver, component.reader.name)
         }
 
-    private fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
+    internal fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
         when (kind) {
             is BoundaryTypes.Kind.RecordT -> true
             is BoundaryTypes.Kind.ListT -> containsRecord(kind.element)
@@ -742,11 +744,10 @@ public object PortalStubGenerator {
         }
 
     /**
-     * Decodes all wire bytes immediately while checkout is held, deferring trusted host DTO
-     * construction into a zero-arg closure so wire validation errors always win over host
-     * constructor validation and healthy workers are released before DTO construction runs.
+     * Reads the value now and defers application DTO construction until the receiver validates
+     * the entire message. The broker also releases healthy workers before invoking the closure.
      */
-    private fun decodeDeferred(
+    internal fun decodeDeferred(
         kind: BoundaryTypes.Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
@@ -817,7 +818,7 @@ public object PortalStubGenerator {
         reader: CodeBlock,
         names: NameAllocator,
     ): CodeBlock {
-        val componentVars = kind.components.associateWith { component -> names.newName(component.name, component) }
+        val componentVars = kind.components.associateWith { component -> names.newName(component.name) }
         return CodeBlock
             .builder()
             .add("run {\n")
@@ -887,7 +888,7 @@ public object PortalStubGenerator {
             .build()
     }
 
-    private fun decode(
+    internal fun decode(
         kind: BoundaryTypes.Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
@@ -921,19 +922,7 @@ public object PortalStubGenerator {
             BoundaryTypes.Kind.ReadFd -> error("ReadFd is taken from granted FDs")
             is BoundaryTypes.Kind.InputSnapshot -> CodeBlock.of("%L.bytes().inputStream()", reader)
             BoundaryTypes.Kind.UnitT -> CodeBlock.of("Unit")
-            is BoundaryTypes.Kind.RecordT -> {
-                CodeBlock
-                    .builder()
-                    .add("%T(", kind.typeName)
-                    .add(
-                        "%L",
-                        kind.components
-                            .map { component ->
-                                CodeBlock.of("%L.inContext(%S) { %L }", reader, component.name, decode(component.kind, reader))
-                            }.joinToCode(),
-                    ).add(")")
-                    .build()
-            }
+            is BoundaryTypes.Kind.RecordT -> error("record decoding requires deferred construction")
             is BoundaryTypes.Kind.ListT -> {
                 val elementKotlinType = resolvedKotlinType?.arguments?.singleOrNull()?.type
                 val suffix = if (isMutableKotlinCollection(resolvedKotlinType, "kotlin.collections.MutableList")) ".toMutableList()" else ""
@@ -985,13 +974,41 @@ public object PortalStubGenerator {
             -> error("non-scalar portal boundary kind: $kind")
         }
 
-    private data class MethodKotlinTypes(
+    internal data class MethodKotlinTypes(
         val parameters: List<KType?>,
         val returnType: KType?,
         val bindings: Map<KTypeParameter, KType>,
     )
 
-    private enum class HostLocal { Payload, Result, Reader, Decoded, Build, Writer }
+    private enum class HostEntryPoint(
+        val methodName: String,
+    ) {
+        ENCODED("invokeEncoded"),
+        VALIDATED("invokeValidated"),
+        RECONSTRUCTED("invokeReconstructed"),
+        ;
+
+        companion object {
+            fun select(
+                spec: FunSpec.Builder,
+                reconstruct: Boolean,
+                hasEncodedParameters: Boolean,
+            ): HostEntryPoint {
+                if (reconstruct) {
+                    spec.addAnnotation(
+                        AnnotationSpec
+                            .builder(ClassName("kotlin", "OptIn"))
+                            .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
+                            .build(),
+                    )
+                    return RECONSTRUCTED
+                }
+                return if (hasEncodedParameters) ENCODED else VALIDATED
+            }
+        }
+    }
+
+    private enum class HostLocal { Result, Reader, Decoded, Writer }
 
     private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 
@@ -1006,3 +1023,16 @@ private fun List<CodeBlock>.joinToCode(): CodeBlock {
     }
     return builder.build()
 }
+
+private fun TypeSpec.Builder.addSchemaIdentity(schemaId: String): TypeSpec.Builder =
+    addAnnotation(
+        AnnotationSpec
+            .builder(ClassName("kotlin", "OptIn"))
+            .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
+            .build(),
+    ).addAnnotation(
+        AnnotationSpec
+            .builder(ClassName("io.mazewall.portal", "PortalGeneratedContract"))
+            .addMember("%S", schemaId)
+            .build(),
+    )

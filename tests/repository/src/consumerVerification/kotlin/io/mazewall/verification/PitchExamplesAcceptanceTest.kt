@@ -294,7 +294,7 @@ internal object PitchExamplesAcceptance {
             if (name == "koog-document-agent") {
                 requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.DocumentAgentTest.xml"), 3)
                 requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.ScriptedModelTest.xml"), 5)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.PortalDocumentAgentTest.xml"), 3)
+                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.PortalDocumentAgentTest.xml"), 4)
                 requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.IncidentReportTest.xml"), 7)
                 requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.IncidentInvocationTest.xml"), 3)
                 requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.ObservedAgentTest.xml"), 3)

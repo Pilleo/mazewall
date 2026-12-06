@@ -535,7 +535,29 @@ class ConfinedHelperRelayTest {
                             RelayCase.EarlyWrongBinding -> received.copy(binding = binding.copy(manifestDigest = "0".repeat(64)))
                             RelayCase.EarlyWrongId -> received.copy(id = 2)
                             RelayCase.EarlyWrongDeadline -> received.copy(deadline = ConfinedDeadline(cap.nanos - 1))
-                            else -> null
+                            RelayCase.Complete,
+                            RelayCase.RootAdoptedCancel,
+                            RelayCase.RootAdoptedEof,
+                            RelayCase.RootCloseFailure,
+                            RelayCase.BeforeClaim,
+                            RelayCase.AfterClaim,
+                            RelayCase.AfterForward,
+                            RelayCase.AfterUpstreamReceipt,
+                            RelayCase.IntermediateCloseFailure,
+                            RelayCase.HelperEofBeforeDone,
+                            RelayCase.ParentDoneSendFailure,
+                            RelayCase.ClaimedRetirement,
+                            RelayCase.LocalRootDeadline,
+                            RelayCase.LocalFrameDeadline,
+                            RelayCase.LocalStageDeadline,
+                            RelayCase.LocalResultDeadline,
+                            RelayCase.EarlyReceipt,
+                            RelayCase.EarlyDuplicate,
+                            RelayCase.EarlyCancel,
+                            RelayCase.EarlyTimeout,
+                            RelayCase.EarlyForwardFailure,
+                            RelayCase.EarlyForwardException,
+                            -> null
                         }
                         if (invalid != null) {
                             assertFails { relay.accept(ConfinedRelayEvent.ParentFrame(invalid, cap)) }
@@ -568,7 +590,28 @@ class ConfinedHelperRelayTest {
                                 val failure = assertFailsWith<java.util.concurrent.CompletionException> { relay.accept(ConfinedRelayEvent.Tick) }
                                 assertSame(cause, failure.cause)
                             }
-                            else -> Unit
+                            RelayCase.Complete,
+                            RelayCase.RootAdoptedCancel,
+                            RelayCase.RootAdoptedEof,
+                            RelayCase.RootCloseFailure,
+                            RelayCase.BeforeClaim,
+                            RelayCase.AfterClaim,
+                            RelayCase.AfterForward,
+                            RelayCase.AfterUpstreamReceipt,
+                            RelayCase.IntermediateCloseFailure,
+                            RelayCase.HelperEofBeforeDone,
+                            RelayCase.ParentDoneSendFailure,
+                            RelayCase.ClaimedRetirement,
+                            RelayCase.LocalRootDeadline,
+                            RelayCase.LocalFrameDeadline,
+                            RelayCase.LocalStageDeadline,
+                            RelayCase.LocalResultDeadline,
+                            RelayCase.EarlyReceipt,
+                            RelayCase.EarlyWrongBinding,
+                            RelayCase.EarlyWrongId,
+                            RelayCase.EarlyWrongDeadline,
+                            RelayCase.EarlyCancel,
+                            -> Unit
                         }
                         if (case != RelayCase.EarlyReceipt) {
                             stop(IOException("Stop pending receipt"))

@@ -6,6 +6,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBrokerPolicy
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalChannel
 import io.mazewall.portal.PortalCodec
@@ -118,8 +119,11 @@ class PortalCodegenFunctionalTest {
             throw AssertionError((failure as org.gradle.testkit.runner.UnexpectedBuildFailure).buildResult.output, failure)
         }
         assertEquals(null, result.task(":portalWorkerJar"))
-        assertTrue(generatedContents().keys.all { it.name.endsWith("PortalStub.kt") })
-        assertFalse(generatedContents().isEmpty())
+        val generated = generatedContents()
+        assertEquals(setOf("APortalStub.kt", "schema.txt"), generated.keys.map { it.name }.toSet())
+        val schemaReport = generated.getValue(projectDir.resolve("build/generated/portal-diagnostics/schema.txt"))
+        assertTrue(schemaReport.contains("hostStub=fixture.APortalStub"))
+        assertFalse(schemaReport.contains("workerDispatcher="))
     }
 
     @Test
@@ -289,6 +293,68 @@ class PortalCodegenFunctionalTest {
 
         assertEquals(TaskOutcome.SUCCESS, result.task(":portalCheck")?.outcome)
         assertBuilt(result, ":portalWorkerBundle")
+    }
+
+    @Test
+    fun `portal check rejects broken service bindings without initializing guest classes`() {
+        projectDir.resolve("settings.gradle.kts").writeText("rootProject.name = \"worker-preflight\"\n")
+        val dependencies = listOf("portalJar", "platformJar", "enforcerJar")
+            .joinToString(", ") { "\"${System.getProperty("portal.codegen.$it")}\"" }
+        projectDir.resolve("build.gradle.kts").writeText(
+            """
+            plugins {
+                java
+                id("io.mazewall.portal.codegen")
+            }
+            repositories { mavenCentral() }
+            portalCodegen {
+                services.register("echo") {
+                    contractName.set("fixture.Echo")
+                    implementationName.set("fixture.EchoWorker")
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set("portal-compute")
+                }
+            }
+            dependencies.add("portalApiImplementation", files($dependencies))
+            """.trimIndent(),
+        )
+        val api = projectDir.resolve("src/portalApi/java/fixture").createDirectories()
+        api.resolve("Echo.java").writeText("package fixture; public interface Echo { String echo(String value); }")
+        val directory = projectDir.resolve("src/portalWorker/java/fixture").createDirectories()
+        val implementation = directory.resolve("EchoWorker.java")
+        val missing = runner("portalCheck").buildAndFail()
+        assertTrue(missing.output.contains("portal service echo worker configuration"), missing.output)
+        assertTrue(missing.output.contains("fixture.EchoWorker"), missing.output)
+
+        implementation.writeText(
+            """
+            package fixture;
+            public final class EchoWorker implements Echo {
+                public EchoWorker(EchoWorker self) {}
+                public String echo(String value) { return value; }
+            }
+            """.trimIndent(),
+        )
+        val cycle = runner("check").buildAndFail()
+        assertTrue(cycle.output.contains("constructor cycle: fixture.EchoWorker -> fixture.EchoWorker"), cycle.output)
+
+        implementation.writeText(
+            """
+            package fixture;
+            public final class EchoWorker implements Echo {
+                static { if (true) throw new AssertionError("Guest initializer must not run"); }
+                public EchoWorker(Collaborator collaborator) {
+                    throw new AssertionError("Guest constructor must not run");
+                }
+                public String echo(String value) { return value; }
+                public static final class Collaborator {
+                    public Collaborator() { throw new AssertionError("Collaborator constructor must not run"); }
+                }
+            }
+            """.trimIndent(),
+        )
+        val valid = runner("portalCheck", "--configuration-cache").build()
+        assertBuilt(valid, ":portalCheck")
     }
 
     @Test
@@ -568,6 +634,10 @@ class PortalCodegenFunctionalTest {
                     override fun echoMap(values: Map<String, Int>): Map<String, Int> { entries++; return values }
                     override fun buildDto(label: String): StrictDto { entries++; return StrictDto(label, 7) }
                     override fun acceptDto(value: StrictDto): Int { entries++; return value.count }
+                    override fun acceptPair(first: StrictDto, second: StrictDto?): Int {
+                        entries++
+                        return first.count + (second?.count ?: 0)
+                    }
                     override fun readGrant(fd: Capability.ReadFd, label: String): Int { entries++; return label.length }
                 }
 
@@ -624,11 +694,17 @@ class PortalCodegenFunctionalTest {
                     e
                 }
                 check(businessFailure.message == "service rejected negative value")
+                val dtoBytes = PortalCodec.concat(listOf(PortalCodec.encodeString("invalid-dto"), PortalCodec.encodeInt(1)))
+                expectMalformed {
+                    StrictContractServicePortalDispatcher.handle(
+                        service, idFor("acceptDto"), dtoBytes + byteArrayOf(9), emptyList(),
+                    )
+                }
                 val dtoFailure = try {
                     StrictContractServicePortalDispatcher.handle(
                         service,
                         idFor("acceptDto"),
-                        PortalCodec.concat(listOf(PortalCodec.encodeString("invalid-dto"), PortalCodec.encodeInt(1))),
+                        dtoBytes,
                         emptyList(),
                     )
                     error("expected DTO IllegalArgumentException")
@@ -636,6 +712,17 @@ class PortalCodegenFunctionalTest {
                     e
                 }
                 check(dtoFailure.message == "rejected by dto")
+                val goodDto = PortalCodec.concat(listOf(PortalCodec.encodeString("ok"), PortalCodec.encodeInt(5)))
+                val pairMethod = idFor("acceptPair")
+                val present = goodDto + PortalCodec.encodeBoolean(true) + goodDto
+                val absent = goodDto + PortalCodec.encodeBoolean(false)
+                check(PortalCodec.Reader(StrictContractServicePortalDispatcher.handle(service, pairMethod, present, emptyList())).int() == 10)
+                check(PortalCodec.Reader(StrictContractServicePortalDispatcher.handle(service, pairMethod, absent, emptyList())).int() == 5)
+                expectMalformed {
+                    StrictContractServicePortalDispatcher.handle(
+                        service, pairMethod, dtoBytes + byteArrayOf(2), emptyList(),
+                    )
+                }
                 println("STRICT_DECODE_DISPATCHER_OK")
             }
             """.trimIndent(),
@@ -766,7 +853,7 @@ class PortalCodegenFunctionalTest {
                     ProcessBroker(
                         launcher = launcher,
                         workerClasspath = projectDir.toString(),
-                        instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
+                        policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON),
                         workerLaunch = PortalWorkerLaunch(emptyList(), PortalWorkerArtifact(dummyBundle, "0".repeat(64)), PortalGenerationMeasurement { _, _, _ -> generation }),
                         limits = PortalRuntimeLimits(workers = 1, startupTimeoutMs = 5_000, callTimeoutMs = 5_000, closeTimeoutMs = 2_000),
                     )
@@ -816,6 +903,11 @@ class PortalCodegenFunctionalTest {
                         override fun buildDto(label: String) = StrictDto(label, 0)
 
                         override fun acceptDto(value: StrictDto) = value.count
+
+                        override fun acceptPair(
+                            first: StrictDto,
+                            second: StrictDto?,
+                        ) = first.count + (second?.count ?: 0)
 
                         override fun readGrant(
                             fd: Capability.ReadFd,
@@ -1746,10 +1838,19 @@ class PortalCodegenFunctionalTest {
             .joinToString("") { "%02x".format(it) }
 
     private fun assertGeneratedServices(expected: Set<String>) {
-        val files = generatedContents().keys.map { it.name }.toSet()
-        val expectedFiles = expected.flatMap { listOf("${it}PortalStub.kt", "${it}PortalDispatcher.kt", "fixture.$it") }.toSet()
+        val generated = generatedContents()
+        val files = generated.keys.map { it.name }.toSet()
+        val expectedFiles = expected.flatMap { listOf("${it}PortalStub.kt", "${it}PortalDispatcher.kt", "fixture.$it") }.toSet() + "schema.txt"
         assertEquals(expectedFiles, files)
         assertFalse(files.any { it.contains("Missing") })
+        val schemaReport = generated.getValue(projectDir.resolve("build/generated/portal-diagnostics/schema.txt"))
+        val describedContracts =
+            schemaReport
+                .lineSequence()
+                .filter { it.startsWith("portal contract=fixture.") }
+                .map { it.substringAfter("portal contract=fixture.").substringBefore(' ') }
+                .toSet()
+        assertEquals(expected, describedContracts)
     }
 
     private fun generatedContents(): Map<Path, String> {

@@ -6,7 +6,9 @@ set -euo pipefail
 # preferred, but Docker is supported when it is the available container
 # engine.
 
-PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# Preserve a trailing newline in the actual path so validation can reject it.
+PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && printf '%s.' "$PWD")
+PROJECT_ROOT=${PROJECT_ROOT%.}
 SECCOMP_PROFILE="${PROJECT_ROOT}/infra/dev/podman-seccomp.json"
 CONTAINER_NAME="mazewall-integration-tests-$$-$(date +%s)"
 CALLER_UID=$(id -u)
@@ -20,9 +22,25 @@ for argument in "$@"; do
 done
 if [[ "${QUERY_COUNT}" -gt 0 ]]; then
     [[ "${QUERY_COUNT}" == 1 && "$#" == 1 ]] || { echo '--print-cache-home must be the only argument' >&2; exit 2; }
-    CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-    [[ "${CACHE_BASE}" == /* ]] || { echo 'XDG_CACHE_HOME must be absolute for --print-cache-home' >&2; exit 2; }
     PRINT_CACHE_HOME=true
+fi
+
+validate_bind_path() {
+    local label=$1 path=$2
+    if [[ "$path" != /* || "$path" == *:* || "$path" == *$'\n'* || "$path" == *$'\r'* ]]; then
+        printf 'Invalid bind-mount path for %s: %q\n' "$label" "$path" >&2
+        exit 2
+    fi
+}
+
+CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
+validate_bind_path checkout "$PROJECT_ROOT"
+validate_bind_path XDG_CACHE_HOME "$CACHE_BASE"
+if [[ "$PRINT_CACHE_HOME" == false ]]; then
+    validate_bind_path TMPDIR "${TMPDIR:-/tmp}"
+    if [[ "${GITHUB_ACTIONS:-false}" == true && -n "${RUNNER_TEMP:-}" ]]; then
+        validate_bind_path RUNNER_TEMP "$RUNNER_TEMP"
+    fi
 fi
 
 # A previous interrupted root build can poison host compilation before the
@@ -30,7 +48,9 @@ fi
 # than allowing Gradle to fail later with an opaque cache exception.
 for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/buildSrc/build" \
     "${PROJECT_ROOT}/enforcer/build" "${PROJECT_ROOT}/platform/build" \
-    "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build"; do
+    "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build" \
+    "${PROJECT_ROOT}/portals/build" "${PROJECT_ROOT}/portals/runtime/build" \
+    "${PROJECT_ROOT}/portals/codegen/build" "${PROJECT_ROOT}/portals/worker/build"; do
     if [[ -d "${output_dir}" ]]; then
         foreign=$(find "${output_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
         if [[ -n "${foreign}" ]]; then
@@ -40,62 +60,87 @@ for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/buildSrc/build" \
     fi
 done
 
+source "${PROJECT_ROOT}/scripts/confined_build_lane.sh"
+
+configure_engine() {
+    local endpoint connection
+    case "$1" in
+        docker)
+            if [[ -n "${MAZEWALL_DOCKER_HOST:-}" ]]; then
+                endpoint=$MAZEWALL_DOCKER_HOST
+            elif [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+                endpoint=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}') || return 1
+            elif [[ -n "${DOCKER_HOST:-}" ]]; then
+                endpoint=$DOCKER_HOST
+            else
+                endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || return 1
+            fi
+            require_local_endpoint "$endpoint" || return "$?"
+            ENGINE_COMMAND=(env -u DOCKER_CONTEXT -u DOCKER_HOST docker --host "$endpoint")
+            ;;
+        podman)
+            if [[ -n "${CONTAINER_HOST:-}" ]]; then
+                endpoint=$CONTAINER_HOST
+            elif [[ -n "${CONTAINER_CONNECTION:-}" ]]; then
+                connection=$(podman system connection list --format '{{.Name}} {{.URI}}') || return 1
+                endpoint=$(awk -v name="$CONTAINER_CONNECTION" '$1 == name { print $2 }' <<< "$connection")
+            else
+                ENGINE_COMMAND=(podman --remote=false)
+                return 0
+            fi
+            require_local_endpoint "$endpoint" || return "$?"
+            ENGINE_COMMAND=(env -u CONTAINER_HOST -u CONTAINER_CONNECTION podman --url "$endpoint")
+            ;;
+    esac
+}
+
+require_local_endpoint() {
+    if [[ "$1" != unix:///?* || "$1" == *$'\n'* ]]; then
+        echo 'Remote or unresolved container endpoint requires an isolated staged workspace' >&2
+        return 2
+    fi
+}
+
 select_engine() {
-    local requested="${MAZEWALL_CONTAINER_ENGINE:-}"
-    if [[ -n "$requested" ]]; then
-        case "$requested" in
-            podman|docker) CONTAINER_ENGINE="$requested"; return 0 ;;
-            *) echo "Unsupported MAZEWALL_CONTAINER_ENGINE: $requested (expected podman or docker)" >&2; return 1 ;;
-        esac
-    fi
+    local requested="${MAZEWALL_CONTAINER_ENGINE:-}" candidate result
+    case "$requested" in
+        podman|docker)
+            configure_engine "$requested"
+            CONTAINER_ENGINE=$requested
+            return 0
+            ;;
+        '') ;;
+        *) echo "Unsupported MAZEWALL_CONTAINER_ENGINE: $requested (expected podman or docker)" >&2; return 1 ;;
+    esac
 
-    if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
-        CONTAINER_ENGINE=podman
-        return 0
-    fi
-
-    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-        CONTAINER_ENGINE=docker
-        return 0
-    fi
-
-    if command -v docker >/dev/null 2>&1 && [[ -S /var/run/docker.sock ]]; then
-        DOCKER_HOST="unix:///var/run/docker.sock"
-        export DOCKER_HOST
-        if docker info >/dev/null 2>&1; then
-            CONTAINER_ENGINE=docker
+    for candidate in podman docker; do
+        command -v "$candidate" >/dev/null 2>&1 || continue
+        result=0
+        configure_engine "$candidate" || result=$?
+        if [[ "$result" == 2 ]]; then return 2; fi
+        if [[ "$result" == 0 ]] && "${ENGINE_COMMAND[@]}" info >/dev/null 2>&1; then
+            CONTAINER_ENGINE=$candidate
             return 0
         fi
-    fi
-
-    echo "No usable Podman or Docker engine was found." >&2
+    done
+    echo "No usable local Podman or Docker engine was found." >&2
     return 1
 }
 
 CONTAINER_ENGINE=""
+ENGINE_COMMAND=()
 select_engine
 if [[ "${PRINT_CACHE_HOME}" == false ]]; then
     echo "Using ${CONTAINER_ENGINE} for containerized integration tests."
 fi
-if [[ "${CONTAINER_ENGINE}" == docker && -n "${MAZEWALL_DOCKER_HOST:-}" ]]; then
-    DOCKER_HOST="${MAZEWALL_DOCKER_HOST}"
-    export DOCKER_HOST
-fi
-
-# Only local engine sockets may bind the checkout. Remote engines cannot see
-# the client checkout or its UID mapping and must use an isolated staged run.
-case "${MAZEWALL_DOCKER_HOST:-${DOCKER_HOST:-${CONTAINER_HOST:-}}}" in
-    ""|unix://*) ;;
-    *) echo 'Remote container endpoint requires an isolated staged workspace' >&2; exit 2 ;;
-esac
 
 # This cache is dedicated to caller-owned container builds. Never mount the
 # developer's ordinary ~/.gradle in a container (especially a privileged one).
 PROJECT_KEY=$(printf '%s' "${PROJECT_ROOT}" | sha256sum | cut -c1-12)
 TOOLCHAIN_KEY=$(sha256sum "${PROJECT_ROOT}/gradle/wrapper/gradle-wrapper.properties" \
     "${PROJECT_ROOT}/infra/dev/Containerfile" | sha256sum | cut -c1-12)
-CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
-NVD_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/mazewall/nvd-db"
+CACHE_HOME="${CACHE_BASE}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
+NVD_CACHE="${CACHE_BASE}/mazewall/nvd-db"
 if [[ "${PRINT_CACHE_HOME}" == true ]]; then
     printf '%s\n' "${CACHE_HOME}"
     exit 0
@@ -113,25 +158,12 @@ if [[ "${CONTAINER_ENGINE}" == podman ]]; then
 fi
 
 CONTAINERFILE_SHA=$(sha256sum "${PROJECT_ROOT}/infra/dev/Containerfile" | cut -d' ' -f1)
-if [[ "$CONTAINER_ENGINE" == podman ]]; then
-    image_sha=$(podman image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
-    if [[ "$image_sha" != "$CONTAINERFILE_SHA" ]]; then
-        echo "Building test runner image..."
-        podman build --pull=missing --cache-from=mazewall-test-runner \
-            --label "io.mazewall.containerfile.sha256=${CONTAINERFILE_SHA}" \
-            -t mazewall-test-runner -f infra/dev/Containerfile .
-    else
-        echo "Using cached test runner image."
-    fi
+image_sha=$("${ENGINE_COMMAND[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
+if [[ "$image_sha" != "$CONTAINERFILE_SHA" ]]; then
+    echo "Building test runner image..."
+    build_runner_image "$PROJECT_ROOT" "$CONTAINERFILE_SHA" "$CONTAINER_ENGINE" "${ENGINE_COMMAND[@]}"
 else
-    image_sha=$(docker image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
-    if [[ "$image_sha" != "$CONTAINERFILE_SHA" ]]; then
-        echo "Building test runner image..."
-        docker build --label "io.mazewall.containerfile.sha256=${CONTAINERFILE_SHA}" \
-            -t mazewall-test-runner -f infra/dev/Containerfile .
-    else
-        echo "Using cached test runner image."
-    fi
+    echo "Using cached test runner image."
 fi
 
 echo "Starting integration tests in ${CONTAINER_ENGINE}..."
@@ -140,7 +172,7 @@ trap 'rm -rf "${PROBE_DIR}"' EXIT
 # A successful daemon connection says nothing about bind-mount UID mapping.
 # Reject the writable checkout mount unless the container creates this marker
 # as the actual host caller. The probe never writes inside the project.
-"${CONTAINER_ENGINE}" run --rm --userns "${USER_NAMESPACE}" --user "${CALLER_UID}:${CALLER_GID}" \
+"${ENGINE_COMMAND[@]}" run --rm --userns "${USER_NAMESPACE}" --user "${CALLER_UID}:${CALLER_GID}" \
     -v "${PROBE_DIR}:/mazewall-ownership-probe" --entrypoint /bin/sh mazewall-test-runner \
     -c 'printf owned > /mazewall-ownership-probe/owned'
 [[ -f "${PROBE_DIR}/owned" && "$(stat -c %u:%g "${PROBE_DIR}/owned")" == "${CALLER_UID}:${CALLER_GID}" ]] || {
@@ -197,7 +229,7 @@ fi
 # belongs to settings.gradle.kts: if a task targets an excluded project,
 # Gradle must fail loudly — never silently skip (fail-closed posture).
 if [[ "$CONTAINER_ENGINE" == podman ]]; then
-    podman run --rm --replace "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
+    "${ENGINE_COMMAND[@]}" run --rm --replace "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
 else
-    docker run --rm "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
+    "${ENGINE_COMMAND[@]}" run --rm "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
 fi

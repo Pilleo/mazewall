@@ -173,7 +173,13 @@ fun Test.configureConfinedHelperLane() {
     inputs.property("mazewallKernelLane", mazewallKernelLane)
     when (mazewallKernelLane) {
         "BASELINE" -> filter { confinedHelperClasses.forEach { excludeTestsMatching(it) } }
-        "CONFINED" -> filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
+        "CONFINED" -> {
+            filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
+            val confinedResults = layout.buildDirectory.dir("test-results/integrationTestConfined")
+            reports.junitXml.outputLocation.set(confinedResults)
+            binaryResultsDirectory.set(confinedResults.map { it.dir("binary") })
+            reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/integrationTestConfined"))
+        }
     }
 }
 

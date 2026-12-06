@@ -50,13 +50,22 @@ Portal developer-experience plan P09: reuse the existing maintenance owner and p
 
 ## Repository review acceptance links — 2026-11-04 (P09)
 
-The current close-versus-replacement ownership loss is independently owned by
-[PRT-02](issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md).
-Consume that correction before qualifying restart budgets: retain the exact acquired
+The close-versus-replacement ownership correction is recorded under
+[PRT-02](resolved/issue-20261103-235253-262-retain-replacement-worker-ownership-across-broker-.md).
+Keep that regression when qualifying restart budgets: retain the exact acquired
 replacement across rejected publication and failed first close, return bounded
 incomplete cleanup, then successfully retry the same owner after release. A restart
 counter cannot recover a discarded process owner. Keep local pure budget work
 independent; PRT-02 owns the existing broker correction, and P09 owns the opt-in budget.
+
+## Contending replacement coverage — 2026-12-04
+
+The real broker now has a regression for two checked-out worker losses while
+one replacement permit is in use. The single admitted replacement process
+fails before readiness. Both original calls keep their failure, all three
+children retire, and the second loss cannot spend another permit or reopen
+admission. Both focused restart-budget integration cases and integration
+formatting passed. The separate delegated-cgroup OOM qualification remains open.
 
 ---
 <!-- id: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-  file: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md -->

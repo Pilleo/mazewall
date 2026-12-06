@@ -21,11 +21,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Test-only typed stub for the real worker's builtin endpoint, not generated service proof. */
@@ -113,10 +116,11 @@ class PreparedPortalOperationIntegrationTest {
         }
         val broker = ProcessBroker(sockets = sockets, limits = PortalRuntimeLimits(maxAdmissions = 1))
         broker.start()
-        val child = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+        val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
         val snapshot = LinuxNative.snapshot()
         val requestProgress = CountDownLatch(1)
         val replyWait = CountDownLatch(1)
+        val invokingThread = AtomicReference<Thread>()
         LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by snapshot {
             override val raw = object : io.mazewall.platform.native.RawSyscallOperations by snapshot.raw {
                 override fun poll(
@@ -125,7 +129,13 @@ class PreparedPortalOperationIntegrationTest {
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     snapshot.raw.poll(fds, nfds, timeout).also { result ->
-                        if (result is LinuxNative.SyscallResult.Success && result.value == 0L) replyWait.countDown()
+                        if (Thread.currentThread() === invokingThread.get() &&
+                            requestProgress.count == 0L &&
+                            result is LinuxNative.SyscallResult.Success &&
+                            result.value == 0L
+                        ) {
+                            replyWait.countDown()
+                        }
                     }
             }
             override val memory = object : io.mazewall.platform.native.NativeMemory by snapshot.memory {
@@ -135,13 +145,20 @@ class PreparedPortalOperationIntegrationTest {
                 count: Long,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                 snapshot.memory.write(fd, buf, count).also { result ->
-                    if (result is LinuxNative.SyscallResult.Success && result.value > 0L) requestProgress.countDown()
+                    if (Thread.currentThread() === invokingThread.get() && result is LinuxNative.SyscallResult.Success && result.value > 0L) {
+                        requestProgress.countDown()
+                    }
                 }
             }
         })
         try {
             blockClose.set(true)
-            val invocation = broker.operations.submit(Callable { broker.sleep(60_000) })
+            val invocation = broker.operations.submit(
+                Callable {
+                    invokingThread.set(Thread.currentThread())
+                    broker.sleep(60_000)
+                },
+            )
             assertTrue(requestProgress.await(5, TimeUnit.SECONDS))
             assertTrue(replyWait.await(5, TimeUnit.SECONDS), "cancellation must happen after the actual response poll was admitted")
             assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
@@ -235,6 +252,31 @@ class PreparedPortalOperationIntegrationTest {
     }
 
     @Test
+    fun `caught real stateless broker fatal survives a later mapping failure`() {
+        ProcessBroker(limits = PortalRuntimeLimits(maxAdmissions = 1)).use { broker ->
+            broker.start()
+            val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
+            val fatal = AssertionError("injected reply validation failure")
+            val mappingFailure = IllegalStateException("mapping failed after broker cleanup")
+            val invocation = broker.operations.submit(
+                Callable<String> {
+                    val caught = assertFailsWith<AssertionError> {
+                        broker.invokeValidated<String>(PortalMethod.Echo, "request".toByteArray()) { throw fatal }
+                    }
+                    assertSame(fatal, caught)
+                    throw mappingFailure
+                },
+            )
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertSame(fatal, delivery.cause)
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+            assertTrue(fatal.suppressed.any { it === mappingFailure })
+            assertFalse(child.isAlive)
+        }
+    }
+
+    @Test
     fun `cancellation during held reply validation retains physical retirement and admission until cleanup retry`() {
         val dir = requireNotNull(directory) { "JUnit must initialize the temporary directory" }
         val fixture = validatedReplyBrokerFixture(
@@ -256,7 +298,7 @@ class PreparedPortalOperationIntegrationTest {
             limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 10_000),
         )
         broker.start()
-        val child = ProcessHandle.of(broker.workerPids().single()).orElseThrow()
+        val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
@@ -285,6 +327,50 @@ class PreparedPortalOperationIntegrationTest {
         } finally {
             release.countDown()
             blockClose.set(false)
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `fatal slot cleanup survives successful retry`() {
+        val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1)
+        val fixture = validatedReplyBrokerFixture(requireNotNull(directory), mode = PortalInstanceMode.STATELESS, limits = limits)
+        val failClose = AtomicBoolean()
+        val firstFailedClose = CountDownLatch(1)
+        val fatal = LinkageError("controlled failure before native slot close")
+        val sockets = object : SocketManager by RealSocketManager {
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                if (failClose.compareAndSet(true, false)) {
+                    firstFailedClose.countDown()
+                    throw fatal
+                }
+                RealSocketManager.close(fd)
+            }
+        }
+        val broker = ProcessBroker(sockets = sockets, workerClasspath = fixture.brokerClasspath, workerLaunch = fixture.workerLaunch, limits = limits)
+        try {
+            broker.start()
+            val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
+            val invocation = broker.operations.submit(
+                Callable<String> {
+                    broker.invokeValidated(PortalMethod.Generated(4242), PortalCodec.encodeString("valid")) {
+                        failClose.set(true)
+                        throw PortalCallException("controlled invalid reply")
+                    }
+                },
+            )
+            val delivery = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
+            assertIs<PortalCallException>(delivery.cause)
+            assertTrue(firstFailedClose.await(5, TimeUnit.SECONDS))
+            child.onExit().get(5, TimeUnit.SECONDS)
+            assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+
+            broker.close()
+            val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+            assertSame(fatal, end.failure)
+            assertTrue(fatal.suppressed.any { it === delivery.cause })
+        } finally {
+            failClose.set(false)
             broker.close()
         }
     }

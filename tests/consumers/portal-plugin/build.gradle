@@ -1,4 +1,5 @@
 import groovy.json.JsonOutput
+import java.time.Duration
 import java.security.MessageDigest
 
 buildscript {
@@ -28,23 +29,109 @@ dependencyLocking {
     lockAllConfigurations()
     lockMode = LockMode.STRICT
 }
-sourceSets { api; portalWorker }
-def apiJar = tasks.register('apiJar', Jar) {
-    from sourceSets.api.output
-    archiveBaseName = 'consumer-api'
+def conventions = providers.gradleProperty('portalConventions').isPresent()
+def stateful = providers.gradleProperty('portalStateful').isPresent()
+def usage = providers.gradleProperty('portalUsageSafeguards').isPresent()
+assert !stateful || conventions : 'Use -PportalConventions with -PportalStateful'
+assert !usage || conventions : 'Use -PportalConventions with -PportalUsageSafeguards'
+def digestServices = ['digest']
+if (providers.gradleProperty('portalMemoryMatrix').isPresent()) {
+    digestServices.add('digest-secondary')
 }
-dependencies {
-    implementation files(apiJar)
-    implementation "io.mazewall:runtime:$version"
-    portalWorkerImplementation files(apiJar)
-    portalWorkerImplementation "io.mazewall:runtime:$version"
-}
-portalCodegen {
-    interfaces.set(['fixture.Echo'])
-    workerSourceSet.set('portalWorker')
+if (conventions) {
+    portalCodegen {
+        interfaces.set(['fixture.Echo'])
+        services {
+            digestServices.each { serviceId ->
+                register(serviceId) {
+                    contractName.set('fixture.Digest')
+                    implementationName.set('fixture.DigestWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set('portal-compute')
+                }
+            }
+            if (stateful) {
+                register('stateful-counter') {
+                    contractName.set('fixture.Counter')
+                    implementationName.set('fixture.CounterWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATEFUL_SINGLETON)
+                    policyProfile.set('portal-compute')
+                }
+            }
+            if (usage) {
+                register('usage-safeguards') {
+                    contractName.set('fixture.UsageSafeguards')
+                    implementationName.set('fixture.UsageSafeguardsWorker')
+                    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+                    policyProfile.set('portal-compute')
+                }
+            }
+        }
+    }
+    sourceSets.portalApi.java.srcDir('src/api/java')
+    if (usage) {
+        sourceSets.portalApi.java.srcDir('src/usage/api')
+        sourceSets.portalWorker.java.srcDir('src/usage/worker')
+        sourceSets.main.java.srcDir('src/usage/java')
+        kotlin.sourceSets.main.kotlin.srcDir('src/usage/kotlin')
+        def usageChecks = [java: 'fixture.JavaUsageSafeguards', kotlin: 'fixture.KotlinUsageSafeguardsKt'].collect { language, entryPoint ->
+            tasks.register("verify${language.capitalize()}UsageSafeguards", JavaExec) {
+                dependsOn tasks.jar
+                mainClass = entryPoint
+                classpath = files(tasks.jar) + configurations.runtimeClasspath
+                jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+                def nativeDirectory = new File(evidence, "native-usage-$language")
+                doFirst { nativeDirectory.mkdirs() }
+                workingDir = nativeDirectory
+                timeout = Duration.ofMinutes(2)
+            }
+        }
+        tasks.register('verifyPublishedUsageSafeguards') {
+            dependsOn usageChecks
+        }
+    }
+    if (stateful) {
+        sourceSets.portalApi.java.srcDir('src/stateful/api')
+        sourceSets.portalWorker.java.srcDir('src/stateful/worker')
+        kotlin.sourceSets.main.kotlin.srcDir('src/stateful/kotlin')
+        tasks.register('verifyPublishedStatefulCounter', JavaExec) {
+            dependsOn tasks.jar
+            mainClass = 'fixture.StatefulCounterConsumerKt'
+            classpath = files(tasks.jar) + configurations.runtimeClasspath
+            jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+            def nativeDirectory = new File(evidence, 'native-stateful-counter')
+            doFirst { nativeDirectory.mkdirs() }
+            workingDir = nativeDirectory
+            timeout = Duration.ofMinutes(2)
+        }
+    }
+    dependencies {
+        portalApiImplementation "io.mazewall:runtime:$version"
+    }
+} else {
+    sourceSets { api; portalWorker }
+    def apiJar = tasks.register('apiJar', Jar) {
+        from sourceSets.api.output
+        archiveBaseName = 'consumer-api'
+    }
+    dependencies {
+        apiImplementation "io.mazewall:runtime:$version"
+        implementation files(apiJar)
+        implementation "io.mazewall:runtime:$version"
+        portalWorkerImplementation files(apiJar)
+        portalWorkerImplementation "io.mazewall:runtime:$version"
+    }
+    portalCodegen {
+        interfaces.set(['fixture.Echo', 'fixture.Digest'])
+        workerSourceSet.set('portalWorker')
+        registrations.set(digestServices.collect { serviceId -> new io.mazewall.portal.codegen.PortalServiceRegistration(
+            serviceId, 'fixture.Digest', 'fixture.DigestWorker', serviceId,
+            io.mazewall.portal.PortalInstanceMode.STATELESS, 'portal-compute', 'digest-worker'
+        ) })
+    }
 }
 tasks.register('verifyPublishedPlugin') {
-    dependsOn 'classes', 'portalWorkerClasses'
+    dependsOn 'jar', 'portalWorkerJar'
     doLast {
         def sha = { File f -> MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
         def graphs = [:]
@@ -65,7 +152,11 @@ tasks.register('verifyPublishedPlugin') {
         }
         assert graphs.plugin.any { it.coordinate == "io.mazewall:worker:$version" }
         assert graphs.plugin.any { it.coordinate == "io.mazewall:codegen:$version" }
-        assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20' }
+        graphs.each { name, artifacts ->
+            assert artifacts.every { !it.coordinate.startsWith('io.mazewall:profiler:') } :
+                "$name unexpectedly resolves MazeWall Profiler"
+        }
+        assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21' }
         def loaded = [:]
         ['io.mazewall.portal.codegen.PortalCodegenPlugin': 'codegen',
          'io.mazewall.portal.worker.PortalWorkerMain': 'worker'].each { name, module ->
@@ -80,20 +171,166 @@ tasks.register('verifyPublishedPlugin') {
             assert sha(f) == sha(original)
             new java.util.zip.ZipFile(f).withCloseable { jar ->
                 assert jar.getEntry(name.replace('.', '/') + '.class') != null
+                assert jar.getEntry('io/mazewall/portal/worker/PortalProfileDiagnosticsMain.class') == null
             }
             loaded[name] = [path: f.path, sha256: sha(f), publishedPath: original.path,
                 publishedSha256: sha(original), gradleTransformCopy: f != original]
         }
-        def generated = fileTree(layout.buildDirectory).matching { include '**/EchoPortalStub.kt', '**/EchoPortalDispatcher.kt' }.files
-        assert generated.size() == 2
-        assert fileTree(layout.buildDirectory).matching { include '**/EchoPortalStub.class', '**/EchoPortalDispatcher.class' }.files.size() == 2
+        def generated = fileTree(layout.buildDirectory).matching {
+            include '**/EchoPortalStub.kt', '**/EchoPortalDispatcher.kt', '**/DigestPortalStub.kt', '**/DigestPortalDispatcher.kt'
+        }.files
+        assert generated.size() == 4
+        assert fileTree(layout.buildDirectory).matching {
+            include '**/EchoPortalStub.class', '**/EchoPortalDispatcher.class', '**/DigestPortalStub.class', '**/DigestPortalDispatcher.class'
+        }.files.size() == 4
+        assert fileTree(layout.buildDirectory).matching { include '**/JavaCapacityConsumer.class', '**/KotlinCapacityConsumerKt.class' }.files.size() == 2
+        def verifyJarRoles = { String task, List<String> present, List<String> absent ->
+            new java.util.zip.ZipFile(tasks.named(task, Jar).get().archiveFile.get().asFile).withCloseable { jar ->
+                present.each { entry -> assert jar.getEntry(entry) != null : "$task must contain $entry" }
+                absent.each { entry -> assert jar.getEntry(entry) == null : "$task must exclude $entry" }
+            }
+        }
+        def hostStub = 'fixture/DigestPortalStub.class'
+        def dispatcher = 'fixture/DigestPortalDispatcher.class'
+        def guest = 'fixture/DigestWorker.class'
+        def dispatcherMetadata = 'META-INF/mazewall/portal/fixture.Digest'
+        def serviceMetadata = 'META-INF/mazewall/portal/services/digest'
+        verifyJarRoles('jar', [hostStub, serviceMetadata], [dispatcher, guest, dispatcherMetadata])
+        verifyJarRoles('portalWorkerJar', [dispatcher, guest, dispatcherMetadata, serviceMetadata], [hostStub])
         def args = tasks.compileKotlin.compilerOptions.freeCompilerArgs.get()
         assert !args.any { it.contains('skip') || it.contains('prerelease') }
         evidence.mkdirs()
         new File(evidence, 'graph.json').text = JsonOutput.prettyPrint(JsonOutput.toJson([
-            graphs: graphs, loaded: loaded, kotlin: '2.4.20', compilerArgs: args,
+            graphs: graphs, loaded: loaded, kotlin: '2.4.21', compilerArgs: args,
             generated: generated.collectEntries { [(it.path): sha(it)] }
         ])) + '\n'
         println 'PUBLISHED_PORTAL_PLUGIN_OK'
     }
+}
+
+def digestChecks = [java: 'fixture.JavaDigestConsumer', kotlin: 'fixture.KotlinDigestConsumerKt'].collect { language, entryPoint ->
+    tasks.register("verify${language.capitalize()}DigestWorker", JavaExec) {
+        dependsOn tasks.jar
+        mainClass = entryPoint
+        classpath = files(tasks.jar) + configurations.runtimeClasspath
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        def nativeDirectory = new File(evidence, "native-$language")
+        doFirst { nativeDirectory.mkdirs() }
+        workingDir = nativeDirectory
+    }
+}
+tasks.register('verifyPublishedDigestWorker') {
+    dependsOn digestChecks
+}
+
+// Keep the upgrade classpath independent of every source set and its producer tasks.
+def binaryCandidateRuntime = configurations.create('binaryCandidateRuntime') {
+    canBeConsumed = false
+    canBeResolved = true
+}
+dependencies.add(binaryCandidateRuntime.name, "io.mazewall:runtime:$version")
+
+def baselineHost = providers.gradleProperty('portalBaselineHostJar').map { new File(it).canonicalFile }
+def baselineApi = providers.gradleProperty('portalBaselineApiJar').map { new File(it).canonicalFile }
+def binaryChecks = [java: 'fixture.JavaDigestConsumer', kotlin: 'fixture.KotlinDigestConsumerKt'].collect { language, entryPoint ->
+    tasks.register("verify${language.capitalize()}PortalBinary", JavaExec) {
+        mainClass = entryPoint
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        classpath = files(baselineHost, baselineApi) + binaryCandidateRuntime
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        def nativeDirectory = new File(evidence, "binary-$language")
+        workingDir = nativeDirectory
+        timeout = Duration.ofMinutes(2)
+        doFirst {
+            assert baselineHost.isPresent() && baselineApi.isPresent() : 'Supply both preserved baseline JARs'
+            [baselineHost.get(), baselineApi.get()].each { archive ->
+                assert archive.isFile() && archive.name.endsWith('.jar') : "Missing baseline JAR: $archive"
+                assert !archive.toPath().startsWith(evidence.canonicalFile.toPath()) : "Keep baseline JARs outside candidate outputs: $archive"
+                new java.util.zip.ZipFile(archive).withCloseable { jar ->
+                    assert jar.getEntry('io/mazewall/portal/PortalRuntime.class') == null : "Baseline JAR shadows the candidate runtime: $archive"
+                }
+            }
+            def runtimeJar = new File(repository, "io/mazewall/runtime/$version/runtime-${version}.jar").canonicalFile
+            assert binaryCandidateRuntime.files.contains(runtimeJar) : "Candidate runtime is absent from the classpath: $runtimeJar"
+            nativeDirectory.mkdirs()
+        }
+    }
+}
+tasks.register('verifyPublishedPortalBinaryCompatibility') {
+    group = 'verification'
+    description = 'Run precompiled Java and Kotlin Portal consumers against the staged candidate runtime.'
+    dependsOn binaryChecks
+}
+
+tasks.register('verifyPublishedScopedGrant', JavaExec) {
+    dependsOn tasks.jar
+    mainClass = 'fixture.ScopedPortalGrantConsumerKt'
+    classpath = files(tasks.jar) + configurations.runtimeClasspath
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+    def nativeDirectory = new File(evidence, 'native-scoped-grant')
+    doFirst { nativeDirectory.mkdirs() }
+    workingDir = nativeDirectory
+}
+
+tasks.register('verifyPublishedLandlockAuditProbe', JavaExec) {
+    dependsOn tasks.jar
+    mainClass = 'fixture.PortalLandlockAuditConsumer'
+    classpath = files(tasks.jar) + configurations.runtimeClasspath
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+    args providers.gradleProperty('portalAuditFixture').orElse('').get()
+    providers.gradleProperty('portalAuditCollector').orNull?.with { socket -> args socket }
+    providers.gradleProperty('portalAuditOutageMarker').orNull?.with { marker -> args marker }
+    def nativeDirectory = new File(evidence, 'native-audit')
+    doFirst { nativeDirectory.mkdirs() }
+    workingDir = nativeDirectory
+}
+
+def digestComparisonDirectory = new File(evidence, 'digest-comparison')
+def digestComparisonForks = (1..3).collect { fork ->
+    tasks.register("portalDigestComparisonFork${fork}", JavaExec) {
+        dependsOn tasks.named('verifyPublishedPlugin')
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        mainClass = 'fixture.PortalDigestComparison'
+        classpath = files(tasks.jar) + configurations.runtimeClasspath
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        args digestComparisonDirectory.absolutePath, version, fork.toString()
+        doFirst { digestComparisonDirectory.mkdirs() }
+        workingDir = digestComparisonDirectory
+        timeout = Duration.ofMinutes(3)
+    }
+}
+digestComparisonForks.eachWithIndex { fork, index ->
+    if (index > 0) fork.configure { mustRunAfter digestComparisonForks[index - 1] }
+}
+tasks.register('portalDigestComparison') {
+    group = 'verification'
+    description = 'Compare local and Portal digest routes in three fresh staged-consumer JVMs.'
+    dependsOn digestComparisonForks
+}
+
+def digestMemoryCases = [[1, 1], [2, 1], [4, 1], [1, 2], [2, 2]].collect { dimensions ->
+    tasks.register("portalDigestMemory${dimensions[0]}x${dimensions[1]}", JavaExec) {
+        dependsOn tasks.named('verifyPublishedPlugin')
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        mainClass = 'fixture.PortalDigestMemoryKt'
+        classpath = files(tasks.jar) + configurations.runtimeClasspath
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx128m'
+        args evidence.absolutePath, version, *dimensions.collect { it.toString() }
+        timeout = Duration.ofMinutes(3)
+    }
+}
+digestMemoryCases.eachWithIndex { run, index ->
+    if (index > 0) run.configure { mustRunAfter digestMemoryCases[index - 1] }
+}
+tasks.register('portalDigestMemory') {
+    group = 'verification'
+    description = 'Sample five deployment shapes in separate host JVMs.'
+    dependsOn digestMemoryCases
+}
+
+tasks.register('portalComparisonSelfCheck') {
+    dependsOn tasks.named('verifyPublishedPlugin'), tasks.named('verifyPublishedDigestWorker')
+}
+tasks.register('portalComparison') {
+    dependsOn tasks.named('portalDigestComparison')
 }

@@ -2,11 +2,33 @@ package demo.koog
 
 import demo.documents.MarkdownOutline
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class PortalDocumentAgentTest {
     private val service = MarkdownOutline()
+
+    @Test
+    fun `outline workspace survives failed retirement and is deleted on confirmed retry`(@TempDir parent: Path) {
+        val root = Files.createDirectory(parent.resolve("outline"))
+        val cache = Files.writeString(root.resolve("worker-cache"), "owned input")
+        val original = IllegalArgumentException("parser rejected input")
+        var retired = false
+        val workspace = PortalOutlineWorkspace(root) { retired }
+        assertSame(original, assertFailsWith<IllegalArgumentException> { workspace.use { throw original } })
+        assertTrue(Files.exists(cache))
+        assertTrue(original.suppressed.single().message.orEmpty().contains(root.toString()))
+
+        retired = true
+        workspace.close()
+        assertFalse(Files.exists(root))
+    }
 
     @Test fun `fenced code is not an outline heading or a heading limit violation`() {
         assertEquals("Real\nAfter", service.outline("# Real\n````kotlin\n# hidden\n```\n## still code\n````\n~~~\n# hidden too\n~~~\n## After"))

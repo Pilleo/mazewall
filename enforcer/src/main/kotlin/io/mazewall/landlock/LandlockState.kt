@@ -266,6 +266,13 @@ internal sealed interface LandlockLifecycle {
     }
 }
 
+internal enum class LandlockIpcScope(
+    val kernelMask: Long,
+) {
+    NONE(0L),
+    SIGNALS(1L shl 1), // LANDLOCK_SCOPE_SIGNAL
+}
+
 internal class LandlockSession(
     private val policy: PolicyDefinition<*>? = null,
     private val processWide: Boolean = false,
@@ -273,7 +280,14 @@ internal class LandlockSession(
     private val fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
     private val native: NativeEngine = LinuxNative.snapshot(),
     private val capabilities: KernelFeatureSnapshot = Platform.featureSnapshot,
+    private val ipcScope: LandlockIpcScope = LandlockIpcScope.NONE,
 ) {
+    init {
+        require(ipcScope == LandlockIpcScope.NONE || (processWide && fallback == Platform.FallbackBehavior.FAIL)) {
+            "Landlock IPC scoping requires process-wide application without fallback"
+        }
+    }
+
     var state: LandlockState = LandlockState.Uninitialized
         private set
 
@@ -355,7 +369,7 @@ internal class LandlockSession(
             .single() as LandlockInstallEffect.CreateRuleset
         NativeArena.ofConfined().use { arena ->
             val created = with(arena) {
-                Landlock.tryCreateRuleset(createRuleset.filesystemAccess, createRuleset.networkAccess, createRuleset.abi, native)
+                Landlock.tryCreateRuleset(createRuleset.filesystemAccess, createRuleset.networkAccess, createRuleset.abi, native, ipcScope)
             }
             return when (created) {
                 is LandlockFdOutcome.Err -> failNativeStep("landlock_create_ruleset", created.errno)

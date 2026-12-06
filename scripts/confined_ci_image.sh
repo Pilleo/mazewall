@@ -21,11 +21,15 @@ tag=mazewall-confined-ci:$stamp
 docker=(docker --host unix:///var/run/docker.sock)
 
 restore_image() {
-    local saved_stamp saved_digest saved_image extra digest
+    local record saved_digest saved_image digest
     [[ -f "$archive" && ! -L "$archive" && -f "$manifest" && ! -L "$manifest" ]] || return 1
-    read -r saved_stamp saved_digest saved_image extra < "$manifest" || return 1
-    [[ "$saved_stamp" == "$stamp" && "$saved_digest" =~ ^[0-9a-f]{64}$ &&
-        "$saved_image" =~ ^sha256:[0-9a-f]{64}$ && -z "$extra" ]] || return 1
+    # Three fixed-width ASCII fields, two spaces and one final newline.
+    [[ $(stat -c '%s' -- "$manifest") == 202 ]] || return 1
+    IFS= read -r -n 202 record < "$manifest" || return 1
+    [[ "$record" =~ ^([0-9a-f]{64})\ ([0-9a-f]{64})\ (sha256:[0-9a-f]{64})$ &&
+        "${BASH_REMATCH[1]}" == "$stamp" ]] || return 1
+    saved_digest=${BASH_REMATCH[2]}
+    saved_image=${BASH_REMATCH[3]}
     digest=$(sha256sum < "$archive") || return 1
     [[ ${digest%% *} == "$saved_digest" ]] || return 1
     "${docker[@]}" image load --input "$archive" >&2 || return 1

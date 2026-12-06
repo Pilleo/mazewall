@@ -476,7 +476,7 @@ subprojects {
             }
         }
     }
-    if (project.path.startsWith(":demos")) {
+    if (project.path == ":demos" || project.path.startsWith(":demos:")) {
         return@subprojects
     }
     // Grouping projects own lifecycle tasks, not fabricated Java/Kotlin source sets.
@@ -959,7 +959,7 @@ tasks.register("unitCheck") {
     )
     dependsOn(
         provider {
-            subprojects.filterNot { it.path.startsWith(":demos") }.flatMap { child ->
+            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
                 child.tasks.names
                     .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
                     .map { child.tasks.named(it) }
@@ -973,7 +973,7 @@ tasks.register("kernelCheck") {
     description = "Runs every module's privileged kernel-quality gate."
     dependsOn(
         provider {
-            subprojects.filterNot { it.path.startsWith(":demos") }.flatMap { child ->
+            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
                 child.tasks.names
                     .filter { it == "kernelCheck" }
                     .map { child.tasks.named(it) }
@@ -1170,7 +1170,27 @@ val verifySupportedApiSurface =
         group = "verification"
         description = "Rejects implementation packages and types from published Kotlin ABI snapshots"
         dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":lockdown:checkKotlinAbi", ":profiler:checkKotlinAbi")
+        val portalArtifacts = listOf("runtime", "codegen", "worker")
+        dependsOn(portalArtifacts.map { ":portals:$it:checkKotlinAbi" })
         val lockdownSnapshot = file("lockdown/api/lockdown.api")
+        val portalImplementationPackages =
+            listOf(
+                "io/mazewall/ffi/",
+                "io/mazewall/seccomp/",
+                "io/mazewall/enforcer/engine/",
+                "io/mazewall/profiler/engine/",
+                "java/lang/foreign/",
+            )
+        val supportedPlatformTypes =
+            setOf(
+                "io/mazewall/platform/lifecycle/Pid",
+                "io/mazewall/platform/lifecycle/SandboxedPath",
+                "io/mazewall/platform/syscall/Arch",
+                "io/mazewall/platform/syscall/SeccompAction",
+                "io/mazewall/platform/syscall/Syscall",
+            )
+        val portalRuntimeSnapshot = file("portals/runtime/api/runtime.api")
+        val portalLaunchPreparation = "io/mazewall/platform/process/JvmLaunchPreparation"
         val snapshots =
             mapOf(
                 file("enforcer/api/enforcer.api") to
@@ -1203,7 +1223,8 @@ val verifySupportedApiSurface =
                         "io/mazewall/ffi/",
                         "io/mazewall/seccomp/",
                     ),
-            )
+            ) +
+                portalArtifacts.associate { file("portals/$it/api/$it.api") to portalImplementationPackages }
         // Kotlin must emit a public JVM class for the internal Tier-E daemon main
         // method. It is an executable entry point, not a callable Kotlin API.
         val internalLauncher = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
@@ -1215,6 +1236,16 @@ val verifySupportedApiSurface =
                         val content = snapshot.readText().replace(internalLauncher, "")
                         forbiddenSymbols.filter(content::contains).map { "$snapshot exposes $it" }
                     }.toMutableList()
+            val platformTypePattern = Regex("""io/mazewall/platform/[\w/$]+""")
+            snapshots.keys.filterNot { it == lockdownSnapshot }.forEach { snapshot ->
+                val allowed = if (snapshot == portalRuntimeSnapshot) supportedPlatformTypes + portalLaunchPreparation else supportedPlatformTypes
+                platformTypePattern
+                    .findAll(snapshot.readText())
+                    .map { it.value.substringBefore('$') }
+                    .distinct()
+                    .filterNot { it in allowed }
+                    .forEach { violations.add("$snapshot exposes unsupported platform type $it") }
+            }
             val classDeclPattern = Regex("""^public\s+(?:final\s+|abstract\s+|open\s+)?(?:class|interface)\s+(\S+)""")
             lockdownSnapshot.readLines().forEach { line ->
                 val className = classDeclPattern.find(line)?.groupValues?.get(1)

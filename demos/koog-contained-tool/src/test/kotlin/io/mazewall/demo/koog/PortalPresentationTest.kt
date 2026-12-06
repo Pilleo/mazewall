@@ -7,7 +7,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
-import java.util.Comparator
 
 @Tag("presentation")
 @DisplayName("05 — Cross an explicit process boundary with a generated Koog tool")
@@ -22,11 +21,11 @@ class PortalPresentationTest {
     @Suppress("unused")
     fun portalBody() = runBlocking {
         val root = Files.createTempDirectory("mazewall-presentation-portal-")
-        try {
+        var retired = false
+        DemoWorkspace(root) { retired }.use {
             runPortalExample(root.resolve("worker-cache"))
+            retired = true
             println("NEXT: apply the same explicit contract to framework-managed operations and transactions.")
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
         }
     }
 }

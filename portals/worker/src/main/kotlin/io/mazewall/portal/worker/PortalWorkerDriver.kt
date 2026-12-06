@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMalformedPayloadException
@@ -48,8 +49,7 @@ internal class PortalWorkerDriver(
     fun run() {
         val primaryFailure = captureFailure(::serve)
         val cleanupFailure = captureFailure(transport::close)
-        if (primaryFailure != null) cleanupFailure?.takeIf { it !== primaryFailure }?.let(primaryFailure::addSuppressed)
-        val terminal = primaryFailure ?: cleanupFailure
+        val terminal = cleanupFailure?.let { CleanupFailures.merge(primaryFailure, it) } ?: primaryFailure
         if (terminal != null) throw terminal
     }
 

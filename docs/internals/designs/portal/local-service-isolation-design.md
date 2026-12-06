@@ -35,6 +35,40 @@ instance mode, policy profile, and worker artifact. Launch-specific classpath
 materialization belongs to the runtime and is deliberately not encoded into a
 service definition.
 
+The wire fingerprint includes explicit schema and codec versions. The generator
+hashes methods in signature order and preserves payload order within each
+method, including record components and nested generic shapes. Enum constant
+names and their declaration order enter the fingerprint. Declared exception
+binary names are sorted before hashing. Declaration reordering does not change
+the fingerprint, while adding, removing, or renaming an exception does. The
+fingerprint describes the generated wire contract. The bundle digest separately
+identifies the executable contents.
+
+Regenerate the host and worker together when a schema changes. The worker
+compares its packaged manifests against the launch generation before
+constructing guest services or publishing readiness.
+
+### Receiver-owned decode shapes
+
+The resolved method has two directional shapes. The worker's `Request` shape
+fixes parameter order, capability slots, and the fields to read. The host's
+`Response` shape fixes the result and permits no capability slots. Failure
+frames use the existing bounded remote-error envelope. `portalDescribe`
+reports the receiver and message kind beside the corresponding shape. Both
+generated callers and dispatchers use the same resolved shapes and existing
+schema fingerprint.
+
+A nullable top-level slot has an explicit boolean presence value. Each required
+slot is positional. Enum slots resolve names only within the enum declared by
+the local contract. The reader applies its existing frame, value and collection
+limits. The broker supplies the active reply budget from local configuration.
+Both receivers require complete consumption before invoking generated DTO
+construction. This also applies when two request arguments share the same DTO
+class. The receive operation selects constructors at generation from the
+resolved shape. Application constructor behavior and parser property ownership
+still require the separate qualification described in the
+[receiver trust contract](../portal-design.md#receiver-side-trust-contract).
+
 ## Worker bundles
 
 The host supplies each named worker artifact as a `PortalWorkerArtifact`: a
@@ -53,26 +87,50 @@ symbolic links; an application-controlled redirect is a startup failure.
 
 `policyProfile` is resolved by the host's `PortalRuntimeConfig.workerProfiles`
 registry before any worker is spawned. A profile may declare an explicit JVM
-heap maximum, a cgroup v2 memory maximum, and a cgroup v2 CPU quota/period. A
-memory-limited profile must reserve at least 32 MiB above its heap maximum for
-JVM non-heap memory.
+heap maximum, a cgroup v2 memory maximum, a cgroup v2 CPU quota/period, and a
+cgroup v2 task maximum (`maxTasks`). The task limit counts Linux tasks,
+including JVM platform threads. A memory-limited profile must reserve at least
+32 MiB above its heap maximum for JVM non-heap memory.
 
-Every manifest profile must resolve. A profile with CPU or memory limits also
+The profile can also declare per-device block I/O rates and a process open-file ceiling
+through `PortalWorkerResourceLimits`. Block-I/O rates apply to the supplied Linux
+major/minor devices. The kernel throttles accounted operations and permits temporary
+bursts. Mount and filesystem configuration controls writeback attribution. Socket
+traffic is governed by the IPC and network policies.
+
+Every manifest profile must resolve. A profile with CPU, memory, task, or block I/O limits also
 requires an application-supplied delegated cgroup v2 root. Portal validates the
 requested controllers, creates a runtime-owned child cgroup, writes limits,
 and attaches the worker PID before it can publish READY or construct guest
 services. Broker launches carry a required session/PID parent authorization frame;
 the child waits for it before containment and guest initialization. The parent sends
-it only after cgroup setup succeeds. Missing delegation, unsupported controllers, or cgroup write failure
+it only after cgroup setup succeeds. Linux allows migration into a cgroup even if
+the resulting task count exceeds `pids.max`, so the broker checks `pids.current`
+immediately after attachment and rejects over-limit launches before authorization.
+The deployment's parent cgroup governs JVM bootstrap before attachment.
+Missing delegation, unsupported controllers, or cgroup write failure
 are startup failures; Portal never falls back to an unbounded worker.
+
+For an open-file ceiling, the trusted worker bootstrap lowers both soft and hard
+`RLIMIT_NOFILE` without increasing either inherited limit. The broker and worker
+check the applied ceilings, descriptor numbers and absence of permitted
+`CAP_SYS_RESOURCE`. Both sides bind the observed ceilings to the same parent
+authorization and readiness identity. The deployment supplies any limit needed
+before the JVM reaches worker bootstrap.
+
+For aggregate admission within one runtime, `PortalRuntime.open(config, budget)`
+rejects a process or configured-memory budget violation before any broker is acquired.
+`config.capacityPlan()` counts all configured groups, including lazy ones. Use
+parent cgroup limits for budgets shared across runtimes and for bootstrap charges.
 
 The parent session/PID acknowledgement is distinct from final readiness. The host captures
 the verified artifact and actual ordered classpath-content generation, exact isolation-group
 manifest generation and JVM runtime identity before launch. The child measures its own
 classpath, artifact and defining-loader manifests and rejects a changed requested generation
 before guest construction. It then installs and validates the actual required receipt
-(new process-wide Seccomp and Landlock stages, no fallback, exact static baseline policy),
-constructs the group dispatcher and sends a strict bounded format-2 socket ready record.
+(new process-wide Seccomp and Landlock stages, fresh Landlock signal scope, no
+fallback, exact static baseline policy), constructs the group dispatcher and sends
+a strict bounded format-2 or format-3 socket ready record for the launch mode.
 The host requires the exact session, child PID, protocol and measured generation plus
 required protection, checked operator launch-contract and parent resource evidence under
 the existing startup deadline. Stdout READY cannot
@@ -95,8 +153,10 @@ threads under its budget and retains ownership while either remains alive.
 
 Profiles do not vary the process sandbox in this release. Every worker retains
 the existing fail-closed JVM filesystem allowlist, process-creation denial, and
-network denial. Per-profile readable paths and arbitrary syscall policies remain
-deferred.
+network denial, and cross-process inspection denial. See the
+[Portal launch and worker baseline](../enforcer/process-portal-design.md)
+for the release boundary. Per-profile readable paths and arbitrary syscall
+policies remain deferred.
 
 ## Diagnostics and failure evidence
 
@@ -184,6 +244,10 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
 
 - The host resolves generated stubs only. It must neither initialize nor
   construct a guest implementation.
+- Newly generated host stubs and worker dispatchers carry the wire schema
+  identity used by the manifest. The host checks its stub before acquiring a
+  broker. The worker checks its dispatcher before constructing services.
+  Regenerate both artifacts to enable these checks on older bundles.
 - The worker verifies its manifest and generated dispatcher after containment
   installs and before it publishes readiness. It constructs each generated
   service through the worker-local registry once per isolation group, then
@@ -205,9 +269,13 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
   complete payload consumption (`requireExhausted()`) before service entry and
   before worker-slot release/result delivery, raising `PortalMalformedPayloadException` distinctly
   from completed business exceptions and trusted DTO constructor validation. Host stubs run
-  wire validation under `ProcessBroker.invokeValidated` while the worker checkout remains
-  exclusively owned, deferring trusted host DTO constructors until after wire exhaustion so corrupt
-  responses always retire the exact offending worker and terminally lose `STATEFUL_SINGLETON` groups.
+  wire validation inside the broker while the worker checkout remains
+  exclusively owned. A wire validation failure retires the exact offending worker
+  and terminally loses a `STATEFUL_SINGLETON` group. Generated result DTOs
+  and record values in collections use deferred construction. New contracts use
+  built-in value scalars as map keys and reject unqualified keys at generation.
+  New clients propagate bounded remote-error envelopes for declared and
+  undeclared worker failures. Regenerate older stubs to adopt these rules.
 - Generated host stubs (`ProcessBroker.newRequestWriter()`) and worker dispatchers
   (`PortalRequestWriter.forReply()`) stream into the shared bounded `PortalRequestWriter`,
   enforcing configured request/reply byte limits (`PortalFrame.MAX_PAYLOAD` or broker/scoped limits
@@ -215,6 +283,41 @@ preserved. Broker process/native retirement continues to use its own lifecycle.
   (`PortalCodec.MAX_COLLECTION_ELEMENTS = 16_384`), and aggregate element-traversal budgets with
   checked `Long` arithmetic before buffer allocation, growth, or further element traversal (and
   counting resize, trim, and snapshot scratch buffers in the writer's peak allocation budget).
+
+### Host reply accounting
+
+The broker reserves capacity before worker checkout and dispatch, alongside
+existing call admission. Each call reserves four times the configured response
+limit for receive copies and eight times that limit plus 32 MiB for decode
+storage and generated reconstruction. The group ceiling is 256 MiB and the
+shared runtime ceiling is 512 MiB in accounting units. At the default 8 MiB
+response limit this admits two concurrent replies per group and four per runtime.
+Set a lower `maxResponseBytes` for operations that deliver smaller results.
+Capacity exhaustion reports `NOT_STARTED`.
+
+The channel checks the frame length before reading the body. The reply reader
+charges primitive operations, context storage, byte and UTF-8 copies, and
+collection storage before using those resources. The collection charge includes
+temporary entries, deferred closures and the final collection, alongside the
+independent aggregate element limit. New generated schemas allow at most
+32 nested edges. The work meter applies a quadratic charge to decimal parsing
+and limits reply decimal text to 4,096 encoded bytes.
+
+The reservation spans receive, generated wire validation, and generated
+materialization for new stubs and bound operations. Wire validation still owns
+the worker checkout. DTO construction runs after the worker leaves that checkout.
+An unwind on failure or cancellation returns capacity when the thread leaves
+the scope. A cancellation result alone does not release an active reservation.
+Older generated synchronous stubs retain wire validation accounting and need
+regeneration to hold the reservation across deferred construction.
+
+The application owns the result after return or publication. Caller-retained
+results and allocations inside arbitrary application callbacks are outside this
+accounting. Callback qualification is a separate receiver requirement. Treat
+the budget as conservative admission accounting. Measure host headroom under
+representative overlapping replies using process RSS, JVM heap/GC telemetry
+and native memory telemetry where enabled. A JVM deadline cannot stop arbitrary
+application code.
 
 ## Initial service modes
 

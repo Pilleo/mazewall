@@ -26,7 +26,7 @@ final class RootVerificationFunctionalTest {
                     repositories { maven { url = uri(rootDir.resolve("empty-plugin-repository")) } }
                 }
                 rootProject.name = "root-verification-fixture"
-                include(":integrations:spring:java-leaf", ":integrations:spring:starter", ":integrations:koog", ":core", ":portals:leaf")
+                include(":integrations:spring:java-leaf", ":integrations:spring:starter", ":integrations:koog", ":core", ":portals:leaf", ":demosupport")
                 """);
             write(fixture, "gradle/libs.versions.toml",
                 Files.readString(repository.resolve("gradle/libs.versions.toml")));
@@ -175,10 +175,17 @@ final class RootVerificationFunctionalTest {
                 }
                 """);
             write(fixture, "portals/build.gradle.kts", "plugins { base }\n");
+            write(fixture, "demosupport/build.gradle.kts", "plugins { `java-library` }\n");
+            write(fixture, "demosupport/src/main/java/io/mazewall/Support.java", """
+                package io.mazewall;
+                public final class Support {
+                    public static boolean available() { return true; }
+                }
+                """);
 
             prepareFixtureDependencies(fixtureRunner(fixture, fixtureTestKit).withPluginClasspath());
             BuildResult selected = run(fixture, fixtureTestKit, false,
-                ":integrations:build", ":core:build", ":portals:build", ":unitCheck", ":kernelCheck",
+                ":integrations:build", ":core:build", ":portals:build", ":demosupport:build", ":unitCheck", ":kernelCheck",
                 ":integrations:spring:java-leaf:verifyCoverageSelection");
             assertQuality(selected);
             Path combined = fixture.resolve("integrations/spring/java-leaf/build/reports/jacoco/jacocoCombinedReport/jacocoCombinedReport.xml");
@@ -400,7 +407,7 @@ final class RootVerificationFunctionalTest {
 
     private static void assertQuality(BuildResult result) {
         outcome(result, ":integrations:spring:java-leaf:test", TaskOutcome.SUCCESS);
-        for (String leaf : List.of(":integrations:spring:java-leaf", ":integrations:koog", ":core", ":portals:leaf")) {
+        for (String leaf : List.of(":integrations:spring:java-leaf", ":integrations:koog", ":core", ":portals:leaf", ":demosupport")) {
             outcome(result, leaf + ":spotbugsMain", TaskOutcome.SUCCESS);
             for (String task : List.of("build", "check", "unitCheck", "kernelCheck")) {
                 if (result.task(leaf + ":" + task) == null) {
@@ -410,6 +417,12 @@ final class RootVerificationFunctionalTest {
         }
         for (String leaf : List.of(":integrations:koog", ":core", ":portals:leaf")) {
             outcome(result, leaf + ":detektMain", TaskOutcome.SUCCESS);
+        }
+        for (String nonKotlin : List.of(":integrations", ":integrations:spring", ":integrations:spring:java-leaf",
+                ":integrations:spring:starter", ":portals", ":demosupport")) {
+            if (result.task(nonKotlin + ":detektMain") != null) {
+                throw new AssertionError("Unexpected Kotlin analysis in " + nonKotlin);
+            }
         }
     }
 

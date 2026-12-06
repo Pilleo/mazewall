@@ -24,7 +24,10 @@ internal class GradleSourceInventory(directory: Path, environment: Map<String, S
         val failures = mutableListOf<String>()
         for (path in paths) {
             try {
-                val source = Files.readString(resolve(path.toString()).path)
+                val resolved = resolve(path.toString()).path
+                val attributes = Files.readAttributes(resolved, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                require(attributes.isRegularFile) { "expected a regular Gradle source file" }
+                val source = Files.readString(resolved)
                 val lines = source.lines()
                 GradleSourceGuard.findings(source, path.toString().endsWith(".gradle")).forEach { line ->
                     failures.add("Eager Gradle configuration resolution: $path:$line: ${lines[line - 1].trim()}")

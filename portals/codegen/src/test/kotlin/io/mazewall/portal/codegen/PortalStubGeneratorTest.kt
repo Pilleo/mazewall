@@ -22,15 +22,35 @@ import io.mazewall.portal.codegen.testapi.ValidPojoService
 import io.mazewall.portal.codegen.testapi.WrongReaderPojoService
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import kotlin.io.path.createTempDirectory
 
 class PortalStubGeneratorTest {
+    @Test
+    fun `host stubs expose typed operation descriptors alongside synchronous methods`() {
+        val sources = PortalStubGenerator.generate(ResolvedPortalContract.compile(SampleGreeter::class.java))
+        val stub = sources.hostStub.toString()
+        assertTrue("PortalOperation<SampleGreeter, String, String>" in stub, stub)
+        assertTrue("GREET_OPERATION" in stub, stub)
+        assertFalse("GREET_OPERATION" in sources.workerDispatcher.toString(), sources.workerDispatcher.toString())
+    }
+
+    @Test
+    fun `generated host and worker carry the resolved wire schema identity`() {
+        val schema = ResolvedPortalContract.compile(SampleGreeter::class.java)
+        val sources = PortalStubGenerator.generate(schema)
+        val expected = "@PortalGeneratedContract(\"${PortalWireSchema.fingerprint(schema)}\")"
+        assertTrue(expected in sources.hostStub.toString(), sources.hostStub.toString())
+        assertTrue(expected in sources.workerDispatcher.toString(), sources.workerDispatcher.toString())
+    }
+
     @Test
     fun `nested services receive distinct loadable generated names`() {
         val first = PortalStubGenerator.generate(FirstOuter.NestedService::class.java)
@@ -97,7 +117,8 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("ProcessBroker"))
         assertTrue(stub.contains("broker.invoke"))
         assertTrue(stub.contains("PortalMethod.Generated"))
-        assertTrue(stub.contains("broker.newRequestWriter()"), stub)
+        assertTrue(stub.contains("broker.invokeEncoded("), stub)
+        assertFalse(stub.contains("broker.newRequestWriter()"), stub)
         assertTrue(stub.contains("writer.string("), stub)
         assertFalse(stub.contains("PortalCodec.concat("), stub)
         assertTrue(stub.contains("GREET_METHOD_ID"))
@@ -146,7 +167,7 @@ class PortalStubGeneratorTest {
         val files = PortalStubGenerator.generate(SampleGeom::class.java)
         val stub = files.single { it.name == "SampleGeomPortalStub" }.toString()
         assertTrue(stub.contains("p.x") || stub.contains("writer.int("))
-        assertTrue(stub.contains("broker.newRequestWriter()"))
+        assertTrue(stub.contains("broker.invokeEncoded("), stub)
         assertFalse(stub.contains("PortalCodec.concat("))
     }
 
@@ -156,6 +177,8 @@ class PortalStubGeneratorTest {
         val stub = files.single { it.name == "SampleFdPortalStub" }.toString()
         val dispatcher = files.single { it.name == "SampleFdPortalDispatcher" }.toString()
         assertTrue(stub.contains("broker.invoke"))
+        assertTrue(Regex("""PortalOperation<SampleFd, (?:Capability\.)?ReadFd, Int>""").containsMatchIn(stub), stub)
+        assertTrue("grants = { argument -> listOf(argument) }" in stub, stub)
         assertFalse(stub.contains("string(fd)"))
         assertTrue(dispatcher.contains("Capability slot 0: fd"), dispatcher)
     }
@@ -178,6 +201,18 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("writer.inputSnapshot(source, 64)"), stub)
         assertFalse(stub.contains("PortalInputSnapshot.capture("), stub)
         assertTrue(dispatcher.contains("reader.bytes().inputStream()"), dispatcher)
+    }
+
+    @Test
+    fun `host callback is rejected at generate time`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalStubGenerator.generate(HostCallbackService::class.java)
+        }
+        assertTrue(failure.message.orEmpty().contains("java.lang.Runnable"))
+    }
+
+    interface HostCallbackService {
+        fun run(callback: Runnable): Int
     }
 
     @Test
@@ -205,15 +240,34 @@ class PortalStubGeneratorTest {
     }
 
     @Test
-    fun `declared exceptions are the only remote exceptions mapped by a host stub`() {
+    fun `generated host calls preserve the remote error envelope for declared application exceptions`() {
         val stub =
             PortalStubGenerator
                 .generate(DeclaredExceptionService::class.java)
                 .single { it.name == "DeclaredExceptionServicePortalStub" }
                 .toString()
 
-        assertTrue(stub.contains("catch (remote: PortalRemoteCallException)"), stub)
-        assertTrue(stub.contains("PortalDeclaredExceptionMapper.rethrow(remote, arrayOf(InvalidDocument::class.java))"), stub)
+        assertTrue(stub.contains("_OPERATION"), stub)
+        assertFalse(stub.contains("PortalDeclaredExceptionMapper"), stub)
+        assertFalse(stub.contains("InvalidDocument::class"), stub)
+    }
+
+    @JvmRecord
+    data class StructuredKey(
+        val value: String,
+    )
+
+    interface StructuredKeyService {
+        fun lookup(): Map<StructuredKey, String>
+    }
+
+    @Test
+    fun `structured map keys fail contract generation with the key path`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalStubGenerator.generate(StructuredKeyService::class.java)
+        }
+        assertTrue(failure.message.orEmpty().contains("return.{key}"), failure.message)
+        assertTrue(failure.message.orEmpty().contains("map key"), failure.message)
     }
 
     @Test
@@ -224,6 +278,8 @@ class PortalStubGeneratorTest {
 
         assertTrue(stub.contains("override fun echo(s: String)"), stub)
         assertTrue(stub.contains("override fun echo(n: Int)"), stub)
+        assertTrue("PortalOperation<Overloads, String, String>" in stub, stub)
+        assertTrue("PortalOperation<Overloads, Int, String>" in stub, stub)
         assertTrue(dispatcher.contains("ECHO_METHOD_ID"), dispatcher)
         assertTrue(dispatcher.contains("ECHO_METHOD_ID_"), dispatcher)
     }
@@ -249,7 +305,9 @@ class PortalStubGeneratorTest {
         val methods = schema.methods as MutableList<PortalMethodSchema>
         assertThrows(UnsupportedOperationException::class.java) { methods.clear() }
         @Suppress("UNCHECKED_CAST")
-        val parameters = schema.methods.first { it.method.name == "payload" }.parameters as MutableList<PortalParameterSchema>
+        val parameters = schema.methods
+            .first { it.method.name == "payload" }
+            .request.parameters as MutableList<PortalParameterSchema>
         assertThrows(UnsupportedOperationException::class.java) { parameters.clear() }
     }
 
@@ -260,7 +318,7 @@ class PortalStubGeneratorTest {
                 .generate(InheritedService::class.java)
                 .single { it.name == "InheritedServicePortalStub" }
                 .toString()
-        assertTrue(stub.contains("val payload_"), stub)
+        assertTrue(stub.contains("writer.string(payload)"), stub)
         assertTrue(stub.contains("val reader_"), stub)
         assertTrue(stub.contains("result_ ->"), stub)
     }
@@ -279,7 +337,9 @@ class PortalStubGeneratorTest {
     @Test
     fun `Kotlin data class readers are modeled and emitted as property access`() {
         val method = PortalServiceSchema.compile(KotlinDataDtoService::class.java).methods.single()
-        val kind = method.parameters.single().kind as BoundaryTypes.Kind.RecordT
+        val kind = method.request.parameters
+            .single()
+            .kind as BoundaryTypes.Kind.RecordT
         assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =
@@ -296,7 +356,9 @@ class PortalStubGeneratorTest {
     @Test
     fun `Kotlin JVM records use record component accessors`() {
         val method = PortalServiceSchema.compile(KotlinJvmRecordDtoService::class.java).methods.single()
-        val kind = method.parameters.single().kind as BoundaryTypes.Kind.RecordT
+        val kind = method.request.parameters
+            .single()
+            .kind as BoundaryTypes.Kind.RecordT
         assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =
@@ -413,11 +475,7 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("reader.map("), stub)
         assertTrue(stub.contains("reader.inContext(\"label\")"), stub)
         assertTrue(stub.contains("({ StrictDto("), stub)
-        assertTrue(stub.contains("return build()"), stub)
-        assertTrue(
-            stub.indexOf("reader.requireExhausted()") < stub.indexOf("return build()"),
-            stub,
-        )
+        assertTrue(stub.contains("broker.invokeReconstructed("), stub)
     }
 
     @Test
@@ -448,6 +506,97 @@ class PortalStubGeneratorTest {
                 assertTrue(Files.readString(parentSentinel) == "old-parent")
                 assertTrue(Files.readString(childSentinel) == "old-child")
             }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `publisher restores dangling output links on rollback and retires their successful backups`() {
+        val root = createTempDirectory("portal-publisher-links-")
+        try {
+            val missing = root.resolve("missing-target")
+            val destination = Files.createSymbolicLink(root.resolve("previous-output"), missing)
+            val stage = Files.writeString(root.resolve("staged-output"), "new-output")
+            val laterStage = Files.writeString(root.resolve("staged-later"), "new-later")
+            val failure = IOException("later publication refused")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = listOf(stage to destination, laterStage to root.resolve("later-output")),
+                    moveDirectory = { from, to ->
+                        if (from == laterStage) throw failure
+                        Files.move(from, to, ATOMIC_MOVE)
+                    },
+                )
+            }
+            assertSame(failure, thrown)
+            assertTrue(Files.isSymbolicLink(destination))
+            assertTrue(Files.readSymbolicLink(destination) == missing)
+
+            val replacement = Files.writeString(root.resolve("staged-replacement"), "replacement")
+            GeneratedOutputPublisher.publish(listOf(replacement to destination))
+            assertTrue(Files.readString(destination) == "replacement")
+            assertFalse(Files.exists(missing))
+            Files.list(root).use { paths ->
+                assertFalse(paths.anyMatch { ".backup-" in it.fileName.toString() })
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `publisher retains the same failure and rolls back earlier outputs`() {
+        val root = createTempDirectory("portal-publisher-repeated-failure-")
+        try {
+            val first = dirWithFile(root.resolve("first"), "old", "first")
+            val last = dirWithFile(root.resolve("last"), "old", "last")
+            val firstStage = dirWithFile(root.resolve("stage-first"), "new", "first")
+            val lastStage = dirWithFile(root.resolve("stage-last"), "new", "last")
+            val failure = IOException("publication and rollback refused")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = listOf(firstStage to first, lastStage to last),
+                    moveDirectory = { from, to ->
+                        if (from == lastStage || (to == last && ".backup-" in from.fileName.toString())) throw failure
+                        Files.move(from, to)
+                    },
+                )
+            }
+            assertSame(failure, thrown)
+            assertTrue(thrown.suppressed.isEmpty())
+            assertTrue(Files.readString(first.resolve("old")) == "first")
+            assertFalse(Files.exists(first.resolve("new")))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `publisher records the same rollback exception only once`() {
+        val root = createTempDirectory("portal-publisher-duplicate-failure-")
+        try {
+            val outputs = (1..3).map { index ->
+                dirWithFile(root.resolve("stage-$index"), "new", "$index") to dirWithFile(root.resolve("output-$index"), "old", "$index")
+            }
+            val publishFailure = IOException("last publication refused")
+            val rollbackFailure = IOException("rollback refused twice")
+
+            val thrown = assertThrows(IOException::class.java) {
+                GeneratedOutputPublisher.publish(
+                    outputs = outputs,
+                    moveDirectory = { from, to ->
+                        if (from == outputs.last().first) throw publishFailure
+                        if (".backup-" in from.fileName.toString() && to != outputs.first().second) throw rollbackFailure
+                        Files.move(from, to)
+                    },
+                )
+            }
+            assertSame(publishFailure, thrown)
+            assertSame(rollbackFailure, thrown.suppressed.single())
+            assertTrue(Files.readString(outputs.first().second.resolve("old")) == "1")
         } finally {
             root.toFile().deleteRecursively()
         }

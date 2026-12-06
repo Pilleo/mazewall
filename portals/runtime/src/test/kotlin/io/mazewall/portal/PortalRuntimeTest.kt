@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -21,6 +22,16 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class PortalRuntimeTest {
+    @Test
+    fun `explicit baseline configuration selects only the strict portal compute profile`() {
+        val config = PortalRuntimeConfig.loadBaseline(javaClass.classLoader)
+        val launch = config.launchProfiles.getValue("portal-compute").contract()
+        assertEquals(mapOf("portal-compute" to PortalWorkerProfile()), config.workerProfiles)
+        assertEquals(setOf("portal-compute"), config.requiredLaunchProfiles)
+        assertEquals(true, launch.requiresStrictDescriptors)
+        assertEquals(PortalRuntimeLimits(), config.limits)
+    }
+
     interface MissingService
 
     interface OverloadedObjectService {
@@ -47,26 +58,36 @@ class PortalRuntimeTest {
         val manifests = mutableListOf(manifest)
         val profile = PortalWorkerProfile()
         val profiles = mutableMapOf("restricted" to profile)
-        val artifacts = mutableMapOf(
-            "worker" to PortalWorkerArtifact(
-                java.nio.file.Path
-            .of("/tmp/worker.zip"),
-                "a".repeat(64),
-            ),
+        val artifact = PortalWorkerArtifact(Path.of("/tmp/worker.zip"), "a".repeat(64))
+        val artifacts = mutableMapOf("worker" to artifact)
+        val launch = PortalLaunchProfile.strict()
+        val launchProfiles = mutableMapOf("restricted" to launch)
+        val requiredLaunchProfiles = mutableSetOf("restricted")
+        val config = PortalRuntimeConfig(
+            manifests,
+            artifacts,
+            workerProfiles = profiles,
+            launchProfiles = launchProfiles,
+            requiredLaunchProfiles = requiredLaunchProfiles,
         )
-        val config = PortalRuntimeConfig(manifests, artifacts, workerProfiles = profiles)
         manifests.clear()
-        profiles.clear()
-        artifacts.clear()
+        profiles["restricted"] = PortalWorkerProfile(maxTasks = 128)
+        artifacts["worker"] = artifact.copy(sha256 = "b".repeat(64))
+        launchProfiles["restricted"] = PortalLaunchProfile()
+        requiredLaunchProfiles.clear()
         assertEquals(listOf(manifest), config.manifests)
         assertEquals(profile, config.profile(manifest))
-        assertEquals(setOf("worker"), config.workerArtifacts.keys)
+        assertEquals(artifact, config.workerArtifacts.getValue("worker"))
+        assertEquals(launch, config.launchProfile(manifest))
+        assertEquals(setOf("restricted"), config.requiredLaunchProfiles)
     }
 
     @Test
-    fun `overlapping stateful invocation rejects before body entry and cannot pass terminal loss`() {
+    fun `stateful admission and terminal loss apply across services in the same group`() {
         val gate = PortalStatefulInvocationGate()
         val manifest = sampleManifest("worker")
+        val sameGroup = manifest.copy(serviceId = PortalServiceId("second"))
+        val otherGroup = sameGroup.copy(isolationGroup = "independent")
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val extraCalls = AtomicInteger()
@@ -80,13 +101,16 @@ class PortalRuntimeTest {
                     }
                 }
                 check(entered.await(5, TimeUnit.SECONDS))
-                val refused = assertThrows(PortalCallException::class.java) { gate.invoke(manifest) { extraCalls.incrementAndGet() } }
+                val refused = assertThrows(PortalCallException::class.java) { gate.invoke(sameGroup) { extraCalls.incrementAndGet() } }
                 assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
                 assertEquals(0, extraCalls.get())
+                assertEquals("independent", gate.invoke(otherGroup) { "independent" })
                 release.countDown()
                 assertThrows(java.util.concurrent.ExecutionException::class.java) { active.get(5, TimeUnit.SECONDS) }
-                assertThrows(PortalStateLostException::class.java) { gate.invoke(manifest) { extraCalls.incrementAndGet() } }
+                assertThrows(PortalStateLostException::class.java) { gate.invoke(sameGroup) { extraCalls.incrementAndGet() } }
                 assertEquals(0, extraCalls.get())
+                assertEquals(PortalServiceHealthState.STATE_LOST, gate.health(sameGroup).state)
+                assertEquals(PortalServiceHealthState.AVAILABLE, gate.health(otherGroup).state)
             } finally {
                 release.countDown()
             }
@@ -101,6 +125,23 @@ class PortalRuntimeTest {
 
         assertThrows(PortalRuntimeClosedException::class.java) {
             runtime.get(MissingService::class.java)
+        }
+    }
+
+    @Test
+    fun `missing generated stub reports not started and leaves the group unacquired`() {
+        val manifest = sampleManifest("worker")
+        val config = PortalRuntimeConfig(
+            manifests = listOf(manifest),
+            workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
+        )
+        PortalRuntime.open(config).use { runtime ->
+            val failure = assertThrows(PortalCallException::class.java) {
+                runtime.get(MissingService::class.java, manifest.serviceId)
+            }
+            assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
+            val health = runtime.health().single()
+            assertEquals(PortalWorkerLifecycleState.NOT_STARTED, health.lastWorkerLifecycle.state)
         }
     }
 

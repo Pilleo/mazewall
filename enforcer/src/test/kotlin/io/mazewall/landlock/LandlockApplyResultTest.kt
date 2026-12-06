@@ -8,8 +8,10 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.*
@@ -25,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
@@ -238,6 +242,62 @@ class LandlockApplyResultTest {
         assertContains(rejected.reason, "ABI v8")
         assertContains(rejected.reason, "LANDLOCK_RESTRICT_SELF_TSYNC")
         assertTrue(!rejected.reason.contains("Linux 7.0"))
+    }
+
+    @ParameterizedTest
+    @CsvSource("false,0,true", "true,2,true", "true,2,false")
+    fun `scope reaches the kernel and TSYNC rejection supplies no proof`(
+        scopeSignals: Boolean,
+        expectedMask: Long,
+        acceptRestriction: Boolean,
+    ) {
+        Platform.setProvider(MockPlatformProvider().apply { mockLandlockAbiVersion = 8 })
+        val calls = mutableListOf<String>()
+        val engine = object : MockNativeEngine() {
+            override fun syscall(
+                nr: Long,
+                a1: NativeArg,
+                a2: NativeArg,
+                a3: NativeArg,
+                a4: NativeArg,
+                a5: NativeArg,
+                a6: NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                when (nr) {
+                    NativeConstants.LANDLOCK_CREATE_RULESET_NR -> {
+                        assertEquals(expectedMask, LandlockRulesetAttrSegment(assertIs<NativeArg.MemoryArg>(a1).value.unwrap).getScoped())
+                        assertEquals(NativeArg.LongArg(24), a2)
+                        calls.add("create")
+                        LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(42).testAcquisition()
+                    }
+                    NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> {
+                        assertEquals(NativeArg.LongArg(8), a2)
+                        calls.add("restrict")
+                        if (acceptRestriction) {
+                            LinuxNative.SyscallResult.Success(0L)
+                        } else {
+                            LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1)
+                        }
+                    }
+                    else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                }
+        }
+
+        val result = LandlockSession(
+            processWide = true,
+            onRestrictionApplied = { calls.add("applied") },
+            fallback = Platform.FallbackBehavior.FAIL,
+            native = engine,
+            ipcScope = if (scopeSignals) LandlockIpcScope.SIGNALS else LandlockIpcScope.NONE,
+        ).tryApplyRuleset()
+
+        if (acceptRestriction) {
+            assertIs<LandlockApplyResult.Applied>(result)
+            assertEquals(listOf("create", "restrict", "applied"), calls)
+        } else {
+            assertEquals(NativeConstants.EPERM, assertIs<LandlockApplyResult.Rejected>(result).errno)
+            assertEquals(listOf("create", "restrict"), calls)
+        }
     }
 
     @Test

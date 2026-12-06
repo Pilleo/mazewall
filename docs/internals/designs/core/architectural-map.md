@@ -63,8 +63,8 @@ Mazewall operates in Tiers. An agent must know which Tier a change affects.
 
 - **Tier 1 (Process-Wide):** Applied via `installOnProcess`. Uses `TSYNC`.
     - *Constraint:* Preserve the process-wide JVM-safe baseline and surface synchronization failures; see the [containment design](../enforcer/containment-design.md).
-- **Tier 2 (Thread-Scoped):** Applied via `wrap()` or `installOnCurrentThread`.
-    - *Boundary:* Other threads do not acquire these restrictions merely by sharing the JVM. Thread-scoped containment is not a complete native ACE boundary; retain Tier 1 or use a separate process.
+- **Tier 2 (Thread-Scoped):** Prepare a domain with `ManagedRuntime.prepare(policy, limits)` and invoke synchronous work with `Mazewall.callContained`. Advanced callers can install explicitly with `installOnCurrentThread` on a dedicated platform thread they own.
+    - *Boundary:* Workers share the process heap and descriptor table. Other executors retain their own restrictions, including the process-wide baseline. Use a separate process when the operation must be isolated from the host address space.
 - **Tier S Profiling:** Uses an out-of-process `USER_NOTIF` daemon on trusted diagnostic workloads.
     - *Boundary:* Tracee-memory inspection needs the appropriate ptrace authorization. The caller installs NEW_LISTENER and optional TSYNC in separate calls; typed inspection failures remain incomplete evidence.
 
@@ -174,7 +174,7 @@ source compatibility.
 |---------|----------------|--------------------|
 | **JVM Hangs on Startup** | Blocked critical syscall (futex, clone). | Check `BpfFilter.jvmCriticalNrs`. |
 | **Profiler coverage has missing or partial paths** | Denied memory read, missing operand, unresolved dirfd, or truncated string. | Inspect `ProfilingCoverage.pathFailures` and `SyscallPathResolver`; do not infer completeness from the paths list. |
-| **"IllegalStateException: Already restricted"** | Redundant Landlock application on pooled thread. | Check `StateRegistries` usage in `wrap()`. |
+| **Landlock installation rejects a reused thread** | The thread already has irreversible restrictions. | Check the installation receipt and use a dedicated owned worker generation. |
 | **E2BIG on Landlock install** | Exceeded Landlock domain nesting limit (max 16). | Investigate stacked policy logic in `FilterInstallationPlanner`. |
 
 ## 7. Core Architectural Paradigms & Patterns

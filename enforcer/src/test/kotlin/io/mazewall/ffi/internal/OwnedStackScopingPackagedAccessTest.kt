@@ -713,11 +713,10 @@ class OwnedStackScopingPackagedAccessTest {
             }
             assertTrue(descendants.none { it.isAlive }, "observed child descendant still alive")
             println("MANAGED_CHILD_REAPED pid=${child.pid()} exit=${child.exitValue()} observedDescendants=${descendants.size} pumpAlive=${pump.isAlive}")
-            return output.toString()
         } catch (failure: Throwable) {
             primary = failure
-            throw failure
-        } finally {
+        }
+        run {
             try {
                 if (child.isAlive) {
                     child.destroyForcibly()
@@ -727,6 +726,7 @@ class OwnedStackScopingPackagedAccessTest {
                 assertFalse(child.isAlive, "child still alive after teardown")
                 assertFalse(pump.isAlive, "output pump still running after teardown")
             } catch (teardown: Throwable) {
+                if (teardown is InterruptedException) Thread.currentThread().interrupt()
                 val failure = primary
                 if (failure == null) throw teardown
                 try {
@@ -751,5 +751,7 @@ class OwnedStackScopingPackagedAccessTest {
                 }
             }
         }
+        primary?.let { throw it }
+        return output.toString()
     }
 }

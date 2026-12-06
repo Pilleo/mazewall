@@ -1,0 +1,94 @@
+public abstract interface class io/mazewall/portal/codegen/PortalCodegenConventionsExtension : io/mazewall/portal/codegen/PortalCodegenExtension {
+	public abstract fun getServices ()Lorg/gradle/api/NamedDomainObjectContainer;
+	public abstract fun services (Lorg/gradle/api/Action;)V
+}
+
+public abstract interface class io/mazewall/portal/codegen/PortalCodegenExtension {
+	public abstract fun getInterfaces ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getRegistrations ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getWorkerSourceSet ()Lorg/gradle/api/provider/Property;
+}
+
+public final class io/mazewall/portal/codegen/PortalCodegenPlugin : org/gradle/api/Plugin {
+	public fun <init> ()V
+	public synthetic fun apply (Ljava/lang/Object;)V
+	public fun apply (Lorg/gradle/api/Project;)V
+}
+
+public class io/mazewall/portal/codegen/PortalGroupCatalogExtension {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun getManifests ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public final fun getPackageName ()Lorg/gradle/api/provider/Property;
+}
+
+public final class io/mazewall/portal/codegen/PortalHostCallRule : java/io/Serializable {
+	public fun <init> (Lio/mazewall/portal/codegen/PortalJvmMethod;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Lio/mazewall/portal/codegen/PortalJvmMethod;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/mazewall/portal/codegen/PortalJvmMethod;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lio/mazewall/portal/codegen/PortalJvmMethod;Ljava/lang/String;Ljava/util/List;)Lio/mazewall/portal/codegen/PortalHostCallRule;
+	public static synthetic fun copy$default (Lio/mazewall/portal/codegen/PortalHostCallRule;Lio/mazewall/portal/codegen/PortalJvmMethod;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lio/mazewall/portal/codegen/PortalHostCallRule;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedCallers ()Ljava/util/List;
+	public final fun getPortalEntry ()Ljava/lang/String;
+	public final fun getTarget ()Lio/mazewall/portal/codegen/PortalJvmMethod;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public class io/mazewall/portal/codegen/PortalHostCallsExtension {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun getEnabled ()Lorg/gradle/api/provider/Property;
+	public final fun getRules ()Lorg/gradle/api/provider/ListProperty;
+}
+
+public final class io/mazewall/portal/codegen/PortalJvmMethod : java/io/Serializable {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/codegen/PortalJvmMethod;
+	public static synthetic fun copy$default (Lio/mazewall/portal/codegen/PortalJvmMethod;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/portal/codegen/PortalJvmMethod;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescriptor ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getOwner ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/codegen/PortalServiceRegistration : java/io/Serializable {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lio/mazewall/portal/PortalInstanceMode;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/codegen/PortalServiceRegistration;
+	public static synthetic fun copy$default (Lio/mazewall/portal/codegen/PortalServiceRegistration;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/portal/codegen/PortalServiceRegistration;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContractName ()Ljava/lang/String;
+	public final fun getImplementationName ()Ljava/lang/String;
+	public final fun getInstanceMode ()Lio/mazewall/portal/PortalInstanceMode;
+	public final fun getIsolationGroup ()Ljava/lang/String;
+	public final fun getPolicyProfile ()Ljava/lang/String;
+	public final fun getServiceId ()Ljava/lang/String;
+	public final fun getWorkerArtifact ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/mazewall/portal/codegen/PortalServiceSpec : org/gradle/api/Named {
+	public fun <init> (Ljava/lang/String;)V
+	public abstract fun getContractName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getImplementationName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInstanceMode ()Lorg/gradle/api/provider/Property;
+	public abstract fun getIsolationGroup ()Lorg/gradle/api/provider/Property;
+	public final fun getName ()Ljava/lang/String;
+	public abstract fun getPolicyProfile ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWorkerArtifact ()Lorg/gradle/api/provider/Property;
+}
+

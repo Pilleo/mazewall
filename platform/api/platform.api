@@ -582,6 +582,7 @@ public final class io/mazewall/platform/syscall/Arch$Companion {
 public final class io/mazewall/platform/syscall/ErrnoMapping {
 	public static final field INSTANCE Lio/mazewall/platform/syscall/ErrnoMapping;
 	public final fun getSymbolicName (I)Ljava/lang/String;
+	public final fun isDirectoryNotEmptyReason (Ljava/lang/String;)Z
 }
 
 public abstract interface class io/mazewall/platform/syscall/SeccompAction {

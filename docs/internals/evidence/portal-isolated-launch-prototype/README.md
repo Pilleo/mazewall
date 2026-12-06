@@ -1,0 +1,7 @@
+# Portal isolated launch prototype
+
+This is the fixed JVM fixture for the first milestone of [#197](../../backlog/resolved/issue-20261120-170313-197-portal-process-isolation.md). Run it in the disposable Linux VM with systemd, JDK 25, a C compiler, Python 3, and util-linux. Transfer these files into a fresh guest directory and run `bash run-vm.sh "$PWD"` from that directory as the VM user with UID 1000 and guest sudo access. The fixture reserves UID/GID 61297 for the lifetime of one transient unit. It checks that identity is unused before starting. The socket admits a controlled unauthorized client so that kernel peer validation is exercised.
+
+The fixture uses the Portal frame layout for a fixed echo and passes one synthetic read-only pipe descriptor. The service passes the worker's socket through its standard streams for the experiment. A real launcher still needs the Portal broker protocol, process and launch identity handoff, descriptor-role integration, and a supervised per-worker credential lease.
+
+The passing run on Linux 7.0.0-44-generic and OpenJDK 25.0.5.1 used a transient service with `CAP_SYS_ADMIN`, `CAP_SETUID`, `CAP_SETGID`, `CAP_SETPCAP`, `CAP_KILL`, and `CAP_SYS_PTRACE` in its bounding set. This set was sufficient for the fixture. The worker had no effective capabilities and no supplementary groups. The service rejected the unauthorized broker, observed the JVM as PID 3932 externally and PID 1 internally, and reaped it after broker disconnect. The unit cgroup was removed.

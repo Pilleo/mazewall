@@ -45,12 +45,23 @@ def check_host(config: dict, policy: dict) -> None:
 
 
 def check_identity(status: str, uid: int, gid: int) -> None:
-    fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+    capabilities = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+    required = ("Uid", "Gid", "Groups", "NoNewPrivs", *capabilities)
+    fields = {}
+    for line in status.splitlines():
+        field, separator, value = line.partition(":")
+        if separator and field in required:
+            if field in fields:
+                raise ValueError(f"duplicate workload identity field: {field}")
+            fields[field] = value
+    for field in required:
+        if field not in fields:
+            raise ValueError(f"missing workload identity field: {field}")
     if fields.get("Uid", "").split() != [str(uid)] * 4 or fields.get("Gid", "").split() != [str(gid)] * 4:
         raise ValueError("unexpected workload identity")
     if fields.get("Groups", "").strip() or fields.get("NoNewPrivs", "").strip() != "1":
         raise ValueError("unexpected groups or privilege state")
-    for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+    for field in capabilities:
         if fields.get(field, "").strip() != "0000010000000000":
             raise ValueError("unexpected workload capability mask")
 
@@ -91,10 +102,13 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         raise ValueError("no test result XML")
     seen = set()
     retained = []
+    baseline_executed = 0
     for path in paths:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as source:
             info = os.fstat(source.fileno())
+            if (since_ns is None and mode == "confined") or (since_ns is not None and info.st_mtime_ns < since_ns):
+                raise ValueError(f"stale test result: {path.name}")
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_XML:
                 raise ValueError(f"nonregular or oversized XML: {path.name}")
             data = source.read(MAX_XML + 1)
@@ -106,6 +120,8 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         name = root.get("name")
         cases = root.findall("testcase")
         case_classes = {case.get("classname") for case in cases}
+        if not name or not name.strip() or path.name != f"TEST-{name}.xml":
+            raise ValueError(f"{mode} suite name does not match report filename: {path.name}")
         if mode == "baseline":
             if name in CLASSES or case_classes & CLASSES:
                 raise ValueError(f"confined class present in baseline: {path.name}")
@@ -114,9 +130,11 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
                 raise ValueError(f"empty, inconsistent or failed baseline suite: {path.name}")
             if any(case.find(tag) is not None for case in cases for tag in ("failure", "error")):
                 raise ValueError(f"failed baseline testcase: {path.name}")
+            skipped = sum(case.find("skipped") is not None for case in cases)
+            if skipped != counts["skipped"]:
+                raise ValueError(f"inconsistent baseline skips: {path.name}")
+            baseline_executed += len(cases) - skipped
             continue
-        if since_ns is None or info.st_mtime_ns < since_ns:
-            raise ValueError(f"stale test result: {path.name}")
         if name not in CLASSES or name in seen or case_classes != {name}:
             raise ValueError(f"foreign, duplicate or ambiguous suite: {path.name}")
         seen.add(name)
@@ -131,13 +149,34 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         names = [case.get("name") for case in cases]
         if any(not name for name in names) or len(names) != len(set(names)):
             raise ValueError(f"ambiguous testcase identity: {path.name}")
+    if mode == "baseline" and baseline_executed == 0:
+        raise ValueError("no executed baseline testcase")
     if mode == "confined" and seen != CLASSES:
         raise ValueError("missing confined suite: " + ", ".join(sorted(CLASSES - seen)))
     if mode == "confined" and copy_to is not None:
-        copy_to.mkdir()
-        for filename, data in retained:
-            with (copy_to / filename).open("xb") as destination:
+        _copy_verified_reports(copy_to, retained)
+
+
+def _copy_verified_reports(copy_to: pathlib.Path, reports: list[tuple[str, bytes]]) -> None:
+    copy_to.mkdir()
+    created = []
+    try:
+        for filename, data in reports:
+            path = copy_to / filename
+            with path.open("xb") as destination:
+                created.append(path)
                 destination.write(data)
+    except OSError as failure:
+        for path in created:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as cleanup:
+                failure.add_note(f"Cannot remove incomplete report {path}: {cleanup}")
+        try:
+            copy_to.rmdir()
+        except OSError as cleanup:
+            failure.add_note(f"Cannot remove incomplete report directory {copy_to}: {cleanup}")
+        raise
 
 
 def main() -> int:
@@ -156,6 +195,10 @@ def main() -> int:
     parser.add_argument("--uid-map", type=pathlib.Path)
     parser.add_argument("--recursive", action="store_true")
     args = parser.parse_args()
+    if args.mode == "confined" and args.since_ns is None:
+        parser.error("confined mode requires --since-ns")
+    if args.copy_to is not None and args.mode != "confined":
+        parser.error("--copy-to is available only in confined mode")
     try:
         if args.mode in ("baseline", "confined"):
             if args.results is None:

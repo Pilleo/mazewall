@@ -10,12 +10,24 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
+import java.nio.file.Path
 
 class PortalInputSnapshotTest {
+    @TempDir
+    lateinit var spillDirectory: Path
+
     @Test
     fun `captures bounded input without closing caller stream`() {
         val source = CloseTrackingStream("hello".encodeToByteArray())
@@ -36,7 +48,6 @@ class PortalInputSnapshotTest {
 
     @Test
     fun `spilled snapshot deletes its owned temporary file on close`() {
-        val spillDirectory = Files.createTempDirectory("portal-snapshot")
         val snapshot =
             PortalInputSnapshot.capture(
                 ByteArrayInputStream("hello".encodeToByteArray()),
@@ -48,6 +59,61 @@ class PortalInputSnapshotTest {
 
         snapshot.close()
 
+        assertEquals(0, Files.list(spillDirectory).use { it.count() })
+    }
+
+    @Test
+    fun `failed capture retains the original read error and reports spill deletion failure`() {
+        val original = IOException("caller read failed")
+        val source = object : ByteArrayInputStream(byteArrayOf(1)) {
+            override fun read(
+                buffer: ByteArray,
+                offset: Int,
+                length: Int,
+            ): Int {
+                val count = super.read(buffer, offset, length)
+                if (count >= 0) return count
+                val spill = Files.list(spillDirectory).use { it.findFirst().orElseThrow() }
+                Files.delete(spill)
+                Files.createDirectory(spill)
+                Files.writeString(spill.resolve("owned-fixture"), "blocks deletion")
+                throw original
+            }
+        }
+
+        val observed = assertThrows(IOException::class.java) {
+            PortalInputSnapshot.capture(source, PortalInputSnapshot.Options(1, 0, spillDirectory))
+        }
+
+        assertSame(original, observed)
+        assertTrue(observed.suppressed.singleOrNull() is DirectoryNotEmptyException)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `spill close failure preserves failure priority and still deletes the spill`(fatal: Boolean) {
+        val original = IOException("spill write failed")
+        val close = if (fatal) AssertionError("spill close failed") else IOException("spill close failed")
+        val expected = if (fatal) close else original
+        val suppressed = if (fatal) original else close
+        var closeCalls = 0
+
+        val observed = assertThrows(expected.javaClass) {
+            PortalInputSnapshot.capture(ByteArrayInputStream(byteArrayOf(1)), PortalInputSnapshot.Options(1, 0, spillDirectory)) {
+                object : OutputStream() {
+                    override fun write(value: Int): Unit = throw original
+
+                    override fun close() {
+                        closeCalls++
+                        throw close
+                    }
+                }
+            }
+        }
+
+        assertSame(expected, observed)
+        assertSame(suppressed, observed.suppressed.single())
+        assertEquals(1, closeCalls)
         assertEquals(0, Files.list(spillDirectory).use { it.count() })
     }
 

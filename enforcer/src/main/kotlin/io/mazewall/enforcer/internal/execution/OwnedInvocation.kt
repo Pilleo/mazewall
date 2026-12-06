@@ -58,6 +58,21 @@ internal class OwnedInvocation<T>(
         observedFailure.compareAndSet(null, failure)
     }
 
+    internal fun retainInlineFatal(failure: Error) {
+        val primary = observedFailure.updateAndGet { CleanupFailures.merge(it, failure) }
+        owner.fail(checkNotNull(primary))
+    }
+
+    internal fun refuseUnhealthyInstallation() {
+        owner.blockedEntryFailure()?.let { throw it }
+        val unhealthy = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
+            .installationHealthFailure() ?: return
+        val refusal = IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", unhealthy)
+        observedFailure.updateAndGet { CleanupFailures.merge(it, refusal) }
+        owner.fail(unhealthy)
+        throw refusal
+    }
+
     private fun contextFailed(failure: Throwable) {
         val primary = observedFailure.updateAndGet {
             CleanupFailures.merge(it, failure)
@@ -178,6 +193,14 @@ internal class OwnedInvocation<T>(
         return CancellationDisposition.REQUESTED
     }
 
+    internal fun isRunning(): Boolean = synchronized(lock) { phase is Phase.Running }
+
+    internal fun isRunningOn(thread: Thread): Boolean =
+        synchronized(lock) {
+            val current = phase
+            current is Phase.Running && current.worker === thread
+        }
+
     fun generationFailed(failure: Throwable) {
         val neverStarted = synchronized(lock) {
             when (val current = phase) {
@@ -189,8 +212,9 @@ internal class OwnedInvocation<T>(
                 is Phase.Running -> {
                     // The originating body retains canonical classification/delivery after its context cleanup.
                     if (current.worker === Thread.currentThread()) return
-                    current.worker.interrupt()
-                    false
+                    // An outside failure must not cut a held body. A sibling worker still interrupts the other.
+                    if (Thread.currentThread().name.startsWith("mazewall-domain-")) current.worker.interrupt()
+                    return
                 }
             }
         }
@@ -224,6 +248,7 @@ internal class OwnedInvocation<T>(
         }
         var failure: Throwable? = null
         try {
+            refuseUnhealthyInstallation()
             val value = RuntimeWorkerContext.withInvocation(this) { action.call() }
             observedFailure.get()?.let { throw it }
             if (delivered.complete(value)) owner.invocationMetrics.recordDelivery()
@@ -254,6 +279,7 @@ internal class OwnedInvocation<T>(
     @Suppress("TooGenericExceptionCaught") // Exact task receipt and fatal identity survive every post-Begin path.
     private fun runLive(state: LiveRunState) {
         try {
+            refuseUnhealthyInstallation()
             val lease = beginLiveTask(state)
             deliverLiveTask(state, lease)
         } catch (problem: Throwable) {

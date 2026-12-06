@@ -11,6 +11,30 @@ publishing {
 
 kotlin {
     jvmToolchain(25)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            exclude {
+                byNames.addAll(
+                    "io.mazewall.portal.Capability",
+                    "io.mazewall.portal.Capability.Companion",
+                    "io.mazewall.portal.MaterializedWorkerBundle",
+                    "io.mazewall.portal.PortalChannelKt",
+                    "io.mazewall.portal.PortalFrame",
+                    "io.mazewall.portal.PortalFrame.**",
+                    "io.mazewall.portal.PortalKind.**",
+                    "io.mazewall.portal.PortalKind",
+                    "io.mazewall.portal.PortalRemoteFailureCodec",
+                    "io.mazewall.portal.PortalServiceManifestCatalog",
+                    "io.mazewall.portal.PortalServiceManifestCodec",
+                    "io.mazewall.portal.PortalServiceRegistry",
+                    "io.mazewall.portal.PortalWorkerArtifactCatalog",
+                    "io.mazewall.portal.PortalWorkerBundleFormat",
+                    "io.mazewall.portal.WorkerBundleMaterializer",
+                )
+            }
+        }
+    }
 }
 
 sourceSets {
@@ -86,9 +110,23 @@ val integrationTest =
     tasks.register<Test>("integrationTest") {
         group = "verification"
         description = "Process-portal kernel tests (spawn worker JVM)"
+        val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+        inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
+        delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
+        val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
+        inputs.property("ioTestDevice", ioTestDevice.orElse(""))
+        ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
+        val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
+        inputs.property("supervisorQualification", supervisorQualification)
+        environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
+        outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
+        outputs.upToDateWhen { supervisorQualification != "1" }
         testClassesDirs = sourceSets["integrationTest"].output.classesDirs
         classpath = sourceSets["integrationTest"].runtimeClasspath
         useJUnitPlatform()
+        filter {
+            excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+        }
         jvmArgs(
             "--enable-native-access=ALL-UNNAMED",
             "-Xmx256m",
@@ -104,6 +142,37 @@ val integrationTest =
         dependsOn(":portals:worker:jar")
         jvmArgumentProviders.add(portalWorkerCpArgProvider)
     }
+
+tasks.register<Test>("isolatedLauncherQualification") {
+    group = "verification"
+    description =
+        "Run the opt-in disposable-host root launcher, namespace, credential, procfs, and cleanup gate"
+    val qualificationEnabled =
+        providers
+            .gradleProperty("mazewallPortalIsolatedLauncherQualification")
+            .map(String::toBooleanStrict)
+            .orElse(false)
+    inputs.property("qualificationEnabled", qualificationEnabled)
+    onlyIf("requires -PmazewallPortalIsolatedLauncherQualification=true on a disposable host") {
+        qualificationEnabled.get()
+    }
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+    }
+    jvmArgs(
+        "--enable-native-access=ALL-UNNAMED",
+        "-Xmx256m",
+        "-Dfile.encoding=UTF-8",
+    )
+    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
+    dependsOn(":portals:worker:jar")
+    jvmArgumentProviders.add(portalWorkerCpArgProvider)
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+}
 
 tasks.test {
     useJUnitPlatform()

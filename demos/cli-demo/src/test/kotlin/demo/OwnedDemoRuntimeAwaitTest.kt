@@ -21,7 +21,13 @@ import kotlin.test.assertTrue
 class OwnedDemoRuntimeAwaitTest {
     @Test
     fun `success and business failures wait for execution end before returning`() {
-        for (business in listOf(null, InterruptedException("business interruption"), CancellationException("business cancellation"))) {
+        val outcomes = listOf(
+            null,
+            InterruptedException("business interruption"),
+            CancellationException("business cancellation"),
+            TimeoutException("business timeout"),
+        )
+        for (business in outcomes) {
             val delivery = if (business == null) Result.success("value") else Result.failure<String>(business)
             val handle = ControlledInvocation(delivery)
             val returned = CompletableFuture<Result<String>>()

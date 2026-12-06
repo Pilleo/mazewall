@@ -83,49 +83,15 @@ For a detailed class hierarchy and structural relationship map, see the [Enforce
 
 ---
 
-## Source Tree
+## Source tree
 
-> Use `./scripts/adkw slice <file-or-class> --json` for a structural outline of an unfamiliar source file.
-
-```
-enforcer/src/main/kotlin/io/mazewall/
-│
-├── Policy.kt                  # Public API: DSL for declaring syscall allow/deny rules
-├── PolicyBuilder.kt           # Fluent builder for Policy objects
-├── PolicyDefinition.kt        # Sealed type for compiled vs uncompiled policies
-├── PolicyPresets.kt           # Built-in presets: NO_EXEC, NO_NETWORK, PURE_COMPUTE
-├── BpfFilter.kt               # BPF bytecode compiler: Policy → sock_filter[]
-├── LinuxNative.kt             # All FFM downcalls to Linux kernel (prctl, seccomp, landlock)
-├── NativeEngine.kt            # Trait interface enabling MockNativeEngine for tests
-├── Platform.kt                # Platform detection, fallback behavior, feature matrix
-├── CompiledSandbox.kt         # Value type wrapping a compiled filter + definition
-├── DiagnosticsState.kt        # Diagnostic state for debugging installation failures
-├── KernelFeatureMatrix.kt     # Runtime probe of available kernel features
-│
-├── core/
-│   ├── Syscall.kt             # Enum of all supported syscalls (x86_64 + aarch64 numbers)
-│   ├── Arch.kt                # Architecture detection and syscall number mapping
-│   ├── SeccompAction.kt       # BPF actions: ALLOW, KILL, ERRNO, TRACE, NOTIFY
-│   └── PrctlCommand.kt        # prctl command constants
-│
-├── enforcer/
-│   ├── ContainedExecutors.kt  # ⭐ Primary public entry point (installOnProcess / installOnCurrentThread)
-│   ├── ThreadStateRegistry.kt # ThreadLocal state tracking seccomp/Landlock install status
-│   ├── SandboxDispatcher.kt   # Dispatches work into contained thread contexts
-│   ├── FilterInstallationPlanner.kt  # Decides which filters/Landlock rules to install
-│   └── ContainmentViolationDetector.kt # Detects and reports policy violations
-│
-├── seccomp/
-│   └── PureJavaBpfEngine.kt   # Low-level Seccomp engine: builds/installs BPF programs
-│
-├── landlock/
-│   └── Landlock.kt            # Landlock ruleset creation and path restriction logic
-│
-└── ffi/
-    ├── memory/                # FFM memory utilities (nativeScope, struct layouts)
-    └── NativeConstants.kt     # Raw kernel constants (SECCOMP_SET_MODE_FILTER, etc.)
-```
-
+Public entry points live in [the Enforcer API package](src/main/kotlin/io/mazewall/enforcer/api).
+Use `ProcessLockdown` for a process startup baseline and `ManagedRuntime` with
+`Mazewall.callContained` for owned synchronous operations. Advanced manual
+installation uses `ContainedExecutors`. The [engine](src/main/kotlin/io/mazewall/enforcer/engine),
+[Seccomp](src/main/kotlin/io/mazewall/seccomp), and [Landlock](src/main/kotlin/io/mazewall/landlock)
+packages implement policy planning and enforcement. Native layouts, downcalls,
+and syscall metadata live in [Platform](../platform).
 
 ## Installation
 
@@ -162,24 +128,26 @@ required child-process startup before installing it. Installation is irreversibl
 requires kernel thread synchronization, and throws on refusal or failure.
 If installation throws, abort startup because a filter may already be active.
 
-### Managed workers and caller-owned executors
+### Managed workers and manual installation
 
-`ManagedRuntime` owns prepared synchronous worker generations. `ContainedExecutors`
-provides manual installation and adapters for caller-owned `ExecutorService` instances.
-Wrapped tasks check `InstallationReceipt.requireInstalled()` before entering their
-body. An `installed=false` bypass result or missing requested Landlock restriction
-rejects the task, even when manual-install fallback is configured. Receipt closure
-still releases supervisor registration; it does not undo applied restrictions.
+`ManagedRuntime` owns prepared synchronous worker generations. It requires the
+requested restrictions to be installed before entering the operation. For
+advanced manual installations on an owned platform thread, call
+`InstallationReceipt.requireInstalled()` before entering the operation. Closing
+the receipt releases supervisor registration. Applied restrictions are irreversible.
+
 Each installation attempt selects its fallback once before probing or applying
 native stages. `receipt.fallback` records that choice. `receipt.progress` records
-new Seccomp/Landlock/CET-lock stages applied by the attempt, and `receipt.failure` preserves
-the installation error or unsupported-feature bypass reason. `requireInstalled()`
+new Seccomp, Landlock, and CET-lock stages applied by the attempt. `receipt.failure`
+preserves the original error or unsupported-feature reason. `requireInstalled()`
 rethrows a recorded failure with its original identity and cause chain.
-An installation failure or bypass terminally quarantines its thread/process
-installation scope. Later contained calls reject before another installation
-attempt, including calls through another wrapper or an otherwise satisfied policy
-cache. Ordinary business-task failures do not quarantine successful installation.
-Applied restrictions remain in force; the caller continues to own executor shutdown.
+
+An installation failure or bypass terminally quarantines its thread or process
+installation scope. Later installation attempts reject before applying another
+policy, including when a policy cache would otherwise satisfy the request.
+Ordinary operation failures leave successful installation in force. The
+`ManagedRuntime` owner handles worker retirement. The manual installer owns the
+dedicated thread's lifecycle.
 
 The plain Seccomp native pipeline now uses one selected backend for BPF packing,
 privilege locking, raw installation, compatibility fallback, retries, and mandatory

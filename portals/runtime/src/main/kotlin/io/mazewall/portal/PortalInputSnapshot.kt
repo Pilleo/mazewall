@@ -1,6 +1,9 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,39 +48,48 @@ public class PortalInputSnapshot private constructor(
         ): PortalInputSnapshot = capture(source, Options(maximumBytes))
 
         @JvmStatic
-        @Suppress("TooGenericExceptionCaught") // Capture must delete an owned spill for every terminal failure.
         public fun capture(
             source: InputStream,
             options: Options,
+        ): PortalInputSnapshot = capture(source, options) { Files.newOutputStream(it) }
+
+        @Suppress("TooGenericExceptionCaught") // Capture owns every spilled resource, including on fatal errors.
+        internal fun capture(
+            source: InputStream,
+            options: Options,
+            openSpill: (Path) -> OutputStream,
         ): PortalInputSnapshot {
-            val memory = java.io.ByteArrayOutputStream(minOf(options.inMemoryThreshold, 8_192))
-            var output: java.io.OutputStream? = null
+            val memory = ByteArrayOutputStream(minOf(options.inMemoryThreshold, 8_192))
+            var output: OutputStream? = null
             var spill: Path? = null
             var size = 0
             try {
-            val buffer = ByteArray(8_192)
-            while (true) {
-                val read = source.read(buffer)
-                if (read < 0) break
-                if (read == 0) continue
-                require(size <= options.maximumBytes - read) {
-                    "portal input snapshot exceeds configured limit of ${options.maximumBytes} bytes"
+                val buffer = ByteArray(8_192)
+                while (true) {
+                    val read = source.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    require(size <= options.maximumBytes - read) {
+                        "portal input snapshot exceeds configured limit of ${options.maximumBytes} bytes"
+                    }
+                    if (output == null && options.spillDirectory != null && size + read > options.inMemoryThreshold) {
+                        Files.createDirectories(options.spillDirectory)
+                        spill = Files.createTempFile(options.spillDirectory, "portal-input-", ".spill")
+                        output = openSpill(spill)
+                        memory.writeTo(output)
+                    }
+                    (output ?: memory).write(buffer, 0, read)
+                    size += read
                 }
-                if (output == null && options.spillDirectory != null && size + read > options.inMemoryThreshold) {
-                    Files.createDirectories(options.spillDirectory)
-                    spill = Files.createTempFile(options.spillDirectory, "portal-input-", ".spill")
-                    output = Files.newOutputStream(spill)
-                    output.write(memory.toByteArray())
-                }
-                (output ?: memory).write(buffer, 0, read)
-                size += read
-            }
-            output?.close()
-            return if (spill == null) PortalInputSnapshot(memory.toByteArray(), null, size) else PortalInputSnapshot(null, spill, size)
+                val completedSpill = output
+                output = null
+                completedSpill?.close()
+                return if (spill == null) PortalInputSnapshot(memory.toByteArray(), null, size) else PortalInputSnapshot(null, spill, size)
             } catch (failure: Throwable) {
-                runCatching { output?.close() }
-                spill?.let { runCatching { Files.deleteIfExists(it) } }
-                throw failure
+                val cleanup = CleanupCollector()
+                cleanup.attempt("input snapshot spill stream") { output?.close() }
+                cleanup.attempt("input snapshot spill file") { spill?.let(Files::deleteIfExists) }
+                throw cleanup.outcome().failures.fold(failure) { primary, problem -> CleanupFailures.merge(primary, problem.cause) }
             }
         }
     }

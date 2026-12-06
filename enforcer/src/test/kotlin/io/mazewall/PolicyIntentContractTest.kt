@@ -36,6 +36,29 @@ class PolicyIntentContractTest {
     }
 
     @Test
+    fun `builder branches own independent grants and retain the template filesystem intent`() {
+        val template = PolicyBuilder<PolicyScope.ThreadLocalOnly>()
+            .base(PolicyDefinition(enforceLandlock = true))
+            .customViolationPhrase("template")
+        val reader = template.allowFsRead("/input").build()
+        val writer = template.allowFsWrite("/output").build()
+        val denyAll = template.build()
+        template.block(Syscall.CONNECT).customViolationPhrase("later")
+
+        assertTrue(denyAll.enforceLandlock)
+        assertTrue(denyAll.allowedFsReadPaths.isEmpty())
+        assertTrue(denyAll.allowedFsWritePaths.isEmpty())
+        assertEquals(setOf(SandboxedPath.of("/input", allowNonExistent = true)), reader.allowedFsReadPaths)
+        assertTrue(reader.allowedFsWritePaths.isEmpty())
+        assertEquals(setOf(SandboxedPath.of("/output", allowNonExistent = true)), writer.allowedFsWritePaths)
+        assertTrue(writer.allowedFsReadPaths.isEmpty())
+        for (snapshot in listOf(reader, writer, denyAll)) {
+            assertTrue(snapshot.isSyscallAllowed(Syscall.CONNECT))
+            assertEquals(listOf("template"), snapshot.customViolationPhrases)
+        }
+    }
+
+    @Test
     fun `built syscall permissions cannot be changed through a mutable collection view`() {
         val definition = PolicyBuilder<PolicyScope.ThreadLocalOnly>()
             .block(Syscall.EXECVE)

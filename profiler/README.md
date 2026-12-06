@@ -169,11 +169,10 @@ fun inspectProfile(result: ProfilingResult<*>) {
 }
 ```
 
-`behavior.toJson()` is deliberately an SBoB-only export. It cannot authorize portal
-`--complete-profile`, because it carries no coverage evidence. For that mode, persist the
-versioned measured artifact instead:
-
-Persist `result.toProfileDocumentJson()` as shown above.
+The [standalone Portal diagnostics launcher](../docs/public-api.md#migration-from-native-and-platform-apis)
+accepts `--complete-profile`. Supply `result.toProfileDocumentJson()` as shown
+above so the worker can validate the measured coverage. `behavior.toJson()`
+exports only the SBoB.
 
 `ProfileDocument.fromJson(profileDocumentJson)` restores both the SBoB and the complete
 `ProfilingCoverage`. Portal workers reject a missing, legacy, plain-SBoB, or incomplete

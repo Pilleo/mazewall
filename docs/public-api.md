@@ -14,7 +14,7 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
   - Has zero project dependencies beyond `kotlin-stdlib`, targets JDK 22 bytecode, and is guarded by `lockdown/api/lockdown.api`, `verifySupportedApiSurface`, and `verifyLockdownPublication`.
 - **Experimental features — `:enforcer`, `:profiler`, `:portals:*`, `:integrations:*`:**
   - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, and out-of-process portals).
-  - Their in-repo API boundaries remain guarded by `enforcer/api/enforcer.api`, `profiler/api/profiler.api`, and `verifySupportedApiSurface`.
+  - Enforcer, Profiler, and Portal have checked-in ABI baselines and run through `verifySupportedApiSurface`.
 - **Internal — `:platform`, `io.mazewall.ffi.*`, `io.mazewall.seccomp.*`, `io.mazewall.platform.*`, `*.internal.*`:**
   - Private implementation details with no compatibility guarantee. Inside `:lockdown`, internalized core classes carry Kotlin `internal` visibility and never appear in `lockdown/api/lockdown.api`.
 
@@ -24,11 +24,20 @@ Supported in-repo experimental contracts across the evaluation modules are limit
 
 - `io.mazewall`: configuration, policies, installation assessment and receipts;
 - `io.mazewall.enforcer.api` and `io.mazewall.enforcer.diagnostics`: contained execution, violations and diagnostics;
-- `io.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence.
+- `io.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence;
+- `io.mazewall.portal`: Portal application types and the generated-code bridges below.
 
 Native engines, syscalls, FFM layouts, descriptor ownership, BPF programs, daemon protocols, attribution, replay and collector types are implementation details. They are not extension points and may change without compatibility notice. The Tier E daemon launcher is an executable JVM entrypoint, not a library API.
 
-The checked-in Kotlin ABI dumps in `lockdown/api`, `enforcer/api`, `profiler/api`, and `platform/api` are enforced compatibility baselines. A deliberate public API change must update the relevant dump and this document in the same review.
+The checked-in Kotlin ABI dumps in `lockdown/api`, `enforcer/api`, `profiler/api`, `platform/api`, and the three Portal projects are enforced compatibility baselines. A deliberate public API change must update the relevant dump and this document in the same review.
+
+### Portal application and generated-code ABI
+
+- [Runtime](/portals/runtime/api/runtime.api) covers configuration and its Java overloads and Kotlin default bridges, service lookup and typed submission, grants, results, diagnostics, and profiles. Generated stubs and dispatchers also link to the broker, operation, request writer, codec, method, and exception-mapping types in that snapshot.
+- [Codegen](/portals/codegen/api/codegen.api) covers the plugin entry point, its DSL for service registration and group catalogs, and the host-call rules. Task implementations and generator internals can evolve with the plugin.
+- [Worker](/portals/worker/api/worker.api) covers the bundled launcher and factory contracts and the generated-configuration check used by the plugin. Applications use the runtime and generated service stubs. The launcher and generated-code bridges are maintained for artifact linkage.
+
+These are in-repository baselines for experimental artifacts under the [stability policy](../STABILITY.md). The [packaged upgrade check](../tests/consumers/portal-plugin/README.md#compiled-consumer-upgrade-check) runs preserved Java and Kotlin binaries against a candidate host runtime.
 
 ## Migration from native and platform APIs
 
@@ -39,10 +48,19 @@ diagnostics, and violations through the enforcer facade. Profiling must start
 through `MazewallProfiler` and consume its session, result, evidence, and
 coverage contracts.
 
-For portal dedicated-worker startup, a plain `BillOfBehavior.toJson()` is not
-completion evidence. Persist `ProfilingResult.toProfileDocumentJson()` and supply
-that versioned `ProfileDocument` JSON to `--complete-profile`; the worker rejects
-legacy attestation markers, missing evidence, and incomplete measured coverage.
+For a standalone diagnostic worker, persist `ProfilingResult.toProfileDocumentJson()`
+and use the opt-in launcher from a MazeWall checkout. Pass the control socket
+and document path as worker arguments.
+
+```bash
+./gradlew :portals:worker:runPortalProfileDiagnostics \
+  --args='/absolute/control.sock --complete-profile /absolute/profile.json'
+```
+
+The `--complete-profile` option moved from `PortalWorkerMain` to this launcher.
+The converter rejects plain `BillOfBehavior.toJson()`, legacy attestation markers,
+and incomplete measured coverage. Broker-managed workers use the fixed baseline.
+The production worker and Codegen plugin resolve without Profiler.
 
 When an application combines a process-wide baseline with later thread-scoped
 stacktrace-scoped policies, call `Supervision.prepareSupervisor()` before installing
@@ -51,10 +69,13 @@ state, descriptors, or protocol types.
 
 Repository implementation modules may use narrowly configured Kotlin friend
 access while compiling their own production and test code. Published consumers
-never receive that friend access, and `platform` is an implementation dependency
-of the supported libraries rather than a transitive compile API.
+never receive that friend access. Enforcer, Profiler, and Portal Runtime expose
+`platform` on the consumer compile classpath because supported signatures refer
+to its value types. The supported platform types are `Syscall`, `SeccompAction`,
+`Arch`, `SandboxedPath`, and `Pid`. Portal's existing operator launch-profile
+constructor also links to `JvmLaunchPreparation`. Native engines, raw descriptor
+owners, and the rest of the platform packages remain implementation details.
 
 `verifySupportedApiSurface` runs with the normal `check` gate after Kotlin ABI
-validation. It rejects implementation namespaces in `enforcer/api/enforcer.api`
-and `profiler/api/profiler.api`; an API change therefore needs both an intentional
-ABI update and this documented supported-surface review.
+validation. It checks implementation namespaces and restricts platform references
+in the Enforcer, Profiler, and Portal snapshots to the supported names above.

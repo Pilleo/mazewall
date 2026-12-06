@@ -20,7 +20,6 @@ import io.mazewall.platform.socket.SocketManager
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /** Thrown when a portal read deadline expires. Distinct from fatal socket errors so idle
  *  workers can keep polling (issue: pooled-worker 30s self-exit). */
@@ -46,6 +45,7 @@ internal class PortalChannel(
     internal companion object {
         const val DEFAULT_TIMEOUT_MS = 30_000L
         const val MAX_CONTROL_BYTES = 640
+        private const val CONTROL_CLOSE_POLL_MS = 1_000L
     }
 
     private val closed = java.util.concurrent.atomic
@@ -58,6 +58,10 @@ internal class PortalChannel(
     init {
         require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
         require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+    }
+
+    internal fun checkStartupDescriptors(launch: PortalLaunchContract) {
+        if (launch.requiresStrictDescriptors) PortalStartupDescriptors.check(socket)
     }
 
     /**
@@ -96,6 +100,8 @@ internal class PortalChannel(
         return receiveBounded(deadline, receivePayloadLimit, capabilityLimit)
     }
 
+    internal fun receiveReply(deadline: Deadline): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true).first
+
     internal fun sendControl(
         frame: PortalFrame,
         deadline: Deadline,
@@ -108,13 +114,55 @@ internal class PortalChannel(
 
     internal fun receiveControl(deadline: Deadline): PortalFrame = receiveBounded(deadline, MAX_CONTROL_BYTES, 0).first
 
+    internal fun <R : FileDescriptorRole> receiveDescriptor(
+        role: R,
+        deadline: Deadline,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =
+        terminalOnFailure(deadline) {
+            io.receiveDescriptor(role, deadline)
+        }
+
+    /** The isolated launcher control channel is a lifetime token; any post-handoff byte is invalid. */
+    @Suppress("TooGenericExceptionCaught", "UseCheckOrError") // Any transport or cleanup failure terminates this lifetime token.
+    internal fun awaitPeerClose(
+        pollMillis: Long = CONTROL_CLOSE_POLL_MS,
+        active: () -> Boolean = { true },
+    ) {
+        require(pollMillis > 0) { "control close poll must be positive" }
+        PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
+        try {
+            while (!closed.get()) {
+                check(active()) { "isolated launcher service is stopping" }
+                try {
+                    io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
+                    throw IllegalStateException("isolated launcher control channel received unexpected data")
+                } catch (_: PortalReadTimeoutException) {
+                    // A healthy broker holds the channel open without traffic.
+                } catch (_: PortalPeerClosedException) {
+                    return
+                }
+            }
+        } catch (failure: Throwable) {
+            try {
+                close()
+            } catch (cleanup: Throwable) {
+                raisePortalFailure(preferFatal(failure, cleanup))
+            }
+            raisePortalFailure(failure)
+        } finally {
+            ioGate.unlock()
+        }
+    }
+
     private fun receiveBounded(
         deadline: Deadline,
         payloadLimit: Int,
         fdLimit: Int,
+        replyOnly: Boolean = false,
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(deadline) {
             val header = PortalFrame.parseHeader(io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true))
+            require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
             repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
@@ -124,11 +172,13 @@ internal class PortalChannel(
         }
     }
 
+    override fun close() = retire(null)
+
     @Suppress("TooGenericExceptionCaught") // Drain every independent owner and retain unfinished retirement for another close.
-    override fun close() {
+    internal fun retire(deadline: Deadline?) {
         // Signal first so bounded polling leaves the I/O gate before releasing the integer.
         closed.set(true)
-        ioGate.withLock {
+        ioGate.withRetirementDeadline(deadline) {
             var failure: Throwable? = null
             try {
                 Capability.closeAll(received)
@@ -145,7 +195,8 @@ internal class PortalChannel(
                 }
             }
             failure?.let { throw it }
-        }
+            Unit
+        } ?: throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
     }
 
     private fun retireSocket() {
@@ -205,6 +256,7 @@ private fun raisePortalFailure(failure: Throwable): Nothing = throw failure
 internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
+    provenance: PortalGrantProvenance? = null,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }
@@ -245,7 +297,7 @@ internal fun openGrantedRead(
 
                 is LinuxNative.SyscallResult.Success -> {
                     val granted = opened.getFdOrThrow("open grant", FileDescriptorRole.Granted)
-                    return Capability.ReadFd(granted).requireRegularFile(relative)
+                    return Capability.ReadFd(granted, provenance).requireRegularFile(relative)
                 }
             }
         } finally {

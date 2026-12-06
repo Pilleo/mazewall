@@ -41,6 +41,8 @@ public object ClosingCapabilityPortalDispatcher {
         }
 }
 
+@OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+@io.mazewall.portal.PortalGeneratedContract("sha256:test")
 public object PublishedTableEchoServicePortalDispatcher {
     public val METHOD_IDS: IntArray = intArrayOf(1100)
 

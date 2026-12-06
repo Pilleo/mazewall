@@ -26,8 +26,8 @@ public final class TestHealthPlugin implements Plugin<Project> {
             ignored -> {}
         );
         TaskProvider<Delete> prepare = root.getTasks().register("prepareTestHealth", Delete.class, task -> {
-            task.setDescription("Clears test-health fragments so cached tasks cannot masquerade as fresh execution");
-            task.delete(fragments);
+            task.setDescription("Clears test-health evidence from the previous invocation");
+            task.delete(fragments, output);
         });
         TaskProvider<Task> aggregate = root.getTasks().register("aggregateTestHealth", task -> {
             task.setGroup("verification");

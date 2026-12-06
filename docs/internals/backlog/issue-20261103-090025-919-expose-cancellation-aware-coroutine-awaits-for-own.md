@@ -60,5 +60,18 @@ exact caller failure/suppression, zero uncaught-handler events, already-cancelle
 late-result controls and independent physical end. Normal cancellation races are sound; no
 duplicate adapter redesign or new blocking waiter is required.
 
+## Cancellation-request delivery — 2026-12-05
+
+`PortalToolAdapter` no longer calls `requestCancellation` from `invokeOnCancellation`.
+The wait boundary requests once and merges with `CleanupFailures`, so ordinary and fatal
+request failures reach the waiting caller instead of the global handler.
+`PortalToolAdapterTest` covers both identities, one request, and an unsettled execution end.
+`awaitResult()` requests cancellation on the original handle. `awaitExecutionEnd()` does not. Koog result delivery uses that helper and still validates arguments and results.
+
+## Still open
+
+- Staged Java and Kotlin consumer qualification, and `./gradlew build`, have not been run for this await.
+- Native or generated-service qualification is not part of this helper.
+
 ---
 <!-- id: issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own  file: issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md -->

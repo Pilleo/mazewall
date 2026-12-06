@@ -1,12 +1,57 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalGeneratedContract
+import io.mazewall.portal.PortalServiceManifest
 import io.mazewall.portal.PortalServiceManifestCatalog
 
-/** Resolves generated manifests and dispatchers before a worker initializes a guest implementation. */
+/** Validates the configured packaged worker without initializing guest classes. */
+@MazewallInternal
+public fun verifyGeneratedWorkerConfiguration(
+    loader: ClassLoader,
+    serviceIds: Set<String>,
+) {
+    val manifests = verifiedGeneratedManifests(loader)
+    val missing = serviceIds - manifests.map { it.serviceId.value }.toSet()
+    require(missing.isEmpty()) { "portal worker bundle has no generated manifests for ${missing.sorted().joinToString()}" }
+    val construction = PortalWorkerConstructionContext(loader)
+    manifests.filter { it.serviceId.value in serviceIds }.forEach { manifest ->
+        try {
+            val contract = Class.forName(manifest.contractName, false, loader)
+            val implementation = Class.forName(manifest.implementationName, false, loader)
+            require(contract.isAssignableFrom(implementation)) {
+                "${implementation.name} does not implement ${contract.name}"
+            }
+            construction.validate(implementation)
+        } catch (failure: ReflectiveOperationException) {
+            failConfiguration(manifest, failure)
+        } catch (failure: LinkageError) {
+            failConfiguration(manifest, failure)
+        } catch (failure: IllegalArgumentException) {
+            failConfiguration(manifest, failure)
+        }
+    }
+}
+
+private fun failConfiguration(
+    manifest: PortalServiceManifest,
+    failure: Throwable,
+): Nothing = throw IllegalArgumentException("portal service ${manifest.serviceId.value} worker configuration: ${failure.message}", failure)
+
 internal fun generatedManifestEntries(
     loader: ClassLoader,
     group: String? = null,
-): List<String> {
+): List<String> =
+    verifiedGeneratedManifests(loader, group).map { manifest ->
+    "${manifest.contractName}=${manifest.implementationName};${manifest.dispatcherName}"
+}
+
+/** Resolves generated manifests and dispatchers before a worker initializes a guest implementation. */
+@OptIn(MazewallInternal::class)
+private fun verifiedGeneratedManifests(
+    loader: ClassLoader,
+    group: String? = null,
+): List<PortalServiceManifest> {
     val manifests = PortalServiceManifestCatalog.load(loader).filter { group == null || it.isolationGroup == group }
     require(group == null || manifests.isNotEmpty()) { "required worker group has no generated manifests" }
     manifests
@@ -17,7 +62,7 @@ internal fun generatedManifestEntries(
                 "portal worker isolation group $manifestGroup has incompatible worker artifact, policy profile, or instance mode"
             }
         }
-    return manifests.map { manifest ->
+    manifests.forEach { manifest ->
         val resourceName = "META-INF/mazewall/portal/${manifest.contractName}"
         val resources = loader.getResources(resourceName).toList()
         require(resources.size == 1) {
@@ -32,8 +77,20 @@ internal fun generatedManifestEntries(
         require(dispatcher == manifest.dispatcherName) {
             "portal service ${manifest.serviceId.value} dispatcher descriptor conflicts with its manifest"
         }
-        "${manifest.contractName}=${manifest.implementationName};$dispatcher"
+        val dispatcherClass =
+            try {
+                Class.forName(dispatcher, false, loader)
+            } catch (failure: ReflectiveOperationException) {
+                failConfiguration(manifest, failure)
+            } catch (failure: LinkageError) {
+                failConfiguration(manifest, failure)
+            }
+        val generated = dispatcherClass.getAnnotation(PortalGeneratedContract::class.java)
+        require(generated == null || generated.schemaId == manifest.schemaId) {
+            "portal service ${manifest.serviceId.value} dispatcher schema does not match its manifest"
+        }
     }
+    return manifests
 }
 
 /** Strictly publish every generated manifest entry before the worker accepts a request. */
@@ -41,9 +98,8 @@ internal fun PortalDispatcherTable.Builder.bootstrapGeneratedManifests(
     loader: ClassLoader,
     group: String? = null,
 ): Int {
-    val entries = generatedManifestEntries(loader, group)
-    if (entries.isEmpty()) return 0
-    val manifests = PortalServiceManifestCatalog.load(loader).filter { group == null || it.isolationGroup == group }
+    val manifests = verifiedGeneratedManifests(loader, group)
+    if (manifests.isEmpty()) return 0
     val factories =
         manifests
             .map { manifest ->
@@ -55,7 +111,7 @@ internal fun PortalDispatcherTable.Builder.bootstrapGeneratedManifests(
         val implementation = services.group(manifest.isolationGroup).getValue(manifest.serviceId.value)
         registerGeneratedManifest(manifest, implementation, loader)
     }
-    return entries.size
+    return manifests.size
 }
 
 /** Generated manifests are authoritative; the property remains a migration-only fallback. */

@@ -14,18 +14,22 @@ import io.mazewall.portal.PortalWorkerLifecycleState
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Comparator
 
-/** This fresh JVM uses a launch-compatible baseline; the thread reader's NO_EXEC baseline cannot be reused. */
+/** This fresh JVM starts its Portal worker before installing the host baseline. */
 internal object PortalExample {
     @JvmStatic
     fun main(args: Array<String>) = runBlocking {
         require(args.isEmpty()) { "Usage: PortalExample (uses a private worker cache)" }
         val root = Files.createTempDirectory("mazewall-koog-portal-")
+        var retired = false
+        val workspace = DemoWorkspace(root) { retired }
         try {
             runPortalExample(root.resolve("worker-cache"))
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+            retired = true
+            workspace.close()
+        } catch (failure: Throwable) {
+            if (!retired) retainWorkspace(workspace, failure)
+            throw failure
         }
     }
 }
@@ -40,12 +44,12 @@ internal suspend fun runPortalExample(cache: Path) {
     }
     val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
         .allowMmapExec().block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT).build()
-    ContainedExecutors.installOnProcess(baseline)
     val configuration = TextTools.configuration(cache)
     lateinit var child: ProcessHandle
     lateinit var observed: ExecutionDiagnosticsSource
     PortalRuntime.open(configuration).use { runtime ->
         val tool = TextTools.registry(runtime).getTool<PortalToolAdapter<TextArguments, String>>()
+        ContainedExecutors.installOnProcess(baseline)
         observed = tool
         val before = tool.diagnostics()
         check(before.state == ExecutionDiagnosticState.READY && before.generation is ExecutionGeneration.PortalInputs)

@@ -52,6 +52,20 @@ class PortalFrameTest {
     }
 
     @Test
+    fun `receiver rejects descriptor counts on both kinds of worker reply`() {
+        val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, ByteArray(0), 1)
+        val kindOffset = PortalFrame.MAGIC.size
+
+        for (kind in listOf(PortalKind.Response, PortalKind.Error)) {
+            val header = request.headerBytes()
+            header[kindOffset] = kind.wire
+            assertThrows(IllegalArgumentException::class.java) {
+                PortalFrame.parseHeader(header)
+            }
+        }
+    }
+
+    @Test
     fun `bad magic is rejected`() {
         val bytes = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, ByteArray(0), 0).headerBytes()
         bytes[0] = 'X'.code.toByte()

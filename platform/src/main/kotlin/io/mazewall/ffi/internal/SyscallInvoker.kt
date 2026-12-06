@@ -322,7 +322,7 @@ internal object SyscallInvoker {
     }
 }
 
-private fun intCall(invoke: (MemorySegment) -> Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+internal fun intCall(invoke: (MemorySegment) -> Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     return ErrnoSegment.withCapturedState { capturedState ->
         val ret = invoke(capturedState.segment)
         RealNativeHelper.result(ret.toLong(), capturedState.getErrno())

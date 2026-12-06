@@ -127,11 +127,27 @@ resource/launch profiles continue through `load` and existing constructors; no
 unknown profile is silently replaced. Preserve every published constructor,
 method and Kotlin default bridge when adding configuration overloads.
 
-`portalCheck` validates build metadata and bundles. `portalDescribe` reports
+`portalCheck` validates build metadata and bundles. For a packaged service
+registration it checks that the implementation is assignable to the contract
+and that its constructor graph can be resolved using the worker's rules.
+Class resolution uses the packaged classpath and leaves guest initialization
+to the contained worker. `portalDescribe` reports
 resolved registrations, groups, boundary support and generated-operation names.
 Runtime warm-up validates actual containment/readiness. Errors identify service,
 group, artifact and failure stage, preserving the cause and bounded child output;
 they do not enumerate deployment environment or credential values.
+
+Applications can generate one typed isolation-group catalog from the same
+manifest metadata used by the runtime. Invariant group markers carry the
+selected group through Java and Kotlin compilation. The runtime verifies group
+membership before lookup can start a worker. Manifest format and process
+topology stay independent of these selectors.
+
+The optional `portalHostCallCheck` scans direct invoke instructions in main
+host classes against application-supplied JVM method symbols. It runs separately
+from worker preflight. Explicit caller-method exceptions apply to individual
+rules. This detects direct calls at build time within the declared class output
+and leaves indirect calls and deployment enforcement outside the check.
 
 ## 4. Submit-time copying, deadlines and admission
 
@@ -162,11 +178,15 @@ retryable; it never authorizes late guest dispatch.
 The shared bounded writer (`PortalRequestWriter`) mirrors the binary `PortalCodec` encoding and
 checks byte length, collection count (`PortalCodec.MAX_COLLECTION_ELEMENTS`), aggregate traversal
 budget, and `Long` arithmetic overflow before allocation or buffer growth rather than building temporary
-byte-array concatenations; generated host stubs (`ProcessBroker.newRequestWriter()`) and worker
-dispatchers (`PortalRequestWriter.forReply()`) now stream requests and replies through it, and P03
-submit-time snapshots reuse it while retaining admission and deadline ownership. Encoding remains
-host computation: a malicious/blocking application getter is not preempted by the child deadline; if
-encoding returns after expiry, reject without guest entry.
+byte-array concatenations. Generated host stubs enter `ProcessBroker.invokeEncoded` before reading
+values. It reserves concurrent request capacity before creating the writer, then shrinks the
+reservation to the encoded payload plus its frame and write copies. Worker dispatchers use
+`PortalRequestWriter.forReply()`. The default ceilings are 64 MiB per group and 256 MiB across one
+runtime. `PortalRuntime.open(config, submissionLimits)` can set both. Compatibility calls which
+pass prebuilt bytes reserve their library-owned transport copies. Their caller-owned encoding
+is outside this reservation. Submit-time snapshots reuse the same writer and accounting.
+Encoding runs in the host, so the child deadline cannot preempt a blocking getter. If encoding
+returns after expiry, the broker rejects the request before guest entry.
 
 The request reservation bounds library-owned encoding/queued buffers, not caller
 input graphs, decoded responses or results retained in completed futures. A wire
@@ -177,10 +197,10 @@ host application constructors remain outside those allocation guarantees.
 
 The generated path calls the exact bound broker through the same stateful gate
 and invocation-retirement context, with one encoding pass. Legacy `prepare`
-retains its documented caller-stability semantics. Add a Duration-bounded
-`PreparedPortalOperation.submit(arguments, timeout)` overload and a package-private
-`submitUntil(arguments, Deadline)` hook for the batch owner; clamp to configured
-limits and never renew an existing absolute deadline.
+retains its documented caller-stability semantics.
+`PreparedPortalOperation.submit(arguments, timeout)` clamps the caller's duration to
+the configured limit at millisecond precision. The planned batch owner needs an
+internal `submitUntil(arguments, Deadline)` hook to preserve an existing absolute deadline.
 
 ## 5. Warm-up, placement and state locality
 
@@ -276,6 +296,16 @@ file contents. Examples use a fresh grant per call or positional reads and descr
 mutable-file semantics. Returned values remain copied data. FD ownership continues
 only broker-to-worker, with neither host paths nor worker-provided FDs as shortcuts.
 
+For a parameter declared with `@PortalGrantFrom`, codegen binds the host
+submission type to the root. Trusted runtime configuration authorizes each
+root and recipient pair. The runtime stamps the issuing runtime, root, and
+recipient on the descriptor owner, and duplication copies that provenance.
+Direct and queued dispatch bind the resolved service and method. The broker
+checks the actual wire method and the descriptor provenance against that binding
+before worker checkout or transfer, including when a legacy stub carries a raw
+descriptor. The worker receives only the owned descriptor. Services that must be
+isolated from one another's grants need separate worker processes.
+
 P11 compares copied bytes with granted regular files, then conditionally prototypes
 an immutable broker-created bulk input. Require a reproducible copy-cost crossover
 before introducing production shared buffers. Any later production design must
@@ -285,8 +315,9 @@ adopt shared mutable heaps, bidirectional capabilities or shared result buffers.
 
 ## 8. Bounded supervision
 
-Offer opt-in `PortalRestartBudget(maxRestarts: Int, window: Duration)`, counting
-replacement attempts per stateless group under a monotonic clock. `maxRestarts`
+Pass `PortalRestartBudget(maxRestarts, window)` to `PortalRuntime.open(config, budget)`.
+For example, `PortalRestartBudget(3, Duration.ofMinutes(1))` allows three
+replacement attempts per stateless group in a rolling minute. `maxRestarts`
 may be zero; the window must be positive. Absence retains current replacement
 behavior. Budget enforcement and lifecycle decisions are pure; process work stays
 in the existing maintenance owner. Always retire the exact failed worker before
@@ -346,7 +377,7 @@ business idempotency, callback purity or the absence of application state leaks.
 | Host crash or SIGKILL is assumed to run close and stop all workers | P13 qualifies abrupt host death during startup, idle, hung calls and guest background work; observe actual worker death and name any required deployment supervisor |
 | Host code synchronously waits on work queued behind itself | No host callbacks across the contract; avoid blocking mappings/completion callbacks or holding application locks while waiting; no arbitrary deadlock-detection promise; P03/P13 |
 | Dependencies assume sockets, writable paths, temp extraction or subprocesses | Curated worker dependencies and actual workload startup/denial fixtures under the fixed policy; file inputs use granted FDs; P02/P05/P08/P13 |
-| Host containment is installed before worker startup, or later prevents replacement | Qualify the entire spawn/replacement lifecycle under the chosen host policy; warming first does not authorize future spawns; P05/P09/P13 |
+| Host containment is installed before worker startup, or later prevents replacement | Spawn before MazeWall seccomp is applied in the broker JVM. The same guard refuses replacement after installation. See P05/P09/P13. |
 | Kernel/JDK/container support or cgroup delegation is missing | Static `portalCheck`, real startup/readiness, then an explicit side-effect-free representative workload check if needed; preserve fail-closed errors; P02/P05/P13 |
 | Many groups, workers, queued arguments or retained results exhaust memory | P12 aggregate capacity budget, P03 byte admission, P06 finite result window, CG06 early encoding bounds, and P01 whole-deployment memory evidence |
 | A granted FD is treated as immutable bytes | Duplication shares file offset/live contents; fresh grants or positional reads, explicit close and mutation semantics; P08 |
@@ -427,7 +458,7 @@ memory. Multiple runtimes/groups multiply budgets. Use a small measured worker p
 bounded submissions/results, compact DTOs, worker-local intermediate computation,
 and file grants for appropriate large inputs. Never merge trust groups automatically.
 
-### P12 proposed capacity contract
+### P12 capacity contract
 
 Add a pure `PortalRuntimeConfig.capacityPlan(): PortalCapacityPlan` and an additive
 Java-static `PortalRuntime.open(config, budget: PortalCapacityBudget)` overload.

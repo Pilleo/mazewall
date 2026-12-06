@@ -5,6 +5,7 @@ set -euo pipefail
 # ordinary Podman runner or publish an image.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
+source "$root/scripts/confined_build_lane.sh"
 [[ $# == 4 && $1 == --image && $3 == --gradle-home ]] || {
     echo 'usage: run_confined_helper_tests.sh --image sha256:IMAGE_ID --gradle-home ABSOLUTE_PATH' >&2
     exit 2
@@ -110,23 +111,31 @@ finish() {
     local status=$?
     trap - EXIT
     set +e
-    local state
-    state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || status=98
+    local state state_recorded=0
+    state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || { status=98; state=''; }
     printf '%s\n' "$state" > "$receipt/state-before-cleanup.json"
     if ! python3 -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(0 if not x["Running"] and x["Pid"]==0 else 1)' "$state"; then
         status=98
         timeout 25s "${docker[@]}" stop --time 15 "$id" >/dev/null 2>&1
-        state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || status=98
+        state=$(timeout 15s "${docker[@]}" inspect --format '{{json .State}}' "$id") || { status=98; state=''; }
         python3 -c 'import json,sys; x=json.loads(sys.argv[1]); sys.exit(0 if not x["Running"] and x["Pid"]==0 and not x["OOMKilled"] else 1)' "$state" || status=98
     fi
-    printf '%s\n' "$state" > "$receipt/state-final.json"
+    if printf '%s\n' "$state" > "$receipt/state-final.json"; then
+        state_recorded=1
+    else
+        status=98
+    fi
     sha256sum "$root/.git/index" | cut -d' ' -f1 > "$receipt/index-after.sha256"
     git --no-optional-locks -C "$root" rev-parse HEAD > "$receipt/head-after.txt"
     source_digest > "$receipt/source-after.sha256"
     [[ $(cat "$receipt/index-after.sha256") == "$before_index" && $(cat "$receipt/head-after.txt") == "$before_head" && $(cat "$receipt/source-after.sha256") == "$before_source" ]] || {
         echo 'source or index changed during run' >&2; status=99;
     }
-    printf '%s\n' "$status" > "$receipt/final-exit.txt"
+    if printf '%s\n' "$status" > "$receipt/final-exit.txt" && (( state_recorded )); then
+        retire_confined_container "$receipt" "$id" "${docker[@]}" || status=98
+    else
+        status=98
+    fi
     if [[ "$gradle_profile" == 1 ]]; then
         # The CI job owns this checkout. Use only the profile generated during this receipt.
         local profile_dir="$root/build/reports/profile" profile_result=unavailable
@@ -165,20 +174,8 @@ PY
 python3 "$root/scripts/verify_confined_helper_results.py" mounts --input "$receipt/mounts.json" --root "$root" --gradle-home "$gradle_home"
 python3 "$root/scripts/verify_confined_helper_results.py" host --input "$receipt/host-config.json" --policy "$profile"
 set +e
-python3 - "$receipt" timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id" <<'PY'
-import pathlib, subprocess, sys
-receipt = pathlib.Path(sys.argv[1]); process = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-limit = 16 * 1024 * 1024; used = 0; overflow = False
-with (receipt / 'build.log').open('wb') as out:
-    while chunk := process.stdout.read(65536):
-        remaining = max(0, limit - used)
-        out.write(chunk[:remaining]); used += min(len(chunk), remaining)
-        overflow |= len(chunk) > remaining
-result = process.wait()
-(receipt / 'docker-start-exit.txt').write_text(str(result) + '\n')
-(receipt / 'log-overflow.txt').write_text(str(overflow).lower() + '\n')
-sys.exit(97 if overflow else result)
-PY
+python3 "$root/scripts/capture_confined_build_log.py" "$receipt" \
+    timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id"
 result=$?
 set -e
 [[ $result == 0 ]] || exit "$result"
@@ -186,12 +183,13 @@ set -e
 python3 "$root/scripts/verify_confined_helper_results.py" state --input "$receipt/success-state.json"
 python3 "$root/scripts/verify_confined_helper_results.py" identity --input "$receipt/workload-status.txt" --uid "$uid" --gid "$gid"
 python3 "$root/scripts/verify_confined_helper_results.py" namespace --input "$receipt/workload-userns.txt" --host-namespace "$receipt/host-userns.txt" --uid-map "$receipt/workload-uid-map.txt"
-foreign=$(find "$root/enforcer/build/test-results/integrationTest" -xdev ! -uid "$uid" -print -quit)
+confined_results="$root/enforcer/build/test-results/integrationTestConfined"
+foreign=$(find "$confined_results" -xdev ! -uid "$uid" -print -quit)
 [[ -z "$foreign" ]] || { echo "non-caller-owned test output: $foreign" >&2; exit 1; }
 python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$gradle_home" --uid "$uid"
-python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$root/enforcer/build/test-results/integrationTest" --uid "$uid" --recursive
+python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$confined_results" --uid "$uid" --recursive
 set +e
-python3 "$root/scripts/verify_confined_helper_results.py" confined --results "$root/enforcer/build/test-results/integrationTest" --since-ns "$started" --copy-to "$receipt/xml" > "$receipt/validator.log" 2>&1
+python3 "$root/scripts/verify_confined_helper_results.py" confined --results "$confined_results" --since-ns "$started" --copy-to "$receipt/xml" > "$receipt/validator.log" 2>&1
 validator=$?
 set -e
 printf '%s\n' "$validator" > "$receipt/validator-exit.txt"

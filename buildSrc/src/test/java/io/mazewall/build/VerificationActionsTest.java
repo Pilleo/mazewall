@@ -286,6 +286,16 @@ public final class VerificationActionsTest {
             equal(stale.replace("*Total Active Issues:* 2", "*Total Active Issues:* 1")
                 .replace("*Total Resolved Issues:* 0", "*Total Resolved Issues:* 1"), Files.readString(index));
             BacklogIndexValidator.validate(index);
+            String withArchive = Files.readString(index);
+            Files.writeString(index, withArchive.replace("issue-done.md", "issue-missing.md"));
+            rejects(() -> BacklogIndexValidator.validate(index), "Broken backlog link");
+            Files.writeString(index, withArchive + "| Archived [same issue](resolved/./issue-done.md) | Done | high | testing |\n");
+            rejects(() -> BacklogIndexValidator.validate(index), "Duplicate archived backlog index entry");
+            Files.writeString(index, withArchive.replace("resolved/issue-done.md", "issue-open.md"));
+            rejects(() -> BacklogIndexValidator.validate(index), "Archived backlog link is not a resolved issue");
+            Files.writeString(index, withArchive.replace("resolved/issue-done.md", "../issue-outside.md"));
+            rejects(() -> BacklogIndexValidator.validate(index), "escapes index directory");
+
             Files.writeString(index, "*Total Active Issues:* 0 | *Total Resolved Issues:* 1\n");
             rejects(() -> BacklogIndexValidator.validate(index), "membership mismatch");
             String missingRow = Files.readString(index);

@@ -7,15 +7,48 @@ import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class WorkerBundleMaterializerTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `refuses a cache root that cannot be represented in a worker classpath`() {
+        val artifact = zipOf("lib/worker with spaces.jar" to byteArrayOf(1))
+        val cache = root.resolve("cache:extra")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("classpath separator"), failure.message)
+        assertTrue(Files.notExists(cache))
+    }
+
+    @Test
+    fun `refuses a bundled library that cannot be represented in a worker classpath`() {
+        val artifact = zipOf("lib/worker:extra.jar" to byteArrayOf(1))
+        val cache = root.resolve("cache with spaces")
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("classpath separator"), failure.message)
+        Files.list(cache).use { assertTrue(it.findAny().isEmpty) }
+    }
+
     @Test
     fun `stable replaced missing and extra cache jars cannot be blessed by unchanged archive`() {
         for (mutation in listOf("replace", "missing", "extra")) {
@@ -53,19 +86,102 @@ class WorkerBundleMaterializerTest {
 
     @Test
     fun `publishes a verified bundle only after extraction completes`() {
-        val artifact = zipOf("lib/worker.jar" to byteArrayOf(1, 2, 3))
-        val cache = Files.createTempDirectory("portal-cache")
+        val artifact = zipOf("lib/worker with spaces.jar" to byteArrayOf(1, 2, 3))
+        val cache = root.resolve("cache with spaces")
 
         val materialized = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
 
-        assertTrue(Files.isRegularFile(materialized.directory.resolve("lib/worker.jar")))
-        assertTrue(Files.readAllBytes(materialized.directory.resolve("lib/worker.jar")).contentEquals(byteArrayOf(1, 2, 3)))
+        val jar = materialized.directory.resolve("lib/worker with spaces.jar")
+        assertTrue(Files.isRegularFile(jar))
+        assertTrue(Files.readAllBytes(jar).contentEquals(byteArrayOf(1, 2, 3)))
         assertTrue(
             materialized.classpath
             .single()
             .fileName
-            .toString() == "worker.jar",
+            .toString() == "worker with spaces.jar",
         )
+    }
+
+    @Test
+    fun `bundle without worker libraries leaves only the previous verified cache entry`() {
+        val valid = zipOf("lib/worker.jar" to byteArrayOf(1))
+        val artifact = PortalWorkerArtifact(valid, sha256(valid))
+        val cache = root.resolve("cache")
+        val previous = WorkerBundleMaterializer.materialize(artifact, cache)
+        val invalid = zipOf("metadata.txt" to byteArrayOf(2))
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(PortalWorkerArtifact(invalid, sha256(invalid)), cache)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("lib directory"), failure.message)
+        assertTrue(Files.list(cache).use { it.toList() } == listOf(previous.directory))
+        assertTrue(WorkerBundleMaterializer.materialize(artifact, cache) == previous)
+    }
+
+    @Test
+    fun `bundle staging cleanup refusal is retained with the original failure`() {
+        val source = zipOf("metadata.txt" to byteArrayOf(1))
+        val artifact = PortalWorkerArtifact(source, sha256(source))
+        val refusal = IOException("staging cleanup refused")
+        var cleanupAttempts = 0
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleMaterializer.materialize(artifact, root, artifact.sha256, { _, _ -> error("must not publish") }) {
+                cleanupAttempts++
+                throw refusal
+            }
+        }
+
+        assertTrue(failure.message.orEmpty().contains("lib directory"), failure.message)
+        assertSame(refusal, failure.suppressed.single())
+        assertTrue(cleanupAttempts == 1)
+    }
+
+    @Test
+    fun `concurrent publication retires the losing staging owner or reports refusal`() {
+        val source = zipOf("lib/worker.jar" to byteArrayOf(1))
+        val artifact = PortalWorkerArtifact(source, sha256(source))
+        for (remove in listOf(true, false)) {
+            val cache = root.resolve("cache-$remove")
+            val move: (Path, Path) -> Unit = { staging, destination ->
+                WorkerBundleMaterializer.materialize(artifact, cache)
+                Files.move(staging, destination, ATOMIC_MOVE)
+            }
+            val delete: (Path) -> Boolean = { remove && it.toFile().deleteRecursively() }
+            val run = { WorkerBundleMaterializer.materialize(artifact, cache, artifact.sha256, move, delete) }
+            if (remove) {
+                val winner = run()
+                assertTrue(Files.list(cache).use { it.toList() } == listOf(winner.directory))
+            } else {
+                val failure = assertThrows(IllegalStateException::class.java) { run() }
+                assertTrue(failure.message.orEmpty().contains("retire worker bundle staging"), failure.message)
+            }
+            assertTrue(Files.isRegularFile(WorkerBundleMaterializer.materialize(artifact, cache).classpath.single()))
+        }
+    }
+
+    @Test
+    fun `a concurrent verified bundle does not hide an unexpected move failure`() {
+        val source = zipOf("lib/worker.jar" to byteArrayOf(1))
+        val artifact = PortalWorkerArtifact(source, sha256(source))
+        val cache = root.resolve("cache")
+
+        assertThrows(AccessDeniedException::class.java) {
+            WorkerBundleMaterializer.materialize(
+                artifact,
+                cache,
+                artifact.sha256,
+                move = { _, destination ->
+                    WorkerBundleMaterializer.materialize(artifact, cache)
+                    throw AccessDeniedException(destination.toString())
+                },
+                deleteStaging = { it.toFile().deleteRecursively() },
+            )
+        }
+
+        val winner = WorkerBundleMaterializer.materialize(artifact, cache)
+        assertTrue(Files.list(cache).use { it.toList() } == listOf(winner.directory))
     }
 
     @Test

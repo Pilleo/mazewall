@@ -21,7 +21,7 @@ class PortalCreateTest {
         val broker = ProcessBroker()
         val ex =
             assertThrows(PortalCallException::class.java) {
-                Portal.create(MissingGuest::class.java, broker)
+                Portal.create(MissingGuest::class.java, "schema") { broker }
             }
         broker.close()
         val msg = ex.message ?: ""
@@ -29,4 +29,20 @@ class PortalCreateTest {
         assertTrue(msg.contains("never loaded"))
         assertTrue(!msg.contains("MissingGuestImpl") || msg.contains("never loaded"))
     }
+
+    @Test
+    fun `generated schema mismatch rejects before acquiring a broker`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            Portal.create(IdentifiedGuest::class.java, "different-schema") { error("must not acquire a broker") }
+        }
+        assertTrue(failure.message.orEmpty().contains("schema does not match"))
+    }
 }
+
+interface IdentifiedGuest
+
+@OptIn(MazewallInternal::class)
+@PortalGeneratedContract("stub-schema")
+class IdentifiedGuestPortalStub(
+    @Suppress("UNUSED_PARAMETER") broker: ProcessBroker,
+) : IdentifiedGuest

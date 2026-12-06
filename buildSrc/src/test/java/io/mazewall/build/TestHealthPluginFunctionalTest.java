@@ -14,11 +14,13 @@ public final class TestHealthPluginFunctionalTest {
     private TestHealthPluginFunctionalTest() {}
 
     public static void main(String[] args) throws Exception {
+        verifyMalformedAggregate();
         verifyRelocatedCache();
     }
 
     static void verify() {
         try {
+            verifyMalformedAggregate();
             Path root = Files.createTempDirectory("test-health-plugin-");
             Files.writeString(root.resolve("settings.gradle"), "rootProject.name = 'fixture'\n");
             Files.writeString(root.resolve("build.gradle"), """
@@ -176,6 +178,79 @@ public final class TestHealthPluginFunctionalTest {
         }
     }
 
+    private static void verifyMalformedAggregate() throws Exception {
+        Path root = Files.createTempDirectory("test-health-malformed-");
+        try {
+            Path fragments = Files.createDirectory(root.resolve("fragments"));
+            Path report = root.resolve("aggregate.json");
+            String invocation = "current";
+            Files.writeString(fragments.resolve("valid.json"),
+                "{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\"}");
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(true, Files.isRegularFile(report));
+
+            for (String invalid : List.of(
+                    "",
+                    "{}",
+                    "{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\",\"unfinished\":",
+                    "{\"nested\":{\"invocationToken\":\"current\",\"taskPath\":\":test\",\"executionStatus\":\"completed\"}}")) {
+                Files.writeString(fragments.resolve("malformed.json"), invalid);
+                try {
+                    TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                    throw new AssertionError("The aggregator accepted a malformed fragment");
+                } catch (IllegalArgumentException expected) {
+                    equal(true, expected.getMessage().contains("Malformed test-health fragment"));
+                }
+                if (Files.exists(report)) throw new AssertionError("Malformed input left the old aggregate visible");
+            }
+
+            Path extra = fragments.resolve("malformed.json");
+            String valid = Files.readString(fragments.resolve("valid.json"));
+            Files.writeString(extra, valid.replace(":test", ":unknown"));
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("Unknown task appeared in a fresh aggregate");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains(":unknown"));
+            }
+            equal(false, Files.exists(report));
+
+            Files.writeString(extra, valid);
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(2L, Files.readString(report).lines().filter(line -> line.contains("\"executionStatus\"")).count());
+
+            int maxBytes = 8 * 1024 * 1024;
+            String exact = valid + " ".repeat(maxBytes - valid.length());
+            Files.writeString(extra, exact);
+            TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+            equal(2L, Files.readString(report).lines().filter(line -> line.contains("\"executionStatus\"")).count());
+
+            Files.writeString(extra, exact + " ");
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("An oversized test-health fragment was accepted");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains("exceeds 8388608 bytes"));
+                equal(true, expected.getMessage().contains(extra.getFileName().toString()));
+            }
+            equal(false, Files.exists(report));
+
+            Files.write(extra, new byte[] {(byte) 0xC3, 0x28});
+            try {
+                TestHealthAggregateAction.aggregate(fragments.toFile(), report.toFile(), List.of(":test"), invocation);
+                throw new AssertionError("Invalid UTF-8 test-health fragment was accepted");
+            } catch (IllegalArgumentException expected) {
+                equal(true, expected.getMessage().contains("invalid UTF-8"));
+                equal(true, expected.getMessage().contains(extra.getFileName().toString()));
+            }
+            equal(false, Files.exists(report));
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
     private static void verifyRelocatedCache() throws Exception {
         Path fixtures = Files.createTempDirectory("test-health-relocation-");
         Path sharedCache = fixtures.resolve("cache");
@@ -191,9 +266,11 @@ public final class TestHealthPluginFunctionalTest {
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
                 }
                 tasks.withType(Test).configureEach { useJUnitPlatform() }
-                tasks.register('integrationTest', Test) {
-                    testClassesDirs = sourceSets.test.output.classesDirs
-                    classpath = sourceSets.test.runtimeClasspath
+                ['integrationTest', 'integrationTestFreshJvm'].each { name ->
+                    tasks.register(name, Test) {
+                        testClassesDirs = sourceSets.test.output.classesDirs
+                        classpath = sourceSets.test.runtimeClasspath
+                    }
                 }
                 """);
             write(project, "src/test/java/fixture/FirstTest.java", testSource("FirstTest"));
@@ -207,15 +284,34 @@ public final class TestHealthPluginFunctionalTest {
         equal(true, cached.matches("(?s).*\\\"freshForks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.matches("(?s).*\\\"currentTasks\\\"\\s*:\\s*\\[\\s*].*"));
         equal(true, cached.contains("\":test\""));
-        BuildResult nativeFirst = run(project, "test", "integrationTest", "aggregateTestHealth", "--build-cache", "--max-workers=1");
-        equal(TaskOutcome.UP_TO_DATE, nativeFirst.task(":test").getOutcome());
-        equal(TaskOutcome.SUCCESS, nativeFirst.task(":integrationTest").getOutcome());
-        BuildResult nativeAgain = run(project, "integrationTest", "aggregateTestHealth", "--build-cache", "--max-workers=1");
-        equal(TaskOutcome.SUCCESS, nativeAgain.task(":integrationTest").getOutcome());
+        run(project, "test", "--max-workers=1");
+        if (Files.exists(report)) throw new AssertionError("A direct test kept the old health summary");
+        run(project, "check", "--max-workers=1");
+        equal(true, Files.readString(report).contains("\"currentTasks\""));
+
+        var kernelArguments = new String[] {
+            "test", "integrationTest", "integrationTestFreshJvm", "aggregateTestHealth", "--build-cache", "--max-workers=1"
+        };
+        assertFreshKernelResults(run(project, kernelArguments));
+        assertFreshKernelResults(run(project, kernelArguments));
+        for (String task : List.of("integrationTest", "integrationTestFreshJvm")) {
+            for (String location : List.of("build/test-results/", "build/reports/tests/")) {
+                try (var paths = Files.walk(project.resolve(location + task))) {
+                    for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+                }
+            }
+        }
+        assertFreshKernelResults(run(project, kernelArguments));
         String fresh = Files.readString(report);
-        equal(true, fresh.contains("\"currentTasks\": [\":integrationTest\"]"));
+        equal(true, fresh.contains("\"currentTasks\": [\":integrationTest\", \":integrationTestFreshJvm\"]"));
         equal(true, fresh.contains("\"executionStatus\":\"completed\""));
         System.out.println("TEST_HEALTH_RELOCATION_OK cached host results are not fresh forks; integration tasks execute each time");
+    }
+
+    private static void assertFreshKernelResults(BuildResult result) {
+        equal(TaskOutcome.UP_TO_DATE, result.task(":test").getOutcome());
+        equal(TaskOutcome.SUCCESS, result.task(":integrationTest").getOutcome());
+        equal(TaskOutcome.SUCCESS, result.task(":integrationTestFreshJvm").getOutcome());
     }
 
     private static BuildResult run(Path root, String... arguments) {

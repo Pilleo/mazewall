@@ -18,7 +18,7 @@ final class AggregateVerificationFunctionalTest {
             Path fixture = Files.createTempDirectory("aggregate-verification-");
             write(fixture, "settings.gradle.kts", """
                 rootProject.name = "aggregate-fixture"
-                include(":group:leaf", ":plain", ":custom", ":demos:ignored")
+                include(":group:leaf", ":plain", ":custom", ":demos:ignored", ":demosupport")
                 """);
             write(fixture, "build.gradle.kts",
                 "tasks.register(\"optionalNativeBuild\") { throw GradleException(\"UNSELECTED_NATIVE_TASK_REALIZED\") }\n"
@@ -44,6 +44,7 @@ final class AggregateVerificationFunctionalTest {
             write(fixture, "group/leaf/build.gradle.kts", javaModule);
             write(fixture, "plain/build.gradle.kts", javaModule);
             write(fixture, "demos/ignored/build.gradle.kts", javaModule);
+            write(fixture, "demosupport/build.gradle.kts", javaModule);
             write(fixture, "custom/build.gradle.kts", """
                 tasks.register("unitCheck") {
                     doLast { println("custom unit gate executed") }
@@ -72,6 +73,7 @@ final class AggregateVerificationFunctionalTest {
             ":verifySupportedApiSurface", ":verifyPackageTopology",
             ":group:leaf:unitCheck", ":group:leaf:kernelCheck",
             ":plain:unitCheck", ":plain:kernelCheck", ":custom:unitCheck",
+            ":demosupport:unitCheck", ":demosupport:kernelCheck", ":demosupport:spotbugsMain",
             ":group:leaf:ktlintCheck", ":group:leaf:detektMain", ":group:leaf:spotbugsMain", ":group:leaf:checkKotlinAbi",
             ":plain:ktlintCheck", ":plain:detektMain", ":plain:spotbugsMain", ":plain:checkKotlinAbi"
         )) {

@@ -1,7 +1,11 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalGeneratedNames
+import io.mazewall.portal.PortalServiceManifestCatalog
 import io.mazewall.portal.worker.PortalWorkerMain
+import org.gradle.api.Action
 import org.gradle.api.DefaultTask
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.Plugin
@@ -15,7 +19,9 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.bundling.Jar
 import java.io.File
@@ -23,6 +29,7 @@ import java.io.IOException
 import java.net.URLClassLoader
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.UUID
@@ -35,6 +42,41 @@ public interface PortalCodegenExtension {
 
     /** Explicit guest source set. Unset means host stubs only; main/test are never worker outputs. */
     public val workerSourceSet: Property<String>
+}
+
+/** Additive DSL for projects that opt into single-project Portal packaging. */
+public interface PortalCodegenConventionsExtension : PortalCodegenExtension {
+    public val services: NamedDomainObjectContainer<PortalServiceSpec>
+
+    /** Opt into the single-project source sets and configure named services. */
+    public fun services(action: Action<in NamedDomainObjectContainer<PortalServiceSpec>>)
+}
+
+internal abstract class DefaultPortalCodegenExtension(
+    private val project: Project,
+) : PortalCodegenConventionsExtension {
+    private val namedServices: NamedDomainObjectContainer<PortalServiceSpec> =
+        project.objects.domainObjectContainer(PortalServiceSpec::class.java)
+
+    var conventionsSelected: Boolean = false
+        private set
+
+    final override val services: NamedDomainObjectContainer<PortalServiceSpec>
+        get() {
+            if (!conventionsSelected) {
+                conventionsSelected = true
+                project.pluginManager.withPlugin("java") {
+                    val sourceSets = project.extensions.getByType(JavaPluginExtension::class.java).sourceSets
+                    sourceSets.maybeCreate("portalApi")
+                    sourceSets.maybeCreate("portalWorker")
+                }
+            }
+            return namedServices
+        }
+
+    override fun services(action: Action<in NamedDomainObjectContainer<PortalServiceSpec>>) {
+        action.execute(services)
+    }
 }
 
 @CacheableTask
@@ -51,6 +93,13 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
     @get:Classpath
     public abstract val classpath: ConfigurableFileCollection
 
+    @get:Input
+    @get:Optional
+    public abstract val groupCatalogPackage: Property<String>
+
+    @get:Classpath
+    public abstract val groupCatalogManifests: ConfigurableFileCollection
+
     @get:OutputDirectory
     public abstract val stubOutputDir: DirectoryProperty
 
@@ -63,6 +112,10 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
     @get:OutputDirectory
     public abstract val workerResourceDir: DirectoryProperty
 
+    @get:Optional
+    @get:OutputDirectory
+    public abstract val diagnosticOutputDir: DirectoryProperty
+
     @TaskAction
     public fun generate() {
         val stagingRoot = Files.createTempDirectory(temporaryDir.toPath(), "portal-codegen-")
@@ -70,6 +123,8 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         val stagedDispatchers = Files.createDirectory(stagingRoot.resolve("dispatchers"))
         val stagedManifests = Files.createDirectory(stagingRoot.resolve("manifests"))
         val stagedResources = Files.createDirectory(stagingRoot.resolve("resources"))
+        val diagnostics = diagnosticOutputDir.orNull?.asFile?.toPath()
+        val stagedDiagnostics = diagnostics?.let { Files.createDirectory(stagingRoot.resolve("diagnostics")) }
         val primaryFailure =
             runCatching {
                 val urls = classpath.files.map { it.toURI().toURL() }.toTypedArray()
@@ -87,12 +142,12 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
                         .sorted()
                         .map { name -> Class.forName(name, false, loader) }
                     PortalGeneratedNames.requireUnique(services)
-                    services.forEach { type ->
-                        writeService(type, stagedStubs, stagedDispatchers, stagedResources)
+                    val schemas = services.associate { it.name to ResolvedPortalContract.compile(it) }
+                    schemas.values.forEach { schema ->
+                        writeService(schema, stagedStubs, stagedDispatchers, stagedResources)
                     }
-                    val servicesByName = services.associateBy { it.name }
                     configuredRegistrations.sortedBy { it.serviceId }.forEach { registration ->
-                        val manifest = PortalManifestGenerator.generate(servicesByName.getValue(registration.contractName), registration)
+                        val manifest = PortalManifestGenerator.generate(schemas.getValue(registration.contractName), registration)
                         writeManifest(manifest, stagedManifests)
                         writeManifest(manifest, stagedResources)
                     }
@@ -100,37 +155,46 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
                         writeManifestIndex(configuredRegistrations, stagedManifests)
                         writeManifestIndex(configuredRegistrations, stagedResources)
                     }
+                    groupCatalogPackage.orNull?.let { packageName ->
+                        PortalGroupCatalog(packageName).write(stagedStubs, stagedManifests, groupCatalogManifests.files, loader)
+                    }
+                    stagedDiagnostics?.let { directory ->
+                        Files.writeString(
+                            directory.resolve("schema.txt"),
+                            schemas.values.joinToString(separator = "") { schema -> PortalWireSchema.describe(schema, generateWorker.get()) },
+                        )
+                    }
                 }
                 GeneratedOutputPublisher.publish(
-                    listOf(
-                        stagedStubs to stubOutputDir.get().asFile.toPath(),
-                        stagedDispatchers to dispatcherOutputDir.get().asFile.toPath(),
-                        stagedManifests to manifestOutputDir.get().asFile.toPath(),
-                        stagedResources to workerResourceDir.get().asFile.toPath(),
-                    ),
+                    buildList {
+                        add(stagedStubs to stubOutputDir.get().asFile.toPath())
+                        add(stagedDispatchers to dispatcherOutputDir.get().asFile.toPath())
+                        add(stagedManifests to manifestOutputDir.get().asFile.toPath())
+                        add(stagedResources to workerResourceDir.get().asFile.toPath())
+                        if (diagnostics != null) add(checkNotNull(stagedDiagnostics) to diagnostics)
+                    },
                 )
             }.exceptionOrNull()
         val cleanupFailure = runCatching { deleteTree(stagingRoot) }.exceptionOrNull()
         val failure =
             when {
-                primaryFailure != null && cleanupFailure != null ->
-                    GeneratedOutputPublisher.preferFatal(primaryFailure, cleanupFailure)
-                else -> primaryFailure ?: cleanupFailure
+                cleanupFailure != null -> CleanupFailures.merge(primaryFailure, cleanupFailure)
+                else -> primaryFailure
             }
         if (failure != null) throw failure
     }
 
     private fun writeService(
-        type: Class<*>,
+        schema: PortalServiceSchema,
         stubs: Path,
         dispatchers: Path,
         resources: Path,
     ) {
-        PortalStubGenerator.generate(type).forEach { spec ->
-            val dispatcher = spec.name.endsWith("PortalDispatcher")
-            if (!dispatcher || generateWorker.get()) spec.writeTo(if (dispatcher) dispatchers else stubs)
-        }
+        val sources = PortalStubGenerator.generate(schema)
+        sources.hostStub.writeTo(stubs)
         if (generateWorker.get()) {
+            sources.workerDispatcher.writeTo(dispatchers)
+            val type = schema.service
             val descriptor = resources.resolve("META-INF/mazewall/portal/${type.name}")
             Files.createDirectories(descriptor.parent)
             val dispatcherName = PortalGeneratedNames.dispatcherBinaryName(type)
@@ -151,13 +215,14 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         )
     }
 
+    @OptIn(MazewallInternal::class)
     private fun writeManifestIndex(
         registrations: List<PortalServiceRegistration>,
         resources: Path,
     ) {
         val index = resources.resolve("META-INF/mazewall/portal/services.index")
         Files.createDirectories(index.parent)
-        Files.writeString(index, registrations.map { it.serviceId }.sorted().joinToString(separator = "\n", postfix = "\n"))
+        Files.writeString(index, PortalServiceManifestCatalog.encodeIndex(registrations.map { it.serviceId }))
     }
 }
 
@@ -184,7 +249,7 @@ internal object GeneratedOutputPublisher {
         val failure =
             runCatching {
                 entries.forEach { entry ->
-                    if (Files.exists(entry.destination)) {
+                    if (Files.exists(entry.destination, NOFOLLOW_LINKS)) {
                         moveDirectory(entry.destination, entry.backup)
                         entry.backedUp = true
                     }
@@ -198,7 +263,7 @@ internal object GeneratedOutputPublisher {
             if (entry.backedUp) {
                 val deletionFailure = runCatching { deleteDirectory(entry.backup) }.exceptionOrNull()
                 if (deletionFailure != null) {
-                    cleanupFailure = cleanupFailure?.let { preferFatal(it, deletionFailure) } ?: deletionFailure
+                    cleanupFailure = CleanupFailures.merge(cleanupFailure, deletionFailure)
                 }
             }
         }
@@ -279,7 +344,7 @@ internal object GeneratedOutputPublisher {
         var failure = original
         entries.asReversed().forEach { entry ->
             val cleanup = cleanupFailure(entry, moveDirectory, deleteDirectory)
-            if (cleanup != null) failure = preferFatal(failure, cleanup)
+            if (cleanup != null) failure = CleanupFailures.merge(failure, cleanup)
         }
         throw failure
     }
@@ -291,20 +356,8 @@ internal object GeneratedOutputPublisher {
     ): Throwable? =
         runCatching {
             if (entry.published) deleteDirectory(entry.destination)
-            if (entry.backedUp && Files.exists(entry.backup)) moveDirectory(entry.backup, entry.destination)
+            if (entry.backedUp && Files.exists(entry.backup, NOFOLLOW_LINKS)) moveDirectory(entry.backup, entry.destination)
         }.exceptionOrNull()
-
-    internal fun preferFatal(
-        current: Throwable,
-        cleanup: Throwable,
-    ): Throwable =
-        if (cleanup is Error && current !is Error) {
-            cleanup.addSuppressed(current)
-            cleanup
-        } else {
-            current.addSuppressed(cleanup)
-            current
-        }
 
     private data class PublishedOutput(
         val staged: Path,
@@ -317,7 +370,15 @@ internal object GeneratedOutputPublisher {
 
 public class PortalCodegenPlugin : Plugin<Project> {
     override fun apply(project: Project) {
-        val extension = project.extensions.create("portalCodegen", PortalCodegenExtension::class.java)
+        configurePortalHostCallCheck(project)
+        val groupCatalog = project.extensions.create("portalGroupCatalog", PortalGroupCatalogExtension::class.java)
+        val extension =
+            project.extensions.create(
+                PortalCodegenConventionsExtension::class.java,
+                "portalCodegen",
+                DefaultPortalCodegenExtension::class.java,
+                project,
+            ) as DefaultPortalCodegenExtension
         extension.interfaces.convention(emptyList())
         extension.registrations.convention(emptyList())
         project.pluginManager.withPlugin("java") {
@@ -331,11 +392,14 @@ public class PortalCodegenPlugin : Plugin<Project> {
                 task.description = "Generate process-portal host stubs and worker dispatchers"
                 task.interfaceNames.set(extension.interfaces)
                 task.registrations.set(extension.registrations)
+                task.groupCatalogPackage.set(groupCatalog.packageName)
+                task.groupCatalogManifests.from(groupCatalog.manifests)
                 task.generateWorker.set(extension.workerSourceSet.map { it.isNotBlank() }.orElse(false))
                 task.stubOutputDir.set(project.layout.buildDirectory.dir("generated/portal-stubs"))
                 task.dispatcherOutputDir.set(project.layout.buildDirectory.dir("generated/portal-dispatchers"))
                 task.manifestOutputDir.set(project.layout.buildDirectory.dir("generated/portal-manifests"))
                 task.workerResourceDir.set(project.layout.buildDirectory.dir("generated/portal-worker-resources"))
+                task.diagnosticOutputDir.set(project.layout.buildDirectory.dir("generated/portal-diagnostics"))
                 project.configurations.findByName("compileClasspath")?.let { task.classpath.from(it) }
             }
         project.tasks.register("portalCheck", PortalCheckTask::class.java) { task ->
@@ -343,20 +407,22 @@ public class PortalCodegenPlugin : Plugin<Project> {
             task.description = "Validate configured portal contracts and generated worker metadata"
             task.dependsOn(generate)
         }
-        project.tasks.register("portalDescribe", PortalDescribeTask::class.java) { task ->
+        val describe = project.tasks.register("portalDescribe", PortalDescribeTask::class.java) { task ->
             task.group = "help"
             task.description = "Describe configured portal service bindings without executing guest code"
             task.registrations.set(extension.registrations)
+            task.schemaDescription.set(generate.flatMap { it.diagnosticOutputDir.file("schema.txt") })
         }
         project.pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
-            configureKotlinPlugin(project, extension, generate)
+            configureKotlinPlugin(project, extension, generate, describe)
         }
     }
 
     private fun configureKotlinPlugin(
         project: Project,
-        extension: PortalCodegenExtension,
+        extension: DefaultPortalCodegenExtension,
         generate: org.gradle.api.tasks.TaskProvider<GeneratePortalStubsTask>,
+        describe: org.gradle.api.tasks.TaskProvider<PortalDescribeTask>,
     ) {
             val kotlin = project.extensions.getByName("kotlin")
 
@@ -377,11 +443,31 @@ public class PortalCodegenPlugin : Plugin<Project> {
                 .resources
                 .srcDir(generate.map { task -> task.manifestOutputDir })
             project.afterEvaluate {
-                val workerName = extension.workerSourceSet.orNull ?: return@afterEvaluate
+                val conventional = extension.conventionsSelected
+                val workerName = if (conventional) "portalWorker" else extension.workerSourceSet.orNull ?: return@afterEvaluate
                 require(workerName.matches(Regex("[a-zA-Z][a-zA-Z0-9]*")) && workerName !in setOf("main", "test")) {
                     "portalCodegen.workerSourceSet must name a dedicated worker source set (not main or test)"
                 }
                 val worker = java.sourceSets.maybeCreate(workerName)
+                val registrations =
+                    if (conventional) {
+                        require(extension.registrations.get().isEmpty() && !extension.workerSourceSet.isPresent) {
+                            "portalCodegen.services cannot be combined with manual registrations or workerSourceSet"
+                        }
+                        val api = java.sourceSets.maybeCreate("portalApi")
+                        val apiJar = configureSharedApi(project, api, java.sourceSets.getByName("main"), worker)
+                        val artifactKey = "${project.name}-portal-worker"
+                        val bindings = extension.services.map { spec -> spec.registration(artifactKey) }
+                        generate.configure { task ->
+                            task.registrations.set(bindings)
+                            task.generateWorker.set(true)
+                            task.classpath.setFrom(apiJar.flatMap { it.archiveFile }, api.compileClasspath)
+                        }
+                        describe.configure { task -> task.registrations.set(bindings) }
+                        project.providers.provider { bindings }
+                    } else {
+                        extension.registrations
+                    }
                 val kotlinWorker = sourceSets.getByName(workerName)
                 val workerSources = kotlinWorker.javaClass.methods
                     .single { method -> method.name == "getKotlin" && method.parameterCount == 0 }
@@ -414,7 +500,7 @@ public class PortalCodegenPlugin : Plugin<Project> {
                     project.tasks.register("publishPortalWorkerArtifactMetadata", PublishPortalWorkerArtifactMetadataTask::class.java) { task ->
                         task.group = "build"
                         task.description = "Publish host metadata for the verified portal worker bundle"
-                        task.registrations.set(extension.registrations)
+                        task.registrations.set(registrations)
                         task.archiveFile.set(workerBundle.flatMap { it.archiveFile })
                         task.digestFile.set(workerBundle.flatMap { it.digestFile })
                         task.outputDirectory.set(project.layout.buildDirectory.dir("generated/portal-worker-artifacts"))
@@ -424,13 +510,44 @@ public class PortalCodegenPlugin : Plugin<Project> {
                     .getByName("main")
                     .resources
                     .srcDir(publishWorkerArtifactMetadata.map { metadataTask -> metadataTask.outputDirectory })
-                project.tasks.named("portalCheck").configure { task -> task.dependsOn(workerBundle) }
+                project.tasks.named("portalCheck", PortalCheckTask::class.java).configure { task ->
+                    task.dependsOn(publishWorkerArtifactMetadata)
+                    task.serviceIds.set(registrations.map { bindings -> bindings.map { it.serviceId } })
+                    task.workerArchive.set(workerBundle.flatMap { it.archiveFile })
+                    task.workerDigest.set(workerBundle.flatMap { it.digestFile })
+                }
+                project.tasks.named("check").configure { task -> task.dependsOn("portalCheck") }
                 project.tasks.named("assemble").configure { task -> task.dependsOn(publishWorkerArtifactMetadata) }
             }
+    }
+
+    private fun configureSharedApi(
+        project: Project,
+        api: SourceSet,
+        host: SourceSet,
+        worker: SourceSet,
+    ): org.gradle.api.tasks.TaskProvider<Jar> {
+        val apiJar = project.tasks.register("portalApiJar", Jar::class.java) { task ->
+            task.group = "build"
+            task.description = "Package the shared Portal contracts and DTOs"
+            task.archiveClassifier.set("portal-api")
+            task.from(api.output)
+        }
+        listOf(host, worker).forEach { consumer ->
+            project.dependencies.add(consumer.implementationConfigurationName, project.files(apiJar.flatMap { it.archiveFile }))
+            listOf(
+                consumer.implementationConfigurationName to api.implementationConfigurationName,
+                consumer.compileOnlyConfigurationName to api.compileOnlyConfigurationName,
+                consumer.runtimeOnlyConfigurationName to api.runtimeOnlyConfigurationName,
+            ).forEach { (target, shared) ->
+                project.configurations.getByName(target).extendsFrom(project.configurations.getByName(shared))
+            }
+        }
+        return apiJar
     }
 }
 
 private fun deleteTree(path: Path) {
-    if (!Files.exists(path)) return
+    if (Files.notExists(path, NOFOLLOW_LINKS)) return
     Files.walk(path).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }

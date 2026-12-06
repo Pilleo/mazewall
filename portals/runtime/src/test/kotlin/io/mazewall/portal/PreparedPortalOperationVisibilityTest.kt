@@ -13,13 +13,14 @@ class PreparedPortalOperationVisibilityTest {
         assertTrue(Modifier.isPublic(type.modifiers))
         assertTrue(Modifier.isFinal(type.modifiers))
         assertEquals(0, type.constructors.size)
-        type.getDeclaredConstructor(java.util.function.Function::class.java)
+        type.getDeclaredConstructor(java.util.function.BiFunction::class.java, java.util.function.Supplier::class.java)
         for (constructor in type.declaredConstructors) {
             assertFalse(Modifier.isPublic(constructor.modifiers))
             assertFalse(Modifier.isProtected(constructor.modifiers))
             assertFalse(Modifier.isPrivate(constructor.modifiers))
         }
         assertTrue(Modifier.isPublic(type.getMethod("submit", Any::class.java).modifiers))
+        assertTrue(Modifier.isPublic(type.getMethod("submit", Any::class.java, java.time.Duration::class.java).modifiers))
         assertTrue(Modifier.isPublic(type.getMethod("diagnostics").modifiers))
     }
 }

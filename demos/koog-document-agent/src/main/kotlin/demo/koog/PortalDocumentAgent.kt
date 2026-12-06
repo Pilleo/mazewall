@@ -73,38 +73,49 @@ internal fun outlineTool(runtime: PortalRuntime): PortalToolAdapter<OutlineArgum
 object PortalDocumentAgent {
     @JvmStatic fun main(args: Array<String>) {
         require(args.isEmpty())
-        installPortalHostBaseline()
         val root = Files.createTempDirectory("mazewall-outline-agent-")
-        try {
+        var worker: ProcessHandle? = null
+        var tool: PortalToolAdapter<OutlineArguments, String>? = null
+        PortalOutlineWorkspace(root) {
+            val closed = tool?.diagnostics()
+            worker?.isAlive == false && closed?.state == ExecutionDiagnosticState.CLOSED && closed.retirementComplete && closed.liveWorkers == 0
+        }.use {
             try {
                 Class.forName("demo.documents.MarkdownOutline", false, PortalDocumentAgent::class.java.classLoader)
                 error("Worker implementation must not be loadable in the host")
             } catch (_: ClassNotFoundException) {
                 // The worker bundle is opaque host data.
             }
-            lateinit var worker: ProcessHandle
-            lateinit var tool: PortalToolAdapter<OutlineArguments, String>
             PortalRuntime.open(outlineConfiguration(root.resolve("worker-cache"))).use { runtime ->
-                tool = outlineTool(runtime)
+                val prepared = outlineTool(runtime)
+                tool = prepared
+                installPortalHostBaseline()
                 val pid = runtime
                     .health()
                     .single { it.isolationGroup == "document-outline" }
                     .workerPids
                     .single()
                 check(pid != ProcessHandle.current().pid())
-                worker = ProcessHandle.of(pid).orElseThrow()
-                check(worker.isAlive)
+                val child = ProcessHandle.of(pid).orElseThrow()
+                worker = child
+                check(child.isAlive)
                 val arguments = Json.encodeToString(OutlineArguments("# Launch é🙂\n\n## Plan\n- useful work"))
-                val observed = runBlocking { runScriptedAgent(listOf(tool), listOf(ScriptStep(MessagePart.Tool.Call("outline", tool.name, arguments), "Launch é🙂\nPlan"))) }
+                val observed = runBlocking { runScriptedAgent(listOf(prepared), listOf(ScriptStep(MessagePart.Tool.Call("outline", prepared.name, arguments), "Launch é🙂\nPlan"))) }
                 check(observed.completions == 1 && observed.failures.isEmpty())
                 println("OUTLINE: Launch é🙂 / Plan (actual generated process service, scripted offline model)")
                 println("BOUNDARY: host=${ProcessHandle.current().pid()} worker=$pid; implementation absent from host classpath")
             }
-            val closed = tool.diagnostics()
-            check(!worker.isAlive && closed.state == ExecutionDiagnosticState.CLOSED && closed.retirementComplete && closed.liveWorkers == 0)
-            println("RETIRED: actual outline worker stopped after canonical Portal close")
-        } finally {
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
         }
+        println("RETIRED: actual outline worker stopped after canonical Portal close")
+    }
+}
+
+internal class PortalOutlineWorkspace(
+    private val root: Path,
+    private val retirementConfirmed: () -> Boolean,
+) : AutoCloseable {
+    override fun close() {
+        check(retirementConfirmed()) { "Outline cache retained because physical retirement was not established: $root" }
+        Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
     }
 }

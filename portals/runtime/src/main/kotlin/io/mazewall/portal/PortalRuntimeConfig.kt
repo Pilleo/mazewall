@@ -35,6 +35,11 @@ public class PortalRuntimeConfig(
     public val launchProfiles: Map<String, PortalLaunchProfile> = java.util.Map.copyOf(launchProfiles)
     public val requiredLaunchProfiles: Set<String> = java.util.Set.copyOf(requiredLaunchProfiles)
 
+    /** Computes configured capacity without resolving artifacts or opening workers. */
+    public fun capacityPlan(): PortalCapacityPlan = PortalCapacityPlan.from(this)
+
+    internal fun workerProcesses(manifest: PortalServiceManifest): Int = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) 1 else limits.workers
+
     /** An unnamed profile retains inherited deployment behavior and the required resource contract. */
     internal fun launchProfile(manifest: PortalServiceManifest): PortalLaunchProfile =
         launchProfiles[manifest.policyProfile]
@@ -46,7 +51,7 @@ public class PortalRuntimeConfig(
         manifests.forEach { manifest ->
             val profile = profile(manifest)
             launchProfile(manifest).contract()
-            if (profile.requiresCgroup && cgroupRoot == null) {
+            if (profile.requiresCgroup && cgroupRoot == null && launchProfile(manifest).isolatedEndpoint == null) {
                 throw PortalCgroupUnavailableException("profile ${manifest.policyProfile} requires a delegated cgroup root")
             }
         }
@@ -66,6 +71,35 @@ public class PortalRuntimeConfig(
     }
 
     public companion object {
+        private const val BASELINE_PROFILE = "portal-compute"
+
+        /** Resolves published services for the explicit fixed worker baseline and strict launch. */
+        @JvmStatic
+        @JvmOverloads
+        public fun loadBaseline(
+            loader: ClassLoader = defaultLoader(),
+            workerBundleCache: Path = defaultCacheDirectory(),
+            limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        ): PortalRuntimeConfig = loadBaseline(loader, workerBundleCache, limits, PortalGrantRoots.empty())
+
+        /** Resolves published services for the strict baseline with explicit file grant roots. */
+        @JvmStatic
+        public fun loadBaseline(
+            loader: ClassLoader,
+            workerBundleCache: Path,
+            limits: PortalRuntimeLimits,
+            grantRoots: PortalGrantRoots,
+        ): PortalRuntimeConfig =
+            load(
+                loader = loader,
+                workerBundleCache = workerBundleCache,
+                workerProfiles = mapOf(BASELINE_PROFILE to PortalWorkerProfile()),
+                grantRoots = grantRoots,
+                limits = limits,
+                launchProfiles = mapOf(BASELINE_PROFILE to PortalLaunchProfile.strict()),
+                requiredLaunchProfiles = setOf(BASELINE_PROFILE),
+            )
+
         /** Loads every generated manifest visible to the current application class loader. */
         @JvmStatic
         public fun load(
@@ -79,6 +113,7 @@ public class PortalRuntimeConfig(
             launchProfiles: Map<String, PortalLaunchProfile>,
             requiredLaunchProfiles: Set<String> = emptySet(),
         ): PortalRuntimeConfig {
+            val manifests = PortalServiceRegistry(PortalServiceManifestCatalog.load(loader)).all()
             val generated = PortalWorkerArtifactCatalog.load(loader, workerBundleCache)
             generated.forEach { (key, generatedArtifact) ->
                 workerArtifacts[key]?.let { explicitArtifact ->
@@ -88,7 +123,7 @@ public class PortalRuntimeConfig(
                 }
             }
             return PortalRuntimeConfig(
-                manifests = PortalServiceManifestCatalog.load(loader),
+                manifests = manifests,
                 workerArtifacts = generated + workerArtifacts,
                 workerBundleCache = workerBundleCache,
                 workerProfiles = workerProfiles,

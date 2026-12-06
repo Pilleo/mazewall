@@ -19,7 +19,7 @@ import io.mazewall.platform.native.RawSyscallOperations
 internal sealed interface ReceiveOutcome {
     public data object Received : ReceiveOutcome
 
-    /** Readiness was consumed by a signal; the reactor must poll before another ioctl. */
+    /** A signal interrupted the receive or canceled its notification. Poll before another ioctl. */
     public data object RetryAfterPoll : ReceiveOutcome
 
     /** The nonblocking listener no longer had a notification available. */
@@ -50,7 +50,7 @@ internal object UserNotifReceive {
             is LinuxNative.SyscallResult.Success -> ReceiveOutcome.Received
             is LinuxNative.SyscallResult.Error ->
                 when (result.errno) {
-                    NativeConstants.EINTR -> ReceiveOutcome.RetryAfterPoll
+                    NativeConstants.EINTR, NativeConstants.ENOENT -> ReceiveOutcome.RetryAfterPoll
                     NativeConstants.EAGAIN -> ReceiveOutcome.NotReady
                     NativeConstants.EBADF -> ReceiveOutcome.Closed
                     else -> ReceiveOutcome.Failed(result.errno)

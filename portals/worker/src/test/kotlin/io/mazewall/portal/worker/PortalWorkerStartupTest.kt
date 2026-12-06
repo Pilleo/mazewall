@@ -171,6 +171,25 @@ class PortalWorkerStartupTest {
     }
 
     @Test
+    fun `matching filesystem receipt without signal scope cannot enter production guest`() {
+        val events = mutableListOf<String>()
+        val receipt = successfulReceipt()
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerMain.runWorker(
+                transport(events),
+                { receipt },
+                {
+                    events += "guest"
+                    error("guest entered without signal scope")
+                },
+                { events += "ready" },
+                requiredPolicy = { receipt.requestedPolicy },
+            )
+        }
+        assertEquals(listOf("close"), events)
+    }
+
+    @Test
     fun `fatal ready failure retires actual receipt and preserves cleanup evidence`() {
         val events = mutableListOf<String>()
         val receipt = successfulReceipt()

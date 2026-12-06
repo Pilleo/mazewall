@@ -1,0 +1,87 @@
+import java.time.Duration
+
+plugins {
+    id 'java'
+    id 'io.mazewall.portal.codegen'
+}
+
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri('../../../build/portal-reconstruction-repository') } }
+        filter { includeGroup('io.mazewall') }
+    }
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+portalCodegen.services.register('person-parser') {
+    contractName.set('fixture.PersonParser')
+    implementationName.set('fixture.PersonParserWorker')
+    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+    policyProfile.set('portal-compute')
+}
+
+def micronautBom = 'io.micronaut:micronaut-core-bom:4.9.8'
+def serdeJackson = 'io.micronaut.serde:micronaut-serde-jackson:2.15.1'
+
+dependencies {
+    portalApiImplementation 'io.mazewall:runtime:0.1.0-SNAPSHOT'
+    portalWorkerImplementation platform(micronautBom)
+    portalWorkerImplementation serdeJackson
+    portalWorkerAnnotationProcessor 'io.micronaut:micronaut-inject-java:4.9.8'
+    portalWorkerAnnotationProcessor 'io.micronaut.serde:micronaut-serde-processor:2.15.1'
+
+    testImplementation sourceSets.portalWorker.output
+    testImplementation platform(micronautBom)
+    testImplementation serdeJackson
+    testAnnotationProcessor 'io.micronaut:micronaut-inject-java:4.9.8'
+    testAnnotationProcessor 'io.micronaut.serde:micronaut-serde-processor:2.15.1'
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+}
+
+abstract class SerdeCompilerArguments implements CommandLineArgumentProvider {
+    @Classpath abstract ConfigurableFileCollection getWorkerCompilePath()
+    @Classpath abstract ConfigurableFileCollection getSerdeProcessorPath()
+
+    @Override
+    Iterable<String> asArguments() {
+        [
+            "-Dfixture.serdeProcessorPath=${serdeProcessorPath.asPath}".toString(),
+            "-Dfixture.workerCompilePath=${workerCompilePath.asPath}".toString()
+        ]
+    }
+}
+
+test {
+    useJUnitPlatform()
+    def compiler = objects.newInstance(SerdeCompilerArguments)
+    compiler.serdeProcessorPath.from(configurations.portalWorkerAnnotationProcessor)
+    compiler.workerCompilePath.from(configurations.portalWorkerCompileClasspath)
+    jvmArgumentProviders.add(compiler)
+}
+
+def packagedPersonCheck = tasks.register('verifyPackagedPersonWorker', JavaExec) {
+    group = 'verification'
+    description = 'Compare the pinned Serde cases through the packaged Portal service.'
+    classpath = files(tasks.jar) + configurations.runtimeClasspath
+    mainClass.set('fixture.PackagedPersonCheck')
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) })
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    args layout.buildDirectory.dir('worker-cache').get().asFile
+    timeout = Duration.ofMinutes(2)
+}
+
+tasks.named('check') {
+    dependsOn packagedPersonCheck
+}

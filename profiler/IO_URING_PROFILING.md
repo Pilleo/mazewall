@@ -25,9 +25,8 @@ Because the filesystem operations occur entirely within the kernel's worker thre
 
 ### Strategy H: Hybrid Fallback (Recommended)
 This is the most practical approach for most Java developers.
-*   **Workflow:** Temporarily disable `io_uring` in your application (e.g., via a configuration flag or system property like `-Dio.netty.leakDetection.level=DISABLED`) during the profiling/test run.
-*   **Mechanism:** The application automatically falls back to standard POSIX I/O (`epoll`, `read`, `write`). The unprivileged Tier S profiler can then transparently capture all syscalls and paths.
-*   **Final Step:** Manually add `.unblock(Syscall.IO_URING_SETUP)` to the generated production policy to re-enable high-performance async I/O in the restricted environment.
+*   **Workflow:** Select a supported non-`io_uring` transport using your framework's configuration. Verify that the profiling run actually uses the selected transport before collecting evidence.
+*   **Evidence:** Conventional I/O is visible to syscall profiling within the observed workload and coverage limits. Review the [coverage report](README.md#quick-start) before using it as policy input. A deployment that uses `io_uring` needs separate evidence and enforcement review for that transport.
 
 ### Strategy A: Iterative Learning (Deprecated)
 `IterativeProfiler` deny-and-retry is **not** a tracer. Prefer Strategy H, or Strategy P once the eBPF collector exists. `ProfileStrategy.EBPF` currently fails closed instead of falling back to exception scraping.

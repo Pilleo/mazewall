@@ -22,16 +22,19 @@ class SupervisorInstallationLifetimeTest {
         lifetime.fail(IllegalStateException("second failure"))
         lifetime.close()
         assertEquals(1, closes.get())
+        assertTrue(lifetime.retirementComplete())
     }
 
     @Test fun `listener attached after installation failure is immediately stopped`() {
         val closes = AtomicInteger()
         val lifetime = SupervisorInstallationLifetime(Thread.currentThread(), SupervisorRuntimeContext())
-        lifetime.fail(IllegalStateException("startup expired"))
+        val original = IllegalStateException("startup expired")
+        lifetime.fail(original)
         try {
             lifetime.attach(AutoCloseable { closes.incrementAndGet() })
             assertEquals(1, closes.get())
-            assertFailsWith<IllegalStateException> { lifetime.requireReusable() }
+            val refusal = assertFailsWith<IllegalStateException> { lifetime.requireReusable() }
+            assertSame(original, refusal.cause)
         } finally {
             lifetime.close()
         }

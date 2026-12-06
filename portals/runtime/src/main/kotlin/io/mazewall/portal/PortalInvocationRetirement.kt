@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.Deadline
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
@@ -37,16 +38,10 @@ internal class PortalInvocationRetirement(
                     done = true
                 } catch (cancelled: InterruptedException) {
                     interrupted = true // Cancellation does not abandon the physical owner.
-                    cleanupFailure = cleanupFailure?.let {
-                        io.mazewall.platform.fd.CleanupFailures
-                        .merge(it, cancelled)
-                    } ?: cancelled
+                    cleanupFailure = CleanupFailures.merge(cleanupFailure, cancelled)
                 } catch (failed: ExecutionException) {
                     val next = failed.cause ?: failed
-                    cleanupFailure = cleanupFailure?.let {
-                        io.mazewall.platform.fd.CleanupFailures
-                        .merge(it, next)
-                    } ?: next
+                    cleanupFailure = CleanupFailures.merge(cleanupFailure, next)
                     done = true
                 }
             }
@@ -78,7 +73,7 @@ internal class PortalInvocationRetirement(
         ) {
             current.get()?.let {
                 it.retirements.add(retirement)
-                if (it.failure == null) it.failure = failure
+                if (failure != null) it.failure = CleanupFailures.merge(it.failure, failure)
             }
         }
     }

@@ -24,13 +24,125 @@ operator-selected directory and owns/deletes its spill data.
 
 ## Build and launch inputs
 
-Apply the portal codegen plugin and choose a dedicated worker source set. It
-generates host stubs, worker dispatchers, immutable service manifests, and a
-`portalWorkerBundle` ZIP with its SHA-256 sidecar. Configured stub, dispatcher,
-manifest, and worker-resource output directories must be pairwise disjoint
+For a single-project Gradle build, apply the portal codegen plugin alongside
+`java` or `org.jetbrains.kotlin.jvm`, then opt in with `portalCodegen.services`.
+Put contracts and DTOs in `src/portalApi/java` or `src/portalApi/kotlin`, worker
+implementations in `src/portalWorker/java` or `src/portalWorker/kotlin`, and the
+application in `src/main`.
+
+```kotlin
+import io.mazewall.portal.PortalInstanceMode
+
+portalCodegen {
+    services {
+        register("digest") {
+            contractName.set("example.Digest")
+            implementationName.set("example.DigestWorker")
+            instanceMode.set(PortalInstanceMode.STATELESS)
+            policyProfile.set("portal-compute")
+        }
+    }
+}
+
+dependencies {
+    add("portalApiImplementation", "io.mazewall:runtime:$mazewallVersion")
+}
+```
+
+Declare shared dependencies on `portalApiImplementation` and worker-only
+dependencies on `portalWorkerImplementation`. The plugin packages the shared API
+and puts it on both classpaths. Host `implementation` and `runtimeOnly`
+dependencies stay on the host. The registration name becomes the service ID and
+its default isolation group. Set `isolationGroup` explicitly when services
+should share a worker pool.
+
+`build` compiles the worker and runs `portalCheck`. Run `portalCheck` directly
+to validate a configured worker bundle before deployment. It checks generated
+manifests and dispatcher descriptors, verifies that each registered
+implementation is present and implements its contract, and checks public
+constructor dependencies for missing bindings and cycles. It resolves classes
+from the worker bundle without initializing them or running constructors.
+Launch and readiness still verify runtime-selected profiles, kernel support,
+and deployment configuration.
+
+Use `portalDescribe` for validated method IDs, boundary field paths, format
+versions, and artifact roles. Runtime-selected limits are shown as unresolved
+until the application supplies its profile.
+Existing projects can still configure `interfaces`, `registrations`, and
+`workerSourceSet` manually. Select either named services or manual
+registrations and worker source sets per project.
+
+For a first deployment, run `./gradlew build portalDescribe` and check that
+the reported service ID, group, instance mode and artifact match the host
+configuration. If the bundle check passes but startup fails, check the
+named launch and resource profiles before changing the service registration.
+The [published plugin example](../../tests/consumers/portal-plugin/README.md)
+shows both Java and Kotlin hosts opening the packaged worker.
+
+### Typed isolation-group selection
+
+Generate one catalog in the application-owned project and share that project's
+compiled catalog with its callers. Registrations generated locally are included.
+For services from other projects, add the producer artifacts containing their
+generated manifests. Their shared contract classes must be available to the
+catalog project.
+
+```kotlin
+portalGroupCatalog {
+    packageName.set("example.portal")
+    // For separately built services, include the producer artifact.
+    // manifests.from(configurations.named("portalCatalogInputs"))
+}
+```
+
+For the `digest` registration using its default isolation group, Java and
+Kotlin use `runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST)`.
+Mixed group types fail compilation. The runtime verifies both IDs against the
+loaded service registry, including for raw Java references and unchecked casts.
+Generated names uppercase IDs and replace punctuation with underscores. A
+collision fails generation with both original names. A group shares its
+configured trust, state and failure scope.
+
+### Optional host call check
+
+Keep worker-only libraries off the host compile classpath. If an API must remain
+available to host code, opt into `portalHostCallCheck` and name the exact
+prohibited overload and its intended Portal entry. An optional exception names
+an exact host caller method for that rule.
+
+```kotlin
+import io.mazewall.portal.codegen.PortalHostCallRule
+import io.mazewall.portal.codegen.PortalJvmMethod
+
+portalHostCalls {
+    enabled.set(true)
+    rules.add(
+        PortalHostCallRule(
+            PortalJvmMethod("example/Decoder", "parse", "([B)Lexample/Document;"),
+            "document-parser",
+            listOf(PortalJvmMethod("example/Diagnostics", "probe", "()V")),
+        ),
+    )
+}
+```
+
+Enabling this wires the task into Gradle `check` and `build`. CI can run
+`./gradlew portalHostCallCheck` directly with the same configured rules.
+`portalCheck` remains the worker bundle preflight. The host scan covers compiled
+Java and Kotlin in the main host source set and matches the symbolic target of
+direct invoke instructions. Worker output is outside the scan. Dynamic dispatch
+resolution, reflection, method handles, `invokedynamic`, JNI, agents and code
+loaded later are outside its scope.
+
+### Generated worker bundles
+
+The plugin generates host stubs, worker dispatchers, immutable service manifests,
+and a `portalWorkerBundle` ZIP with its SHA-256 sidecar. Configured generated
+output directories must be pairwise disjoint
 non-overlapping trees (including relative/symlinked aliases); overlapping
 publication plans fail before modifying prior generated files. The bundle
-contains only JARs under `lib/`.
+contains only JARs under `lib/`, with a maximum of 256 entries and separate
+64 MiB limits on archive bytes and expanded JAR bytes.
 
 For a generated Gradle build, `publishPortalWorkerArtifactMetadata` publishes
 opaque bundle bytes and digest-addressed resource metadata in the host artifact.
@@ -53,6 +165,31 @@ constructs the implementation as a substitute.
 
 The generated `policyProfile` is a host-selected key. Pass a matching typed
 profile to `PortalRuntimeConfig`; unknown keys fail while opening the runtime.
+
+For services registered with `portal-compute`, call
+`PortalRuntimeConfig.loadBaseline()` to select the fixed worker policy and
+strict launch. The defaults are one worker per group, a 64 MiB JVM heap limit
+and 64 admissions. Configure cgroup limits explicitly when the deployment
+requires a kernel resource ceiling.
+
+For a custom policy profile that requires the same startup descriptor checks,
+register `PortalLaunchProfile.strict()` under its name in `launchProfiles` and
+include that name in `requiredLaunchProfiles`. The strict check accepts the
+expected stdio pipes, the owned control socket, the verified read-only JVM and
+classpath files, and JVM entropy devices. Other live descriptors refuse
+startup before guest construction. Pass application file access as declared
+per-call grants after readiness.
+
+Strict launch also starts from an empty child environment. It exports only
+explicitly selected noncredential markers, and the worker checks the exact
+environment before guest authorization. Keep credentials in the host and pass
+only the values or capabilities a particular call needs.
+
+The original configuration and load paths retain the deployment environment
+unless the application selects a strict profile. Use
+`PortalRuntimeConfig.loadBaseline()` for `portal-compute`, or require a named
+strict profile for a custom policy. An operator preparation callback uses the
+operator's own environment policy.
 
 ```kotlin
 val profiles = mapOf(
@@ -78,20 +215,172 @@ requested `memory` and `cpu` controllers. Portal attaches the child PID and
 writes limits before worker readiness. It fails closed if that cannot happen.
 The minimum 32 MiB gap between `memoryMaxBytes` and `maxHeapBytes` is a validation
 floor, not proof that a particular JVM/workload has sufficient non-heap headroom.
-The fixed Landlock/Seccomp baseline remains identical for
-all profiles; readable-path and syscall differences are not profile features.
+Every production launch profile requires the same Landlock/Seccomp baseline,
+including Landlock ABI 8 or later and process-wide signal scoping. The worker
+can signal processes in its own Landlock domain or nested domains. This
+preserves JVM coordination and leaves incoming supervisor signals governed by
+the sender's kernel permissions. Upgrade the broker runtime and worker bundle
+together so they agree on the required baseline.
+
+## Dedicated-identity launcher (preview)
+
+`PortalLaunchProfile.isolated` selects the Linux operator-launcher path. Each
+live worker receives one reserved UID/GID pair, becomes PID 1 in a child PID
+namespace, and sees a procfs mounted for that namespace. The operator service,
+not the application, selects the JDK, verified bundle/classpath, resource
+profile, credential range, namespace setup, and cgroup root. A missing,
+unauthorized, or incompatible service is a startup failure; this profile never
+falls back to the direct launcher.
+
+```kotlin
+val socket = Path.of("/run/mazewall/portal-launcher.sock")
+val config = PortalRuntimeConfig.load(
+    workerProfiles = mapOf("portal-compute" to PortalWorkerProfile()),
+    launchProfiles = mapOf(
+        "portal-compute" to PortalLaunchProfile.isolated(
+            socket,
+            expectedServiceUid = 0,
+            expectedServiceGid = 0,
+        ),
+    ),
+    requiredLaunchProfiles = setOf("portal-compute"),
+)
+```
+
+This is a preview deployment contract. The registry format and launcher
+entrypoint are operator-facing but not yet a compatibility promise. Pin the
+MazeWall version on both sides and replace the service and application as one
+deployment unit.
+
+### Installation contract
+
+Create a dedicated root-owned run directory and cgroup v2 subtree. Reserve a
+contiguous numeric UID/GID range that is absent from `/etc/passwd`,
+`/etc/group`, and all live processes. Do not reuse application or service
+accounts. The cgroup subtree must belong exclusively to this launcher. Install
+the JDK, launcher classpath, worker bundle, and expanded worker classpath in
+root-owned, non-symlinked paths that are not writable by group or others.
+
+The root-owned mode-`0600` registry is canonical LF-delimited text. Each entry
+binds one policy profile, worker-bundle digest, and isolation group to immutable
+artifacts and resource limits. For example:
+
+```text
+format=1
+socket=/run/mazewall/portal-launcher.sock
+brokerUid=1000
+brokerGid=1000
+workerUidStart=61297
+workerGidStart=71297
+credentialCount=8
+java=/opt/mazewall/jdk-25/bin/java
+unshare=/usr/bin/unshare
+setpriv=/usr/bin/setpriv
+cgroupRoot=/sys/fs/cgroup/mazewall-portal
+
+entry=portal-compute|<64-lowercase-hex-bundle-sha256>|digest
+classpath=/opt/mazewall/workers/digest/lib/runtime.jar
+classpath=/opt/mazewall/workers/digest/lib/digest-worker.jar
+workerBundle=/opt/mazewall/workers/digest.zip
+maxHeapBytes=67108864
+memoryMaxBytes=134217728
+cpuQuotaMicros=50000
+cpuPeriodMicros=100000
+maxTasks=64
+maxOpenFiles=128
+startupTimeoutMs=30000
+```
+
+Optional `blockIo=` records precede `startupTimeoutMs`; use `none` for an
+unset memory, CPU, task, or open-file value. The service rejects a noncanonical
+registry, mutable installation path, digest mismatch, missing cgroup v2 root,
+occupied reserved identity, or unsupported timeout. The broker request contains
+only registered selectors, measured generation/resource identities, a launch
+nonce, and its remaining startup budget. It cannot provide a command, path,
+credential, or wider timeout.
+
+Run `io.mazewall.portal.PortalIsolatedLauncherMain` from the exact installed
+runtime classpath with the registry path as its sole argument. The qualified
+systemd service used `Type=exec`, `KillMode=control-group`,
+`NoNewPrivileges=yes`, a finite stop timeout, and this capability bounding set:
+
+```text
+CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN
+CAP_KILL CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+```
+
+Keep the set exact unless an independently qualified platform needs less.
+`CAP_SYS_ADMIN` establishes the private PID/mount/procfs view;
+`CAP_SETUID`/`CAP_SETGID` establish the worker identity; the remaining
+capabilities support verified observation, ownership, and cleanup. The service
+clears the worker's supplementary groups and all capability sets, sets
+no-new-privileges, and restores a parent-death kill signal after dropping
+credentials. The worker is attached to its owned cgroup before the broker can
+authorize guest entry.
+
+### Authorization, upgrade, and recovery
+
+The registry admits exactly one broker UID/GID. The service verifies kernel
+`SO_PEERCRED`; the broker independently verifies the service UID/GID. A fresh
+launch UUID, both PID views, the canonical request digest, worker generation,
+and the single delivered worker socket are bound into permit and READY. The
+broker's service connection remains a lifetime token: close or broker death
+retires the worker and releases its credential only after process, cgroup, and
+endpoint cleanup.
+
+For an upgrade, stop application brokers, stop the launcher gracefully, verify
+the dedicated cgroup root has no child cgroups, install new immutable artifacts,
+atomically replace the root-owned registry, then start the matching launcher
+before the application. Do not mutate artifacts named by a running registry.
+
+A process-lifetime file lock excludes two launchers. After `SIGKILL`, restart
+the same service. Startup removes only recognized empty `portal-<pid>-<sequence>`
+cgroups and recognized stale `launch-*` endpoint directories after proving
+every reserved identity is unused. It refuses a live cgroup, active reserved
+identity, symlink, unexpected owner/mode, or unrecognized file. A refusal needs
+operator investigation; deleting unknown state or widening the credential pool
+is not an automatic recovery procedure.
+
+### Boundary and residual surface
+
+The qualified worker procfs contains its own PID namespace and excludes the
+broker. Dedicated credentials add the kernel's ordinary cross-UID checks. The
+fixed worker Seccomp policy also returns `EPERM` for `ptrace`,
+`process_vm_readv`, `process_vm_writev`, and `pidfd_getfd`; native tests execute
+those syscall paths after containment. Startup descriptor validation permits
+only stdio, the owned control socket, verified read-only bootstrap files, and
+entropy devices.
+
+This is process isolation, not a VM boundary. The launcher is privileged and
+must be treated as part of the trusted computing base. Workers still share the
+host kernel, hardware, and any explicitly readable artifacts or granted file
+descriptors. Services in one worker share one confidentiality and failure
+domain. The design does not claim protection from kernel vulnerabilities,
+microarchitectural side channels, malicious privileged operators, or data the
+application deliberately copies or grants across the Portal boundary.
 
 ## Usage rules that differ from threads
 
 - Reuse one application-owned runtime and its bindings. Each isolation group has
   its own worker pool; creating a runtime per request repeats startup and caches.
   Close the runtime at application shutdown and retain failed cleanup for retry.
+  Each broker close attempt shares its configured deadline across cleanup waits
+  for its workers. Retry incomplete cleanup through the same runtime.
+- Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(ids)`
+  to start specific groups. The returned health lists workers that reached readiness.
+  Warm-up starts workers and constructs their services. It does not call application
+  methods or establish steady-state JIT performance.
 - Values are copied. Host object identity, static fields, DI instances, thread-local
   context and transactions do not cross. Pass required context as explicit bounded
   DTO fields; those fields do not automatically authenticate a caller.
-- `STATELESS` workers still reuse their own service instances and caches. Calls have
-  no worker affinity or per-call reset. Keep request/tenant state local; choose the
-  existing singleton mode deliberately when the application needs retained state.
+- `STATELESS` pools workers. Each worker can reuse its service instances, statics
+  and caches across calls. Calls have no worker affinity, per-call reset or
+  retained-state recovery guarantee. Keep request and tenant state local to the call.
+- `STATEFUL_SINGLETON` keeps one worker-side instance and admits one invocation
+  at a time. If the runtime reports state loss, create a new runtime only after
+  the application has decided how to recover.
+- Instance mode is the only lifetime setting. It cannot be combined with a
+  recycle, one-shot or process-per-call setting.
 - A timeout or cancellation does not undo work. Use invocation evidence; never infer
   that an unknown call is safe to retry. Result delivery and physical execution end
   are different, including when a future has already completed exceptionally.
@@ -105,10 +394,227 @@ all profiles; readable-path and syscall differences are not profile features.
   and values. Neither admission counts nor encoded frame limits bound objects the
   application keeps reachable after completion.
 
-The [proposed safeguards and delivery plan](../internals/designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards)
-add generated snapshots, aggregate capacity checks and runnable qualification cases.
-Those additions remain planned; existing `prepare` requires arguments to remain
-stable until mapping/encoding ends.
+| Situation | Portal behavior | Application responsibility |
+|---|---|---|
+| Sharing one runtime | Bindings in a group reuse its workers and their separate service graphs. | Own the runtime for the application lifetime. Keep request-specific authorization out of caches and use a separate group for a separate trust domain. |
+| Passing request context | Generated submissions snapshot values. Each process owns its static fields and thread locals. | Pass the required correlation context explicitly, verify its meaning at the trust boundary, and keep host codec and constructor work bounded. |
+| Reading a host file | A declared read grant transfers bounded access through an owned file descriptor. | Grant only the intended root and recipient. Scope the handle to the call and close it when finished. |
+| Receiving a failure | Completion evidence distinguishes calls that never started, completed business errors, and unknown completion. | Base any retry on application idempotency. Wait for execution end or finish cleanup before treating capacity as released. |
+| Controlling memory | Admission, frame, heap, and cgroup limits protect different parts of the deployment. | Set a finite producer and result window, release consumed values, and size the whole deployment from measurements. |
+
+The packaged Java and Kotlin usage checks exercise context, snapshots, reuse, and
+worker retirement. [Runnable consumer fixture](../../tests/consumers/portal-plugin/README.md#process-boundary-usage-check)
+
+### Trusting a worker reply
+
+Treat worker results and reported errors as untrusted data. Portal checks
+transport correlation and structural limits, and the host's local method
+contract selects reconstruction. The application owns independent business
+authorization. Take roles, credentials and grants from trusted host context.
+Keep ignored and process-local state out of the transfer and derive
+host-owned fields locally.
+
+A structurally valid reply can contain fabricated data. It carries no proof
+that the worker ran the parser or processed the original input faithfully.
+Byte and element limits cover wire data and collections. Host allocation and
+execution require separate controls. An ordinary shared worker pool is one
+confidentiality domain, including in `STATELESS` mode. Choose workloads that
+can share that domain. See the [receiver-side trust contract](../internals/designs/portal-design.md#receiver-side-trust-contract).
+
+### Verify a canonical Base64 result on the host
+
+If a privileged host action needs evidence that returned bytes match a request's
+canonical Base64, give that action a `CanonicalBase64Match` and have it read
+the bytes through `resultBytes()`. Keep this class in host application code.
+Supply a trusted submit-and-await function that forwards the provided byte array
+as-is to the Portal method. The verifier submits a copy of its input snapshot
+and snapshots the returned bytes before comparison.
+
+This predicate expects the standard RFC 4648 alphabet (`A–Z`, `a–z`, `0–9`,
+`+`, `/`), padding with `=` when required, zero unused bits, and no whitespace
+or line breaks. The standard encoder produces the exact bytes that the verifier
+compares. Use application request and reply size bounds before verification.
+
+```kotlin
+import java.util.Base64
+
+class CanonicalBase64Match private constructor(private val result: ByteArray) {
+    fun resultBytes(): ByteArray = result.copyOf()
+
+    companion object {
+        fun submitAndVerify(
+            canonicalInput: ByteArray,
+            submit: (ByteArray) -> ByteArray,
+        ): CanonicalBase64Match? {
+            val input = canonicalInput.copyOf()
+            val result = submit(input.copyOf()).copyOf()
+            if (!Base64.getEncoder().encode(result).contentEquals(input)) return null
+            return CanonicalBase64Match(result)
+        }
+    }
+}
+```
+
+A mismatch yields `null`. The privileged action obtains the checked bytes from
+the token alone. The generated Portal method still returns the ordinary DTO
+or byte array. The token stays in the host, outside the wire contract. It
+attests only to the exact byte comparison. Authorization and confidentiality
+remain separate application responsibilities.
+
+### Handle a partial extraction
+
+Use a concrete wire record for extraction results. A complete reply uses an
+empty limit reason. A partial reply includes the reason the worker reports.
+
+```java
+public record ExtractionReply(String status, String document, String limitReason) {}
+```
+
+Translate the reply in host code before handing it to the application:
+
+```kotlin
+enum class ExtractionLimit { CHARACTER_LIMIT, PAGE_LIMIT }
+
+sealed interface Extraction {
+    data class Complete(val document: String) : Extraction
+    data class Partial(val document: String, val reason: ExtractionLimit) : Extraction
+}
+
+fun classifyExtraction(reply: ExtractionReply): Extraction =
+    when (reply.status()) {
+        "complete" -> {
+            require(reply.limitReason().isEmpty()) { "Complete extraction has a limit reason" }
+            Extraction.Complete(reply.document())
+        }
+        "partial" -> {
+            val reason = when (reply.limitReason()) {
+                "character_limit" -> ExtractionLimit.CHARACTER_LIMIT
+                "page_limit" -> ExtractionLimit.PAGE_LIMIT
+                else -> throw IllegalArgumentException("Invalid extraction limit reason")
+            }
+            Extraction.Partial(reply.document(), reason)
+        }
+        else -> throw IllegalArgumentException("Invalid extraction status")
+    }
+
+fun describeExtraction(result: Extraction): String =
+    when (result) {
+        is Extraction.Complete -> "Worker reported complete extraction"
+        is Extraction.Partial -> "Worker reported partial extraction (${result.reason})"
+    }
+```
+
+Call the adapter after a successful RPC reply. Handle timeout, transport failure,
+and cancellation through the invocation's failure path. The variants describe
+the worker's report. Host decisions that require independently established
+completeness need separate evidence.
+
+### Submit a generated value operation
+
+For a contract method such as `Digest.sha256(byte[])`, bind its generated
+operation once and reuse the binding.
+
+```kotlin
+val digest = runtime.bind(DigestPortalStub.SHA256_OPERATION)
+val call = digest.submit(input, java.time.Duration.ofSeconds(2))
+```
+
+When several implementations share a contract, pass its `PortalServiceId`
+as the second argument to `bind`. Both overloads are callable from Java.
+`submit` copies the supported request values before it returns. Keep the input
+stable during that call. The shorter of the supplied timeout and the runtime
+limit covers copying, queueing, and delivery. A blocked application getter can
+outlast that deadline or delay shutdown. Once it returns, an expired or closed
+operation cannot dispatch to the worker.
+
+The runtime reserves both an admission slot and request buffer capacity before
+reading arguments. `PortalSubmissionLimits` bounds these library-owned bytes per
+group and across the runtime. Caller-owned DTOs and completed results have their
+own application lifetime. Bindings expose broker counters through `diagnostics()`.
+The broker also reserves receive and decode capacity before dispatch. With the
+default 8 MiB `maxResponseBytes`, up to two concurrent calls per group and four
+per runtime can hold that reservation. A smaller configured response limit
+reduces the charge. Exhaustion reports `NOT_STARTED`.
+Generated operations support copied values and direct read-only grants. Methods
+with an annotated input stream use the synchronous stub. Existing `prepare`
+mappings require stable arguments through mapping and encoding.
+
+### Submit a read-only file grant
+
+Configure the trusted directory with `PortalGrantRoots`, then open a regular file
+relative to that root and submit it to a generated operation.
+
+```kotlin
+val digestFile = runtime.bind(DigestPortalStub.SHA256FILE_OPERATION)
+val call = runtime.openReadOnly(PortalServiceId("digest"), PortalGrantRootId("inputs"), "document").use {
+    digestFile.submit(it)
+}
+```
+
+Submission owns a close-on-exec duplicate before it returns. You can close the
+original immediately. The handle's execution end includes duplicate retirement.
+The duplicate shares the file offset and sees live file contents. Open a fresh
+grant for each independent traversal and keep the file stable when the guest
+requires consistent input. The guest can read it in chunks with
+`Capability.ReadFd.read(buffer)`, which returns zero at EOF and accepts buffers
+of up to 64 KiB.
+
+To restrict a parameter to a declared root, annotate it on the service contract.
+The worker and synchronous stub still receive an owned `Capability.ReadFd`.
+
+```kotlin
+fun sha256ScopedFile(@PortalGrantFrom("inputs") input: Capability.ReadFd): ByteArray
+```
+
+In the trusted host configuration, pass the roots and their allowed recipients as
+the `grantRoots` runtime setting. A root can have more than one explicit recipient.
+
+```kotlin
+val service = PortalServiceId("digest")
+val inputs = PortalGrantRootId("inputs")
+val grantRoots = PortalGrantRoots.scoped(
+    listOf(PortalGrantRoot(inputs, inputDirectory)),
+    listOf(PortalGrantRecipient(inputs, service)),
+)
+
+// After opening a runtime with grantRoots:
+val operation = runtime.bind(DigestPortalStub.SHA256SCOPEDFILE_OPERATION)
+val call = runtime.openReadOnly(service, DigestPortalStub.GRANT_ROOT_INPUTS, "document").use {
+    operation.submit(it)
+}
+```
+
+Java and Kotlin typed submissions check the declared root at compile time. The
+broker also checks the actual issuing runtime, service, method, and root before
+descriptor transfer, including for synchronous stubs and unchecked callers.
+Unscoped grants from `PortalGrantRoots.of` can still serve ordinary parameters.
+A scoped parameter requires a grant minted under `PortalGrantRoots.scoped`.
+Services that must be isolated from one another's grants need separate worker
+processes, since services in the same worker share its process authority.
+
+## Host termination under systemd
+
+If the host is killed while a guest call, background thread, or shutdown hook
+is blocked, use an external service manager for the host and its workers. The
+qualified systemd profile starts Java directly as `MainPID` and sets `Type=exec`,
+`ExitType=main`, `KillMode=control-group`, `TimeoutStopSec=5s`, and `Restart=no`.
+Keep the workers in that service's control group. Systemd owns cleanup on
+abrupt host termination in this deployment.
+
+Run the opt-in qualification with JDK 25 from a Linux host with a working
+systemd user manager. The test starts its own transient units and verifies
+physical process exit and cgroup removal from outside each unit.
+
+```bash
+MAZEWALL_QUALIFY_PORTAL_SUPERVISOR=1 ./gradlew :portals:runtime:integrationTest \
+  --tests '*PortalHostDeathIntegrationTest'
+```
+
+Use `config.capacityPlan()` to report the process count and configured cgroup memory
+ceilings of all isolation groups, including lazy groups. Pass a `PortalCapacityBudget`
+to `PortalRuntime.open` to reject a deployment that exceeds its per-runtime process
+or memory budget before startup. A finite memory budget requires a finite memory
+ceiling for every group.
 
 ## Memory cost
 
@@ -130,7 +636,26 @@ may coexist. More groups/workers and queued/retained results multiply these cost
 Use small measured pools, bounded result windows, compact DTOs and worker-local
 intermediate computation. RSS sums can double-count shared pages; report PSS and
 cgroup usage with their scope. See the [memory model and measurement plan](../internals/designs/portal/portal-developer-experience.md#11-memory-model-and-aggregate-capacity)
-for the proposed capacity checks and explicit measurement limits.
+for the capacity contract and measurement limits.
+
+The packaged digest fixture measured these approximate warm-idle totals on
+OpenJDK 25.0.5.1 and Linux 7.3.7. Each row sums samples from the host JVM and
+its workers. RSS can count shared pages more than once.
+
+| Groups × workers per group | Summed PSS | Summed RSS |
+|---|---:|---:|
+| Host only, across runs | 36–41 MiB | 61–66 MiB |
+| 1 × 1 | 180 MiB | 231 MiB |
+| 1 × 2 | 273 MiB | 350 MiB |
+| 1 × 4 | 446–448 MiB | 576–577 MiB |
+| 2 × 1 | 277–279 MiB | 355–356 MiB |
+| 2 × 2 | 454–455 MiB | 584–585 MiB |
+
+These are samples from one workload with the 64 MiB per-worker JVM heap cap.
+The host run shared a cgroup with other processes, so the table uses process
+samples. The separately delegated launch test measures its owned cgroup
+under configured child and parent ceilings. Reproduce the process sampling
+with the [memory matrix](../../tests/consumers/portal-plugin/README.md#matched-digest-comparison).
 
 ## Lifecycle and failure semantics
 
@@ -142,16 +667,61 @@ with `PortalStateLostException`; `PortalRuntime.health()` reports the group as
 `STATE_LOST`. Stateless capacity replacement never replays an indeterminate
 call.
 
+Set a replacement budget when an application needs a bounded stateless recovery
+policy:
+
+```kotlin
+val restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1))
+val runtime = PortalRuntime.open(config, restartBudget)
+```
+
+Each stateless group gets up to three replacement attempts in a rolling minute.
+The failed worker is retired before replacement is admitted. On exhaustion the
+group stops admitting calls and reports the failure through health and call
+diagnostics. Expiration of the window does not reopen a failed group. Close the
+runtime and investigate the cause before creating another one.
+
+For a `STATEFUL_SINGLETON` service, reuse a generated binding and submit through
+its queue when one caller needs enqueue order. For example, three successive
+`increment.submit(Unit)` calls on a fresh counter return 1, 2, and 3 from the
+same worker. A cancelled queued call that reports `ExecutionEnd.NotStarted` leaves
+that worker's state usable. A returned business error leaves the worker available.
+
+Bindings in the same stateful isolation group share a prepared queue and can
+share a worker-local collaborator through constructor injection. A cached
+dictionary can parse and validate an input and return a copied summary in one
+call. Independent groups construct their own collaborators. A synchronous
+`get()` call that overlaps an active singleton call can return `NOT_STARTED`.
+Use prepared submissions consistently when callers need to queue work.
+
+Each stateless worker can retain its own dictionary across calls. A later
+request can land on any available worker, so carry tenant and authorization
+inputs in every request.
+
+After worker loss, stop submitting to the failed group. Reconcile any
+unknown-completion operation with application-owned state, then open a fresh
+runtime and initialize the replacement group from an authoritative source. A new
+counter begins empty. See the [published counter example](../../tests/consumers/portal-plugin/README.md#stateful-counter-check).
+
 `PortalCallException.evidence` distinguishes a call that did not start, one
 that completed with a remote reply, and one with unknown completion. Treat an
 unknown completion as an application-level decision point, not a retry signal.
 
-Host SIGKILL bypasses application close hooks. Cleanup after host
-SIGKILL is not yet qualified, especially with a hung guest call, non-daemon guest
-threads or blocked shutdown hooks. RPC closure or worker main return is not proof
-of process death. Deployments requiring crash cleanup must qualify their process-tree
-supervision; the [planned lifecycle controls](../internals/designs/portal/portal-developer-experience.md#10-process-boundary-usage-safeguards)
-test this separately from graceful close.
+| Failure point | Runtime outcome |
+|---|---|
+| Generated stub missing or missing its broker constructor | Refuse the binding before worker acquisition and report `NOT_STARTED`. |
+| Startup cannot verify the artifact, required policy, or readiness | Refuse publication and retire any acquired worker. |
+| Worker unavailable before dispatch | Refuse admission. A lost singleton needs application-managed recovery. |
+| Invalid reply or transport loss after dispatch | Report unknown completion and retire the affected worker. |
+| Close cannot finish cleanup within its deadline | Report incomplete cleanup and retain the unfinished owner for retry through the same runtime. |
+
+These failures surface to the application. Portal never substitutes execution of
+the guest implementation in the host JVM.
+
+Host SIGKILL bypasses application close hooks. Deployments that need cleanup
+after abrupt host death must qualify their process-tree supervision. The
+[systemd profile above](#host-termination-under-systemd) has its own controls
+for process exit and cgroup removal.
 
 `PortalRuntime.health()` is local and read-only. It includes each group's
 resolved profile and resource contract alongside worker PIDs, state, and latest
@@ -159,14 +729,58 @@ call timing; it does not perform an RPC, restart a worker, or alter state.
 
 When a worker-side business method throws, the host receives
 `PortalRemoteCallException` with `COMPLETED` evidence and a bounded remote
-exception type and message. The protocol never serializes arbitrary exception
-objects or their cause graphs. Generated stubs recreate only explicitly
-declared exception types from a fixed host-side allow-list, using public
-message/no-argument constructors; undeclared types remain remote-call failures.
+exception type and message. Newly generated clients propagate that envelope for
+declared and undeclared failures. Regenerate older stubs to adopt this behavior.
+Generated contracts accept built-in value scalars as map keys. Application
+records, enums, collections and byte arrays are rejected as keys during generation.
 Noncanonical wire encodings (boolean bytes other than `0`/`1`, malformed UTF-8,
 duplicate map keys), unexpected capability counts, or trailing/unconsumed bytes
 fail before service entry and before host result delivery with
 `PortalMalformedPayloadException` (`UNKNOWN_COMPLETION`).
+
+## Optional worker denial evidence
+
+Portal enforcement works with the default `PortalRuntime.open(config)`.
+Operators who already use Linux Audit can opt into a separate stream of
+Landlock denial evidence:
+
+```kotlin
+val observation = PortalDenialObservation(
+    socket = Path.of("/run/mazewall/portal-audit.sock"),
+    collectorUser = "mazewall-audit",
+    required = false,
+)
+PortalRuntime.open(config, observation).use { runtime ->
+    runtime.warmUp()
+    val reader = runtime.denials
+    var cursor = reader.cursor()
+    // On each poll, read the next page and keep its cursor for the next poll.
+    val batch = reader.read(cursor)
+    cursor = batch.next
+}
+```
+
+In Java, use `PortalRuntime.open(config, observation)` and
+`runtime.getDenials()`. Applications can consume `Observed`,
+`CoverageChanged`, and `Gap` records in an exhaustive switch. An observed
+denial identifies a worker instance and isolation group, plus the operation
+and Linux Audit event ID. A worker can catch the denial and return a
+successful result. A guest exception by itself supplies no denial evidence.
+Use worker evidence for investigation and alerting. Decisions about an
+individual user require separately trusted request attribution.
+
+The stream covers observable Landlock denials from verified workers.
+It is asynchronous and bounded. `Gap` means the source disconnected or the
+reader fell behind. An empty page provides no assurance that no denial
+occurred. Best-effort observation lets calls proceed while coverage is
+unavailable. With `required = true`, unverified workers fail to start and
+coverage loss rejects new calls with `PortalInvocationEvidence.NOT_STARTED`
+once the runtime detects it. Calls already admitted keep their ordinary
+lifecycle.
+
+The [collector setup guide](../../portals/runtime/tools/README.md) lists the
+host prerequisites, account permissions, and recovery steps. The application
+and worker need no audit capabilities.
 
 ## Inspection
 

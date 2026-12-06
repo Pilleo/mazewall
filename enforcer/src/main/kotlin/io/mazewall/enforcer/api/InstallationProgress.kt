@@ -1,5 +1,7 @@
 package io.mazewall.enforcer.api
 
+import io.mazewall.landlock.LandlockIpcScope
+
 /** Newly applied irreversible stages; inherited restrictions and cached CET proof are not included. */
 public data class InstallationProgress(
     val processWide: Boolean,
@@ -36,12 +38,21 @@ internal class InstallationAttempt(
     private val processWide: Boolean,
     private val environment: InstallationEnvironment,
     val preparedLandlock: io.mazewall.landlock.PreparedLandlock? = null,
+    val requestedLandlockScope: LandlockIpcScope = LandlockIpcScope.NONE,
 ) {
+    init {
+        require(requestedLandlockScope == LandlockIpcScope.NONE || (processWide && preparedLandlock == null)) {
+            "Landlock IPC scoping requires a fresh process-wide ruleset"
+        }
+    }
+
     val native get() = environment.native
     val selfVerificationEnabled get() = environment.selfVerificationEnabled
     val platform get() = environment.platform
     val fallback get() = environment.fallback
     var landlockApplied: Boolean = false
+    val appliedLandlockScope: LandlockIpcScope
+        get() = if (landlockApplied) requestedLandlockScope else LandlockIpcScope.NONE
     var seccompApplied: Boolean = false
     var cetLocked: Boolean = false
     var cetOutcome: CetOutcome = CetOutcome.NOT_REQUESTED

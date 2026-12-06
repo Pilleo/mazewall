@@ -992,23 +992,20 @@ daemon before notification processing; the helper's classpath cannot widen them.
 The existing filesystem symlink/rename races and thread-containment limitations
 still apply; this is not a claim of race-free policy path resolution.
 
-Accept with a non-null peer-address output (including a null length pointer) has an explicit limitation:
-Linux process_vm_writev accepts only a numeric PID, whereas `/proc/task/mem`
-writes can force access through read-only mappings and change accept's EFAULT
-semantics. The helper returns typed
-`UnsupportedTraceeAuthority.AcceptPeerMemory`; the sole reply interpreter logs
-the limitation and denies with EPERM before accepting or importing a socket.
-Address-less accept is supported. No numeric-PID write or forced-write fallback
-is performed. Restoring this route requires a separately verified memory-write
-capability ([backlog](../../backlog/resolved/issue-20260910-171157-430-restore-accept-peer-address-writes-through-identit.md)).
+Approved `accept` and `accept4` continue in the tracee. The kernel copies any
+peer-address output under the original task identity and returns EFAULT for an
+unwritable page. The helper does not accept the socket or write peer memory:
+`process_vm_writev` has no pidfd form, and `/proc/task/mem` can force writes
+through read-only mappings. Open and connect stay on copied-argument injection;
+CONTINUE is not a pointer-resume for those routes.
 
 The notification deadline no longer waits for these tracee filesystem/memory
 operations on the reactor. As with any JVM service, scheduling and native-kernel
 progress are external assumptions: SIGKILL cannot immediately reap a process
 stuck in uninterruptible kernel sleep. Failed bounded reaping keeps the slot
 unavailable, reports failure, and never permits replacement or a second reply.
-This does not claim universally bounded kernel resource reclamation or complete
-accept peer-memory functionality.
+This does not claim universally bounded kernel resource reclamation. Accept peer
+output is the kernel's write on CONTINUE, not a helper memory capability.
 
 `SupervisorSessionHandler` coordinates `SupervisorSessionMachine` transitions, bounded argument inspection, the JVM verdict exchange, route effects, and session teardown. `JvmVerdictExchange` owns the existing fixed-size control frame and returns a sealed verdict, timeout, malformed-frame, or transport-failure outcome. It rejects mismatched notification IDs and invalid path lengths/UTF-8, and closes the control connection on an unusable response.
 
@@ -1024,9 +1021,9 @@ supervisor protocol/facade types and cannot execute a route directly.
 
 Enforcement compilation rejects a default `ACT_NOTIFY` action and explicitly supervised syscall numbers without a known supervisor route. Profiling is exempt because it observes rather than authorizes operations. Unknown supervisor kinds deny before JVM validation and cannot gain authority from an allow or FD-injection verdict. An FD-injection verdict is accepted only for open, connect, and accept routes.
 
-Open fast-path authorization requires a resolved path and a copied pathname. Unresolved names deny with EPERM regardless of `.class`, `.jar`, or `META-INF/` spelling. Resolved JVM bypass paths use the open executor and atomic FD injection, never CONTINUE; other resolved paths require JVM validation. This removes tracee-memory pointer resumption without claiming race-free filesystem resolution: the existing open executor and filesystem preparation limitations above still apply. Ordinary CONTINUE is confined to the audited spawn category after JVM authorization; fork/vfork and clone authorization depend on parent identity and register flags, not clone's stack/TID pointer contents. Secure exec retains its separate, experimental rewrite protocol and documented limitations.
+Open fast-path authorization requires a resolved path and a copied pathname. Unresolved names deny with EPERM regardless of `.class`, `.jar`, or `META-INF/` spelling. Resolved JVM bypass paths use the open executor and atomic FD injection, never CONTINUE; other resolved paths require JVM validation. This removes tracee-memory pointer resumption without claiming race-free filesystem resolution: the existing open executor and filesystem preparation limitations above still apply. Ordinary CONTINUE is confined to audited spawn and approved accept after JVM authorization. Fork/vfork and clone authorization depend on parent identity and register flags, not clone's stack/TID pointer contents. Accept continuation lets the kernel copy peer output; it is not a helper-side memory write. Secure exec retains its separate, experimental rewrite protocol and documented limitations.
 
-Supervised `connect` imports the original socket with `pidfd_getfd` inside the authority helper and connects that same open-file description. It returns the terminal value zero, not a replacement FD. Socket type, binding, options, and status flags therefore remain attached to the original tracee descriptor. Supported address-less `accept`/`accept4` create a new descriptor and retain atomic ADDFD-with-SEND, including requested CLOEXEC behavior. Native `EINPROGRESS`, `EAGAIN`, permission errors, and timeout errno are returned unchanged; neither route changes shared file status flags or retries by creating another socket.
+Supervised `connect` imports the original socket with `pidfd_getfd` inside the authority helper and connects that same open-file description. It returns the terminal value zero, not a replacement FD. Socket type, binding, options, and status flags therefore remain attached to the original tracee descriptor. Approved `accept`/`accept4` continue in the tracee so the kernel creates the connected descriptor and applies requested flags, including CLOEXEC, under the original task identity. Native `EINPROGRESS`, `EAGAIN`, permission errors, and timeout errno are returned unchanged; neither route changes shared file status flags or retries by creating another socket.
 
 The supervisor JVM owns one bounded `SocketHelperPool`, with four reusable independently terminable helper JVM slots and at most 64 queued operations. Internal settings `mazewall.supervisor.socketHelpers` (1–32) and `mazewall.supervisor.socketQueue` (1–4096) are validated before executor creation. Production prewarms all slots with ordinary counted jobs before announcing daemon readiness, under one shared startup budget of five seconds by default; failure prevents readiness and runs normal pool cleanup. An explicit `mazewall.supervisor.prewarmTimeoutMillis` value must be ASCII decimal from 1 through 15000 milliseconds; invalid values fail before supervisor child launch or direct-daemon prewarm. The manager forwards only the validated canonical value to its supervisor JVM. This outer budget does not change the separate five-second helper connection wait, ten-second pool cleanup budget, or 30-second parent readiness wait. Fixtures can retain lazy startup. Slots execute one operation at a time, retain clean children, and replenish failed/cancelled children only after reaping. Queue saturation releases request ownership and returns `EAGAIN`. Private mode-0700 UNIX endpoints carry owned CLOEXEC SCM_RIGHTS descriptors. Standalone socket-operation frames carry copied socket addresses (at most 128 bytes), accept flags, errno, and peer-address snapshots; no confined arena crosses the process boundary. Authority frames additionally carry the immutable notification registers so only the child performs tracee-memory reads.
 

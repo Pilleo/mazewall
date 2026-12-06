@@ -14,6 +14,37 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class PortalGenerationCaptureTest {
     @Test
+    fun `retirement completes when cancellation wins before the capture starts`() {
+        val captures = PortalGenerationCaptures()
+        val registered = CountDownLatch(1)
+        val releaseStartup = CountDownLatch(1)
+        val actionEntries = AtomicInteger()
+        val authority = {
+            registered.countDown()
+            check(releaseStartup.await(5, TimeUnit.SECONDS))
+            true
+        }
+        val startup = CompletableFuture.supplyAsync {
+            runCatching {
+                captures.measure(Deadline.afterMillis(5000), authority) { actionEntries.incrementAndGet() }
+            }.exceptionOrNull()
+        }
+        try {
+            assertTrue(registered.await(2, TimeUnit.SECONDS))
+            assertEquals(1, captures.retainedCount)
+            val retirement = CompletableFuture.supplyAsync { captures.retire(Deadline.afterMillis(250)) }
+            assertTrue(retirement.get(2, TimeUnit.SECONDS))
+            assertEquals(0, captures.retainedCount)
+            assertFalse(startup.isDone)
+        } finally {
+            releaseStartup.countDown()
+        }
+        assertInstanceOf(IllegalStateException::class.java, startup.get(2, TimeUnit.SECONDS))
+        assertEquals(0, actionEntries.get())
+        assertEquals(0, captures.retainedCount)
+    }
+
+    @Test
     fun `completed unobserved fatal is retained when cancellation wins result delivery`() {
         val captures = PortalGenerationCaptures()
         val active = java.util.concurrent.atomic

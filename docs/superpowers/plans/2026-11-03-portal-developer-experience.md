@@ -89,18 +89,18 @@ responsibility matches; do not split unrelated code or edit generated output.
 
 | ID | Deliverable / issue | Depends on |
 |---|---|---|
-| P01 | [Equivalent-work Portal/API benchmark](../../internals/backlog/issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md) | Current runtime |
-| P02 | [Build conventions and plain consumers](../../internals/backlog/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | CG02, CG03, CG07, P12 (see prerequisites below) |
-| P03 | [Generated operations and bounded snapshots](../../internals/backlog/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md) | P02, CG04, CG05, CG06 |
+| P01 | [Equivalent-work Portal/API benchmark](../../internals/backlog/resolved/issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis.md) | Current runtime |
+| P02 | [Build conventions and plain consumers](../../internals/backlog/resolved/issue-20261103-090025-581-simplify-portal-registration-and-single-project-wo.md) | CG02, CG03, CG07, P12 (see prerequisites below) |
+| P03 | [Generated operations and bounded snapshots](../../internals/backlog/resolved/issue-20261103-090025-757-generate-typed-portal-operations-with-bounded-subm.md) | P02, CG04, CG05, CG06 |
 | P04 | [Coroutine result/end awaits](../../internals/backlog/issue-20261103-090025-919-expose-cancellation-aware-coroutine-awaits-for-own.md) | P03 for generated consumer qualification; helper can be developed against existing InvocationHandle |
-| P05 | [Explicit group warm-up](../../internals/backlog/issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | P03 for bind/close qualification; acquisition logic uses current runtime |
+| P05 | [Explicit group warm-up](../../internals/backlog/resolved/issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group.md) | P03 for bind/close qualification; acquisition logic uses current runtime |
 | P06 | [Bounded batching](../../internals/backlog/issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md) | P01, P03 |
-| P07 | [Stateful actor-style bindings](../../internals/backlog/issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | P01, P03, P05 |
-| P08 | [Owned asynchronous file capabilities](../../internals/backlog/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md) | P01, P03 |
+| P07 | [Stateful actor-style bindings](../../internals/backlog/resolved/issue-20261103-090026-517-qualify-actor-style-stateful-portal-bindings-on-th.md) | P01, P03, P05 |
+| P08 | [Owned asynchronous file capabilities](../../internals/backlog/resolved/issue-20261103-090026-755-make-granted-portal-file-inputs-convenient-and-own.md) | P01, P03 |
 | P09 | [Bounded stateless supervision](../../internals/backlog/issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md) | P05 for warm-up/close qualification; reducer can be developed against current lifecycle |
 | P10 | [Measured codec/transport optimization](../../internals/backlog/issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea.md) | P01, P03, P06 |
 | P11 | [Bulk-input transport evaluation](../../internals/backlog/issue-20261103-090027-452-evaluate-an-optional-immutable-bulk-input-transpor.md) | P01, P08, P10 |
-| P12 | [Aggregate capacity report and pre-launch budget](../../internals/backlog/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Current validated runtime configuration |
+| P12 | [Aggregate capacity report and pre-launch budget](../../internals/backlog/resolved/issue-20261103-101536-305-expose-and-validate-aggregate-portal-capacity-befo.md) | Current validated runtime configuration |
 | P13 | [Process-boundary usage qualification](../../internals/backlog/issue-20261103-101536-562-qualify-portal-process-boundary-usage-safeguards-w.md) | P06, P07, P08, P09, P12 |
 
 Reuse these existing work items without reopening or replacing their ownership:

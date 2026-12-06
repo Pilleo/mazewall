@@ -26,7 +26,7 @@ internal class PortalGenerationCaptures {
         owners.add(capture)
         try {
             PortalMeasurementBudget(deadline, authority).check()
-            capture.thread.start()
+            capture.start()
             while (!capture.ended.await(POLL_MS, TimeUnit.MILLISECONDS)) PortalMeasurementBudget(deadline, authority).check()
             PortalMeasurementBudget(deadline, authority).check()
             val outcome = capture.result.join()
@@ -74,7 +74,7 @@ internal class PortalGenerationCaptures {
         private val cancellationEnded = CountDownLatch(1)
         val cancelFailure = java.util.concurrent.atomic
             .AtomicReference<Throwable?>()
-        val thread: Thread = Thread.ofPlatform().daemon(true).name("portal-generation-capture").unstarted {
+        private val thread: Thread = Thread.ofPlatform().daemon(true).name("portal-generation-capture").unstarted {
             try {
                 result.complete(runCatching(action))
             } finally {
@@ -92,7 +92,7 @@ internal class PortalGenerationCaptures {
             }
         }
 
-        val physicallyEnded: Boolean get() = !thread.isAlive && !cancellation.isAlive && (thread.state == Thread.State.NEW || ended.count == 0L) && cancellationEnded.count == 0L
+        val physicallyEnded: Boolean get() = ended.count == 0L && cancellationEnded.count == 0L && !thread.isAlive && !cancellation.isAlive
 
         val mayForget: Boolean get() = physicallyEnded &&
             cancelFailure.get() == null &&
@@ -124,10 +124,21 @@ internal class PortalGenerationCaptures {
             if (owner.isAlive && remaining > 0) owner.join(remaining.toLong())
         }
 
+        @Synchronized
+        fun start() {
+            check(!cancelled.get()) { "portal generation capture cancelled" }
+            thread.start()
+        }
+
+        @Synchronized
         @Suppress("TooGenericExceptionCaught") // Failed cancellation-thread acquisition must publish its actual outcome and end boundary.
         fun cancel() {
             if (!cancelled.compareAndSet(false, true)) return
-            if (thread.state == Thread.State.NEW || ended.count == 0L) {
+            if (thread.state == Thread.State.NEW) {
+                result.complete(Result.failure(IllegalStateException("portal generation capture cancelled")))
+                ended.countDown()
+                cancellationEnded.countDown()
+            } else if (ended.count == 0L) {
                 cancellationEnded.countDown()
             } else {
                 try {

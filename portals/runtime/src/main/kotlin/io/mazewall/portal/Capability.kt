@@ -1,11 +1,16 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.native.getFdOrThrow
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -22,7 +27,10 @@ public class Capability private constructor() {
      */
     public class ReadFd internal constructor(
         private val fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>,
+        internal val provenance: PortalGrantProvenance?,
     ) : AutoCloseable {
+        internal constructor(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>) : this(fd, null)
+
         private val lock = ReentrantLock()
         private var closed = false
         private var retired = false
@@ -49,6 +57,31 @@ public class Capability private constructor() {
             }
         }
 
+        internal fun duplicateUntil(
+            deadline: Deadline,
+            cancelled: () -> Boolean,
+        ): ReadFd =
+            borrowUntil(deadline, cancelled) { source ->
+                val duplicate = LinuxNative.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
+                ReadFd(duplicate, provenance)
+            }
+
+        /** Reads at the shared file offset. Returns zero at EOF. Use a buffer of at most 64 KiB. */
+        public fun read(buffer: ByteArray): Int {
+            require(buffer.size in 1..MAX_READ_BYTES) { "Portal read buffer must contain 1 to 65536 bytes" }
+            return borrow { source ->
+                NativeArena.ofConfined().use { arena ->
+                    val scratch = arena.allocate(buffer.size.toLong())
+                    val count = LinuxNative.memory
+                        .read(source, scratch, buffer.size.toLong())
+                        .getOrThrow("read portal grant")
+                        .toInt()
+                    ManagedSegment.copy(scratch, 0, buffer, 0, count)
+                    count
+                }
+            }
+        }
+
         override fun close() =
             lock.withLock {
             check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
@@ -63,6 +96,8 @@ public class Capability private constructor() {
     }
 
     public companion object {
+        private const val MAX_READ_BYTES = 64 * 1024
+
         /**
          * Retire every supplied owner and return the owners whose close failed before native
          * dispatch. Callers must retain [CapabilityRetirementOutcome.retained] and retry them.

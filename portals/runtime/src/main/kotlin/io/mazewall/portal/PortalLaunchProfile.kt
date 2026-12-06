@@ -32,8 +32,8 @@ public data class PortalDescriptorIdentity(
 
 /**
  * Immutable declared metadata/resource expectations and explicit trusted operator preparation.
- * No preparation preserves inherited deployment behavior; no environment values are copied or
- * selected by the library. Preparation is trusted authority, not an environment-secrecy guarantee.
+ * The compatibility constructor preserves inherited deployment behavior. Use [strict] to give
+ * the worker only the explicitly selected noncredential settings.
  */
 public class PortalLaunchProfile(
     markers: Map<PortalLaunchMarker, String> = emptyMap(),
@@ -47,11 +47,90 @@ public class PortalLaunchProfile(
     public val absentMarkers: Set<PortalLaunchMarker> = java.util.Set.copyOf(absentMarkers)
     public val forbiddenDescriptors: Set<PortalDescriptorIdentity> = java.util.Set.copyOf(forbiddenDescriptors)
     public val jvmArgs: List<String> = java.util.List.copyOf(jvmArgs)
+    internal val isolatedEndpoint: PortalIsolatedLauncherEndpoint?
+        get() = (preparation as? IsolatedPortalPreparation)?.endpoint
 
     internal fun contract(): PortalLaunchContract {
         require(version == PortalLaunchContract.VERSION) { "unsupported required Portal launch profile version" }
-        return PortalLaunchContract(markers, absentMarkers, forbiddenDescriptors, preparation != null)
+        val mode =
+            when (val selected = preparation) {
+                null -> PortalLaunchPreparationMode.INHERITED
+                is StrictPortalPreparation -> {
+                    require(selected.markers == markers && selected.jvmArgs == jvmArgs) { "strict worker launch settings do not match preparation" }
+                    PortalLaunchPreparationMode.STRICT
+                }
+                is IsolatedPortalPreparation -> PortalLaunchPreparationMode.ISOLATED
+                else -> PortalLaunchPreparationMode.OPERATOR
+            }
+        return PortalLaunchContract(markers, absentMarkers, forbiddenDescriptors, mode)
     }
+
+    public companion object {
+        /** Starts from an empty child environment and accepts only explicit, reviewed JVM options. */
+        @JvmStatic
+        @JvmOverloads
+        public fun strict(
+            markers: Map<PortalLaunchMarker, String> = emptyMap(),
+            activeProcessorCount: Int? = null,
+        ): PortalLaunchProfile {
+            require(activeProcessorCount == null || activeProcessorCount > 0) { "worker active processor count must be positive" }
+            require(PortalLaunchMarker.HOST_ONLY !in markers) { "host-only marker cannot be exported to a strict worker" }
+            val selected = java.util.Map.copyOf(markers)
+            val args = activeProcessorCount?.let { listOf("-XX:ActiveProcessorCount=$it") }.orEmpty()
+            return PortalLaunchProfile(
+                markers = selected,
+                preparation = StrictPortalPreparation(selected, args),
+                jvmArgs = args,
+            ).also { it.contract() }
+        }
+
+        /** Requires the operator-owned launcher and its kernel-authenticated Unix socket. */
+        @JvmStatic
+        @JvmOverloads
+        public fun isolated(
+            socketPath: Path,
+            expectedServiceUid: Long = 0,
+            expectedServiceGid: Long = 0,
+        ): PortalLaunchProfile {
+            val endpoint =
+                PortalIsolatedLauncherEndpoint(
+                    socketPath.toAbsolutePath(),
+                    expectedServiceUid,
+                    expectedServiceGid,
+                )
+            return PortalLaunchProfile(
+                preparation = IsolatedPortalPreparation(endpoint),
+            ).also { it.contract() }
+        }
+    }
+}
+
+private class StrictPortalPreparation(
+    val markers: Map<PortalLaunchMarker, String>,
+    val jvmArgs: List<String>,
+) : JvmLaunchPreparation {
+    override fun prepare(builder: ProcessBuilder) {
+        val childEnvironment = builder.environment()
+        childEnvironment.clear()
+        markers.forEach { (marker, value) -> childEnvironment[marker.environmentName] = value }
+    }
+}
+
+private class IsolatedPortalPreparation(
+    val endpoint: PortalIsolatedLauncherEndpoint,
+) : JvmLaunchPreparation {
+    override fun prepare(builder: ProcessBuilder) {
+        builder.environment().clear()
+    }
+}
+
+internal enum class PortalLaunchPreparationMode(
+    val wireName: String,
+) {
+    INHERITED("inherited"),
+    OPERATOR("operator"),
+    STRICT("strict"),
+    ISOLATED("isolated"),
 }
 
 /** Only declared noncredential marker metadata and resource identities are attested. */
@@ -59,17 +138,23 @@ internal class PortalLaunchContract(
     private val present: Map<PortalLaunchMarker, String>,
     private val absent: Set<PortalLaunchMarker>,
     private val forbidden: Set<PortalDescriptorIdentity>,
-    private val operatorPrepared: Boolean,
+    internal val preparationMode: PortalLaunchPreparationMode,
 ) {
+    val requiresStrictDescriptors: Boolean
+        get() = preparationMode in setOf(PortalLaunchPreparationMode.STRICT, PortalLaunchPreparationMode.ISOLATED)
+
     init {
         require(present.keys.intersect(absent).isEmpty()) { "conflicting marker expectations" }
         require(present.values.all { it.length <= MAX_MARKER_LENGTH && it.all { character -> character in ' '..'~' && character != ':' } }) { "invalid noncredential marker metadata" }
         require(forbidden.size <= MAX_RESOURCES) { "too many forbidden descriptor identities" }
+        require(!requiresStrictDescriptors || PortalLaunchMarker.HOST_ONLY !in present) {
+            "host-only marker cannot be exported to a strict worker"
+        }
     }
 
     private fun record(): String =
         buildString {
-        append("format=$VERSION\npreparation=${if (operatorPrepared) "operator" else "inherited"}\nstdio=jdk-pipes\nfds=no-startup-transfer\n")
+        append("format=$VERSION\npreparation=${preparationMode.wireName}\nstdio=jdk-pipes\nfds=no-startup-transfer\n")
         present.entries.sortedBy { it.key.name }.forEach { (marker, value) -> append("e=${marker.name}:$value\n") }
         absent.sortedBy { it.name }.forEach { append("a=${it.name}\n") }
         forbidden.sortedWith(compareBy({ it.device }, { it.inode })).forEach { append("f=${it.device}:${it.inode}\n") }
@@ -82,6 +167,9 @@ internal class PortalLaunchContract(
     fun checkMarkers() {
         present.forEach { (marker, expected) -> require(System.getenv(marker.environmentName) == expected) { "declared child marker does not match launch contract" } }
         absent.forEach { require(System.getenv(it.environmentName) == null) { "declared absent child marker is present" } }
+        if (requiresStrictDescriptors) {
+            require(System.getenv().size == present.size) { "strict worker environment contains unexpected entries" }
+        }
     }
 
     fun checkDescriptors(pid: Long) {
@@ -126,11 +214,8 @@ internal class PortalLaunchContract(
             ) {
                 "unsupported required launch contract"
             }
-            val operatorPrepared = when (lines[PREPARATION_FIELD]) {
-                "preparation=operator" -> true
-                "preparation=inherited" -> false
-                else -> throw IllegalArgumentException("unsupported launch preparation")
-            }
+            val preparationMode = PortalLaunchPreparationMode.entries.singleOrNull { lines[PREPARATION_FIELD] == "preparation=${it.wireName}" }
+                ?: throw IllegalArgumentException("unsupported launch preparation")
             val present = mutableMapOf<PortalLaunchMarker, String>()
             val absent = mutableSetOf<PortalLaunchMarker>()
             val forbidden = mutableSetOf<PortalDescriptorIdentity>()
@@ -148,7 +233,7 @@ internal class PortalLaunchContract(
                     else -> throw IllegalArgumentException("unknown required launch expectation")
                 }
             }
-            val contract = PortalLaunchContract(present, absent, forbidden, operatorPrepared)
+            val contract = PortalLaunchContract(present, absent, forbidden, preparationMode)
             require(contract.argument() == argument) { "noncanonical launch contract" }
             return contract
         }

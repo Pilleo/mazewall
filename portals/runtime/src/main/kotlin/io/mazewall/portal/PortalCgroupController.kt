@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -20,6 +21,18 @@ internal interface PortalCgroupController {
         pid: Long,
         profile: PortalWorkerProfile,
     ): PortalCgroupHandle?
+
+    /** Isolated workers always receive an owned child group, even without optional limits. */
+    fun createAndAttachOwned(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle
+
+    fun verifyTaskCount(
+        handle: PortalCgroupHandle,
+        maxTasks: Int,
+    )
 
     fun release(handle: PortalCgroupHandle)
 
@@ -48,23 +61,80 @@ internal object RealPortalCgroupController : PortalCgroupController {
         profile: PortalWorkerProfile,
     ): PortalCgroupHandle? {
         if (!profile.requiresCgroup) return null
+        return createAndAttachOwned(root, pid, profile)
+    }
+
+    override fun createAndAttachOwned(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle {
         validateRoot(root, profile)
         val directory = root.resolve("portal-$pid-${sequence.incrementAndGet()}")
-        try {
-            Files.createDirectory(directory)
+        return createConfiguredDirectory(directory) {
             profile.memoryMaxBytes?.let { write(directory.resolve("memory.max"), it.toString()) }
             profile.cpuLimit?.let { write(directory.resolve("cpu.max"), it.cpuMaxValue()) }
+            profile.maxTasks?.let { write(directory.resolve("pids.max"), it.toString()) }
+            applyBlockIo(directory, profile.resources.blockIo)
             write(directory.resolve("cgroup.procs"), pid.toString())
-            return PortalCgroupHandle(directory)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Once acquired, the directory must be retired on every setup failure.
+    internal fun createConfiguredDirectory(
+        directory: Path,
+        configure: () -> Unit,
+    ): PortalCgroupHandle {
+        val owned = try {
+            Files.createDirectory(directory)
         } catch (failure: IOException) {
-            val unavailable = PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message}")
-            unavailable.addSuppressed(failure)
-            try {
-                Files.deleteIfExists(directory)
-            } catch (cleanupFailure: IOException) {
-                unavailable.addSuppressed(cleanupFailure)
+            throw setupFailure(failure)
+        }
+        val primary = try {
+            configure()
+            return PortalCgroupHandle(owned)
+        } catch (failure: IOException) {
+            setupFailure(failure)
+        } catch (failure: Throwable) {
+            failure
+        }
+        val cleanup = runCatching { Files.deleteIfExists(owned) }.exceptionOrNull()
+        throw if (cleanup == null) primary else CleanupFailures.merge(primary, cleanup)
+    }
+
+    private fun setupFailure(failure: IOException): PortalCgroupUnavailableException =
+        PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message}").also { it.addSuppressed(failure) }
+
+    private fun applyBlockIo(
+        directory: Path,
+        limits: List<PortalBlockIoLimit>,
+    ) {
+        if (limits.isEmpty()) return
+        val control = directory.resolve("io.max")
+        limits.forEach { write(control, it.ioMaxCommand()) }
+        val actual = Files.readAllLines(control, StandardCharsets.UTF_8)
+        limits.forEach { limit ->
+            if (!limit.isApplied(actual)) {
+                throw IOException("could not verify io.max rates for block device ${limit.device}")
             }
+        }
+    }
+
+    override fun verifyTaskCount(
+        handle: PortalCgroupHandle,
+        maxTasks: Int,
+    ) {
+        val rawCount = try {
+            Files.readString(handle.directory.resolve("pids.current"), StandardCharsets.UTF_8).trim()
+        } catch (failure: IOException) {
+            val unavailable = PortalCgroupUnavailableException("could not read worker pids.current: ${failure.message}")
+            unavailable.addSuppressed(failure)
             throw unavailable
+        }
+        val current = rawCount.toIntOrNull()?.takeIf { it > 0 }
+            ?: unavailable("worker pids.current is not a positive task count")
+        if (current > maxTasks) {
+            unavailable("worker pids.current=$current exceeds pids.max=$maxTasks after attachment")
         }
     }
 
@@ -108,15 +178,21 @@ internal object RealPortalCgroupController : PortalCgroupController {
         if (Files.isSymbolicLink(root) || !Files.isDirectory(root, NOFOLLOW_LINKS)) {
             unavailable("delegated root must be a real directory")
         }
-        val controllers =
-            runCatching { Files.readString(root.resolve("cgroup.controllers"), StandardCharsets.UTF_8).trim().split(Regex("\\s+")) }
-                .getOrElse { unavailable("delegated root has no readable cgroup.controllers") }
+        val enabledControllers =
+            runCatching { Files.readString(root.resolve("cgroup.subtree_control"), StandardCharsets.UTF_8).trim().split(Regex("\\s+")) }
+                .getOrElse { unavailable("delegated root has no readable cgroup.subtree_control") }
                 .toSet()
-        if (profile.memoryMaxBytes != null && "memory" !in controllers) {
-            unavailable("delegated root does not provide the memory controller")
+        if (profile.memoryMaxBytes != null && "memory" !in enabledControllers) {
+            unavailable("delegated root does not enable the memory controller for child groups")
         }
-        if (profile.cpuLimit != null && "cpu" !in controllers) {
-            unavailable("delegated root does not provide the cpu controller")
+        if (profile.cpuLimit != null && "cpu" !in enabledControllers) {
+            unavailable("delegated root does not enable the cpu controller for child groups")
+        }
+        if (profile.maxTasks != null && "pids" !in enabledControllers) {
+            unavailable("delegated root does not enable the pids controller for child groups")
+        }
+        if (profile.resources.blockIo.isNotEmpty() && "io" !in enabledControllers) {
+            unavailable("delegated root does not enable the io controller for child groups")
         }
     }
 

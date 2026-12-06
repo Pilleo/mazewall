@@ -9,6 +9,8 @@ import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.InvocationHandle
 import io.mazewall.portal.PreparedPortalOperation
 import io.mazewall.portal.TestPreparedOperations
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -78,6 +80,36 @@ class PortalToolAdapterTest {
     }
 
     @Test
+    fun `cancellation request failure stays at the caller boundary`() =
+        runBlocking {
+        val ordinary = IllegalStateException("request failed")
+        val fatal = AssertionError("request failed fatally")
+        for (requestFailure in listOf(ordinary, fatal)) {
+            val handle = TestHandle(requestFailure)
+            val uncaught = mutableListOf<Throwable>()
+            val handler = CoroutineExceptionHandler { _, failure -> uncaught += failure }
+            val observed = CompletableFuture<Throwable>()
+            val tool = tool(handle)
+            val result = async(handler, start = CoroutineStart.UNDISPATCHED) {
+                observed.complete(runCatching { tool.execute(Arguments("hello")) }.exceptionOrNull())
+            }
+            result.cancel()
+            result.join()
+            assertTrue(uncaught.isEmpty())
+            assertEquals(1, handle.cancellations)
+            assertFalse(handle.ended.isDone)
+            val failure = observed.join()
+            if (requestFailure === fatal) {
+                assertSame(fatal, failure)
+                assertTrue(failure.suppressed.single() is CancellationException)
+            } else {
+                assertTrue(failure is CancellationException)
+                assertSame(ordinary, failure.suppressed.single())
+            }
+        }
+    }
+
+    @Test
     fun `unknown failure retains cause and never resubmits`() =
         runBlocking {
         val handle = TestHandle()
@@ -124,7 +156,9 @@ class PortalToolAdapterTest {
             { require(it.length <= 8) },
         )
 
-    private class TestHandle : InvocationHandle<String> {
+    private class TestHandle(
+        private val cancellationFailure: Throwable? = null,
+    ) : InvocationHandle<String> {
         val delivery = CompletableFuture<String>()
         val ended = CompletableFuture<ExecutionEnd>()
         var cancellations = 0
@@ -135,6 +169,7 @@ class PortalToolAdapterTest {
 
         override fun requestCancellation(): CancellationDisposition {
             cancellations++
+            cancellationFailure?.let { throw it }
             return CancellationDisposition.REQUESTED
         }
     }

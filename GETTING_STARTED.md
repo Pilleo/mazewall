@@ -141,6 +141,13 @@ Platform, Enforcer, and Profiler artifacts to your local Maven repository:
 ```bash
 git clone https://github.com/Pilleo/mazewall.git
 cd mazewall
+```
+
+Building Profiler from source requires Clang with a BPF backend. Run the
+[compiler probe](demos/cli-demo/README.md#start-here-an-owned-workspace-read)
+from the checkout before publishing:
+
+```bash
 ./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :profiler:publishToMavenLocal
 ```
 
@@ -150,6 +157,13 @@ or running the kernel integration suites. It installs `io.mazewall` version
 publish to a remote package service.
 
 In a **separate application project**, add the local repository and dependency:
+
+Java and Kotlin consumers use the same published coordinates and scopes as
+[`tests/consumers/java-api`](tests/consumers/java-api/build.gradle) and
+[`tests/consumers/kotlin-api`](tests/consumers/kotlin-api/build.gradle):
+`implementation` of `io.mazewall:enforcer`. `platform` arrives on the compile
+classpath through that artifact's `api` edge; do not redeclare it as
+`implementation`. Profiler stays `testImplementation` when a fixture opts in.
 
 ```kotlin
 // settings.gradle.kts
@@ -162,7 +176,7 @@ dependencyResolutionManagement {
     }
 }
 
-// build.gradle.kts
+// build.gradle.kts — same coordinates for a Java build.gradle
 dependencies {
     implementation("io.mazewall:enforcer:0.1.0-SNAPSHOT")
     testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")
@@ -470,7 +484,7 @@ keep that evidence distinct from exception-based inference and preserve causes.
 
 ## Known Limitations
 
-- **Thread-scope vs Process-scope Isolation**: Thread-scoped restrictions do not isolate arbitrary hostile Java code. Attackers can hop to unrestricted executors, and all JVM threads share heap and address-space state. Existing socket file descriptors may remain usable through generic I/O calls. Combine with a process-wide `NO_EXEC` baseline (Tier 1) and external process/container isolation where that threat model requires it. See [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) for the full threat model.
+- **Thread and process isolation**. Thread-scoped restrictions apply to the worker executing the operation. JVM threads share the heap and descriptor table, and other executors run with their own restrictions. Use a JVM-safe process baseline such as `Policy.NO_EXEC_HOTSPOT` for a HotSpot JVM that needs no later child launches. See the [boundary selection guide](README.md#choose-a-boundary-for-your-operation) for operations that require a separate address space.
 - **JIT Compiler Coexistence**: Unrestricted background compiler threads do not prove every executable-mapping request stays off a contained worker. Lazy/native/runtime work and inherited restrictions matter. Select `HOTSPOT_JIT` for HotSpot policies before restrictive composition and validate post-install workloads. `NO_EXEC`/`PURE_COMPUTE` deny executable mappings and are not unconditionally safe even thread-locally on HotSpot.
 - **Platform threads only**: Virtual threads (Loom) are explicitly rejected at runtime. Use platform thread pools for sandboxed work.
 - **Linux only**: macOS and Windows do not have Seccomp-BPF or Landlock. The library will fail to install and throw (configurable via the `IO_MAZEWALL_FALLBACK` env var).

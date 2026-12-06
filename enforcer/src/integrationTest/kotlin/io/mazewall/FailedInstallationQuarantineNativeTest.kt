@@ -7,6 +7,8 @@ import io.mazewall.platform.native.NativeProcess
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -38,7 +40,16 @@ class FailedInstallationQuarantineNativeTest : BaseIntegrationTest() {
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
         val calls = AtomicInteger()
         val worker = Executors.newSingleThreadExecutor()
+        val kernelFilterDepth = Callable {
+            Files
+                .readAllLines(Path.of("/proc/thread-self/status"))
+                .singleOrNull { it.startsWith("Seccomp_filters:") }
+                ?.substringAfter(':')
+                ?.trim()
+                ?.toInt()
+        }
         try {
+            val initialKernelDepth = worker.submit(kernelFilterDepth).get(10, TimeUnit.SECONDS)
             val initial = assertFailsWith<ExecutionException> {
                 worker
                     .submit(
@@ -54,7 +65,12 @@ class FailedInstallationQuarantineNativeTest : BaseIntegrationTest() {
             assertTrue(failure.progress.seccompApplied)
             val mode = worker.submit(Callable { actual.process.prctl(PrctlCommand.GetSeccomp) }).get(10, TimeUnit.SECONDS)
             assertEquals(2L, assertIs<LinuxNative.SyscallResult.Success<Long, *>>(mode).value)
-            assertTrue(worker.submit(Callable { ContainmentStateRegistry.threadState.filterDepth }).get(10, TimeUnit.SECONDS) > 0)
+            val retainedKernelDepth = worker.submit(kernelFilterDepth).get(10, TimeUnit.SECONDS)
+            if (initialKernelDepth != null) {
+                assertTrue(checkNotNull(retainedKernelDepth) > initialKernelDepth, "this installation must have applied a new filter")
+            }
+            val retainedRegistryDepth = worker.submit(Callable { ContainmentStateRegistry.threadState.filterDepth }).get(10, TimeUnit.SECONDS)
+            assertTrue(retainedRegistryDepth > 0)
 
             LinuxNative.setEngine(actual)
             val rejected = assertFailsWith<ExecutionException> {
@@ -70,6 +86,8 @@ class FailedInstallationQuarantineNativeTest : BaseIntegrationTest() {
             }
             assertSame(failure, rejected.cause)
             assertEquals(0, calls.get())
+            assertEquals(retainedKernelDepth, worker.submit(kernelFilterDepth).get(10, TimeUnit.SECONDS))
+            assertEquals(retainedRegistryDepth, worker.submit(Callable { ContainmentStateRegistry.threadState.filterDepth }).get(10, TimeUnit.SECONDS))
         } finally {
             worker.shutdown()
             check(worker.awaitTermination(10, TimeUnit.SECONDS))

@@ -205,6 +205,20 @@ class ConfinedHelperConfinementTest {
     }
 
     @Test
+    fun `bootstrap ancestry rejection reports only the changed field name`() {
+        val bootstrap = observer().observeAncestry(Pid(123), Tid(321), HelperSecurityObservation.Lineage.Bootstrap)
+        val changed = bootstrap.ancestry.canonical.lines().joinToString("\n") { row ->
+            if (row.startsWith("mountViewDigest=")) "mountViewDigest=" + "f".repeat(64) else row
+        }
+        val observed = bootstrap.copy(ancestry = HelperAncestry.parse(changed))
+
+        val failure = assertIs<IllegalStateException>(
+            assertFails { observed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Bootstrap) },
+        )
+        assertEquals("Helper ancestry differs from the known bootstrap-v1 layer (fields: mountViewDigest)", failure.message)
+    }
+
+    @Test
     fun `known Tier1 normalization preserves every unrelated ancestry field and common time domain`() {
         val bootstrap = observer().observeAncestry(Pid(123), Tid(321), HelperSecurityObservation.Lineage.Bootstrap)
         val tier1 = observer { path, text ->
@@ -248,6 +262,15 @@ class ConfinedHelperConfinementTest {
                 .joinToString("\n") { row -> if (row.startsWith("$key=")) "$key=$value" else row }
             assertFails(key) { tier1.copy(ancestry = HelperAncestry.parse(changed)).requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) }
         }
+        val changed = tier1.ancestry.canonical.lines().joinToString("\n") { row ->
+            val key = row.substringBefore('=')
+            if (key == "mountViewDigest" || key == "uid") "$key=${changes.getValue(key)}" else row
+        }
+        val observed = tier1.copy(ancestry = HelperAncestry.parse(changed))
+        val failure = assertIs<IllegalStateException>(
+            assertFails { observed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) },
+        )
+        assertEquals("Helper ancestry differs from the known tier1-v1 layer (fields: uid, mountViewDigest)", failure.message)
         assertFails { tier1.copy(time = tier1.time.copy(forChildren = "(dev=4,ino=6)")).requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) }
         assertFails { tier1.copy(time = tier1.time.copy(monotonicOffsetNanos = 1)).requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) }
         assertFails { tier1.requireLineage(tier1, HelperSecurityObservation.Lineage.Tier1) }

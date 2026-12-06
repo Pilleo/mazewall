@@ -94,6 +94,55 @@ class SocketHelperPoolTest {
     }
 
     @Test
+    fun `failed reap retains helper capacity across executor replacement`() {
+        val fixture = SupervisorBoundaryFixture()
+        val created = AtomicInteger()
+        val closes = AtomicInteger()
+        val replaced = CountDownLatch(1)
+        val fatal = LinkageError("helper linkage")
+        SocketHelperPool(1, 1) {
+            created.incrementAndGet()
+            object : SocketHelper {
+                override fun execute(
+                    operation: SocketOperation,
+                    socket: SupervisorOwnedFd,
+                ): SocketHelperResult {
+                    Thread.currentThread().uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, failure ->
+                        if (failure === fatal) replaced.countDown()
+                    }
+                    throw fatal
+                }
+
+                override fun close() {
+                    if (closes.incrementAndGet() == 1) throw IllegalStateException("reap failed")
+                }
+            }
+        }.use { pool ->
+            pool.session().use { session ->
+                val fd = SupervisorOwnedFd(
+                    TestFileDescriptors.replace<FileDescriptorRole.Generic>(52310),
+                    fixture.engine.fileSystem,
+                )
+                val first = session.submit(SocketOperation.Accept(0), fd)
+                val failure = assertThrows(java.util.concurrent.ExecutionException::class.java) { first.get(5, TimeUnit.SECONDS) }
+                assertSame(fatal, failure.cause)
+                assertTrue(replaced.await(5, TimeUnit.SECONDS))
+                val second = session.submit(
+                    SocketOperation.Accept(0),
+                    SupervisorOwnedFd(
+                        TestFileDescriptors.replace<FileDescriptorRole.Generic>(52311),
+                        fixture.engine.fileSystem,
+                    ),
+                )
+                second.get(5, TimeUnit.SECONDS)
+                assertEquals(1, created.get())
+            }
+        }
+        assertEquals(1, created.get())
+        assertTrue(closes.get() >= 2)
+    }
+
+    @Test
     fun `fatal worker failure completes exceptionally with original identity after owned close`() {
         val fixture = SupervisorBoundaryFixture()
         val fatal = LinkageError("helper linkage")

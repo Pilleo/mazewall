@@ -3,6 +3,7 @@
 package io.mazewall.portal
 
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
 
@@ -15,15 +16,24 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
+    private val restartBudget: PortalRestartBudget? = null,
+    submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits(),
+    observation: PortalDenialObservation? = null,
 ) : AutoCloseable {
     init {
         config.validateProfiles()
+        config.grantRoots.validateRecipients(config.manifests)
     }
 
     private val registry = PortalServiceRegistry(config.manifests)
     private val brokers = PortalBrokerOwnership<ProcessBroker>(config.limits.closeTimeoutMs)
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
+    private val requestBytes = PortalRequestByteBudget(submissionLimits)
+    private val replyBytes = PortalReplyBudget()
+    private val grantIssuer = PortalGrantIssuer()
+    public val denials: PortalDenialReader = PortalDenialReader(observation != null)
+    private val audit = observation?.let { PortalAuditMonitor(it, denials) }
 
     /** Binds a host mapping to one generated service and its owned process group. */
     public fun <S : Any, A, R> prepare(
@@ -33,19 +43,92 @@ public class PortalRuntime private constructor(
     ): PreparedPortalOperation<A, R> {
         val service = get(type, id)
         val broker = brokerFor(registry.resolve(type, id))
-        return PreparedPortalOperation({ arguments ->
+        return PreparedPortalOperation({ arguments, timeout ->
             broker.operations.submit(
                 java.util.concurrent.Callable {
                 ensureOpen()
                 call.invoke(service, arguments)
             },
+                timeout,
             )
+        }, broker::diagnostics)
+    }
+
+    /** Binds a generated operation to the only registered implementation of its contract. */
+    public fun <S : Any, A, R> bind(operation: PortalOperation<S, A, R>): PreparedPortalOperation<A, R> {
+        ensureOpen()
+        return bind(operation, registry.resolve(operation.contract).serviceId)
+    }
+
+    /** Binds a generated operation to a specific registered implementation. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun <S : Any, A, R> bind(
+        operation: PortalOperation<S, A, R>,
+        id: PortalServiceId,
+    ): PreparedPortalOperation<A, R> {
+        ensureOpen()
+        val manifest = registry.resolve(operation.contract, id)
+        val method = operation.validate(manifest)
+        val transfer = PortalGrantTransfer.forMethod(grantIssuer, id, operation.contract, method)
+        val broker = brokerFor(manifest)
+        return PreparedPortalOperation({ arguments, timeout ->
+            broker.replies.submit(operation, arguments, timeout) { call ->
+                ensureOpen()
+                statefulGate.invoke(manifest) { transfer.run(call) }
+            }
         }, broker::diagnostics)
     }
 
     public fun <T : Any> get(type: Class<T>): T {
         ensureOpen()
         return get(type, registry.resolve(type).serviceId)
+    }
+
+    /** Resolves a generated service reference within its application-configured group. */
+    public fun <G : Any, S : Any> get(
+        group: PortalGroup<G>,
+        service: PortalServiceRef<G, S>,
+    ): S {
+        ensureOpen()
+        val manifest = registry.resolve(service.contract, service.id)
+        require(group.id == service.groupId && group.id == manifest.isolationGroup) {
+            "portal isolation group mismatch for ${service.id.value}: " +
+                "selected ${group.id}, reference ${service.groupId}, registered ${manifest.isolationGroup}"
+        }
+        return get(service.contract, service.id)
+    }
+
+    /** Opens a read-only regular file from a configured root for the selected service group. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun openReadOnly(
+        serviceId: PortalServiceId,
+        rootId: PortalGrantRootId,
+        relative: String,
+    ): Capability.ReadFd = openGrant(serviceId, rootId, relative, scoped = false)
+
+    /** Opens a grant for a generated operation root under explicit scoped host configuration. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun <R : Any> openReadOnly(
+        serviceId: PortalServiceId,
+        root: PortalReadRoot<R>,
+        relative: String,
+    ): PortalReadGrant<R> = PortalReadGrant(openGrant(serviceId, root.id, relative, scoped = true))
+
+    private fun openGrant(
+        serviceId: PortalServiceId,
+        rootId: PortalGrantRootId,
+        relative: String,
+        scoped: Boolean,
+    ): Capability.ReadFd {
+        ensureOpen()
+        val service = registry.resolve(serviceId)
+        config.grantRoots.directory(rootId)
+        val provenance = config.grantRoots.provenance(grantIssuer, rootId, serviceId)
+        require(!scoped || provenance != null) { "Portal typed grants require scoped root configuration" }
+        return brokerFor(service).openReadOnly(rootId, relative, provenance)
     }
 
     public fun <T : Any> get(
@@ -56,8 +139,7 @@ public class PortalRuntime private constructor(
         val manifest = registry.resolve(type, id)
         return proxies
             .computeIfAbsent(manifest.serviceId) {
-                val broker = brokerFor(manifest)
-                val delegate = Portal.create(type, broker)
+                val delegate = Portal.create(type, manifest.schemaId) { brokerFor(manifest) }
                 createServiceProxy(type, manifest, delegate)
             }.let { value ->
                 ensureOpen()
@@ -69,8 +151,9 @@ public class PortalRuntime private constructor(
         type: Class<T>,
         manifest: PortalServiceManifest,
         delegate: T,
-    ): T =
-        type.cast(
+    ): T {
+        val transfers = ConcurrentHashMap<Method, PortalGrantTransfer>()
+        return type.cast(
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { proxy, method, arguments ->
                 when {
                     method.name == "equals" &&
@@ -81,31 +164,61 @@ public class PortalRuntime private constructor(
                     else ->
                         statefulGate.invoke(manifest) {
                             ensureOpen()
-                            try {
-                                method.invoke(delegate, *(arguments ?: emptyArray()))
-                            } catch (wrapped: InvocationTargetException) {
-                                throw (wrapped.targetException ?: wrapped)
+                            val transfer = transfers.computeIfAbsent(method) { PortalGrantTransfer.forMethod(grantIssuer, manifest.serviceId, type, it) }
+                            transfer.run {
+                                try {
+                                    method.invoke(delegate, *(arguments ?: emptyArray()))
+                                } catch (wrapped: InvocationTargetException) {
+                                    throw (wrapped.targetException ?: wrapped)
+                                }
                             }
                         }
                 }
             },
         )
+    }
+
+    /** Starts every configured isolation group and returns local health after readiness. */
+    public fun warmUp(): List<PortalServiceHealth> = warmUpGroups(config.manifests)
+
+    /** Validates every selector before starting the selected groups. Repeated groups share a broker. */
+    public fun warmUp(services: Collection<PortalServiceId>): List<PortalServiceHealth> {
+        ensureOpen()
+        return warmUpGroups(services.toList().map(registry::resolve))
+    }
+
+    private fun warmUpGroups(services: List<PortalServiceManifest>): List<PortalServiceHealth> {
+        ensureOpen()
+        val selected = services.distinctBy { it.isolationGroup }.sortedBy { it.isolationGroup }
+        return selected
+            .map { manifest ->
+                val broker = brokerFor(manifest)
+                val health = groupHealth(manifest, broker)
+                if (health.state == PortalServiceHealthState.STATE_LOST) throw PortalStateLostException(manifest.isolationGroup)
+                if (health.workerPids.size != config.workerProcesses(manifest)) {
+                    throw PortalIsolationException("portal isolation group ${manifest.isolationGroup} does not have its configured ready workers")
+                }
+                health
+            }.also { ensureOpen() }
+    }
 
     /** Returns local group health without contacting or controlling a worker. */
     public fun health(): List<PortalServiceHealth> =
         config.manifests
-            .groupBy { it.isolationGroup }
-            .toSortedMap()
-            .map { (group, members) ->
-                val baseline = statefulGate.health(members.first())
-                val manifest = members.first()
-                val broker = brokers.ready(group)
-                val configured = baseline.copy(
-                    policyProfile = manifest.policyProfile,
-                    workerProfile = config.profile(manifest),
-                )
-                broker?.health(configured) ?: configured
-            }
+            .distinctBy { it.isolationGroup }
+            .sortedBy { it.isolationGroup }
+            .map { groupHealth(it, brokers.ready(it.isolationGroup)) }
+
+    private fun groupHealth(
+        manifest: PortalServiceManifest,
+        broker: ProcessBroker?,
+    ): PortalServiceHealth {
+        val configured = statefulGate.health(manifest).copy(
+            policyProfile = manifest.policyProfile,
+            workerProfile = config.profile(manifest),
+        )
+        return broker?.health(configured) ?: configured
+    }
 
     private fun ensureOpen() {
         brokers.assertOpen()
@@ -120,9 +233,16 @@ public class PortalRuntime private constructor(
                      launchProfile = config.launchProfile(manifest),
                     cgroupRoot = config.cgroupRoot,
                     grantRoots = config.grantRoots,
-                    instanceMode = manifest.instanceMode,
+                    policy = PortalBrokerPolicy(
+                        instanceMode = manifest.instanceMode,
+                        restartBudget = restartBudget,
+                        requestBytes = requestBytes.group(),
+                        audit = audit,
+                        grantIssuer = grantIssuer,
+                        replyBytes = replyBytes.group(),
+                    ),
                     workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
-                    limits = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) config.limits.copy(workers = 1) else config.limits,
+                    limits = config.limits.copy(workers = config.workerProcesses(manifest)),
                 )
             }) { it.start() }
     } catch (closed: PortalRuntimeClosedException) {
@@ -134,12 +254,43 @@ public class PortalRuntime private constructor(
     }
 
     override fun close() {
+        audit?.closed()
         brokers.close()
         proxies.clear()
     }
 
     public companion object {
         @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            observation: PortalDenialObservation,
+        ): PortalRuntime = PortalRuntime(config, observation = observation)
+
+        @JvmStatic
         public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+
+        /** Sets the host request-byte limits used across all groups in this runtime. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            submissionLimits: PortalSubmissionLimits,
+        ): PortalRuntime = PortalRuntime(config, submissionLimits = submissionLimits)
+
+        /** Validates the configured capacity of every group before acquiring any broker. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            budget: PortalCapacityBudget,
+        ): PortalRuntime {
+            budget.check(config.capacityPlan())
+            return PortalRuntime(config)
+        }
+
+        /** Gives each stateless isolation group an independent replacement budget. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            restartBudget: PortalRestartBudget,
+        ): PortalRuntime = PortalRuntime(config, restartBudget)
     }
 }

@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
@@ -9,27 +10,31 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Level
 import java.util.logging.Logger
+import kotlin.concurrent.withLock
 
 /**
  * Placement: pooled worker JVMs plus capability FDs. Not a USER_NOTIF supervisor.
@@ -49,22 +54,29 @@ public class ProcessBroker internal constructor(
     private val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
     private val cgroupRoot: java.nio.file.Path? = null,
     private val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-    private val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
+    private val policy: PortalBrokerPolicy = PortalBrokerPolicy(),
     private val workerLaunch: PortalWorkerLaunch? = null,
     private val launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
 ) : AutoCloseable {
     private val launchContract = launchProfile.contract()
 
     init {
-        require(instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
-        require(!workerProfile.requiresCgroup || cgroupRoot != null) {
+        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
+        require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
+        }
+        require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
+            "isolated portal launch does not support a broker-owned denial collector"
         }
     }
 
     public companion object {
         private const val LIFECYCLE_POLL_SLICE_MS = 50
-        private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+        private const val WORKER_REAP_TIMEOUT_MS = 2_000L
+        private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
+
+        // The encoded value, immutable frame storage, write copy and native write buffer.
+        private const val OWNED_WIRE_COPIES = 4L
 
         /** Legacy system-property injection is test-only and cannot affect production resolution. */
         private fun defaultWorkerClasspath(): String =
@@ -80,12 +92,13 @@ public class ProcessBroker internal constructor(
 
     private val nextId = AtomicInteger(1)
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
-    private val admission = PortalCallAdmission(limits)
-    internal val operations = PortalOperationOwner(this, limits, admission)
+    private val admission = PortalCallAdmission(limits, policy.replyBytes) {
+        rejectFailedAdmission()
+        check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
+    }
+    internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
+    internal val replies = ReplyCalls()
     private val spawned = AtomicInteger(0)
-    private val maintenance = Executors.newSingleThreadExecutor(
-        Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
-    )
 
     /**
      * Every live slot (idle AND checked-out), so [close] can destroy workers that are
@@ -99,12 +112,21 @@ public class ProcessBroker internal constructor(
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private val acceptedHandoffs: MutableSet<AcceptedSocketHandoff> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
-    private val retainedCapabilities: MutableSet<Capability.ReadFd> =
-        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
     private val startupRetirement = StartupRetirement(sockets, cgroupController)
     private val workerOwnership = WorkerOwnership()
-    private val socketAcceptance = SocketAcceptance()
+    private val startupHandshake = StartupHandshake()
     private val generationCaptures = PortalGenerationCaptures()
+    private val workerLaunchPreparer =
+        WorkerLaunchPreparer(
+            workerClasspath,
+            workerLaunch,
+            workerProfile,
+            launchProfile,
+            launchContract,
+            limits,
+            generationCaptures,
+            launcher,
+        )
 
     @Volatile private var mostRecentInvocation: PortalInvocationTiming? = null
 
@@ -176,8 +198,10 @@ public class ProcessBroker internal constructor(
     internal fun provisionalWorkers(): Int = provisionalSlots.size + provisionalAttempts.size
 
     public fun echo(text: String): String {
-        val payload = call(PortalMethod.Echo, text.toByteArray(StandardCharsets.UTF_8), emptyList())
-        return payload.toString(StandardCharsets.UTF_8)
+        val payload = text.toByteArray(StandardCharsets.UTF_8)
+        return call(PortalMethod.Echo, payload, emptyList()) { reply ->
+            reply.toString(StandardCharsets.UTF_8)
+        }
     }
 
     public fun invoke(
@@ -200,28 +224,56 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> T,
     ): T = call(method, payload, granted.toList(), decodeReply)
 
+    /** Generated stub entry point. Admission precedes application getters and encoder allocation. */
+    public fun <T> invokeEncoded(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T = replies.encoded(method, granted, encode, decodeReply) { it }
+
+    /** Generated entry for DTO replies. Materialization runs after returning the worker to its pool. */
+    @MazewallInternal
+    public fun <T> invokeReconstructed(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)? = null,
+        decodeReply: (ByteArray) -> (() -> T),
+    ): T =
+        if (encode == null) {
+            replies.raw(method, ByteArray(0), granted.toList(), decodeReply) { it() }
+        } else {
+            replies.encoded(method, granted, encode, decodeReply) { it() }
+        }
+
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
-    public fun checksum(fd: Capability.ReadFd): Int {
-        val payload = call(PortalMethod.Checksum, ByteArray(0), listOf(fd))
-        require(payload.size == 4) { "checksum must be 4 bytes" }
-        return ((payload[0].toInt() and 0xff) shl 24) or
-            ((payload[1].toInt() and 0xff) shl 16) or
-            ((payload[2].toInt() and 0xff) shl 8) or
-            (payload[3].toInt() and 0xff)
-    }
+    public fun checksum(fd: Capability.ReadFd): Int =
+        call(PortalMethod.Checksum, ByteArray(0), listOf(fd)) { payload ->
+            require(payload.size == 4) { "checksum must be 4 bytes" }
+            ((payload[0].toInt() and 0xff) shl 24) or
+                ((payload[1].toInt() and 0xff) shl 16) or
+                ((payload[2].toInt() and 0xff) shl 8) or
+                (payload[3].toInt() and 0xff)
+        }
 
     /** Grants a read-only descriptor below a root authorized at broker startup. */
     public fun openReadOnly(
         rootId: PortalGrantRootId,
         relative: String,
+    ): Capability.ReadFd = openReadOnly(rootId, relative, null)
+
+    internal fun openReadOnly(
+        rootId: PortalGrantRootId,
+        relative: String,
+        provenance: PortalGrantProvenance?,
     ): Capability.ReadFd {
         val root = grantRoots.directory(rootId)
         check(lifecycle == ProcessBrokerLifecycle.New || lifecycle == ProcessBrokerLifecycle.Running) {
             "broker is not accepting grants: $lifecycle"
         }
-        return openGrantedRead(root, relative)
+        return openGrantedRead(root, relative, provenance)
     }
 
     internal fun sleep(millis: Int) {
@@ -236,13 +288,14 @@ public class ProcessBroker internal constructor(
     internal fun spawnedWorkers(): Int = spawned.get()
 
     /** Broker-owned diagnostics; these do not contact, alter, or revive a worker. */
-    internal fun workerPids(): List<Long> = trackedSlots.mapNotNull { slot -> slot.process.takeIf(Process::isAlive)?.pid() }.sorted()
+    internal val workerPids: List<Long>
+        get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
         baseline.copy(
-        cgroupUsage = cgroupUsage(),
+        cgroupUsage = cgroupUsage,
         lastWorkerLifecycle = mostRecentWorkerLifecycle,
-        workerPids = workerPids(),
+        workerPids = workerPids,
         lastInvocation = mostRecentInvocation,
     )
 
@@ -265,13 +318,14 @@ public class ProcessBroker internal constructor(
         )
     }
 
-    internal fun cgroupUsage(): List<PortalCgroupUsage> = trackedSlots.mapNotNull { slot -> slot.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
+    internal val cgroupUsage: List<PortalCgroupUsage>
+        get() = trackedSlots.mapNotNull { slot -> slot.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
 
     internal fun crashIdleWorkerProcess() {
         val slot =
             idle.poll(limits.callTimeoutMs, TimeUnit.MILLISECONDS)
                 ?: throw PortalCallException("no idle worker to crash")
-        slot.process.destroyForcibly()
+        slot.process.terminate()
         idle.put(slot)
     }
 
@@ -286,14 +340,79 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
-    ): T {
-        check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
-        return if (PortalInvocationRetirement.deadline(this) == null) {
-            admission.enter(payload.size, fds.size).use { callAdmitted(method, payload, fds, decodeReply) }
-        } else {
-            admission.validate(payload.size, fds.size)
-            callAdmitted(method, payload, fds, decodeReply)
-        }
+    ): T = replies.raw(method, payload, fds, decodeReply) { it }
+
+    /** Owns the reservation across wire validation and result materialization. */
+    internal inner class ReplyCalls {
+        fun <D, T> encoded(
+            method: PortalMethod,
+            granted: Array<out Capability.ReadFd>,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
+        ): T =
+            admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
+                    val writer = newRequestWriter()
+                    encode(writer)
+                    if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
+                        throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
+                    }
+                    val payload = writer.toByteArray()
+                    reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                    admission.withReplyReservation {
+                        finish(callAdmitted(method, payload, granted.toList(), decodeReply, deadline))
+                    }
+                }
+            }
+
+        fun <A, R> submit(
+            operation: PortalOperation<*, A, R>,
+            arguments: A,
+            timeout: java.time.Duration?,
+            invoke: (() -> R) -> R,
+        ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
+            operations.submitSnapshot(
+                { deadline -> PortalSnapshotResources(policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes), deadline) },
+                timeout,
+                retire = PortalSnapshotResources::retire,
+            ) { resources ->
+                val originals = operation.grants?.invoke(arguments).orEmpty()
+                admission.validate(0, originals.size)
+                resources.duplicate(originals) { lifecycle != ProcessBrokerLifecycle.Running }
+                val writer = newRequestWriter()
+                operation.encode(writer, arguments)
+                val payload = writer.toByteArray()
+                resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                java.util.concurrent.Callable {
+                    invoke {
+                        val deadline = checkNotNull(PortalInvocationRetirement.deadline(this@ProcessBroker))
+                        admission.withReplyReservation {
+                            val build = try {
+                                callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline)
+                            } catch (remote: PortalRemoteCallException) {
+                                operation.rethrow(remote)
+                            }
+                            build()
+                        }
+                    }
+                }
+            }
+
+        fun <D, T> raw(
+            method: PortalMethod,
+            payload: ByteArray,
+            fds: List<Capability.ReadFd>,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
+        ): T =
+            admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
+                    admission.withReplyReservation {
+                        finish(callAdmitted(method, payload, fds, decodeReply, deadline))
+                    }
+                }
+            }
     }
 
     @Suppress("TooGenericExceptionCaught") // fatal admitted calls retire their exact checked-out process before propagation
@@ -302,10 +421,17 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
+        deadline: Deadline,
     ): T {
-        val deadline = PortalInvocationRetirement.deadline(this) ?: Deadline.afterMillis(limits.callTimeoutMs)
+        PortalGrantTransfer.verify(policy.grantIssuer, method, fds)
         val admittedAt = System.nanoTime()
         val slot = checkoutWorker(deadline)
+        try {
+            policy.audit?.requireCoverage()
+        } catch (unavailable: PortalCallException) {
+            if (slot.process.isAlive) workerOwnership.returnToPoolOrDestroy(slot) else workerOwnership.scheduleRecycle(slot)
+            raiseBrokerFailure(unavailable)
+        }
         val dispatchedAt = System.nanoTime()
         var returnedToPool = false
         var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
@@ -317,8 +443,7 @@ public class ProcessBroker internal constructor(
                 .evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request))
                 .state
             slot.channel.sendCapabilities(request, fds, deadline)
-            val (reply, extra) = slot.channel.receive(deadline)
-            retireCapabilities(retainedCapabilities, extra).failureOrNull()?.let(::raiseBrokerFailure)
+            val reply = slot.channel.receiveReply(deadline)
             val transition = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.ReplyReceived(reply))
             callState = transition.state
             dispatchBrokerCallEffect(
@@ -330,13 +455,13 @@ public class ProcessBroker internal constructor(
                         currentState = { callState },
                         onStateChange = { next -> callState = next },
                         releaseWorker = {
-                            returnToPoolOrDestroy(slot)
+                            workerOwnership.returnToPoolOrDestroy(slot)
                             returnedToPool = true
                         },
                     )
                 },
                 onRemoteError = { failure ->
-                    returnToPoolOrDestroy(slot)
+                    workerOwnership.returnToPoolOrDestroy(slot)
                     returnedToPool = true
                     throw PortalRemoteCallException(failure.type, failure.message)
                 },
@@ -344,7 +469,7 @@ public class ProcessBroker internal constructor(
         } catch (e: PortalCallException) {
             if (!returnedToPool) {
                 PortalInvocationRetirement.retain(slot.retired, e)
-                scheduleRecycle(slot)
+                workerOwnership.scheduleRecycle(slot)
             }
             raiseBrokerFailure(e)
         } catch (interrupted: InterruptedException) {
@@ -352,7 +477,7 @@ public class ProcessBroker internal constructor(
                 onCleanup = {
                     if (!returnedToPool) {
                         PortalInvocationRetirement.retain(slot.retired, interrupted)
-                        scheduleRecycle(slot)
+                        workerOwnership.scheduleRecycle(slot)
                     }
                 },
                 interrupted = interrupted,
@@ -362,7 +487,7 @@ public class ProcessBroker internal constructor(
             check(transportFailure.state == PortalBrokerCallState.Failed)
             if (!returnedToPool) {
                 PortalInvocationRetirement.retain(slot.retired, expectedRpcFailure)
-                scheduleRecycle(slot)
+                workerOwnership.scheduleRecycle(slot)
             }
             throw PortalCallException("portal RPC failed", cause = expectedRpcFailure)
         } catch (fatal: Error) {
@@ -370,7 +495,7 @@ public class ProcessBroker internal constructor(
                 PortalInvocationRetirement.retain(slot.retired, fatal)
                 val cleanup = runCatching { destroySlot(slot) }.exceptionOrNull()
                 cleanup?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
-                runCatching { scheduleRecycle(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
+                runCatching { workerOwnership.scheduleRecycle(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
             }
             raiseBrokerFailure(fatal)
         } finally {
@@ -386,9 +511,14 @@ public class ProcessBroker internal constructor(
 
     private fun checkoutWorker(deadline: Deadline): WorkerSlot =
         try {
-        if (deadline.remainingMillis() <= 0) raiseBrokerFailure(PortalCallException("Portal deadline expired before worker checkout", PortalInvocationEvidence.NOT_STARTED))
-        idle.poll(deadline.remainingMillis().toLong(), TimeUnit.MILLISECONDS)
-            ?: throw PortalCallException("timed out waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED)
+        var acquired: WorkerSlot? = null
+        var remaining = deadline.remainingMillis()
+        while (acquired == null && remaining > 0) {
+            rejectFailedAdmission()
+            acquired = idle.poll(minOf(remaining.toLong(), LIFECYCLE_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
+            remaining = deadline.remainingMillis()
+        }
+        acquired ?: throw PortalCallException("timed out waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED)
     } catch (interrupted: InterruptedException) {
         Thread.currentThread().interrupt()
         throw PortalCallException("interrupted while waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED, interrupted)
@@ -447,20 +577,19 @@ public class ProcessBroker internal constructor(
         deadline: Deadline,
     ): Boolean {
         cleanup.attempt("operation dispatch shutdown") { operations.stop() }
-        cleanup.attempt("maintenance shutdown") { maintenance.shutdownNow() }
+        cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
-        val maintenanceStopped = awaitMaintenance(maintenance, logger, deadline)
-        retireRetainedCapabilities(retainedCapabilities, cleanup)
+        val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)
         workerOwnership.retireHandoffs(cleanup)
         if (startupToJoin?.count == 1L) {
             provisionalSlots.toList().forEach { slot ->
-                cleanup.attempt("provisional worker") { destroySlot(slot) }
+                cleanup.attempt("provisional worker") { destroySlot(slot, deadline) }
             }
         }
         val startupStopped = awaitBrokerStartup(startupToJoin, deadline)
-        workerOwnership.retireAllSlots(cleanup)
+        workerOwnership.retireAllSlots(cleanup, deadline)
         provisionalAttempts.toList().forEach { attempt ->
-            cleanup.attempt("startup acquisition") { retireStartupAttempt(attempt) }
+            cleanup.attempt("startup acquisition") { retireStartupAttempt(attempt, deadline) }
         }
         workerOwnership.retireHandoffs(cleanup)
         val operationsStopped = operations.await(deadline)
@@ -470,11 +599,84 @@ public class ProcessBroker internal constructor(
     }
 
     private inner class WorkerOwnership {
+        val maintenance: ExecutorService = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
+        )
+        private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
+
+        fun scheduleRecycle(dead: WorkerSlot) {
+            if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
+                stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
+            }
+            try {
+                maintenance.execute {
+                    runCatching {
+                        check(destroySlot(dead)) { "failed to retire dead portal worker" }
+                        if (lifecycle != ProcessBrokerLifecycle.Running || !consumeReplacementAttempt()) return@runCatching
+                        val fresh = spawnWorker()
+                        synchronized(lifecycleGate) {
+                            if (lifecycle == ProcessBrokerLifecycle.Running) {
+                                publishSlot(fresh)
+                            }
+                        }
+                        // On rejection the provisional owner stays registered for close to retire.
+                    }.exceptionOrNull()?.let { failure ->
+                        if (failure is ContainmentChildLaunch.Refused) {
+                            stopAdmissionAfterWorkerLoss(requireNotNull(failure.message))
+                        }
+                        logger.log(Level.WARNING, "failed to replenish portal worker", failure)
+                    }
+                }
+            } catch (closed: java.util.concurrent.RejectedExecutionException) {
+                logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
+                runCatching { destroySlot(dead) }.exceptionOrNull()?.let { failure ->
+                    logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
+                }
+            }
+        }
+
+        private fun consumeReplacementAttempt(): Boolean {
+            val budget = policy.restartBudget ?: return true
+            return when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, System.nanoTime())) {
+                is PortalReplacementDecision.Allowed -> {
+                    replacementAttempts = decision.attempts
+                    true
+                }
+                PortalReplacementDecision.Exhausted -> {
+                    stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
+                    false
+                }
+            }
+        }
+
+        private fun stopAdmissionAfterWorkerLoss(reason: String) {
+            synchronized(lifecycleGate) {
+                if (lifecycle == ProcessBrokerLifecycle.Running) {
+                    lifecycle = ProcessBrokerLifecycleMachine
+                        .evaluate(lifecycle, ProcessBrokerLifecycleEvent.WorkerLost(reason))
+                        .state
+                }
+            }
+        }
+
         /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
         fun publishSlot(slot: WorkerSlot) {
             trackedSlots.add(slot)
             check(provisionalSlots.remove(slot)) { "portal worker was not registered before publication" }
             idle.add(slot)
+        }
+
+        /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
+        fun returnToPoolOrDestroy(slot: WorkerSlot) {
+            val pooled = synchronized(lifecycleGate) {
+                if (lifecycle == ProcessBrokerLifecycle.Running) {
+                    idle.put(slot)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!pooled) destroySlot(slot)
         }
 
         fun retireHandoff(handoff: AcceptedSocketHandoff) {
@@ -493,13 +695,16 @@ public class ProcessBroker internal constructor(
             }
         }
 
-        fun retireAllSlots(cleanup: CleanupCollector) {
+        fun retireAllSlots(
+            cleanup: CleanupCollector,
+            deadline: Deadline,
+        ) {
             val leftover = mutableListOf<WorkerSlot>()
             idle.drainTo(leftover)
             // Destroy checked-out slots too: a worker mid-call belongs to a broker that is gone.
             synchronized(trackedSlots) { leftover.addAll(trackedSlots) }
             leftover.addAll(provisionalSlots)
-            leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroySlot(slot) } }
+            leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroySlot(slot, deadline) } }
         }
 
         fun allOwnedResourcesRetired(cleanup: CleanupCollector): Boolean =
@@ -508,7 +713,6 @@ public class ProcessBroker internal constructor(
                 provisionalSlots.isEmpty() &&
                 provisionalAttempts.isEmpty() &&
                 acceptedHandoffs.isEmpty() &&
-                retainedCapabilities.isEmpty() &&
                 cleanup.outcome().complete
     }
 
@@ -525,90 +729,60 @@ public class ProcessBroker internal constructor(
             ClosePreparation.Execute(operation, startupCompletion)
         }
 
-    /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
-    private fun returnToPoolOrDestroy(slot: WorkerSlot) {
-        val pooled = synchronized(lifecycleGate) {
-            if (lifecycle == ProcessBrokerLifecycle.Running) {
-                idle.put(slot)
-                true
-            } else {
-                false
-            }
-        }
-        if (!pooled) destroySlot(slot)
-    }
-
     @Suppress("TooGenericExceptionCaught") // Provisional ownership must roll back on every startup failure.
     private fun spawnWorker(
         deadline: Deadline = Deadline.afterMillis(limits.startupTimeoutMs),
         active: () -> Boolean = { lifecycle == ProcessBrokerLifecycle.Running },
     ): WorkerSlot {
-        val ep = PrivateUnixEndpoint.create(launcher, "mazewall-portal-", "portal.sock")
+        ContainmentChildLaunch.requireUnfiltered("Portal worker")
+        val ep =
+            if (launchProfile.isolatedEndpoint == null) {
+                PrivateUnixEndpoint.create(launcher, "mazewall-portal-", "portal.sock")
+            } else {
+                null
+            }
         val attempt = StartupAttempt(ep)
         provisionalAttempts.add(attempt)
         try {
             check(active()) { "portal worker acquisition cancelled" }
-            val server = sockets.createUnixServer(ep.path)
-            synchronized(attempt) { attempt.server = server }
+            val server = ep?.let { sockets.createUnixServer(it.path) }
+            attempt.retirementLock.withLock { attempt.server = server }
             check(active()) { "portal worker acquisition cancelled" }
-            val parentSession = java.util.UUID
-                .randomUUID()
-                .toString()
-                .replace("-", "")
-            val classpath = requireWorkerClasspath(workerClasspath)
-            val generation = generationCaptures.measure(deadline, active) { budget ->
-                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
-            }
-            val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
-            val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
-                group?.let { listOf("--worker-group", it) }.orEmpty() +
-                workerLaunch
-                    ?.artifact
-                    ?.path
-                    ?.let { listOf("--worker-bundle", it.toString()) }
-                    .orEmpty()
-            val spec =
-            JvmChildSpec(
-                mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
-                mainArgs =
-                    listOf(ep.path, "--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
-                        generationArgs +
-                        if (workerProfile.requiresCgroup) listOf("--require-cgroup") else emptyList(),
-                maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
-                javaAgents = JavaAgentSelection.None,
-                classpath = classpath,
-                extraJvmArgs = launchProfile.jvmArgs,
-            )
-            PortalMeasurementBudget(deadline, active).check()
-            val process = JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
-            synchronized(attempt) { attempt.process = process }
-            val cgroup = cgroupController.attachRequired(cgroupRoot, process.pid(), workerProfile)
-            synchronized(attempt) { attempt.cgroup = cgroup }
+            val instanceId = java.util.UUID.randomUUID()
+            val parentSession = instanceId.toString().replace("-", "")
+            val canary = attempt.createAuditCanary(policy.audit, instanceId)
+            val prepared = workerLaunchPreparer.prepare(ep, instanceId, parentSession, canary, deadline, active)
+            val process = prepared.process
+            val isolated = prepared.isolated
+            val expectedGeneration = prepared.expectedGeneration
+            attempt.retirementLock.withLock { attempt.process = process }
+            val cgroup =
+                if (isolated == null) {
+                    attempt.attachCgroup(cgroupController, cgroupRoot, process.brokerPid, workerProfile)
+                } else {
+                    null
+                }
             check(active()) { "portal worker acquisition cancelled" }
-            val pump = PortalWorkerOutput(process.inputStream)
-            synchronized(attempt) { attempt.pump = pump }
-            val peer = socketAcceptance.acceptWithin(server, process, ep.path, deadline, active)
-            synchronized(attempt) { attempt.peer = peer }
+            val pump = PortalWorkerOutput(process.output)
+            attempt.retirementLock.withLock { attempt.pump = pump }
+            val peer =
+                isolated?.workerSocket
+                    ?: startupHandshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
+            attempt.retirementLock.withLock { attempt.peer = peer }
             check(process.isAlive) { "portal worker exited during handshake" }
             check(active()) { "portal worker acquisition cancelled" }
             val channel = PortalChannel(peer, sockets, limits.maxRequestBytes, limits.maxResponseBytes, limits.maxCapabilities)
-            synchronized(attempt) {
+            attempt.retirementLock.withLock {
                 attempt.channel = channel
                 attempt.peer = null
             }
-            check(active()) { "portal worker acquisition cancelled before parent authorization" }
-            launchContract.checkDescriptors(process.pid())
-            launchContract.checkStdio(process.pid())
-            val resources = PortalParentResources.measure(process.pid(), workerProfile.requiresCgroup)
-            PortalMeasurementBudget(deadline, active).check()
-            channel.sendControl(PortalParentAuthorization(parentSession, process.pid(), launchContract.identity, resources).frame(), deadline)
-            PortalParentAuthorization.acceptAcknowledgement(channel.receiveControl(deadline), parentSession, process.pid(), launchContract.identity, resources)
-            PortalWorkerReady.accept(channel.receiveControl(deadline), PortalWorkerReady(parentSession, process.pid(), generation, launchContract.identity, resources))
-            check(
-                PortalReadyGate.evaluate(PortalReadyPhase.WAITING, true, active(), deadline.remainingMillis() > 0) == PortalReadyPhase.READY,
-            ) { "portal worker ready after startup cancellation or deadline" }
-            check(process.isAlive) { "portal worker exited during readiness handshake" }
-            check(active()) { "portal worker acquisition cancelled" }
+            if (prepared.canary != null) {
+                attempt.audit = checkNotNull(policy.audit).watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
+                attempt.audit?.awaitWatch(deadline)
+            }
+            startupHandshake.authorizeAndAwaitReady(process, channel, prepared.parentSession, expectedGeneration, deadline, active)
+            attempt.audit?.awaitIdentification(deadline)
+            prepared.canary?.let(java.nio.file.Files::deleteIfExists)
             val slot = WorkerSlot(
                 process,
                 channel,
@@ -616,21 +790,26 @@ public class ProcessBroker internal constructor(
                 server,
                 pump,
                 cgroup,
+                attempt.audit,
             )
-            synchronized(attempt) {
+            attempt.retirementLock.withLock {
                 check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
                 attempt.acquisitionFinished = true
                 provisionalSlots.add(slot)
                 attempt.transferred = true
             }
             spawned.incrementAndGet()
-            mostRecentGeneration = ExecutionGeneration.PortalInputs(generation.inputs, generation.manifests, generation.runtime)
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.pid())
+            mostRecentGeneration = ExecutionGeneration.PortalInputs(expectedGeneration.inputs, expectedGeneration.manifests, expectedGeneration.runtime)
+            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid)
             provisionalAttempts.remove(attempt)
             return slot
         } catch (failure: Throwable) {
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(1024))
-            synchronized(attempt) { attempt.acquisitionFinished = true }
+            mostRecentWorkerLifecycle =
+                PortalWorkerLifecycle(
+                    PortalWorkerLifecycleState.STARTUP_FAILED,
+                    detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS),
+                )
+            attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
             val cleanupFailure = runCatching { retireStartupAttempt(attempt) }.exceptionOrNull()
             attempt.pump?.snapshot()?.let { diagnostics ->
                 failure.addSuppressed(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
@@ -639,30 +818,215 @@ public class ProcessBroker internal constructor(
         }
     }
 
-    private fun retireStartupAttempt(attempt: StartupAttempt): Boolean {
-        synchronized(attempt) {
-            if (attempt.transferred) return true
+    private data class PreparedWorkerLaunch(
+        val instanceId: java.util.UUID,
+        val parentSession: String,
+        val group: String?,
+        val canary: Path?,
+        val isolated: PortalIsolatedLaunchClaim?,
+        val process: PortalWorkerLaunchHandle,
+        val expectedGeneration: PortalWorkerGeneration,
+    )
+
+    private class WorkerLaunchPreparer(
+        private val workerClasspath: String,
+        private val workerLaunch: PortalWorkerLaunch?,
+        private val workerProfile: PortalWorkerProfile,
+        private val launchProfile: PortalLaunchProfile,
+        private val launchContract: PortalLaunchContract,
+        private val limits: PortalRuntimeLimits,
+        private val generationCaptures: PortalGenerationCaptures,
+        private val launcher: ProcessLauncher,
+    ) {
+        fun prepare(
+            endpoint: PrivateUnixEndpoint?,
+            instanceId: java.util.UUID,
+            parentSession: String,
+            canary: Path?,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PreparedWorkerLaunch {
+            val classpath = requireWorkerClasspath(workerClasspath)
+            val generation = generationCaptures.measure(deadline, active) { budget ->
+                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+            }
+            val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
+            val isolated =
+                launchProfile.isolatedEndpoint?.let {
+                    acquireIsolatedLaunch(it, generation, parentSession, deadline, active)
+                }
+            val process =
+                isolated?.handle
+                    ?: startDirectWorker(
+                        checkNotNull(endpoint),
+                        classpath,
+                        generation,
+                        group,
+                        canary,
+                        parentSession,
+                        deadline,
+                        active,
+                    )
+            return PreparedWorkerLaunch(
+                instanceId,
+                parentSession,
+                group,
+                canary,
+                isolated,
+                process,
+                isolated?.handle?.receipt?.generation ?: generation,
+            )
+        }
+
+        private fun acquireIsolatedLaunch(
+            endpoint: PortalIsolatedLauncherEndpoint,
+            generation: PortalWorkerGeneration,
+            parentSession: String,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PortalIsolatedLaunchClaim {
+            val actualLaunch = requireNotNull(workerLaunch) { "isolated worker requires a verified artifact launch" }
+            val manifest = requireNotNull(actualLaunch.manifests.firstOrNull()) { "isolated worker requires a manifest" }
+            require(actualLaunch.manifests.all { it.policyProfile == manifest.policyProfile && it.isolationGroup == manifest.isolationGroup }) {
+                "isolated worker launch contains mixed policy profiles or groups"
+            }
+            val request =
+                PortalIsolatedLaunchRequest(
+                    profile = manifest.policyProfile,
+                    workerArtifact = actualLaunch.artifact.sha256.lowercase(java.util.Locale.ROOT),
+                    isolationGroup = manifest.isolationGroup,
+                    session = parentSession,
+                    startupTimeoutMs = deadline.remainingMillis().coerceAtLeast(1).toLong(),
+                    launchContract = launchContract.identity,
+                    resourceContract = PortalIsolatedResourceContract.from(workerProfile).identity,
+                    generation = generation,
+                )
+            PortalMeasurementBudget(deadline, active).check()
+            return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).use { it.claimLaunch() }
+        }
+
+        private fun startDirectWorker(
+            endpoint: PrivateUnixEndpoint,
+            classpath: String,
+            generation: PortalWorkerGeneration,
+            group: String?,
+            canary: Path?,
+            parentSession: String,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ): PortalWorkerLaunchHandle {
+            val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
+                group?.let { listOf("--worker-group", it) }.orEmpty() +
+                workerLaunch
+                    ?.artifact
+                    ?.path
+                    ?.let { listOf("--worker-bundle", it.toString()) }
+                    .orEmpty()
+            val spec =
+                JvmChildSpec(
+                    mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
+                    mainArgs =
+                        listOf(endpoint.path) +
+                            workerProfile.resourceArguments() +
+                            listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                            generationArgs +
+                            canary?.let { listOf("--audit-canary", it.toString()) }.orEmpty(),
+                    maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
+                    javaAgents = JavaAgentSelection.None,
+                    classpath = classpath,
+                    extraJvmArgs = launchProfile.jvmArgs,
+                )
+            return DirectPortalWorkerLaunch(
+                ContainmentChildLaunch.startUnfiltered("Portal worker") {
+                    PortalMeasurementBudget(deadline, active).check()
+                    JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+                },
+            )
+        }
+    }
+
+    private fun retireStartupAttempt(
+        attempt: StartupAttempt,
+        deadline: Deadline? = null,
+    ): Boolean =
+        attempt.retirementLock.withRetirementDeadline(deadline) {
+            if (attempt.transferred) return@withRetirementDeadline true
             attempt.retirementRequested = true
             val cleanup = CleanupCollector()
-            startupRetirement.retireChannel(attempt, cleanup)
-            startupRetirement.retireProcess(attempt, cleanup)
+            startupRetirement.retireChannel(attempt, cleanup, deadline)
+            startupRetirement.retireProcess(attempt, cleanup, deadline)
             startupRetirement.retireCgroup(attempt, cleanup)
-            startupRetirement.retirePump(attempt, cleanup)
+            startupRetirement.retirePump(attempt, cleanup, deadline)
             startupRetirement.retireServer(attempt, cleanup)
             startupRetirement.retireEndpoint(attempt, cleanup)
             val outcome = cleanup.outcome()
             outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
             if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
             outcome.failureOrNull()?.let { throw it }
-            return attempt.fullyRetired
-        }
-    }
+            attempt.fullyRetired
+        } ?: false
 
-    private inner class SocketAcceptance {
+    private inner class StartupHandshake {
+        fun authorizeAndAwaitReady(
+            process: PortalWorkerLaunchHandle,
+            channel: PortalChannel,
+            parentSession: String,
+            generation: PortalWorkerGeneration,
+            deadline: Deadline,
+            active: () -> Boolean,
+        ) {
+            check(active()) { "portal worker acquisition cancelled before parent authorization" }
+            if (process.isolatedIdentity == null) {
+                launchContract.checkDescriptors(process.brokerPid)
+                launchContract.checkStdio(process.brokerPid)
+            }
+            val resources =
+                PortalParentResources.measure(
+                    process.brokerPid,
+                    workerProfile.requiresCgroup || process.isolatedIdentity != null,
+                    workerProfile.resources.maxOpenFiles,
+                )
+            PortalMeasurementBudget(deadline, active).check()
+            channel.sendControl(
+                PortalParentAuthorization(
+                    parentSession,
+                    process.workerPid,
+                    launchContract.identity,
+                    resources,
+                    process.isolatedIdentity,
+                ).frame(),
+                deadline,
+            )
+            PortalParentAuthorization.acceptAcknowledgement(
+                channel.receiveControl(deadline),
+                parentSession,
+                process.workerPid,
+                launchContract.identity,
+                resources,
+                process.isolatedIdentity,
+            )
+            PortalWorkerReady.accept(
+                channel.receiveControl(deadline),
+                PortalWorkerReady(
+                    parentSession,
+                    process.workerPid,
+                    generation,
+                    launchContract.identity,
+                    resources,
+                    process.isolatedIdentity,
+                ),
+            )
+            check(
+                PortalReadyGate.evaluate(PortalReadyPhase.WAITING, true, active(), deadline.remainingMillis() > 0) == PortalReadyPhase.READY,
+            ) { "portal worker ready after startup cancellation or deadline" }
+            check(process.isAlive) { "portal worker exited during readiness handshake" }
+            check(active()) { "portal worker acquisition cancelled" }
+        }
+
         @Suppress("TooGenericExceptionCaught") // Every failure must retire the unclaimed socket and child process.
         fun acceptWithin(
             listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             socketPath: String,
             deadline: Deadline,
             active: () -> Boolean,
@@ -703,7 +1067,7 @@ public class ProcessBroker internal constructor(
         private fun awaitClaim(
             handoff: AcceptedSocketHandoff,
             accepted: java.util.concurrent.Future<*>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             deadline: Deadline,
             active: () -> Boolean,
         ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
@@ -733,11 +1097,11 @@ public class ProcessBroker internal constructor(
         private fun abandon(
             handoff: AcceptedSocketHandoff,
             accepted: java.util.concurrent.Future<*>,
-            process: Process,
+            process: PortalWorkerLaunchHandle,
             socketPath: String,
         ) {
             runCatching { handoff.cancel() }
-            process.destroyForciblyWithDescendants()
+            process.terminate()
             runCatching {
                 java.nio.channels.SocketChannel
                     .open(java.net.UnixDomainSocketAddress.of(socketPath))
@@ -748,75 +1112,48 @@ public class ProcessBroker internal constructor(
         }
     }
 
-    private fun scheduleRecycle(dead: WorkerSlot) {
-        synchronized(lifecycleGate) {
-            if (instanceMode == PortalInstanceMode.STATEFUL_SINGLETON && lifecycle == ProcessBrokerLifecycle.Running) {
-                lifecycle = ProcessBrokerLifecycleMachine
-                    .evaluate(lifecycle, ProcessBrokerLifecycleEvent.WorkerLost("stateful portal worker lost; guest state cannot be recreated"))
-                    .state
-            }
-        }
-        try {
-            maintenance.execute {
-                runCatching {
-                    check(destroySlot(dead)) { "failed to retire dead portal worker" }
-                    if (lifecycle != ProcessBrokerLifecycle.Running) return@runCatching
-                    val fresh = spawnWorker()
-                    synchronized(lifecycleGate) {
-                        if (lifecycle == ProcessBrokerLifecycle.Running) {
-                            workerOwnership.publishSlot(fresh)
-                        }
-                    }
-                    // On rejection the provisional owner stays registered for close to retire.
-                }.exceptionOrNull()?.let { failure ->
-                    logger.log(Level.WARNING, "failed to replenish portal worker", failure)
-                }
-            }
-        } catch (closed: java.util.concurrent.RejectedExecutionException) {
-            logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
-            runCatching { destroySlot(dead) }.exceptionOrNull()?.let { failure ->
-                logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
-            }
-        }
+    private fun rejectFailedAdmission() {
+        // The runtime's stateful gate owns the public state-loss outcome.
+        if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
+        val failed = lifecycle as? ProcessBrokerLifecycle.Failed ?: return
+        throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
     }
 
     // Each throw records an independent close result while preserving terminal native-close
     // semantics; collapsing them would risk retrying a descriptor whose integer was reused.
-    private fun destroySlot(slot: WorkerSlot): Boolean {
-        synchronized(slot) {
-            if (slot.fullyRetired) return true
+    private fun destroySlot(
+        slot: WorkerSlot,
+        deadline: Deadline? = null,
+    ): Boolean =
+        slot.retirementLock.withRetirementDeadline(deadline) {
+            if (slot.fullyRetired) return@withRetirementDeadline true
             val cleanup = CleanupCollector()
             if (!slot.channelRetired) {
                 cleanup.attempt("worker RPC channel") {
-                    try {
-                        slot.channel.close()
-                        slot.channelRetired = true
-                    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                        slot.channelRetired = true
-                        raiseBrokerFailure(terminal)
-                    }
+                    terminalClose({ slot.channel.retire(deadline) }) { slot.channelRetired = true }
                 }
             }
             if (!slot.serverRetired) {
-                cleanup.attempt("worker listener socket") {
-                    try {
-                        sockets.close(slot.server)
-                        slot.serverRetired = true
-                    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                        slot.serverRetired = true
-                        raiseBrokerFailure(terminal)
+                val server = slot.server
+                if (server == null) {
+                    slot.serverRetired = true
+                } else {
+                    cleanup.attempt("worker listener socket") {
+                        terminalClose({ sockets.close(server) }) { slot.serverRetired = true }
                     }
                 }
             }
             if (!slot.processDestroyed) {
                 cleanup.attempt("worker process") {
-                    slot.process.destroyForciblyWithDescendants()
+                    slot.process.terminate(deadline)
                     slot.processDestroyed = true
                 }
             }
             if (!slot.processReaped) {
                 cleanup.attempt("worker process reap") {
-                    check(slot.process.waitFor(2, TimeUnit.SECONDS)) { "portal worker did not exit after forced termination" }
+                    check(slot.process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
+                        "portal worker did not exit after forced termination"
+                    }
                     slot.processReaped = true
                 }
             }
@@ -827,45 +1164,52 @@ public class ProcessBroker internal constructor(
                 }
             }
             if (!slot.pumpRetired) {
-                cleanup.attempt("worker output stream") { slot.process.inputStream.close() }
+                cleanup.attempt("worker output stream") { slot.process.output.close() }
                 cleanup.attempt("worker output pump") {
-                    slot.pump.thread.interrupt()
-                    slot.pump.thread.join(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
-                    check(!slot.pump.thread.isAlive) { "portal worker output pump did not exit" }
+                    check(awaitOutputPump(slot.pump.thread, deadline)) { "portal worker output pump did not exit" }
                     slot.pumpRetired = true
                 }
             }
             if (!slot.endpointRetired) {
                 cleanup.attempt("worker endpoint") {
-                    slot.endpoint.close()
+                    slot.audit?.close()
+                    slot.endpoint?.close()
                     slot.endpointRetired = true
                 }
             }
             val outcome = cleanup.outcome()
+            val attemptFailure = outcome.failureOrNull()
+            if (attemptFailure != null) {
+                slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
+            }
             outcome.failures.forEach { failure ->
                 logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause)
             }
             if (slot.fullyRetired) {
-                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.pid())
+                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
                 trackedSlots.remove(slot)
                 provisionalSlots.remove(slot)
-                val retirementFailure = outcome.failureOrNull()
+                val retirementFailure = slot.retirementFailure
                 if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
             }
-            outcome.failureOrNull()?.let(::raiseBrokerFailure)
-            return slot.fullyRetired
-        }
-    }
+            attemptFailure?.let(::raiseBrokerFailure)
+            slot.fullyRetired
+        } ?: false
 
     private class WorkerSlot(
-        val process: Process,
+        val process: PortalWorkerLaunchHandle,
         val channel: PortalChannel,
-        val endpoint: PrivateUnixEndpoint,
-        val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        val endpoint: PrivateUnixEndpoint?,
+        val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
         val pump: PortalWorkerOutput,
         val cgroup: PortalCgroupHandle?,
+        val audit: PortalAuditSession?,
     ) {
+        val retirementLock = ReentrantLock()
         val retired = CompletableFuture<Unit>()
+
+        // Guarded by retirementLock. A completed retry still owes the original failure to the call.
+        var retirementFailure: Throwable? = null
         var channelRetired: Boolean = false
         var serverRetired: Boolean = false
         var processDestroyed: Boolean = false
@@ -897,10 +1241,11 @@ public class ProcessBroker internal constructor(
         fun retireChannel(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             if (attempt.channelRetired) return
             val action: (() -> Unit)? = when {
-                attempt.channel != null -> ({ attempt.channel?.close() })
+                attempt.channel != null -> ({ attempt.channel?.retire(deadline) })
                 attempt.peer != null -> ({ attempt.peer?.let(sockets::close) })
                 else -> null
             }
@@ -917,6 +1262,7 @@ public class ProcessBroker internal constructor(
         fun retireProcess(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             val process = attempt.process
             if (!attempt.processDestroyed) {
@@ -925,14 +1271,16 @@ public class ProcessBroker internal constructor(
                     attempt.processReaped = true
                 } else if (process != null) {
                     cleanup.attempt("provisional worker process") {
-                        process.destroyForciblyWithDescendants()
+                        process.terminate(deadline)
                         attempt.processDestroyed = true
                     }
                 }
             }
             if (!attempt.processReaped && process != null) {
                 cleanup.attempt("provisional worker process reap") {
-                    check(process.waitFor(2, TimeUnit.SECONDS)) { "provisional portal worker did not exit" }
+                    check(process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
+                        "provisional portal worker did not exit"
+                    }
                     attempt.processReaped = true
                 }
             }
@@ -958,6 +1306,7 @@ public class ProcessBroker internal constructor(
         fun retirePump(
             attempt: StartupAttempt,
             cleanup: CleanupCollector,
+            deadline: Deadline?,
         ) {
             if (attempt.pumpRetired) return
             val pump = attempt.pump
@@ -967,12 +1316,10 @@ public class ProcessBroker internal constructor(
             }
             if (pump == null) return
             attempt.process?.let { process ->
-                cleanup.attempt("provisional worker output stream") { process.inputStream.close() }
+                cleanup.attempt("provisional worker output stream") { process.output.close() }
             }
             cleanup.attempt("provisional worker output pump") {
-                pump.thread.interrupt()
-                pump.thread.join(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
-                check(!pump.thread.isAlive) { "provisional portal worker output pump did not exit" }
+                check(awaitOutputPump(pump.thread, deadline)) { "provisional portal worker output pump did not exit" }
                 attempt.pumpRetired = true
             }
         }
@@ -999,31 +1346,36 @@ public class ProcessBroker internal constructor(
         ) {
             if (attempt.endpointRetired) return
             cleanup.attempt("provisional worker endpoint") {
-                attempt.endpoint.close()
+                attempt.audit?.close()
+                attempt.auditCanary?.let(java.nio.file.Files::deleteIfExists)
+                attempt.endpoint?.close()
                 attempt.endpointRetired = true
-            }
-        }
-
-        private inline fun terminalClose(
-            action: () -> Unit,
-            retired: () -> Unit,
-        ) {
-            try {
-                action()
-                retired()
-            } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
-                retired()
-                raiseBrokerFailure(terminal)
             }
         }
     }
 
     private class StartupAttempt(
-        val endpoint: PrivateUnixEndpoint,
+        val endpoint: PrivateUnixEndpoint?,
     ) {
+        val retirementLock = ReentrantLock()
+        var audit: PortalAuditSession? = null
+        var auditCanary: java.nio.file.Path? = null
         var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-        var process: Process? = null
+        var process: PortalWorkerLaunchHandle? = null
+
+        fun createAuditCanary(
+            monitor: PortalAuditMonitor?,
+            instanceId: java.util.UUID,
+        ): java.nio.file.Path? =
+            monitor?.let {
+                val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
+                java.nio.file.Files
+                    .createFile(owner.dir.resolve("audit-$instanceId"))
+                    .also { path -> auditCanary = path }
+            }
+
         var cgroup: PortalCgroupHandle? = null
+            private set
         var pump: PortalWorkerOutput? = null
         var peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var channel: PortalChannel? = null
@@ -1047,6 +1399,19 @@ public class ProcessBroker internal constructor(
                     cgroupRetired &&
                     pumpRetired &&
                     endpointRetired
+
+        fun attachCgroup(
+            controller: PortalCgroupController,
+            root: java.nio.file.Path?,
+            pid: Long,
+            profile: PortalWorkerProfile,
+        ): PortalCgroupHandle? {
+            val attached = controller.attachRequired(root, pid, profile)
+            // Retain ownership before verification so rejection can reap the worker and remove its group.
+            retirementLock.withLock { cgroup = attached }
+            profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
+            return attached
+        }
     }
 }
 
@@ -1066,6 +1431,31 @@ internal data class BrokerCleanupFailure(
 )
 
 private fun raiseBrokerFailure(failure: Throwable): Nothing = throw failure
+
+private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+
+private fun awaitOutputPump(
+    pump: Thread,
+    deadline: Deadline?,
+): Boolean {
+    pump.interrupt()
+    val wait = deadline.retirementWaitMillis(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
+    if (wait > 0) pump.join(wait)
+    return !pump.isAlive
+}
+
+private inline fun terminalClose(
+    action: () -> Unit,
+    retired: () -> Unit,
+) {
+    try {
+        action()
+        retired()
+    } catch (terminal: io.mazewall.platform.fd.NativeCloseFailure) {
+        retired()
+        raiseBrokerFailure(terminal)
+    }
+}
 
 private data class CloseOperation(
     val deadline: Deadline,
@@ -1139,32 +1529,12 @@ private fun awaitMaintenance(
     logger: Logger,
     deadline: Deadline,
 ): Boolean {
-    val waitMs = maxOf(deadline.remainingMillis().toLong(), 5_000L)
+    val waitMs = deadline.remainingMillis().toLong()
     val result = runCatching { maintenance.awaitTermination(waitMs, TimeUnit.MILLISECONDS) }
     if (result.exceptionOrNull() is InterruptedException) Thread.currentThread().interrupt()
     val stopped = result.getOrDefault(false)
     if (!stopped) logger.warning("portal maintenance did not terminate before broker cleanup")
     return stopped
-}
-
-private fun retireCapabilities(
-    retainedCapabilities: MutableSet<Capability.ReadFd>,
-    capabilities: List<Capability.ReadFd>,
-): CapabilityRetirementOutcome {
-    retainedCapabilities.addAll(capabilities)
-    val outcome = Capability.retireAll(capabilities)
-    capabilities.filter(Capability.ReadFd::isRetired).forEach(retainedCapabilities::remove)
-    return outcome
-}
-
-private fun retireRetainedCapabilities(
-    retainedCapabilities: MutableSet<Capability.ReadFd>,
-    cleanup: CleanupCollector,
-) {
-    if (retainedCapabilities.isEmpty()) return
-    cleanup.attempt("received portal capabilities") {
-        retireCapabilities(retainedCapabilities, retainedCapabilities.toList()).failureOrNull()?.let(::raiseBrokerFailure)
-    }
 }
 
 @Suppress("TooGenericExceptionCaught") // Separates protocol validation failures from trusted host exceptions while keeping checkout owned.

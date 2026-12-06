@@ -4,6 +4,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Stable identifier for a broker root authorized during portal startup. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class PortalGrantRootId(
     public val value: String,
@@ -15,29 +17,69 @@ public value class PortalGrantRootId(
 }
 
 /** One trusted directory from which a broker may create read-only capability grants. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public data class PortalGrantRoot(
     public val id: PortalGrantRootId,
     public val directory: Path,
 )
 
+/** Authorizes one registered service to receive read grants from a configured root. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
+public data class PortalGrantRecipient(
+    val root: PortalGrantRootId,
+    val service: PortalServiceId,
+)
+
 /** Immutable, validated grant authority supplied once at portal runtime startup. */
 public class PortalGrantRoots private constructor(
     private val directories: Map<PortalGrantRootId, Path>,
+    private val recipients: Set<PortalGrantRecipient>?,
 ) {
     internal fun directory(id: PortalGrantRootId): Path = directories[id] ?: throw IllegalArgumentException("unknown portal grant root: ${id.value}")
 
+    internal fun validateRecipients(manifests: List<PortalServiceManifest>) {
+        val configured = recipients ?: return
+        val services = manifests.mapTo(mutableSetOf()) { it.serviceId }
+        require(configured.all { it.service in services }) { "Portal grant recipients must refer to registered services" }
+    }
+
+    internal fun provenance(
+        issuer: PortalGrantIssuer,
+        root: PortalGrantRootId,
+        service: PortalServiceId,
+    ): PortalGrantProvenance? {
+        val allowed = recipients ?: return null
+        require(PortalGrantRecipient(root, service) in allowed) { "Portal grant root ${root.value} is not authorized for ${service.value}" }
+        return PortalGrantProvenance(issuer, root, service)
+    }
+
     public companion object {
         @JvmStatic
-        public fun of(vararg roots: PortalGrantRoot): PortalGrantRoots {
+        public fun of(vararg roots: PortalGrantRoot): PortalGrantRoots = PortalGrantRoots(validateRoots(roots.asList()), null)
+
+        /** Creates scoped roots. Only explicitly listed root and service pairs may mint grants. */
+        @JvmStatic
+        public fun scoped(
+            roots: List<PortalGrantRoot>,
+            recipients: List<PortalGrantRecipient>,
+        ): PortalGrantRoots {
+            val directories = validateRoots(roots)
+            require(recipients.all { it.root in directories }) { "Portal grant recipients must refer to configured roots" }
+            return PortalGrantRoots(directories, recipients.toSet())
+        }
+
+        private fun validateRoots(roots: List<PortalGrantRoot>): Map<PortalGrantRootId, Path> {
             val validated = linkedMapOf<PortalGrantRootId, Path>()
             roots.forEach { root ->
                 require(validated.put(root.id, validate(root)) == null) { "duplicate portal grant root: ${root.id.value}" }
             }
-            return PortalGrantRoots(validated.toMap())
+            return validated.toMap()
         }
 
         @JvmStatic
-        public fun empty(): PortalGrantRoots = PortalGrantRoots(emptyMap())
+        public fun empty(): PortalGrantRoots = PortalGrantRoots(emptyMap(), null)
 
         private fun validate(root: PortalGrantRoot): Path {
             require(Files.isDirectory(root.directory)) { "portal grant root is not a directory: ${root.directory}" }

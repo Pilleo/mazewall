@@ -15,39 +15,93 @@ interface ValidatedReplyService {
     fun call(mode: String): String
 }
 
+interface SecondaryReplyService : ValidatedReplyService
+
+class SecondaryReplyServicePortalStub(
+    broker: ProcessBroker,
+) : SecondaryReplyService {
+    private val delegate = ValidatedReplyServicePortalStub(broker)
+
+    override fun call(mode: String): String = delegate.callWithMethod(4243, mode)
+}
+
 class ValidatedReplyServicePortalStub(
     private val broker: ProcessBroker,
 ) : ValidatedReplyService {
-    override fun call(mode: String): String {
+    override fun call(mode: String): String = callWithMethod(4242, mode)
+
+    internal fun callWithMethod(
+        methodId: Int,
+        mode: String,
+    ): String {
         val value =
-            broker.invokeValidated(PortalMethod.Generated(4242), PortalCodec.encodeString(mode)) { bytes ->
+            broker.invokeValidated(PortalMethod.Generated(methodId), PortalCodec.encodeString(mode)) { bytes ->
                 val reader = PortalCodec.Reader(bytes, "io.mazewall.portal.ValidatedReplyService.call.return")
                 val decoded = reader.string()
                 reader.requireExhausted()
+                beforeReplyRelease.get()?.invoke()
                 decoded
             }
         if (value == "invalid-dto") throw IllegalArgumentException("rejected by dto")
         return value
+    }
+
+    internal companion object {
+        private val beforeReplyRelease = ThreadLocal<() -> Unit>()
+
+        fun <T> holdReplyWhile(
+            beforeRelease: () -> Unit,
+            call: () -> T,
+        ): T {
+            beforeReplyRelease.set(beforeRelease)
+            return try {
+                call()
+            } finally {
+                beforeReplyRelease.remove()
+            }
+        }
     }
 }
 
 internal fun validatedReplyWorkerBundle(
     directory: Path,
     manifest: PortalServiceManifest,
+    additionalManifests: List<PortalServiceManifest> = emptyList(),
 ): PortalWorkerArtifact {
+    val manifests = listOf(manifest) + additionalManifests
     val work = Files.createTempDirectory(directory, "validated-reply-")
     val source = Files.createDirectory(work.resolve("fixture-source"))
     val classes = Files.createDirectory(work.resolve("fixture-classes"))
-    val sources = mapOf(
+    val sources = mutableMapOf(
         "ValidatedReplyService.java" to "package io.mazewall.portal; public interface ValidatedReplyService { String call(String mode); }",
+        "ReplyDictionary.java" to """
+            package fixture;
+            import java.util.Map;
+            import java.util.concurrent.atomic.AtomicInteger;
+            public final class ReplyDictionary {
+                private final AtomicInteger calls = new AtomicInteger();
+                private final Map<String, Integer> weights = Map.of("red", 1, "blue", 2);
+                public int nextCall() { return calls.incrementAndGet(); }
+                public String summarize(String input) {
+                    int total = 0;
+                    String[] words = input.split(",", -1);
+                    for (String word : words) {
+                        Integer weight = weights.get(word.strip());
+                        if (weight == null) throw new IllegalArgumentException("unknown dictionary entry");
+                        total += weight;
+                    }
+                    return "entries=" + words.length + ",total=" + total;
+                }
+            }
+        """.trimIndent(),
         "ValidatedReplyImpl.java" to """
             package fixture;
-            import java.util.concurrent.atomic.AtomicInteger;
             public class ValidatedReplyImpl implements io.mazewall.portal.ValidatedReplyService {
-                private final AtomicInteger calls = new AtomicInteger();
-                public ValidatedReplyImpl() {}
+                private final ReplyDictionary dictionary;
+                public ValidatedReplyImpl(ReplyDictionary dictionary) { this.dictionary = dictionary; }
                 public String call(String mode) {
-                    return "pid=" + ProcessHandle.current().pid() + ",calls=" + calls.incrementAndGet() + ",mode=" + mode;
+                    if (mode.startsWith("summarize:")) return dictionary.summarize(mode.substring("summarize:".length()));
+                    return "pid=" + ProcessHandle.current().pid() + ",calls=" + dictionary.nextCall() + ",mode=" + mode;
                 }
             }
         """.trimIndent(),
@@ -93,8 +147,25 @@ internal fun validatedReplyWorkerBundle(
                 }
             }
         """.trimIndent(),
-    ).map { (name, text) -> source.resolve(name).also { Files.writeString(it, text) } }
-    val arguments = listOf("-d", classes.toString()) + sources.map(Path::toString)
+    )
+    if (additionalManifests.isNotEmpty()) {
+        sources["SecondaryReplyService.java"] = "package io.mazewall.portal; public interface SecondaryReplyService extends ValidatedReplyService {}"
+        sources["SecondaryReplyImpl.java"] = """
+            package fixture;
+            public class SecondaryReplyImpl extends ValidatedReplyImpl implements io.mazewall.portal.SecondaryReplyService {
+                public SecondaryReplyImpl(ReplyDictionary dictionary) { super(dictionary); }
+            }
+        """.trimIndent()
+        sources["SecondaryReplyPortalDispatcher.java"] = """
+            package fixture;
+            public class SecondaryReplyPortalDispatcher extends ValidatedReplyPortalDispatcher {
+                public static final SecondaryReplyPortalDispatcher INSTANCE = new SecondaryReplyPortalDispatcher();
+                public int[] getMETHOD_IDS() { return new int[] {4243}; }
+            }
+        """.trimIndent()
+    }
+    val sourceFiles = sources.map { (name, text) -> source.resolve(name).also { Files.writeString(it, text) } }
+    val arguments = listOf("-d", classes.toString()) + sourceFiles.map(Path::toString)
     check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *arguments.toTypedArray()) == 0) { "validated reply fixture Java compilation failed" }
     val jar = work.resolve("validated-reply-fixture.jar")
     JarOutputStream(Files.newOutputStream(jar)).use { output ->
@@ -105,11 +176,14 @@ internal fun validatedReplyWorkerBundle(
                 output.closeEntry()
             }
         }
-        mapOf(
-            "META-INF/mazewall/portal/services.index" to "${manifest.serviceId.value}\n",
-            "META-INF/mazewall/portal/services/${manifest.serviceId.value}" to PortalServiceManifestCodec.encode(manifest),
-            "META-INF/mazewall/portal/${manifest.contractName}" to "${manifest.dispatcherName}\n",
-        ).forEach { (name, text) ->
+        val metadata = buildMap {
+            put("META-INF/mazewall/portal/services.index", manifests.joinToString(separator = "\n", postfix = "\n") { it.serviceId.value })
+            manifests.forEach {
+                put("META-INF/mazewall/portal/services/${it.serviceId.value}", PortalServiceManifestCodec.encode(it))
+                put("META-INF/mazewall/portal/${it.contractName}", "${it.dispatcherName}\n")
+            }
+        }
+        metadata.forEach { (name, text) ->
             output.putNextEntry(JarEntry(name))
             output.write(text.toByteArray(Charsets.UTF_8))
             output.closeEntry()
@@ -143,6 +217,9 @@ internal fun validatedReplyBrokerFixture(
     directory: Path,
     mode: PortalInstanceMode = PortalInstanceMode.STATELESS,
     limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+    launchProfiles: Map<String, PortalLaunchProfile> = emptyMap(),
+    secondaryServiceId: PortalServiceId? = null,
+    secondaryIsolationGroup: String? = null,
 ): ValidatedReplyBrokerFixture {
     val manifest = PortalServiceManifest(
         PortalServiceId("validated-reply"),
@@ -155,21 +232,32 @@ internal fun validatedReplyBrokerFixture(
         "restricted",
         "worker",
     )
-    val artifact = validatedReplyWorkerBundle(directory, manifest)
+    val secondaryManifest = secondaryServiceId?.let {
+        manifest.copy(
+            serviceId = it,
+            contractName = "io.mazewall.portal.SecondaryReplyService",
+            implementationName = "fixture.SecondaryReplyImpl",
+            dispatcherName = "fixture.SecondaryReplyPortalDispatcher",
+            isolationGroup = secondaryIsolationGroup ?: manifest.isolationGroup,
+        )
+    }
+    val additionalManifests = listOfNotNull(secondaryManifest)
+    val artifact = validatedReplyWorkerBundle(directory, manifest, additionalManifests)
     val materialized = WorkerBundleMaterializer.materialize(artifact, Files.createTempDirectory(directory, "portal-cache-"))
     val classpath = WorkerBundleMaterializer.classpath(materialized.directory)
     val config = PortalRuntimeConfig(
-        listOf(manifest),
+        listOf(manifest) + additionalManifests,
         mapOf("worker" to artifact),
         Files.createTempDirectory(directory, "runtime-cache-"),
         mapOf("restricted" to PortalWorkerProfile()),
         limits = limits,
+        launchProfiles = launchProfiles,
     )
     return ValidatedReplyBrokerFixture(
         manifest = manifest,
         config = config,
         brokerClasspath = classpath,
-        workerLaunch = PortalWorkerLaunch(listOf(manifest), artifact),
+        workerLaunch = PortalWorkerLaunch(config.manifests, artifact),
     )
 }
 

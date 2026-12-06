@@ -676,6 +676,19 @@ class ArchitectureTest {
                                 return
                             }
                     }
+                    // Cancellation request failure is merged onto this waiter and rethrown, including Error.
+                    if (item.owner.name == "io.mazewall.enforcer.internal.execution.OwnedResultAwait" &&
+                        item.name == "await" &&
+                        item.rawParameterTypes.map { it.name } == listOf("kotlin.coroutines.Continuation")
+                    ) {
+                        return
+                    }
+                    if (item.owner.name == "io.mazewall.enforcer.internal.ContainmentFailureKt" &&
+                        item.name == "containmentFailureForCaller" &&
+                        item.rawParameterTypes.map { it.name } == listOf("java.lang.Throwable")
+                    ) {
+                        return
+                    }
                     item.tryCatchBlocks.forEach { tryCatchBlock ->
                         tryCatchBlock.caughtThrowables.forEach { caughtException ->
                             val name = caughtException.name

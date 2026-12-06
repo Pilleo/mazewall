@@ -46,5 +46,16 @@ cleanup retry released both owners; no native helpers were started
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
 
+## Capacity reservation — 2026-12-05
+
+`acquireHelper` refuses a new helper while unreaped owners already fill the
+configured active capacity, including after the executor replaces the failed
+thread. `SocketHelperPoolTest` combines fatal execution, a failed first close,
+replacement, a second admission, and a later successful reap.
+
+## Still open
+
+Native helper qualification was not run. The host capacity regression is the landed slice.
+
 ---
 <!-- id: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor  file: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md -->

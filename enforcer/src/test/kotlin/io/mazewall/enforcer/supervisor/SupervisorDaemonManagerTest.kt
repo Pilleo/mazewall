@@ -839,6 +839,74 @@ class SupervisorDaemonManagerTest {
     }
 
     @Test
+    fun `confined stop retires original resources despite fatal ptracer bookkeeping`() {
+        verifyConfinedStopAfterPtracerFailure(LinkageError("controlled ptracer failure"), null)
+    }
+
+    @Test
+    fun `confined stop promotes fatal resource failure over ordinary ptracer bookkeeping`() {
+        verifyConfinedStopAfterPtracerFailure(java.io.IOException("controlled ptracer failure"), LinkageError("controlled hook failure"))
+    }
+
+    @Test
+    fun `confined stop restores interruption after original resource retirement`() {
+        verifyConfinedStopAfterPtracerFailure(InterruptedException("controlled ptracer interruption"), null)
+    }
+
+    private fun verifyConfinedStopAfterPtracerFailure(
+        ptracerFailure: Throwable,
+        hookFailure: Error?,
+    ) {
+        val process = MockNativeProcess().apply { tid = Tid(333) }
+        var failBookkeeping = false
+        val native = object : MockNativeEngine(process = process) {
+            override val process: MockNativeProcess
+                get() = if (failBookkeeping) throw ptracerFailure else super.process
+        }
+        val child = MockProcess(555, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n")
+        val deleted = mutableListOf<Path>()
+        var hookAttempts = 0
+        var failHook = true
+        val launcher = object : MockProcessLauncher(child) {
+            override fun removeShutdownHook(hook: Thread) {
+                hookAttempts++
+                if (failHook && hookAttempts == 1 && hookFailure != null) throw hookFailure
+                super.removeShutdownHook(hook)
+            }
+
+            override fun deleteIfExists(path: Path): Boolean = deleted.add(path)
+        }
+        val manager = SupervisorDaemonManager(native, MockSocketManager(), launcher, bootstrapObservations(mutableListOf()))
+        manager.onUnexpectedExit = {}
+        try {
+            manager.prepareConfinedReadBootstrap()
+            failBookkeeping = true
+            val observed = assertThrows<Throwable> { manager.stop() }
+            assertSame(hookFailure ?: ptracerFailure, observed)
+            if (hookFailure != null) assertTrue(observed.suppressed.any { it === ptracerFailure })
+            assertEquals(ptracerFailure is InterruptedException, Thread.interrupted())
+            assertFalse(child.isAlive)
+            assertEquals(1, hookAttempts)
+            assertEquals(2, deleted.size)
+
+            failBookkeeping = false
+            manager.stop()
+            assertTrue(launcher.shutdownHooks.isEmpty())
+            assertEquals(if (hookFailure == null) 1 else 2, hookAttempts)
+            assertEquals(2, deleted.size)
+        } finally {
+            Thread.interrupted()
+            failHook = false
+            failBookkeeping = false
+            try {
+                manager.stop()
+            } finally {
+                DaemonPtracer.retire(native, child)
+            }
+        }
+    }
+
+    @Test
     fun `postcommit startup failure preserves the confined ptracer selection`() {
         val native = MockNativeEngine().apply { process.tid = Tid(333) }
         var ptracerCalls = 0

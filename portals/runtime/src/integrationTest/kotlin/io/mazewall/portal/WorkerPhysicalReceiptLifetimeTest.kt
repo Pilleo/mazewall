@@ -29,7 +29,7 @@ class WorkerPhysicalReceiptLifetimeTest {
             public class HeldShutdownWorker {
                 public static void main(String[] args) throws Exception {
                     var install = java.util.Arrays.stream(PortalWorkerMain.class.getMethods()).filter(m -> m.getName().startsWith("installWorkerContainment")).findFirst().orElseThrow();
-                    var actual = (InstallationReceipt) install.invoke(PortalWorkerMain.INSTANCE, (Object) new String[0]);
+                    var actual = (InstallationReceipt) install.invoke(PortalWorkerMain.INSTANCE);
                     actual.requireInstalled();
                     if (!actual.getProcessWide() || !actual.getLandlockApplied() || !actual.getProgress().getSeccompApplied() || actual.getRequestedPolicy().getHasSupervisedSyscalls()) throw new AssertionError("required unsupervised native receipt missing");
                     var owner = new PortalWorkerProcessReceiptLifetime();

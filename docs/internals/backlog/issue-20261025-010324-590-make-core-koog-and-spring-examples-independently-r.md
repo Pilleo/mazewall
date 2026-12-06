@@ -155,7 +155,7 @@ the engineering checks. No Critical or Minor findings were reported.
 
 The user requested remediation of two additional findings on PR559:
 [stale final lifecycle state](issue-20261025-111413-642-publish-final-report-lifecycle-state-only-after-ac.md)
-and [undeclared Clang/BPF source-build prerequisites](issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md).
+and [undeclared Clang/BPF source-build prerequisites](resolved/issue-20261025-111426-953-declare-clang-bpf-prerequisites-for-source-built-c.md).
 These are tracked separately with their actual reproductions and unchanged-budget
 corrections. Updated exact-head qualification is required before merge; earlier
 green CI is not used to waive either finding.
@@ -167,7 +167,7 @@ no remaining findings; updated PR559 exact-head CI is still required before merg
 
 Updated run `40191302429` exposed a distinct single-admission workspace race:
 result delivery preceded lease release, and the following read was rejected.
-[The scoped demo-await correction](issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md)
+[The scoped demo-await correction](resolved/issue-20261025-121925-834-await-execution-end-before-reusing-single-admissio.md)
 waits for the original handle's execution end without changing core semantics,
 capacity, budgets, or adding retries. The two prior review fixes remain intact;
 no failed CI gate is waived or rerun merely to obtain green.

@@ -24,8 +24,56 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 class PortalRetirementAdmissionTest {
+    @Test
+    fun `retirement lock expires while held and preserves interruption`() {
+        val lock = ReentrantLock()
+        Executors.newSingleThreadExecutor().use { executor ->
+            lock.lock()
+            try {
+                val check = executor.submit<Boolean> {
+                    val expired = lock.withRetirementDeadline(Deadline.afterMillis(20)) { error("retirement entered a held lock") }
+                    assertNull(expired)
+                    Thread.currentThread().interrupt()
+                    assertThrows(InterruptedException::class.java) {
+                        lock.withRetirementDeadline(Deadline.afterMillis(1_000)) { error("interrupted retirement entered a held lock") }
+                    }
+                    Thread.interrupted()
+                }
+                assertTrue(check.get(2, TimeUnit.SECONDS))
+            } finally {
+                lock.unlock()
+            }
+        }
+        assertEquals("retried", lock.withRetirementDeadline(Deadline.afterMillis(0)) { "retried" })
+    }
+
+    @Test
+    fun `isolated worker termination retries the same service channel after a pre-native failure`() {
+        var attempts = 0
+        val failure = IOException("before service channel close")
+        val sockets = object : SocketManager by RealSocketManager {
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                if (++attempts == 1) throw failure
+                RealSocketManager.close(fd)
+            }
+        }
+        withPair(sockets) { channel, socket, _ ->
+            val digest = "a".repeat(64)
+            val pid = ProcessHandle.current().pid()
+            val receipt = PortalIsolatedLaunchReceipt(java.util.UUID.randomUUID(), pid, pid, PortalWorkerGeneration(digest, digest, digest), digest)
+            val launch = IsolatedPortalWorkerLaunch(receipt, channel)
+            assertSame(failure, assertThrows(IOException::class.java) { launch.terminate(Deadline.afterMillis(100)) })
+            assertTrue(isLive(socket.value))
+            launch.terminate(Deadline.afterMillis(100))
+            launch.terminate(Deadline.afterMillis(100))
+            assertEquals(2, attempts)
+            assertFalse(isLive(socket.value))
+        }
+    }
+
     @Test
     fun `socket retirement retries a pre-native failure while admission stays closed`() {
         var attempts = 0
@@ -211,6 +259,32 @@ class PortalRetirementAdmissionTest {
             org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
                 channel.send(PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload(ByteArray(0)), 1))
             }
+        }
+    }
+
+    @Test
+    fun `broker receive accepts descriptor-free responses and errors`() {
+        withPair { channel, _, peer ->
+            for (kind in listOf(PortalKind.Response, PortalKind.Error)) {
+                val payload = byteArrayOf(42)
+                val frame = PortalFrame(kind, 1, PortalMethod.Echo, payload, 0)
+                write(peer, frame.headerBytes() + payload)
+                assertEquals(frame, channel.receiveReply(Deadline.afterMillis(500)))
+            }
+        }
+    }
+
+    @Test
+    fun `broker receive rejects the request direction before reading its body`() {
+        withPair { channel, _, peer ->
+            val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, byteArrayOf(42), 0)
+            write(peer, request.headerBytes())
+
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                channel.receiveReply(Deadline.afterMillis(500))
+            }
+            assertEquals("expected a Portal worker reply", failure.message)
+            assertThrows(IllegalStateException::class.java) { channel.receiveReply(Deadline.afterMillis(500)) }
         }
     }
 
