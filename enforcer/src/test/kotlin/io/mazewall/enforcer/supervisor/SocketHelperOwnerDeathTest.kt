@@ -65,7 +65,7 @@ class SocketHelperOwnerDeathTest {
             }
             owner.destroyForcibly()
             assertTrue(owner.waitFor(5, TimeUnit.SECONDS))
-            await("helper exited independently of blocked accept") { !Files.exists(helperPath) || Files.readString(helperPath.resolve("stat")).substringAfterLast(") ").startsWith("Z") }
+            await("helper exited independently of blocked accept") { procExited(helperPath) }
             val socketInode = inode.removePrefix("socket:[").removeSuffix("]")
             await("imported listener released") { Files.readAllLines(Path.of("/proc/net/tcp")).none { it.trim().split(Regex("\\s+")).contains(socketInode) } }
         } finally {
@@ -81,7 +81,34 @@ class SocketHelperOwnerDeathTest {
     ) {
         io.mazewall.testing.awaitCondition(java.time.Duration.ofSeconds(8), description, condition)
     }
+
+    @Test
+    fun `confirmed proc disappearance is exit and unrelated read failures propagate`() {
+        assertTrue(procExited(Path.of("/proc/mazewall-missing-helper")))
+        val directory = Files.createTempDirectory("owner-death-stat")
+        try {
+            Files.writeString(directory.resolve("stat"), "1 (helper) S")
+            assertFalse(procExited(directory))
+            Files.writeString(directory.resolve("stat"), "1 (helper) Z")
+            assertTrue(procExited(directory))
+            Files.delete(directory.resolve("stat"))
+            Files.createDirectory(directory.resolve("stat"))
+            assertThrows(java.io.IOException::class.java) { procExited(directory) }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
 }
+
+internal fun procExited(path: Path): Boolean =
+    try {
+        !Files.exists(path) || Files.readString(path.resolve("stat")).substringAfterLast(") ").startsWith("Z")
+    } catch (gone: java.nio.file.NoSuchFileException) {
+        true
+    } catch (failure: java.io.IOException) {
+        if (failure.message?.contains("No such process") != true) throw failure
+        true
+    }
 
 /** Fresh owner JVM intentionally killed while its child holds a blocked accept. */
 object SocketHelperOwnerFixture {

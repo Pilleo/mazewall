@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 294 | *Total Resolved Issues:* 966
+*Total Active Issues:* 293 | *Total Resolved Issues:* 967
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -670,7 +670,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261006-212230-350-correct-cet-uapi-and-require-verified-current-thre](issue-20261006-212230-350-correct-cet-uapi-and-require-verified-current-thre.md) | Correct CET UAPI and require verified current-thread shadow-stack locking | high | core |
 | Archived [issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli](resolved/issue-20261006-191042-005-quarantine-failed-installations-before-cached-poli.md) (resolved 2026-12-04) | Quarantine failed installations before cached-policy reuse | high | core |
 | Archived [issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail](resolved/issue-20261006-181603-339-capture-installation-fallback-once-and-retain-fail.md) (resolved 2026-12-04) | Capture installation fallback once and retain failed-stage evidence | high | core |
-| [issue-20261006-174206-021-make-socket-helper-owner-death-procfs-observation-](issue-20261006-174206-021-make-socket-helper-owner-death-procfs-observation-.md) | Make socket helper owner-death procfs observation disappearance-safe | high | core |
+| Archived [issue-20261006-174206-021](resolved/issue-20261006-174206-021-make-socket-helper-owner-death-procfs-observation-.md) | Make socket helper owner-death procfs observation disappearance-safe (resolved 2026-12-06) | high | core |
 | [issue-20261006-172913-068-require-effective-installation-before-contained-ex](issue-20261006-172913-068-require-effective-installation-before-contained-ex.md) | Require effective installation before contained executor target entry | high | core |
 | [issue-20261006-161104-257-align-profiler-compile-artifacts-with-declared-kot](issue-20261006-161104-257-align-profiler-compile-artifacts-with-declared-kot.md) | Align profiler compile artifacts with declared Kotlin friend paths | high | core |
 | [issue-20261006-155730-233-replace-scope-promoting-builders-with-fixed-proces](issue-20261006-155730-233-replace-scope-promoting-builders-with-fixed-proces.md) | Replace scope-promoting builders with fixed process and worker construction | high | core |
