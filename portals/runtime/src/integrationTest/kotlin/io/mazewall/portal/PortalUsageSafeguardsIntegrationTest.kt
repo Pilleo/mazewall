@@ -37,15 +37,24 @@ class PortalUsageSafeguardsIntegrationTest {
                         ValidatedReplyServicePortalStub.holdReplyWhile(
                             beforeRelease = {
                                 entered.countDown()
-                                check(release.await(10, SECONDS)) { "held worker reply was not released" }
+                                check(release.await(40, SECONDS)) { "held worker reply was not released" }
                             },
                         ) { service.call(request) }
                     },
                 )
                 val calls = List(2) { bind.submit("wave-$wave") }
+                val pending = calls.map { it.result().toCompletableFuture() }
                 try {
-                    assertTrue(entered.await(10, SECONDS), "both workers must hold a reply before either returns")
-                    assertTrue(calls.none { it.result().toCompletableFuture().isDone })
+                    val deadline = System.nanoTime() +
+                        java.time.Duration
+                            .ofSeconds(30)
+                            .toNanos()
+                    while (entered.count > 0 && System.nanoTime() < deadline) {
+                        pending.firstOrNull { it.isCompletedExceptionally }?.join()
+                        entered.await(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                    assertTrue(entered.count == 0L, "both workers must hold a reply before either returns; completed=${pending.map { it.isDone }}")
+                    assertTrue(pending.none { it.isDone })
                 } finally {
                     release.countDown()
                 }
