@@ -60,6 +60,7 @@ internal suspend fun runPortalExample(cache: Path) {
         val group = configuration.manifests.single { it.serviceId.value == "bounded-text" }.isolationGroup
         val health = runtime.health().single { it.isolationGroup == group }
         check(health.state == PortalServiceHealthState.AVAILABLE && health.lastWorkerLifecycle.state == PortalWorkerLifecycleState.STARTED)
+        check(health.lastWorkerLifecycle.pid == health.workerPids.single())
         val pid = health.workerPids.single()
         check(pid > 0 && pid != ProcessHandle.current().pid())
         child = ProcessHandle.of(pid).orElseThrow()

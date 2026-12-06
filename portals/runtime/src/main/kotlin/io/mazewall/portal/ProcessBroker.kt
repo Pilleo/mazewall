@@ -291,13 +291,15 @@ public class ProcessBroker internal constructor(
     internal val workerPids: List<Long>
         get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
-    internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
-        baseline.copy(
-        cgroupUsage = cgroupUsage,
-        lastWorkerLifecycle = mostRecentWorkerLifecycle,
-        workerPids = workerPids,
-        lastInvocation = mostRecentInvocation,
-    )
+    internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
+        val (lifecycle, pids) = synchronized(lifecycleGate) { mostRecentWorkerLifecycle to workerPids }
+        return baseline.copy(
+            cgroupUsage = cgroupUsage,
+            lastWorkerLifecycle = lifecycle,
+            workerPids = pids,
+            lastInvocation = mostRecentInvocation,
+        )
+    }
 
     internal fun diagnostics(): ExecutionDiagnostics {
         val state = when (lifecycle) {
@@ -664,6 +666,7 @@ public class ProcessBroker internal constructor(
             trackedSlots.add(slot)
             check(provisionalSlots.remove(slot)) { "portal worker was not registered before publication" }
             idle.add(slot)
+            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, slot.process.brokerPid)
         }
 
         /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
@@ -800,7 +803,6 @@ public class ProcessBroker internal constructor(
             }
             spawned.incrementAndGet()
             mostRecentGeneration = ExecutionGeneration.PortalInputs(expectedGeneration.inputs, expectedGeneration.manifests, expectedGeneration.runtime)
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid)
             provisionalAttempts.remove(attempt)
             return slot
         } catch (failure: Throwable) {
@@ -1186,9 +1188,11 @@ public class ProcessBroker internal constructor(
                 logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause)
             }
             if (slot.fullyRetired) {
-                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
-                trackedSlots.remove(slot)
-                provisionalSlots.remove(slot)
+                synchronized(lifecycleGate) {
+                    mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
+                    trackedSlots.remove(slot)
+                    provisionalSlots.remove(slot)
+                }
                 val retirementFailure = slot.retirementFailure
                 if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
             }

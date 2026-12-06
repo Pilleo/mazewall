@@ -29,6 +29,12 @@ public data class PortalWorkerLifecycle(
     public val pid: Long? = null,
     public val detail: String? = null,
 ) {
+    init {
+        if (state == PortalWorkerLifecycleState.STARTED) {
+            require(pid != null && pid > 0L) { "started worker lifecycle requires a positive pid" }
+        }
+    }
+
     public companion object {
         internal fun notStarted(): PortalWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.NOT_STARTED)
     }

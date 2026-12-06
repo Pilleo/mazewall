@@ -927,11 +927,9 @@ public class ManagedRuntime private constructor(
             State.RETIRING -> ManagedRuntimeAcquisitionStatus.Pending(primary)
             State.COMPLETE -> ManagedRuntimeAcquisitionStatus.Complete(primary)
             State.UNKNOWN ->
-                if (setupInFlight) {
-                    ManagedRuntimeAcquisitionStatus.Pending(primary)
-                } else {
-                    ManagedRuntimeAcquisitionStatus.Unknown(checkNotNull(primary ?: installFailure))
-                }
+                ManagedRuntimeAcquisitionStatus.Unknown(
+                    primary ?: installFailure ?: IllegalStateException("Runtime acquisition outcome is unknown"),
+                )
         }
 
         private fun recordCleanupFailure(failure: Throwable) =

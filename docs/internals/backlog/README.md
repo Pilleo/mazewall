@@ -43,8 +43,8 @@ implementation issues now carry that completion evidence.
 
 BPF upstream validation (2026-11-03): the [research note](../research/bpf-upstream-validation.md)
 pins Go/C/Rust sources and records reusable semantic fixtures, bytecode coverage
-and Linux conformance cases. Two source-confirmed follow-ups remain open:
-fragment-local exit validation and rejection of missing simulator verdicts.
+and Linux conformance cases. Both source-confirmed follow-ups were later
+resolved: fragment-local exit validation and rejection of missing simulator verdicts.
 
 Portal codegen hardening (2026-11-03): the [review](../reviews/2026-11-03-portal-codegen-hardening.md)
 tracks seven open corrective issues (CG01–CG07): compilable type emission, complete
