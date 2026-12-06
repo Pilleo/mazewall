@@ -7,6 +7,7 @@ import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -24,6 +25,8 @@ class PortalIsolatedBrokerIntegrationTest {
 
     @Test
     fun `isolated service channel binds real worker readiness and reaps on broker close`() {
+        // A private cgroup namespace reports its root as 0::/; the broker rejects that membership.
+        assumeTrue(nestedCgroupMembership(), "PREREQUISITE: isolated worker readiness requires non-root cgroup v2 membership")
         val fixture = validatedReplyBrokerFixture(directory)
         val launcherSocket = directory.resolve("isolated-launcher.sock")
         val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()
@@ -56,6 +59,9 @@ class PortalIsolatedBrokerIntegrationTest {
         }
         assertFalse(ProcessHandle.of(service.workerPid).map(ProcessHandle::isAlive).orElse(false))
     }
+
+    private fun nestedCgroupMembership(): Boolean =
+        Files.readString(Path.of("/proc/self/cgroup")).lineSequence().any { it.startsWith("0::/") && it != "0::/" }
 
     private class IsolatedServiceFixture(
         private val socketPath: Path,
