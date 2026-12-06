@@ -2163,6 +2163,43 @@ class OwnedRuntimeTest {
     }
 
     @Test
+    fun `clearing a reflected domain map cannot complete a live worker`() {
+        val owner = ManagedRuntimeAcquisitionOwner.create()
+        val runtime = owner.start(timeout, timeout)
+        val domain = runtime.prepare(policy(), DomainLimits(1, 1))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            runtime.submit(
+                domain,
+                Callable {
+                    entered.countDown()
+                    while (release.count > 0) {
+                        try {
+                            release.await()
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                    42
+                },
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val exposed = runtime.javaClass.methods.filter { method ->
+                method.parameterCount == 0 && (method.name == "access\$getDomains\$p" || MutableMap::class.java.isAssignableFrom(method.returnType))
+            }
+            assertTrue(exposed.isEmpty(), "domain map must not be reachable without setAccessible")
+            for (method in exposed) {
+                (method.invoke(runtime) as MutableMap<*, *>).clear()
+            }
+            assertIs<ManagedRuntimeAcquisitionStatus.Pending>(owner.retire(Duration.ofMillis(200)))
+        } finally {
+            release.countDown()
+        }
+        assertIs<ManagedRuntimeAcquisitionStatus.Complete>(owner.retire(timeout))
+        owner.close()
+    }
+
+    @Test
     fun `Java try with resources retains startup Error without self suppression`() {
         val source = java.nio.file.Files.writeString(
             directDirectory.resolve("OwnerTry.java"),

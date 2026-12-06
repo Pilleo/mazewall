@@ -1,7 +1,7 @@
 ---
 title: "Hide JVM-visible mutable runtime authority before reporting retirement"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -27,6 +27,10 @@ This is separate from [issue 338](issue-20261106-013649-338-retain-failed-prepar
 
 **Needed:**
 1. Remove or make non-authoritative the JVM-visible mutable runtime authority used to falsify retirement, and add an actual reflection regression that preserves the live worker and verifies Pending until physical exit; audit related generated accessors without claiming untested routes were reproduced.
+
+## Resolution (2026-12-06)
+
+`ManagedRuntime.access$getDomains$p` is not a public method, and no public no-argument method returns the domain map. A live worker stays `Pending` until it is released, then retirement reports `Complete`. The regression does not use `setAccessible`. Other private fields remain reachable only with `setAccessible`; that route was not reproduced.
 
 ---
 <!-- id: issue-20261109-200553-461-hide-jvm-visible-mutable-runtime-authority-before-  file: issue-20261109-200553-461-hide-jvm-visible-mutable-runtime-authority-before-.md -->
