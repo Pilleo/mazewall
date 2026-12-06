@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 internal class BpfSimulatorTest {
@@ -80,6 +81,14 @@ internal class BpfSimulatorTest {
     @Test
     fun `programs without a return surface an undecided result`() {
         assertNull(BpfSimulator.simulate(listOf(BpfInstruction.Ld(0)), 0, Arch.AMD64))
+    }
+
+    @Test
+    fun `unmodeled seccomp data load has no invented zero`() {
+        val failure = assertFailsWith<IllegalStateException> {
+            BpfSimulator.simulate(listOf(BpfInstruction.Ld(8), BpfInstruction.Ret(SeccompAction.ACT_ALLOW)), 1, Arch.AMD64)
+        }
+        assertEquals(true, failure.message?.contains("offset 8"))
     }
 
     @Test
