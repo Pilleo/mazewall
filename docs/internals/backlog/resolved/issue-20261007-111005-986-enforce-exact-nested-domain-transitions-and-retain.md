@@ -1,7 +1,7 @@
 ---
 title: "Enforce exact nested domain transitions and retain observed invocation failure"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -80,9 +80,9 @@ merge and quarantines the generation. An outer catch cannot return success or
 reuse the worker. `OwnedRuntimeTest` covers an earlier ordinary violation, the
 caught fatal, and a later ordinary failure.
 
-## Still open
+## Resolution (2026-12-06)
 
-Fresh native qualification was not run. Framework-specific bridges remain their own gates.
+`callInline` retains a plain nested `Error` with the existing fatal-first merge and quarantines the generation. An outer catch cannot return success or reuse the worker. `OwnedRuntimeTest` covers an earlier ordinary violation, the caught fatal, and a later ordinary failure. Fresh native qualification is not claimed. Framework-specific bridges remain their own gates.
 
 ---
 <!-- id: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain  file: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md -->
