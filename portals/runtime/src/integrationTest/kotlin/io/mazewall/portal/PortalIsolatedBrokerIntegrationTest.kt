@@ -60,8 +60,7 @@ class PortalIsolatedBrokerIntegrationTest {
         assertFalse(ProcessHandle.of(service.workerPid).map(ProcessHandle::isAlive).orElse(false))
     }
 
-    private fun nestedCgroupMembership(): Boolean =
-        Files.readString(Path.of("/proc/self/cgroup")).lineSequence().any { it.startsWith("0::/") && it != "0::/" }
+    private fun nestedCgroupMembership(): Boolean = Files.readString(Path.of("/proc/self/cgroup")).lineSequence().any { it.startsWith("0::/") && it != "0::/" }
 
     private class IsolatedServiceFixture(
         private val socketPath: Path,
