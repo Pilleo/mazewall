@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.execution.ExecutionEnd
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -62,6 +63,9 @@ class PortalUsageSafeguardsIntegrationTest {
                     .map { it.result().toCompletableFuture().get(10, SECONDS) }
                     .toSet()
                 assertEquals(acquired.map { "pid=${it.pid()},calls=$wave,mode=wave-$wave" }.toSet(), replies)
+                calls.forEach { call ->
+                    assertEquals(ExecutionEnd.Finished(null), call.executionEnd().toCompletableFuture().get(10, SECONDS))
+                }
                 val ready = runtime
                     .health()
                     .single()

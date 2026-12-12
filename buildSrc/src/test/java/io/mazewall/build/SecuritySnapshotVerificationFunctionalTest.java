@@ -227,7 +227,7 @@ public final class SecuritySnapshotVerificationFunctionalTest {
                 assert !scanner.autoUpdate.get() : 'Actual scan task must not update'
                 assert scanner.taskDependencies.getDependencies(scanner).any { it.name == 'verifySecuritySnapshot' }
                 def selected = [':', ':platform', ':enforcer', ':lockdown', ':profiler', ':portals:runtime', ':portals:worker', ':portals:codegen']
-                def excludedRoots = [':demos', ':integrations', ':tools']
+                def excludedRoots = [':demos', ':detekt-rules', ':integrations', ':tools']
                 def actualSdk = root.allprojects.findAll { child ->
                     !excludedRoots.any { excluded -> child.path == excluded || child.path.startsWith(excluded + ':') }
                 }.collect { it.path } as Set
@@ -284,7 +284,7 @@ public final class SecuritySnapshotVerificationFunctionalTest {
             previous = position;
         }
         if (scheduled.stream().anyMatch(path -> path.contains("dependencyCheckAggregate") || path.startsWith(":demos:")
-            || path.startsWith(":integrations:") || path.startsWith(":tools:"))) {
+            || path.startsWith(":detekt-rules:") || path.startsWith(":integrations:") || path.startsWith(":tools:"))) {
             throw new AssertionError("SDK graph includes an excluded task: " + sdkGraph);
         }
         Path ordinaryInit = scratch.resolve("ordinary-yarn-contract.gradle");

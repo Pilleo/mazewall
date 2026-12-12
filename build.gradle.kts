@@ -388,7 +388,7 @@ val verifySecuritySnapshot =
 
 if (securitySnapshotScan) {
     val ownerPaths = listOf(":", ":platform", ":enforcer", ":lockdown", ":profiler", ":portals:runtime", ":portals:worker", ":portals:codegen")
-    val excludedRoots = setOf(":demos", ":integrations", ":tools")
+    val excludedRoots = setOf(":demos", ":detekt-rules", ":integrations", ":tools")
     val actualSdk =
         allprojects
             .map { it.path }
@@ -514,8 +514,12 @@ subprojects {
         if (!path.startsWith(":tools")) {
             plugins.withId("org.jetbrains.kotlin.jvm") {
                 apply(plugin = "dev.detekt")
-                dependencies {
-                    "detektPlugins"(project(":detekt-rules"))
+                if (rootProject.findProject(":detekt-rules") != null) {
+                    dependencies {
+                        "detektPlugins"(project(":detekt-rules")) {
+                            isTransitive = false
+                        }
+                    }
                 }
                 detekt {
                     baseline = file("$rootDir/config/detekt/${project.name}-baseline.xml")
@@ -965,7 +969,7 @@ tasks.register("unitCheck") {
     )
     dependsOn(
         provider {
-            listOf(project(":detekt-rules").tasks.named("test")) +
+            listOfNotNull(findProject(":detekt-rules")?.tasks?.named("test")) +
                 subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") || it.path == ":detekt-rules" }.flatMap { child ->
                     child.tasks.names
                         .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
