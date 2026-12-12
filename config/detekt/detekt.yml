@@ -1,3 +1,12 @@
+mazewall:
+    active: true
+    severity: warning
+    LongIfElseChain:
+        active: true
+        threshold: 4
+    EnumStateWithNullablePayload:
+        active: true
+
 config:
     validation: true
     warningsAsErrors: false

@@ -17,3 +17,8 @@ per-module warning allowance.
 The review-hardening native/helper exceptions are individually documented in
 [native-helper-exceptions.md](../native-helper-exceptions.md); their exact signatures are
 manually selected in module baselines. These do not refresh or enlarge the warning inventories.
+
+Pre-existing findings from the custom `mazewall.LongIfElseChain` and
+`mazewall.EnumStateWithNullablePayload` rules (19 findings across `enforcer`, `platform`,
+`portals-runtime`, and `profiler`) were independently reviewed and added to those inventories so
+any future additions fail the ratchet while existing reductions remain visible.

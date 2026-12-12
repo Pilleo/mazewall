@@ -1,0 +1,271 @@
+package io.mazewall.detekt
+
+import dev.detekt.api.Issue
+import dev.detekt.api.Severity
+import dev.detekt.tooling.api.AnalysisMode
+import dev.detekt.tooling.api.DetektProvider
+import dev.detekt.tooling.api.spec.ProcessingSpec
+import dev.detekt.tooling.api.spec.RulesSpec
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+
+class MazewallDetektRulesTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `LongIfElseChain ignores three branches`() {
+        val issues = analyzeSource(
+            """
+            fun classify(x: Int): String =
+                if (x == 0) {
+                    "zero"
+                } else if (x == 1) {
+                    "one"
+                } else {
+                    "other"
+                }
+            """.trimIndent(),
+        )
+        assertEquals(emptyList<Issue>(), issues.filter { it.ruleInstance.id == "LongIfElseChain" })
+    }
+
+    @Test
+    fun `LongIfElseChain flags four branches with else`() {
+        val issues = analyzeSource(
+            """
+            fun classify(x: Int): String =
+                if (x == 0) {
+                    "zero"
+                } else if (x == 1) {
+                    "one"
+                } else if (x == 2) {
+                    "two"
+                } else {
+                    "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "LongIfElseChain" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("4 branches"))
+    }
+
+    @Test
+    fun `LongIfElseChain reports five-branch chain once without duplicates`() {
+        val issues = analyzeSource(
+            """
+            fun classify(x: Int): String =
+                if (x == 0) {
+                    "zero"
+                } else if (x == 1) {
+                    "one"
+                } else if (x == 2) {
+                    "two"
+                } else if (x == 3) {
+                    "three"
+                } else {
+                    "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "LongIfElseChain" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("5 branches"))
+    }
+
+    @Test
+    fun `LongIfElseChain flags four branches without trailing else`() {
+        val issues = analyzeSource(
+            """
+            fun handle(x: Int) {
+                if (x == 0) {
+                    println("0")
+                } else if (x == 1) {
+                    println("1")
+                } else if (x == 2) {
+                    println("2")
+                } else if (x == 3) {
+                    println("3")
+                }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "LongIfElseChain" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("4 branches"))
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload flags constructor enum state beside nullable field`() {
+        val issues = analyzeSource(
+            """
+            enum class WorkerState { NOT_STARTED, STARTED }
+
+            data class WorkerLifecycle(
+                val state: WorkerState,
+                val pid: Long? = null,
+            )
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("WorkerState"))
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload flags inferred phase enum beside nullable body property`() {
+        val issues = analyzeSource(
+            """
+            enum class StartupPhase { INIT, READY }
+
+            class Tracker {
+                private var phase = StartupPhase.INIT
+                private var detail: String? = null
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("StartupPhase"))
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores sealed state interface beside nullable field`() {
+        val issues = analyzeSource(
+            """
+            sealed interface SessionState {
+                data object AwaitingRequest : SessionState
+                data object Retired : SessionState
+            }
+
+            class SessionOwnership(
+                var state: SessionState = SessionState.AwaitingRequest,
+                var lease: String? = null,
+            )
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores enum state without nullable sibling`() {
+        val issues = analyzeSource(
+            """
+            enum class ConnectionState { OPEN, CLOSED }
+
+            data class ConnectionStatus(
+                val state: ConnectionState,
+                val code: Int,
+            )
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores computed nullable property`() {
+        val issues = analyzeSource(
+            """
+            enum class RunnerState { IDLE, RUNNING }
+
+            class RunnerHolder(val state: RunnerState) {
+                val diagnostic: String?
+                    get() = null
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores non-lifecycle enum beside nullable property`() {
+        val issues = analyzeSource(
+            """
+            enum class Color { RED, GREEN }
+
+            data class Label(
+                val color: Color,
+                val note: String?,
+            )
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores sealed class and enum class declarations`() {
+        val issues = analyzeSource(
+            """
+            enum class LifecycleState(val note: String?) {
+                INIT(null),
+            }
+
+            sealed class SealedHolder {
+                abstract val state: LifecycleState
+                abstract val note: String?
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    private fun analyzeSource(source: String): List<Issue> {
+        val sourceFile = tempDir.resolve("Sample.kt")
+        val configFile = tempDir.resolve("detekt.yml")
+        Files.writeString(sourceFile, source)
+        Files.writeString(
+            configFile,
+            """
+            mazewall:
+                active: true
+                severity: warning
+                LongIfElseChain:
+                    active: true
+                    threshold: 4
+                EnumStateWithNullablePayload:
+                    active: true
+            """.trimIndent(),
+        )
+
+        val spec = ProcessingSpec {
+            project {
+                basePath = tempDir
+                inputPaths = listOf(sourceFile)
+                analysisMode = AnalysisMode.full
+            }
+            config {
+                useDefaultConfig = false
+                shouldValidateBeforeAnalysis = true
+                configPaths = listOf(configFile)
+            }
+            compiler {
+                jdkHome = Path.of(System.getProperty("java.home"))
+                classpath = System.getProperty("java.class.path")
+                    .split(File.pathSeparator)
+                    .filter(String::isNotBlank)
+                    .map(Path::of)
+            }
+            rules {
+                autoCorrect = false
+                activateAllRules = false
+                failurePolicy = RulesSpec.FailurePolicy.FailOnSeverity(Severity.Error)
+            }
+        }
+
+        val result = DetektProvider.load().get(spec).run()
+        assertNull(result.error) { "Unexpected Detekt error: ${result.error}" }
+        return result.container!!.issues
+    }
+}
