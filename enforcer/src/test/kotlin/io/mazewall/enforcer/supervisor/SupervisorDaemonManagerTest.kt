@@ -126,9 +126,15 @@ class SupervisorDaemonManagerTest {
         val owner = ManagedRuntime.newCanonicalAcquisition()
         val state = owner.javaClass.getDeclaredField("state").apply { isAccessible = true }
         state.set(owner, state.type.enumConstants.single { (it as Enum<*>).name == "UNKNOWN" })
-        owner.javaClass.getDeclaredField("setupInFlight").apply { isAccessible = true }.setBoolean(owner, true)
+        owner.javaClass
+            .getDeclaredField("setupInFlight")
+            .apply { isAccessible = true }
+            .setBoolean(owner, true)
         val cause = IllegalStateException("helper cleanup failed")
-        owner.javaClass.getDeclaredField("primary").apply { isAccessible = true }.set(owner, cause)
+        owner.javaClass
+            .getDeclaredField("primary")
+            .apply { isAccessible = true }
+            .set(owner, cause)
 
         val status = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.status())
 

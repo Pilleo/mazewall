@@ -1064,7 +1064,7 @@ class SeccompDaemonEngineTest {
 
     @Test
     fun `accept poll failure closes the listener and exits with the errno`() {
-        val sockets = io.mazewall.enforcer.api.MockSocketManager()
+        val sockets = MockSocketManager()
         val engine = MockNativeEngine().apply {
             onPoll = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L) }
         }
