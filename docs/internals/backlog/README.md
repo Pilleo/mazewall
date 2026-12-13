@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 212 | *Total Resolved Issues:* 1048
+*Total Active Issues:* 211 | *Total Resolved Issues:* 1049
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -258,7 +258,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261105-182737-637](resolved/issue-20261105-182737-637-reject-non-descriptor-bpf-commands-before-creating.md) | Reject non-descriptor BPF commands before creating owned descriptor receipts (resolved 2026-11-26) | medium | platform |
 | Archived [issue-20261105-182827-530](resolved/issue-20261105-182827-530-reject-unterminated-quoted-values-in-recorded-ebpf.md) | Reject unterminated quoted values in recorded eBPF evidence | medium | profiler |
 | [issue-20261105-183230-840](issue-20261105-183230-840-require-complete-class-lifetime-coverage-before-na.md) | Require complete class-lifetime coverage before native canonical-cache admission | medium | profiler |
-| [issue-20261105-182947-263](issue-20261105-182947-263-encode-production-supervisor-authority-work-phase-.md) | Encode production supervisor authority-work phase payloads in one closed state — design-only | low | enforcer |
+| Archived [issue-20261105-182947-263](resolved/issue-20261105-182947-263-encode-production-supervisor-authority-work-phase-.md) (resolved 2026-12-13) | Encode production supervisor authority-work phase payloads in one closed state — design-only | low | enforcer |
 | [issue-20261103-234851-768](issue-20261103-234851-768-correct-aarch64-renameat-metadata-before-policy-co.md) | Correct AArch64 renameat metadata before policy compilation | high | core |
 | Archived [issue-20261103-235243-934](resolved/issue-20261103-235243-934-use-consistent-wrap-safe-monotonic-deadline-arithm.md) | Use consistent wrap-safe monotonic deadline arithmetic (resolved 2026-11-26) | medium | core |
 | Archived [issue-20261103-235244-414](resolved/issue-20261103-235244-414-preserve-descriptor-generations-through-typed-scm-.md) | Preserve descriptor generations through typed SCM_RIGHTS transmission (resolved 2026-11-26) | high | core |

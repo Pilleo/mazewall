@@ -1,7 +1,7 @@
 ---
 title: "Encode production supervisor authority-work phase payloads in one closed state"
 severity: "LOW"
-status: "open"
+status: "resolved"
 priority: low
 dependencies: []
 component: "enforcer"
@@ -70,6 +70,10 @@ remain positive existing work. They do not carry this production interpreter's
 payload phases. Do not sweep fixture work or shared pools into this low-priority
 design task. Coordinate [helper-capacity work](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md)
 only if shared pool ownership is touched; no mandatory unrelated dependency.
+
+## Resolution (2026-12-13)
+- Refactored `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/TraceeAuthorityNotificationWork.kt` to replace the 6 correlated nullable/boolean phase fields with a closed `private sealed interface Phase` state machine (`AwaitingSnapshot`, `AwaitingVerdict`, `AwaitingResult`, `PreparingExec`, `ReplyOffered`, `Closed`), exhaustive `when` dispatch in `poll()` and `close()`, explicit refusal on `ReplyOffered`/`Closed` repoll, and `disposeWhenDone` cleanup when transitioning early out of `AwaitingSnapshot`/`AwaitingVerdict` due to invalidation or malformed verdict.
+- Added TDD phase/cancellation/disposal tests in `enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/TraceeAuthorityReactorTest.kt` and verified via `./gradlew :enforcer:test --tests io.mazewall.enforcer.internal.supervisor.TraceeAuthorityReactorTest --tests io.mazewall.enforcer.internal.supervisor.TraceeAuthorityReplyContractTest --tests io.mazewall.enforcer.internal.supervisor.SupervisorNotificationCancellationTest --tests io.mazewall.ArchitectureTest :enforcer:ktlintCheck :enforcer:detektMain :enforcer:checkKotlinAbi --console=plain` (`BUILD SUCCESSFUL`).
 
 ---
 <!-- id: issue-20261105-182947-263-encode-production-supervisor-authority-work-phase-  file: issue-20261105-182947-263-encode-production-supervisor-authority-work-phase-.md -->
