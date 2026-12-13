@@ -30,7 +30,7 @@ public fun main(args: Array<String>) {
             val result =
                 MazewallProfiler.open(
                     ProfileOptions(strategy = ProfileStrategy.TIER_E_AGENT, processWide = true, captureStacks = true),
-                    AgentOptions(request.agentLibrary, request.definitions),
+                    if (request.definitions.toString().isEmpty()) AgentOptions(request.agentLibrary) else AgentOptions(request.agentLibrary, request.definitions),
                 ).use { it.profileCommand(request.command) }
             writeAgentDocument(request.output, result.toProfileDocumentJson())
             exitProcess(result.value)
@@ -883,7 +883,7 @@ internal data class AgentCliRequest(
 
 internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
     val separator = args.indexOf("--")
-    require(separator > 0 && separator < args.lastIndex) { "agent-run requires --agent, --definitions, --out, and a command after --" }
+    require(separator > 0 && separator < args.lastIndex) { "agent-run requires --agent, --out, and a command after --" }
     val command = args.drop(separator + 1)
     require(command.isNotEmpty() && command.none { it.isEmpty() }) { "agent-run command must be non-empty" }
     val values = linkedMapOf<String, String>()
@@ -895,8 +895,13 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
         require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
         index += 2
     }
-    require(values.keys == setOf("--agent", "--definitions", "--out")) { "agent-run requires --agent, --definitions, and --out" }
-    return AgentCliRequest(Path.of(values.getValue("--agent")), Path.of(values.getValue("--definitions")), Path.of(values.getValue("--out")), command)
+    require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
+    return AgentCliRequest(
+        Path.of(values.getValue("--agent")),
+        values["--definitions"]?.let(Path::of) ?: Path.of(""),
+        Path.of(values.getValue("--out")),
+        command,
+    )
 }
 
 private fun writeAgentDocument(

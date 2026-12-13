@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import io.mazewall.profiler.internal.agent.AgentEvent
 import io.mazewall.profiler.internal.agent.AgentCollector
 import io.mazewall.profiler.internal.agent.AgentCollection
 import io.mazewall.profiler.internal.agent.AgentProfiler
@@ -55,7 +56,7 @@ class TierEAgentOperatorTest {
             )
         assertEquals(0, outcome.exitCode)
         assertEquals(7, outcome.collection.resolvedSyscalls)
-        assertEquals(setOf(1), outcome.collection.syscallNumbers)
+        assertEquals(1, outcome.collection.events.single().syscallNumber)
         assertEquals("java", started?.first())
         assertEquals(listOf("attach", "poll", "poll", "finish", "close"), collector.events)
     }
@@ -129,7 +130,7 @@ private class FakeCollector : AgentCollector {
     ): AgentCollection {
         check(producerClosed)
         events += "finish"
-        return AgentCollection(7, setOf(1))
+        return AgentCollection(7, listOf(AgentEvent(1, 9, "Hold", "main")))
     }
 
     override fun close() {
@@ -151,7 +152,7 @@ private class FailingCollector : AgentCollector {
     override fun finish(
         definitions: Path,
         producerClosed: Boolean,
-    ): AgentCollection = AgentCollection(0, emptySet())
+    ): AgentCollection = AgentCollection(0)
 
     override fun close() = Unit
 }

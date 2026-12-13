@@ -120,6 +120,7 @@ std::atomic<jmethodID> thread_is_virtual{nullptr};
 std::atomic<jmethodID> thread_id{nullptr};
 jvmtiEnv* global_jvmti = nullptr;
 std::string definitions_path;
+std::string ready_gate_path;
 std::string marker_version_proof_path;
 std::string capture_yield_path;
 std::unique_ptr<mazewall::profiler::CaptureYieldRecorder> capture_yield_recorder;
@@ -2025,7 +2026,7 @@ bool apply_options(const char* options) {
     while (start <= remaining.size()) {
         const auto end = remaining.find(',', start);
         const auto option = remaining.substr(start, end == std::string::npos ? end : end - start);
-        if (!(option.starts_with("definitions=") || option.starts_with("capture-yield=") ||
+        if (!(option.starts_with("definitions=") || option.starts_with("ready-gate=") || option.starts_with("capture-yield=") ||
               option.starts_with("test-open-boundary=") || option.starts_with("session=") ||
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) boundary_compatible = false;
@@ -2034,6 +2035,10 @@ bool apply_options(const char* options) {
         } else if (option.starts_with("definitions=")) {
             definitions_path = option.substr(std::strlen("definitions="));
             if (definitions_path.empty()) return false;
+        } else if (option.starts_with("ready-gate=")) {
+            if (!ready_gate_path.empty()) return false;
+            ready_gate_path = option.substr(std::strlen("ready-gate="));
+            if (ready_gate_path.empty() || ready_gate_path.front() != '/' || ready_gate_path.find('%') != std::string::npos) return false;
         } else if (option.starts_with("capture-yield=")) {
             capture_yield_path = option.substr(std::strlen("capture-yield="));
             if (capture_yield_path.empty()) return false;
@@ -2192,6 +2197,15 @@ bool apply_options(const char* options) {
     return apply_options(options);
 }
 
+bool wait_for_ready_gate(const std::string& path) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (::access(path.c_str(), F_OK) == 0) return true;
+        ::usleep(10'000);
+    }
+    return ::access(path.c_str(), F_OK) == 0;
+}
+
 } // namespace
 
 int mazewall::live::jni::startup_variant() noexcept {
@@ -2285,6 +2299,10 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
     live_startup_mode = selected_mode;
     if (!apply_options(options)) {
         std::fprintf(stderr, "mazewall-stack-agent: load rejected invalid VM or options\\n");
+        return JNI_ERR;
+    }
+    if (!ready_gate_path.empty() && !wait_for_ready_gate(ready_gate_path)) {
+        std::fprintf(stderr, "mazewall-stack-agent: ready gate timed out\n");
         return JNI_ERR;
     }
     if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {

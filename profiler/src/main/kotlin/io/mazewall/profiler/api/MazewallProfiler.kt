@@ -2,6 +2,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
@@ -80,7 +81,9 @@ public class MazewallProfiler private constructor(
         check(!closed) { "MazewallProfiler is closed" }
         require(resolved == ProfileStrategy.TIER_E_AGENT) { "profileCommand requires explicit TIER_E_AGENT" }
         val selected = checkNotNull(agentOptions) { "AgentOptions are required" }
-        return agentResult(agentRunner.run(selected.agentLibrary, selected.definitions, command))
+        val library = selected.agentLibrary.takeIf { it.toString().isNotEmpty() } ?: agentLibraryFromEnvironment()
+        val definitions = selected.definitions ?: AgentProfiler.prepareOwnedFiles(Files.createTempDirectory("tier-e-agent")).definitions
+        return agentResult(agentRunner.run(library, definitions, command))
     }
 
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
@@ -93,8 +96,30 @@ public class MazewallProfiler private constructor(
         return hotSpotFactory.attach(pid, hotSpotOptions).also { hotSpotSession = it }
     }
 
+    private fun agentLibraryFromEnvironment(): Path {
+        val configured = System.getenv("MAZEWALL_TIER_E_AGENT")
+        if (configured.isNullOrBlank()) {
+            throw IllegalArgumentException(
+                "Set MAZEWALL_TIER_E_AGENT or pass an agent library. " +
+                    "Build it with: cmake -S profiler/native -B profiler/native/build && " +
+                    "cmake --build profiler/native/build --target mazewall_stack_agent",
+            )
+        }
+        return Path.of(configured)
+    }
+
     private fun agentResult(outcome: AgentRunOutcome): ProfilingResult<Int> {
-        val mapped = outcome.collection.syscallNumbers.mapNotNull { number -> Syscall.entries.find { it.numberFor(Arch.current()) == number } }.toSet()
+        val stackProfile = linkedMapOf<TraceEvent, List<Array<StackTraceElement>>>()
+        val mapped = mutableSetOf<Syscall>()
+        for (event in outcome.collection.events) {
+            val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
+            if (known != null) mapped += known
+            val name = known?.name ?: "syscall_${event.syscallNumber}"
+            val trace = TraceEvent.Generic(Tid(event.tid), name, emptyList(), emptyList(), listOf("${event.className}.${event.methodName}"))
+            val frame = arrayOf(StackTraceElement(event.className, event.methodName, null, -1))
+            trace.jvmStackTrace = frame
+            stackProfile[trace] = listOf(frame)
+        }
         val coverage =
             ProfilingCoverage(
                 strategy = ProfileStrategy.TIER_E_AGENT,
@@ -102,13 +127,13 @@ public class MazewallProfiler private constructor(
                 processWide = true,
                 ioUring = IoUringVisibility.UNSEEN,
                 pathResolution = PathResolutionQuality.NONE,
-                stacks = StackAttribution.CAPTURED,
+                stacks = if (stackProfile.isEmpty()) StackAttribution.SKIPPED else StackAttribution.CAPTURED,
                 droppedEvents = 0,
                 drainComplete = false,
                 environment = environment,
                 integrity = ProfileIntegrity(false, listOf("Tier E agent evidence is observational and cannot authorize a policy")),
             )
-        return ProfilingResult(outcome.exitCode, BillOfBehavior(syscalls = mapped), emptyMap(), coverage)
+        return ProfilingResult(outcome.exitCode, BillOfBehavior(syscalls = mapped, stackProfile = stackProfile), stackProfile, coverage)
     }
 
     public fun snapshot(): ProfilingResult<Unit> = hotSpotSession?.snapshot() ?: lastSnapshot ?: ProfilingResult(Unit, BillOfBehavior(), emptyMap(), emptyCoverage())

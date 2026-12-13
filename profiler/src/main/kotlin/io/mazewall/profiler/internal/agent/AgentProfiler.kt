@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal.agent
 
 import io.mazewall.ffi.internal.RealNativeEngine
+import io.mazewall.profiler.internal.attribution.ManagedFrameKind
 import io.mazewall.profiler.internal.attribution.ResolutionStatus
 import io.mazewall.profiler.internal.attribution.SessionEpoch
 import io.mazewall.profiler.internal.attribution.TierEOptions
@@ -26,6 +27,20 @@ internal object AgentProfiler {
         return "-agentpath:$agentLibrary=session=${sessionHex()},session-bound-definitions,definitions=$definitions,mode=full-stream"
     }
 
+    internal fun agentPathArgument(
+        agentLibrary: Path,
+        definitions: Path,
+        readyGate: Path,
+    ): String {
+        requireTokenPath(readyGate, "ready gate")
+        return agentPathArgument(agentLibrary, definitions) + ",ready-gate=$readyGate"
+    }
+
+    internal fun prepareOwnedFiles(parent: Path): OwnedAgentFiles {
+        require(Files.isDirectory(parent)) { "agent work directory must exist" }
+        return OwnedAgentFiles(parent.resolve("definitions.mzse"), parent.resolve("ready"))
+    }
+
     internal fun run(
         agentLibrary: Path,
         definitions: Path,
@@ -33,17 +48,20 @@ internal object AgentProfiler {
         start: (List<String>) -> AgentWorkload,
         openCollector: (Int) -> AgentCollector,
         markerOffset: (Path) -> Long,
+        readyGate: Path? = null,
     ): AgentRunOutcome {
         require(command.isNotEmpty()) { "agent command must be non-empty" }
         requireTokenPath(agentLibrary, "agent library")
         requireTokenPath(definitions, "definitions")
+        val argument = if (readyGate == null) agentPathArgument(agentLibrary, definitions) else agentPathArgument(agentLibrary, definitions, readyGate)
         val offset = markerOffset(agentLibrary)
         require(offset >= 0) { "marker offset must be non-negative" }
-        val workload = start(listOf(command.first(), agentPathArgument(agentLibrary, definitions)) + command.drop(1))
+        val workload = start(listOf(command.first(), argument) + command.drop(1))
         try {
             val collection =
                 openCollector(workload.pid).use { collector ->
                     collector.attach(workload.pid, agentLibrary, offset)
+                    if (readyGate != null) Files.writeString(readyGate, "ready\n")
                     while (workload.isAlive()) {
                         collector.poll()
                         workload.waitMillis(POLL_WAIT_MILLIS)
@@ -68,6 +86,9 @@ internal object AgentProfiler {
         require(!Files.exists(definitions)) { "definitions file already exists" }
         val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Number)?.toLong()
         require(uid == 0L) { "TIER_E_AGENT requires root to install the eBPF collector" }
+        HostPidGate.requireInitialNamespaceFromProc()
+        val readyGate = definitions.resolveSibling("ready")
+        require(!Files.exists(readyGate)) { "ready gate already exists" }
         return run(
             agentLibrary,
             definitions,
@@ -75,6 +96,7 @@ internal object AgentProfiler {
             start = { argv -> ProcessAgentWorkload(ProcessBuilder(argv).inheritIO().start()) },
             openCollector = ::openLiveCollector,
             markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
+            readyGate = readyGate,
         )
     }
 
@@ -105,14 +127,26 @@ internal object AgentProfiler {
     }
 }
 
+internal data class OwnedAgentFiles(
+    val definitions: Path,
+    val readyGate: Path,
+)
+
 internal data class AgentRunOutcome(
     val exitCode: Int,
     val collection: AgentCollection,
 )
 
+internal data class AgentEvent(
+    val syscallNumber: Int,
+    val tid: Int,
+    val className: String,
+    val methodName: String,
+)
+
 internal data class AgentCollection(
     val resolvedSyscalls: Int,
-    val syscallNumbers: Set<Int>,
+    val events: List<AgentEvent> = emptyList(),
 )
 
 internal interface AgentWorkload {
@@ -182,7 +216,14 @@ private class SessionAgentCollector(
     ): AgentCollection {
         val syscalls = session.finish(definitions, producerClosed).syscalls
         val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
-        return AgentCollection(resolved.size, resolved.map { it.observation.syscallNumber }.toSet())
+        val events =
+            resolved.mapNotNull { syscall ->
+                val frame = syscall.stackDefinition?.frames?.firstOrNull { it.kind == ManagedFrameKind.JAVA }
+                    ?: syscall.stackDefinition?.frames?.firstOrNull()
+                    ?: return@mapNotNull null
+                AgentEvent(syscall.observation.syscallNumber, syscall.observation.task.tid, frame.className, frame.methodName)
+            }
+        return AgentCollection(resolved.size, events)
     }
 
     override fun close() {
