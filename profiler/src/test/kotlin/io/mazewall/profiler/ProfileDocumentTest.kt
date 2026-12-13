@@ -1,26 +1,34 @@
 package io.mazewall.profiler
 
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.ObservationCorrelation
+import io.mazewall.profiler.api.ObservationSource
+import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileEnvironment
+import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.compiler.BobCompiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ProfileDocumentTest {
     @Test
     fun `measured complete coverage round trips with its bill of behavior`() {
-        val coverage = completeCoverage()
-        val result = ProfilingResult(Unit, BillOfBehavior(opens = setOf("/tmp/profile-document-test/app.conf")), emptyMap(), coverage)
+        val observations = listOf(openObservation("/tmp/profile-document-test/app.conf"))
+        val coverage = completeCoverage(observations)
+        val result = ProfilingResult(Unit, BobCompiler.compileObservations(observations), emptyMap(), coverage)
 
         val document = ProfileDocument.fromJson(result.toProfileDocumentJson())
 
@@ -70,19 +78,94 @@ class ProfileDocumentTest {
 
     @Test
     fun `complete imported behavior rejects a syscall the decoder cannot retain`() {
-        val result = ProfilingResult(Unit, BillOfBehavior(syscalls = setOf(Syscall.READ)), emptyMap(), completeCoverage())
+        val observations = listOf(
+            ProfileObservation.Syscall(
+                ObservationCorrelation(1, Tid(1)),
+                ObservationSource.USER_NOTIF,
+                "READ",
+            ),
+        )
+        val result = ProfilingResult(Unit, BobCompiler.compileObservations(observations), emptyMap(), completeCoverage(observations))
         val document = result.toProfileDocumentJson().replace("\"READ\"", "\"UNRECOGNIZED_SYSCALL\"")
         assertFailsWith<IllegalArgumentException> { ProfileDocument.fromJson(document) }
         val incomplete = document.replace("\"complete\": true", "\"complete\": false")
         assertFalse(ProfileDocument.fromJson(incomplete).coverage.complete)
     }
 
-    private fun completeCoverage(): ProfilingCoverage =
+    @Test
+    fun `copy replacing behavior with unobserved path loses completeness and blocks policy conversion`() {
+        val observations = listOf(openObservation("/tmp/profile-document-test/app.conf"))
+        val measured = ProfilingResult("ok", BobCompiler.compileObservations(observations), emptyMap(), completeCoverage(observations))
+        val edited = measured.behavior.copy(opens = measured.behavior.opens + "/etc/shadow")
+
+        val copied = measured.copy(behavior = edited)
+
+        assertFalse(copied.coverage.complete)
+        assertTrue(copied.coverage.warnings.any { "does not match" in it })
+        assertFailsWith<IncompleteProfileException> { copied.toPolicy() }
+        assertFailsWith<IncompleteProfileException> { copied.toDsl() }
+        assertFailsWith<IncompleteProfileException> { copied.toDedicatedWorkerPolicies() }
+    }
+
+    @Test
+    fun `value-only copy retains measured completeness`() {
+        val observations = listOf(openObservation("/tmp/profile-document-test/app.conf"))
+        val measured = ProfilingResult("initial", BobCompiler.compileObservations(observations), emptyMap(), completeCoverage(observations))
+
+        val transformed = measured.copy(value = "mapped")
+
+        assertTrue(transformed.coverage.complete)
+        assertNotNull(transformed.toPolicy())
+        assertTrue(transformed.toDsl().contains("/tmp/profile-document-test/app.conf"))
+    }
+
+    @Test
+    fun `constructor direct conversion and merged behavior cannot reuse complete coverage for different paths`() {
+        val obsA = listOf(openObservation("/tmp/profile-document-test/a.conf"))
+        val obsB = listOf(openObservation("/tmp/profile-document-test/b.conf"))
+        val resultA = ProfilingResult(Unit, BobCompiler.compileObservations(obsA), emptyMap(), completeCoverage(obsA))
+        val behaviorB = BobCompiler.compileObservations(obsB)
+        val edited = resultA.behavior.copy(opens = resultA.behavior.opens + "/etc/shadow")
+        val merged = resultA.behavior + behaviorB
+
+        val rebound = ProfilingResult(Unit, edited, emptyMap(), resultA.coverage)
+        assertFalse(rebound.coverage.complete)
+        assertFailsWith<IncompleteProfileException> { rebound.toPolicy() }
+        assertFailsWith<IncompleteProfileException> { edited.toPolicy(coverage = resultA.coverage) }
+        assertFailsWith<IncompleteProfileException> { edited.toDsl(coverage = resultA.coverage) }
+        assertFailsWith<IncompleteProfileException> { merged.toPolicy(coverage = resultA.coverage) }
+        assertFailsWith<IncompleteProfileException> { merged.toDsl(coverage = resultA.coverage) }
+    }
+
+    @Test
+    fun `imported ProfileDocument preserves completeness for unmodified behavior and rejects rebound edits`() {
+        val observations = listOf(openObservation("/tmp/profile-document-test/app.conf"))
+        val result = ProfilingResult(Unit, BobCompiler.compileObservations(observations), emptyMap(), completeCoverage(observations))
+        val document = ProfileDocument.fromJson(result.toProfileDocumentJson())
+
+        assertTrue(document.coverage.complete)
+        assertNotNull(document.behavior.toPolicy(coverage = document.coverage))
+
+        val edited = document.behavior.copy(opens = document.behavior.opens + "/etc/shadow")
+        assertFailsWith<IncompleteProfileException> { edited.toPolicy(coverage = document.coverage) }
+        assertFailsWith<IncompleteProfileException> { ProfilingResult(Unit, edited, emptyMap(), document.coverage).toPolicy() }
+    }
+
+    private fun openObservation(path: String): ProfileObservation =
+        ProfileObservation.Syscall(
+            correlation = ObservationCorrelation(1, Tid(1)),
+            source = ObservationSource.USER_NOTIF,
+            name = "OPENAT",
+            paths = listOf(path),
+            openFlags = 0L,
+        )
+
+    private fun completeCoverage(observations: List<ProfileObservation> = emptyList()): ProfilingCoverage =
         ProfilingCoverage.infer(
             strategy = ProfileStrategy.USER_NOTIF,
             strategyReason = "test measurement",
             processWide = true,
-            observations = emptyList(),
+            observations = observations,
             stacks = StackAttribution.SKIPPED,
             droppedEvents = 0,
             drainComplete = true,

@@ -232,7 +232,7 @@ public class BillOfBehavior(
         rejectPolicyConnects(evidence, allowIncomplete)
         rejectPolicyExecs(evidence, allowIncomplete)
         rejectPolicyUnenforceableIoUring(evidence, allowIncomplete)
-        requireComplete(evidence, allowIncomplete)
+        requireComplete(this, evidence, allowIncomplete)
     }
 
     private fun rejectPolicyConnects(
@@ -285,7 +285,7 @@ public class BillOfBehavior(
         coverage: ProfilingCoverage,
         allowIncomplete: Boolean,
     ) {
-        requireComplete(coverage, allowIncomplete)
+        requireComplete(this, coverage, allowIncomplete)
         rejectDslConnects(coverage, allowIncomplete)
         rejectDslExecs(coverage, allowIncomplete)
         rejectDslUnenforceableIoUring(coverage, allowIncomplete)
@@ -568,11 +568,16 @@ public class BillOfBehavior(
 }
 
 private fun requireComplete(
+    behavior: BillOfBehavior,
     coverage: ProfilingCoverage,
     allowIncomplete: Boolean,
 ) {
     when (coverage.evidence()) {
-        is ProfileEvidence.Complete -> {}
+        is ProfileEvidence.Complete -> {
+            if (!allowIncomplete && !coverage.matchesBehavior(behavior)) {
+                throw IncompleteProfileException(coverage.invalidateForBehaviorMismatch())
+            }
+        }
         is ProfileEvidence.Incomplete -> {
             if (!allowIncomplete) {
                 throw IncompleteProfileException(coverage)

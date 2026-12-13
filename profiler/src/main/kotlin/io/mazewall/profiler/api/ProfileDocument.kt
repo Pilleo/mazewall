@@ -44,7 +44,7 @@ public class ProfileDocument private constructor(
             require(version == CURRENT_FORMAT_VERSION) { "Unsupported profile document format version: $version" }
             val coverage = root.required("coverage").jsonObject.decodeCoverage()
             val behavior = BillOfBehavior.decodeJson(root.required("behavior").toString(), requireKnownSyscalls = coverage.complete)
-            return ProfileDocument(version, behavior, coverage)
+            return ProfileDocument(version, behavior, coverage.boundTo(behavior))
         }
     }
 }

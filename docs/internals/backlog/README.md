@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 208 | *Total Resolved Issues:* 1052
+*Total Active Issues:* 207 | *Total Resolved Issues:* 1053
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -81,7 +81,7 @@ authoritative-state issue.
 3. [Own immutable policy collections at every construction boundary](resolved/issue-20261028-232811-132-freeze-policy-definition-collections-at-every-cons.md).
 4. [Bind policy scope to validated filesystem intent](resolved/issue-20261028-232810-687-prevent-raw-policy-definitions-from-asserting-inva.md).
 5. [Separate installation outcome from irreversible progress](resolved/issue-20261028-232811-964-reject-installation-receipts-containing-both-succe.md).
-6. [Bind measured coverage to its observed behavior](issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md).
+6. [Bind measured coverage to its observed behavior](resolved/issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md).
 7. [Make orchestrator task state authoritative for persistence](issue-20261103-083002-763-make-orchestrator-task-state-the-authoritative-per.md).
 8. [Make orchestrator reducers the single pure decision path](issue-20261103-083030-072-make-orchestrator-reducers-the-single-pure-decisio.md).
 9. [Bind invocation worker identity to its phase](resolved/issue-20261103-083030-086-bind-invocation-worker-identity-to-its-lifecycle-p.md) and [make broker close preparation exclusive](resolved/issue-20261103-083030-123-represent-broker-close-preparation-as-exclusive-ou.md).
@@ -507,7 +507,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261028-232810-282](resolved/issue-20261028-232810-282-validate-seccomp-action-payloads-before-constructi.md) | Validate seccomp action payloads before construction and compilation (resolved 2026-11-21) | high | core |
 | Archived [issue-20261028-232810-687](resolved/issue-20261028-232810-687-prevent-raw-policy-definitions-from-asserting-inva.md) | Prevent raw policy definitions from asserting invalid process scope (resolved 2026-11-27) | high | core |
 | Archived [issue-20261028-232811-132](resolved/issue-20261028-232811-132-freeze-policy-definition-collections-at-every-cons.md) | Freeze policy definition collections at every construction boundary (resolved 2026-11-21) | high | core |
-| [issue-20261028-232811-578](issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md) | Bind measured profile coverage to its observed behavior | medium | core |
+| Archived [issue-20261028-232811-578](resolved/issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md) (resolved 2026-12-13) | Bind measured profile coverage to its observed behavior | medium | core |
 | Archived [issue-20261028-232811-964](resolved/issue-20261028-232811-964-reject-installation-receipts-containing-both-succe.md) | Reject installation receipts containing both success and failure (resolved 2026-11-21) | medium | core |
 | Archived [issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit](resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) (resolved 2026-12-04) | Architecture 1: Organize adoption guidance around explicit security boundaries | high | core |
 | [issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont](issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) | Architecture 2: Publish qualified platform envelopes for each containment mode | high | core |

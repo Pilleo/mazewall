@@ -1,7 +1,7 @@
 ---
 title: "Bind measured profile coverage to its observed behavior"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies:
   - "issue-20261028-232809-819-reject-contradictory-completeness-in-imported-prof"
@@ -12,15 +12,16 @@ target_files:
   - "profiler/src/main/kotlin/io/mazewall/profiler/api/ProfilingResult.kt"
   - "profiler/src/main/kotlin/io/mazewall/profiler/api/ProfilingCoverage.kt"
   - "profiler/src/main/kotlin/io/mazewall/profiler/api/ProfileDocument.kt"
-   - "profiler/src/main/kotlin/io/mazewall/profiler/api/BillOfBehavior.kt"
-   - "profiler/src/main/kotlin/io/mazewall/profiler/api/ProfilerSession.kt"
-   - "profiler/src/main/kotlin/io/mazewall/profiler/api/Profiler.kt"
-   - "profiler/src/test/kotlin/io/mazewall/profiler/ProfileDocumentTest.kt"
-   - "profiler/src/test/kotlin/io/mazewall/profiler/ProfilingCoverageTest.kt"
-   - "profiler/src/test/kotlin/io/mazewall/profiler/ProfilerExecutorSnapshotTest.kt"
+  - "profiler/src/main/kotlin/io/mazewall/profiler/api/BillOfBehavior.kt"
+  - "profiler/src/main/kotlin/io/mazewall/profiler/api/ProfilerSession.kt"
+  - "profiler/src/main/kotlin/io/mazewall/profiler/api/Profiler.kt"
+  - "profiler/src/test/kotlin/io/mazewall/profiler/ProfileDocumentTest.kt"
+  - "profiler/src/test/kotlin/io/mazewall/profiler/ProfilingCoverageTest.kt"
+  - "profiler/src/test/kotlin/io/mazewall/profiler/ProfilerExecutorSnapshotTest.kt"
 target_symbols:
   - "ProfilingResult"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Bind measured profile coverage to its observed behavior
@@ -73,6 +74,13 @@ closure. This is a source-confirmed schedule, not a new runtime reproduction.
 - No kernel execution is needed for the assembly regression. Real producer and
   retirement qualification, focused owner tests and the implementation completion
   gate remain separate. Existing consistency819 dependency is unchanged.
+
+## Resolution (2026-12-13)
+
+- Added internal `BehaviorEvidenceBinding.kt` (`BillOfBehavior.evidenceDigest()`, `ProfilingCoverage.boundTo()`, `matchesBehavior()`, `invalidateForBehaviorMismatch()`) and `ProfileIntegrity.boundBehaviorDigest`, preserving zero public JVM ABI changes (`checkKotlinAbi`).
+- Bound `ProfilingCoverage` digest in `ProfilingCoverage.infer(...)` (when `complete`), `ProfileDocument.fromJson(...)`, and `MazewallProfiler.attachCoverage(...)`, and enforced digest validation across `ProfilingResult` constructor, `ProfilingResult.copy(...)` (retaining completeness on value-only copies while invalidating behavior edits), `BillOfBehavior.toPolicy(...)`, and `BillOfBehavior.toDsl(...)`.
+- Froze `ProfilerSession.result()` around an immutable snapshot captured prior to `runtime.environment()` acquisition via pure `assembleResult(...)`.
+- Added regression tests in `ProfileDocumentTest.kt` and `ProfilerExecutorSnapshotTest.kt` and verified with `./gradlew :profiler:test :profiler:ktlintCheck :profiler:detektMain :profiler:checkKotlinAbi :detektWarningRatchet --console=plain`.
 
 ---
 <!-- id: issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh  file: issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md -->

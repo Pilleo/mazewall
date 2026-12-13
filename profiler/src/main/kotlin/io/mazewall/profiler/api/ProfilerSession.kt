@@ -201,30 +201,57 @@ internal class ProfilerSession(
                     listeners.all { it.drainComplete }
             )
         }
+        // Freeze the immutable producer snapshot before acquiring runtime.environment()
+        // so mutating suppliers cannot mix history A observations with history B grants.
         val events = evidence.snapshotLogs()
         val stacks = evidence.snapshotStackProfiles()
-        val observations = events.map(ProfileObservation::fromTraceEvent)
         val totalDropped =
             (
                 listeners.sumOf { it.eventQueue.droppedCount + it.droppedEvents.toLong() } +
                     evidence.droppedEvents +
                     evidence.droppedStackSamples
             ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val inferred = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "Profiler.profile USER_NOTIF session",
+        val environment = runtime.environment()
+        return assembleResult(
+            value = value,
+            events = events,
+            stacks = stacks,
             processWide = processWide,
-            observations = observations,
-            stacks = if (captureStackTraces) StackAttribution.CAPTURED else StackAttribution.SKIPPED,
-            droppedEvents = totalDropped,
-            drainComplete = drained,
-            environment = runtime.environment(),
+            captureStackTraces = captureStackTraces,
+            totalDropped = totalDropped,
+            drained = drained,
+            executorCutoff = executorEvidence == ExecutorEvidence.CutOff,
+            environment = environment,
         )
-        val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
-        val cutoff = if (executorEvidence == ExecutorEvidence.CutOff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
-        val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
-        return ProfilingResult(value, BobCompiler.compileObservations(observations).copy(stackProfile = stacks), stacks, coverage, observations)
     }
+}
+
+private fun <T> assembleResult(
+    value: T,
+    events: List<TraceEvent>,
+    stacks: Map<TraceEvent, List<Array<StackTraceElement>>>,
+    processWide: Boolean,
+    captureStackTraces: Boolean,
+    totalDropped: Int,
+    drained: Boolean,
+    executorCutoff: Boolean,
+    environment: ProfileEnvironment,
+): ProfilingResult<T> {
+    val observations = events.map(ProfileObservation::fromTraceEvent)
+    val inferred = ProfilingCoverage.infer(
+        strategy = ProfileStrategy.USER_NOTIF,
+        strategyReason = "Profiler.profile USER_NOTIF session",
+        processWide = processWide,
+        observations = observations,
+        stacks = if (captureStackTraces) StackAttribution.CAPTURED else StackAttribution.SKIPPED,
+        droppedEvents = totalDropped,
+        drainComplete = drained,
+        environment = environment,
+    )
+    val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
+    val cutoff = if (executorCutoff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
+    val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
+    return ProfilingResult(value, BobCompiler.compileObservations(observations).copy(stackProfile = stacks), stacks, coverage, observations)
 }
 
 /** Include unattempted owners when an earlier close aborted the fold. Fatal errors remain causes. */
