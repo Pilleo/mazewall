@@ -702,27 +702,7 @@ internal class ProfilerTraceListener(
     }
 
     private fun shouldDeduplicate(event: TraceEvent): Boolean {
-        val resolution = event.pathResolution as? PathResolution.Resolved ?: return false
-        if (event.connectResolution is ConnectResolution.Failed) return false
-        val modeBucket =
-            if (event is TraceEvent.Open) {
-                when (val flagsEvidence = event.openFlagsEvidence) {
-                    is OpenFlagsEvidence.Complete -> classifyOpenMode(flagsEvidence.value)
-                    is OpenFlagsEvidence.Incomplete -> return false
-                }
-            } else {
-                null
-            }
-        // Encode policy-relevant open mode + typed paths in operand order with lengths so
-        // delimiters inside paths cannot alias another tuple and write/read modes stay distinct.
-        val cacheKey = buildString {
-            append("resolved:")
-            if (modeBucket != null) {
-                append(modeBucket).append(':')
-            }
-            append(event.syscallName.length).append(':').append(event.syscallName)
-            for (path in resolution.paths) append(':').append(path.length).append(':').append(path)
-        }
+        val cacheKey = buildDedupCacheKey(event, ::classifyOpenMode) ?: return false
         val now = System.currentTimeMillis()
         return synchronized(pathCache) {
             val lastSeen = pathCache[cacheKey]
@@ -779,6 +759,34 @@ internal class ProfilerTraceListener(
         } else {
             arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
         }
+    }
+}
+
+private fun buildDedupCacheKey(
+    event: TraceEvent,
+    classifyOpenMode: (Long) -> String,
+): String? {
+    val resolution = event.pathResolution as? PathResolution.Resolved
+    val flagsIncomplete =
+        event is TraceEvent.Open && event.openFlagsEvidence is OpenFlagsEvidence.Incomplete
+    if (resolution == null || event.connectResolution is ConnectResolution.Failed || flagsIncomplete) {
+        return null
+    }
+    val modeBucket =
+        if (event is TraceEvent.Open) {
+            classifyOpenMode((event.openFlagsEvidence as OpenFlagsEvidence.Complete).value)
+        } else {
+            null
+        }
+    // Encode policy-relevant open mode + typed paths in operand order with lengths so
+    // delimiters inside paths cannot alias another tuple and write/read modes stay distinct.
+    return buildString {
+        append("resolved:")
+        if (modeBucket != null) {
+            append(modeBucket).append(':')
+        }
+        append(event.syscallName.length).append(':').append(event.syscallName)
+        for (path in resolution.paths) append(':').append(path.length).append(':').append(path)
     }
 }
 

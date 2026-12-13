@@ -156,7 +156,7 @@ internal object StraceProcessTree {
         try {
             if (!owned.process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 terminate(owned)
-                throw IllegalStateException("$description timed out after ${timeout.toSeconds()}s")
+                error("$description timed out after ${timeout.toSeconds()}s")
             }
         } catch (interrupted: InterruptedException) {
             try {
@@ -198,19 +198,18 @@ internal object StraceProcessTree {
 
             if (hasLivingTargets(owned, ownedPgid, initialHandles, native)) {
                 val killDeadline = System.nanoTime() + timeout.toNanos()
+                var liveHandles = initialHandles
                 do {
-                    val liveHandles = (snapshotTree(owned.process) + initialHandles).distinct()
+                    liveHandles = (snapshotTree(owned.process) + liveHandles).distinct()
                     liveHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
                     ownedPgid?.let { pgid -> native.process.kill(-pgid, NativeConstants.SIGKILL) }
                     awaitStep(owned, ownedPgid, liveHandles, killDeadline, native, interruption)
-                } while (hasLivingTargets(owned, ownedPgid, emptyList(), native) && System.nanoTime() < killDeadline)
+                } while (hasLivingTargets(owned, ownedPgid, liveHandles, native) && System.nanoTime() < killDeadline)
             }
 
             awaitProcess(owned.process, timeout, interruption)
-            if (owned.process.isAlive || isGroupAlive(native, ownedPgid)) {
-                throw IllegalStateException(
-                    "Strace process group ${ownedPgid ?: owned.process.pid()} did not retire within ${timeout.toMillis()}ms",
-                )
+            check(!owned.process.isAlive && !isGroupAlive(native, ownedPgid)) {
+                "Strace process group ${ownedPgid ?: owned.process.pid()} did not retire within ${timeout.toMillis()}ms"
             }
         } finally {
             if (interruption.seen) {
@@ -235,21 +234,23 @@ internal object StraceProcessTree {
     ): Int? {
         if (callerPgid == null || childPid <= 0 || childPid == callerPgid) return null
         val deadline = System.nanoTime() + PGID_SETTLE_TIMEOUT_NANOS
-        while (true) {
-            val observed = readProcessGroup(native.process.getpgid(childPid))
-            if (observed == childPid) return childPid
-            val descendantMatches =
-                process
-                    .toHandle()
-                    .descendants()
-                    .anyMatch { descendant -> readProcessGroup(native.process.getpgid(descendant.pid().toInt())) == childPid }
-            if (descendantMatches) return childPid
-            if (!process.isAlive) {
-                return if (isGroupAlive(native, childPid)) childPid else null
+        var verified: Int? = null
+        while (verified == null) {
+            val matches =
+                readProcessGroup(native.process.getpgid(childPid)) == childPid ||
+                    process
+                        .toHandle()
+                        .descendants()
+                        .anyMatch { descendant -> readProcessGroup(native.process.getpgid(descendant.pid().toInt())) == childPid }
+            if (matches || (!process.isAlive && isGroupAlive(native, childPid))) {
+                verified = childPid
+            } else if (!process.isAlive || System.nanoTime() >= deadline) {
+                break
+            } else {
+                LockSupport.parkNanos(POLL_STEP_NANOS)
             }
-            if (System.nanoTime() >= deadline) return null
-            LockSupport.parkNanos(POLL_STEP_NANOS)
         }
+        return verified
     }
 
     private fun snapshotTree(process: Process): List<ProcessHandle> {
