@@ -10,7 +10,8 @@ target_files:
   - "tests/consumers/kotlin-api/build.gradle"
 target_symbols:
   - "packagedConsumers"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Stable packaged consumer compatibility gates
@@ -68,5 +69,10 @@ Coordinator release gates remain operator work: fleet commit of the consumer fix
 ## Progress Evidence — `0.1.0` `:lockdown` packaged consumer
 - Added standalone packaged consumer fixture `tests/consumers/lockdown/` (`java-classpath`, `java-jpms`, `kotlin-api`) and `./gradlew :lockdownConsumerCheck` (`LockdownPackagedConsumerTest`, tagged `lockdown-consumer`), staging only `io.mazewall:mazewall-lockdown` and running across JDK 22 and JDK 25 with Kotlin 2.4.21.
 
+
+## Open Questions (2026-12-13)
+
+1. Now that standalone `:lockdown` is planned for retirement into `:enforcer` and `:integrations:koog` is dead, which exact packaged consumer matrix (`java-api` + `kotlin-api` against `:platform`/`:enforcer` on JDK 22 & 25) is the release gate for 0.1.0/0.2.0?
+2. Should `tests/consumers/lockdown/` and `:lockdownConsumerCheck` be retired alongside `:lockdown` rather than staged as a separate Maven artifact?
 ---
 <!-- id: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates  file: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md -->

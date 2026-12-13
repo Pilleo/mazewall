@@ -25,7 +25,8 @@ target_symbols:
   - "CiCachePolicyTest"
   - "ConfinedHelperLaneFunctionalTest"
   - "VerificationActionsTest"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Preserve full kernel coverage across baseline and confined CI lanes
@@ -60,3 +61,8 @@ See the [focused evidence and receipt provenance](../evidence/pr567-ci-fixture-c
 The initial full-incremental proposal 001 failed only on ktlint formatting in two `enforcer` Kotlin script lines. The whitespace-only correction passed focused `:enforcer:ktlintKotlinScriptCheck` and `ConfinedHelperLaneFunctionalTest`. Proposal 002 then completed the offline full build with configuration-cache problems set to fail: **BUILD SUCCESSFUL** in 30m25s, 248 actionable tasks (135 executed, 8 from cache, 105 up-to-date), configuration cache stored. The scoped 15-second prewarm setting applied only to `:enforcer:integrationTestFreshJvm`; the ordinary/private selector defaults and security profile were not changed. The executed integration tasks reported 244 tests / 2 skipped / 0 failures for `integrationTest` and 120 / 1 skipped / 0 failures for `integrationTestFreshJvm`. The full run includes cached and up-to-date results, so this is not an all-fresh test count.
 
 The local private-lane receipts remain 42 tests across the three complete classes, zero skipped/failures/errors; `/dev` and `/dev/null` shared device 108 and the `NO_XDEV` proc-fd case passed. This does not qualify the remote required private lane. PR run 43669767931 remains red, including 19/244 failures and 2 skipped in the ordinary core kernel lane, and the latest NVD HTTP 503 blocked a security scan after snapshot restoration. A fresh remote CI run satisfying both required kernel lanes and the security scan is pending; this issue remains OPEN. See the [focused evidence and full-gate receipt provenance](../evidence/pr567-ci-fixture-corrections-20261115.md).
+
+## Open Questions (2026-12-13)
+
+1. Should one fresh hosted UID 1001 CI run qualify both `BASELINE` and `CONFINED` lanes (`39b338d7c`, `ci.yml:563-671`) and archive `787`?
+2. Since `B4`–`B6` confined-helper work is deferred to Track 3–4, should `confined-helper-kernel` remain a blocking PR lane or become path-gated/scheduled?

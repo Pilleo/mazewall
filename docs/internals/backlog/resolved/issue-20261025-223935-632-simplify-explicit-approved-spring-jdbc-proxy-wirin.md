@@ -1,7 +1,7 @@
 ---
 title: "Simplify explicit approved Spring JDBC proxy wiring"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "integrations"
@@ -19,6 +19,7 @@ target_files:
 target_symbols:
   - "SpringOperationBinder"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Simplify explicit approved Spring JDBC proxy wiring
@@ -78,5 +79,9 @@ the complete Spring suite; no deferred review findings remain. Engineering work 
 complete locally; separate scoped PR/CI, operator integration and publication are
 not performed by this change. Keep the issue open until approved landing evidence.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commit `34bb6a89d`: simplified explicit JDBC proxy creation (`SpringOperationBinder.createJdbcProxy`) with strict `Proxy.isProxyClass` validation, verified by Spring unit and optional integration suites.
 ---
 <!-- id: issue-20261025-223935-632-simplify-explicit-approved-spring-jdbc-proxy-wirin  file: issue-20261025-223935-632-simplify-explicit-approved-spring-jdbc-proxy-wirin.md -->

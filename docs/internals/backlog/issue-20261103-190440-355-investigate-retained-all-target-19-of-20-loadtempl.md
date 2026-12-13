@@ -1,7 +1,7 @@
 ---
 title: "Investigate retained all-target 19-of-20 loadTemplate attribution"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -32,6 +32,7 @@ target_files:
 target_symbols:
   - "TierEAllTargetDaemonIntegrationTest"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate retained all-target 19-of-20 loadTemplate attribution
@@ -57,3 +58,7 @@ Controller readiness clarification: unchanged closed-gate polling already produc
 <!-- id: issue-20261103-190440-355-investigate-retained-all-target-19-of-20-loadtempl  file: issue-20261103-190440-355-investigate-retained-all-target-19-of-20-loadtempl.md -->
 
 **Current availability (2026-11-16):** The operator approved retiring only the consumed one-shot A4 LIVE task and its two dedicated Python resources. This supersedes the earlier “no cleanup authorized” limit solely for that narrow retirement; the live acquisition path is unavailable. Keep this issue open and preserve its historical failure evidence and original 20+20 requirement. `TierEA4DiagnosticReplay` and shared replay/provenance support remain. This retirement does not establish a cause, qualify G4, complete A4, or resolve A3; no follow-up live attempt is authorized. See [retirement issue 079](issue-20261116-072155-079-retire-consumed-tier-e-a4-one-shot-live-diagnostic.md).
+
+## Deferral (2026-12-13)
+
+- Privileged Tier-E A4 eBPF/JVMTI 19-of-20 `loadTemplate` attribution work (consumed one-shot live task already retired under `issue-079`) belongs to Track 3–4.

@@ -1,7 +1,7 @@
 ---
 title: "Bound interpreter self-profiling asset validation and dense readout cost"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -13,6 +13,7 @@ target_files:
 target_symbols:
   - "HotSpotAssets"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Bound interpreter self-profiling asset validation and dense readout cost
@@ -123,5 +124,9 @@ checked. Historical37,264report files rehash unchanged. Keep open for complete
 admission/dense public readout; no600promotion or bound/profile/native change. See
 [follow-up evidence](../../plans/2026-10-18-hotspot-public-raw-json-evidence.md).
 
+
+## Deferral (2026-12-13)
+
+- HotSpot-agentless `-Xint` self-profiling (`profiler/hotspot-agentless/`) belongs to Track 3–4 outside the active 0.1.0/0.2.0 stabilization scope.
 ---
 <!-- id: issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-  file: issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-.md -->

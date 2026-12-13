@@ -1,7 +1,7 @@
 ---
 title: "Security-oriented profiling"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -9,6 +9,7 @@ target_modules: []
 target_files: []
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Security-oriented profiling
@@ -23,5 +24,9 @@ Use MazeWall profiling to generate candidate worker policies, then verify them a
 4. Add negative tests: policies that only reflect observed behavior must fail the malicious-behavior probe.
 5. Run owning focused checks and the project completion gate.
 
+
+## Deferral (2026-12-13)
+
+- Future profiling-to-policy adversarial verification harness enhancement (Java4Shell roadmap P2 #18) is deferred past Track 1/2.
 ---
 <!-- id: issue-20261120-170412-295-security-oriented-profiling  file: issue-20261120-170412-295-security-oriented-profiling.md -->

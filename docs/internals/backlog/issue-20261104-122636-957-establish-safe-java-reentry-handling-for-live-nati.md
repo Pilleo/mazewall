@@ -1,7 +1,7 @@
 ---
 title: "Establish safe Java reentry handling for live native open snapshots"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -14,6 +14,7 @@ target_files:
 target_symbols:
   - "InvocationScope"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Establish safe Java reentry handling for live native open snapshots
@@ -243,5 +244,9 @@ serial-integration gate remain pending; this issue and all requirements stay ope
 2. Close installed-artifact, binding, syscall-route and deployed call-chain proof, including co-agent and hidden-upcall compatibility; unproved routes and incompatible participants remain unsupported.
 3. Discriminate actual JNI error and initialization paths, inherited hiding, stale, duplicate and wrong-thread witnesses, and refusal of incompatible co-agents. Preserve before-Java poisoning and no parent restoration, actual executed-original outcomes and explicit pre-original exceptions, native bounds, one-gate copy and lifetime, and failure and permission behavior. Final guard-chain, matching libinstrument artifact and genuine external-retransformation controls remain mandatory.
 
+
+## Deferral (2026-12-13)
+
+- Live native JVMTI C++ reentry handling (B2–B3/T4/T6 live-stack-scoping track) is deferred to Track 3–4.
 ---
 <!-- id: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati  file: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md -->

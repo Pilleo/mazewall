@@ -1,7 +1,7 @@
 ---
 title: "Investigate supervisor daemon EBADF during session cleanup"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -11,6 +11,7 @@ target_files:
 target_symbols:
   - "recordCleanup"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Investigate supervisor daemon EBADF during session cleanup
@@ -33,3 +34,7 @@ The controller accepted the bounded control-socket correction together with the 
 The daemon now retains the actual session and bounded original admission reservation; daemon-created verdict exchanges borrow the control socket, whose original connection is the sole closer. Connection-close Unknown remains counted against the same maximum without forcing first-error shutdown, preserving the accepted B4 cleanup channel; it is never Complete or replayed. Direct admission refusal leaves the caller owning the FD, and an unadmitted Active RunSession is refused. The previously failing peer-address integration and unchanged B4 terminal-close helper-retirement controls passed.
 
 Zero socket `NativeCloseFailure` EBADF matches in this run do not close this issue or establish individual listener/helper retirement. Three profiler shutdown ENOSYS occurrences and one eventfd EBADF in a mocked fixture remain unexplained; eventfd cause/retirement remain UNKNOWN and are tracked separately under [issue 677](issue-20261109-063230-677-retain-eventfd-completion-wakeup-ownership-after-c.md). Preserve prior failed packets, wrong-home incidents, and the historical docs source-guard 99.
+
+## Deferral (2026-12-13)
+
+- Bounded control-socket ownership fix landed in `03e70a754` (zero socket EBADF across the 4,579-case gate); the remaining B4/Tier-E per-listener native-retirement tail is deferred alongside `issue-677`.

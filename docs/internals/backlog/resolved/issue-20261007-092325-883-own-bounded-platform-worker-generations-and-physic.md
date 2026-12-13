@@ -1,7 +1,7 @@
 ---
 title: "Own bounded platform worker generations and physical invocation completion"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -32,6 +32,7 @@ target_files:
   - "docs/internals/designs/enforcer/containment-design.md"
 target_symbols: [ManagedRuntime, InProcessDomain, InvocationHandle, OwnedDomain, OwnedInvocation]
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Own bounded platform worker generations and physical invocation completion
@@ -118,5 +119,9 @@ as the refusal cause. `SupervisorInstallationLifetimeTest` covers that identity.
 - LIF-03 map release is wired for cleanup-successful retirement. A live repeated-recovery and classloader-reachability run was not added.
 - The held-body listener-failure barrier and fresh-JVM channel-loss qualification remain open.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commits `cead042e1` and `feab47a85`: Core C7 owned runtime along with review follow-ups (`LIF-01` `ContainmentFailure.kt`, `LIF-03` released-domain map cleanup, and `B-02` worker installation-health check and held-body failure handling), verified by `OwnedRuntimeTest`, `SupervisorInstallationLifetimeTest`, `GenerationLifecycleTest`, and `ContainmentViolationDetectorExtensibilityTest`.
 ---
 <!-- id: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic  file: issue-20261007-092325-883-own-bounded-platform-worker-generations-and-physic.md -->

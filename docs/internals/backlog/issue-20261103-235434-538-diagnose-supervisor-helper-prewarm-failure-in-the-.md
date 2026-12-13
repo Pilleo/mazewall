@@ -10,7 +10,8 @@ target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperPool.kt"
 target_symbols:
   - "prewarm"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose supervisor helper prewarm failure in the full native gate
@@ -21,5 +22,10 @@ BUILD-RUN, repository review 2026-11-04: the single current-tree full build fail
 **Needed:**
 1. Retain the original invocation log/XML and acquire per-helper launch, readiness, job-completion and cleanup evidence in a bounded focused reproduction. Distinguish startup scheduling/resource qualification from a lifecycle defect before changing code. Preserve fail-closed startup and physical cleanup; no blind retries, skipped case or deadline increase. Then add the discriminating regression and rerun owning checks and the complete gate.
 
+
+## Open Questions (2026-12-13)
+
+1. Should `538` (`OwnedScopingNativeTest` 13.3s prewarm timeout) be deduplicated/merged into `issue-20261109-054828-051`, since both fail at `SocketCleanup.await` inside `SocketHelperPool.prewarm`?
+2. Under a privileged `kernelCheck` run with per-helper spawn/ready/reap timestamps, is the >5s delay simply 4 concurrent JVM helper cold starts under parallel CI load (justifying raising the default prewarm timeout from 5s to 15s or lazy/serial prewarm) or a helper-reap stall?
 ---
 <!-- id: issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-  file: issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-.md -->

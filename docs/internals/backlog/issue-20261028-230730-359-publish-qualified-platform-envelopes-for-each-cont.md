@@ -9,7 +9,8 @@ target_modules: []
 target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainedExecutors.kt"
 target_symbols: []
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Publish qualified platform envelopes for each containment mode
@@ -42,5 +43,10 @@ reach it; no native failure on every untested platform is asserted.
 The first promotion tuple remains an operator decision. No native matrix or fallback
 relaxation was performed, and historical receipts retain their original scope.
 
+
+## Open Questions (2026-12-13)
+
+1. What is the exact first supported production deployment tuple (OS/kernel version, glibc floor e.g. >= 2.34 for `MazewallProcess`, JDK 22/25 vendor, `x86_64` vs `aarch64`, outer OCI seccomp profile) to publish in the compatibility matrix?
+2. Should the matrix cover only Track 0–2 promoted modes (`ProcessLockdown` presets, `ManagedRuntime`, `MazewallProcess`, `USER_NOTIF` profiler) and explicitly mark Portals ABI-8 / HotSpot-agentless as experimental/deferred?
 ---
 <!-- id: issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont  file: issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md -->

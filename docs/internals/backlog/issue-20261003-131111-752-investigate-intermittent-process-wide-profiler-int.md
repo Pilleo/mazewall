@@ -10,7 +10,8 @@ target_files:
   - "profiler/src/integrationTest/kotlin/io/mazewall/profiler/ProcessWideProfilerIntegrationTest.kt"
 target_symbols:
   - "ProcessWideProfilerIntegrationTest"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate intermittent process-wide profiler integration capture failure
@@ -168,5 +169,11 @@ The ordinary gate's rootful lane was skipped due to endpoint selection, independ
 of these errors. A separate configured rootful run subsequently passed 26 tests with
 zero skips; it does not resolve the endpoint-retirement investigation.
 
+
+## Open Questions (2026-12-13)
+
+1. In `mazewall-child-shutdown`, is `RealProcessLauncher.deleteIfExists` returning `ENOSYS` on `profiler.sock` because a permanent process-wide `SECCOMP_RET_USER_NOTIF` filter traps `unlinkat` on the shutdown-hook thread after the profiler daemon has already closed its listener FD?
+2. Should socket/directory cleanup for process-wide `USER_NOTIF` sessions run *before* daemon teardown (or be owned by the uncontained daemon/parent) so JVM shutdown hooks never invoke trapped `unlinkat` against a dead listener?
+3. Under a fresh privileged container `kernelCheck` run with the `:profiler` reliability fixes (`981`/`401`/`910`) in place, does the intermittent ACK `errno=32` / missed `/etc/hostname` failure in `ProcessWideProfilerIntegrationTest` still reproduce?
 ---
 <!-- id: issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int  file: issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md -->

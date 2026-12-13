@@ -1,7 +1,7 @@
 ---
 title: "Investigate AO SIGQUIT during monitored native verification and preserve no-replay recovery"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -12,6 +12,7 @@ target_files:
   - "docs/superpowers/plans/2026-10-09-opencode-v1-zed-continuation.md"
 target_symbols: ["DiagnosticTriageRunner", "captureThreadDump"]
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Investigate AO SIGQUIT during monitored native verification and preserve no-replay recovery
@@ -40,5 +41,9 @@ Pinned AO v0.13.5 daemon received SIGQUIT with sigcode0 during the full scanner 
   path regression; the current test should not indiscriminately attach to host
   processes merely to verify JSON keys. This remains a separate scoped issue.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commit `a676cd039`: removed ambient `jcmd`/`ProcessHandle.allProcesses()` thread-dump attachment in `DiagnosticTriageRunner.kt`, replacing it with in-process `SelfThreadSnapshot().capture()` enforced by ArchUnit (`DiagnosticTriageRunnerTest`).
 ---
 <!-- id: issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver  file: issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver.md -->

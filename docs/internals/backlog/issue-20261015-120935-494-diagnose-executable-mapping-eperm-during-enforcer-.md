@@ -10,7 +10,8 @@ target_files:
   - "enforcer/src/test/kotlin/io/mazewall/enforcer/SandboxDispatcherCacheTest.kt"
 target_symbols:
   - "SandboxDispatcher"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose executable mapping EPERM during enforcer worker completion
@@ -132,5 +133,10 @@ and strict arbitrary-JVM safety unproved, with protection assertions unchanged.
 callable/installing-policy evidence or an independently justified disposition of
 that unknown; do not downgrade or archive it based on these passing controls.
 
+
+## Open Questions (2026-12-13)
+
+1. Given that all four reproducible causes (`102`, `259`, `923`, `444`) are fixed (`49da8dcff`) and `NATIVE_IMAGE`-on-HotSpot late CodeHeap expansion is documented as a substrate limitation (`containment-design.md:234-246`), can we close `494` as resolved-by-children rather than keeping a non-reproducible historical `hs_err` open at `HIGH`?
+2. Or should we run one fresh containerized stress pass of `MmapProtectionTest` / `SandboxDispatcherCacheTest` on GraalVM 25 + OpenJDK 25 as final closure evidence?
 ---
 <!-- id: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-  file: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-.md -->

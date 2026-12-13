@@ -1,7 +1,7 @@
 ---
 title: "Diagnose EPERM executable mmap crashing iterative profiler task JVM"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -11,6 +11,7 @@ target_files:
 target_symbols:
   - "IterativeTaskExecutor"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose EPERM executable mmap crashing iterative profiler task JVM
@@ -38,5 +39,9 @@ Guidance explicitly records late thread-local JNI allocation limitations. Passin
 checks do not reproduce the original fatal JVMCI cache context or make strict
 NATIVE_IMAGE-on-HotSpot universally safe. Final repository acceptance remains open.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commit `92ecdeb39`: fixed the relative-path NIO fixture selecting `NATIVE_IMAGE` on live HotSpot/JVMCI (21/21 focused tests + ratchet/hooks green). Broader HotSpot `NATIVE_IMAGE` CodeHeap expansion behavior remains tracked in `issue-20261015-120935-494`.
 ---
 <!-- id: issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-  file: issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Explain reviewed integration policy changes without automatic approval"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -10,6 +10,7 @@ target_files:
   - "profiler/src/tooling/kotlin/io/mazewall/profiler/tools/PolicyDiff.kt"
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Explain reviewed integration policy changes without automatic approval
@@ -35,5 +36,9 @@ Approved pitch Task6: bounded2MiB operation-document comparison using existing c
 Open pending managed landing. Local profiling does not qualify real-data approval,
 remote release provenance or future-path coverage.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commits `a08cb403f` and `8630fc7b8`: `PolicyDiff.kt` (`profiler/src/tooling/kotlin/io/mazewall/profiler/tools/PolicyDiff.kt`) explains reviewed integration policy deltas without auto-approval, verified by CLI/host checks.
 ---
 <!-- id: issue-20261029-112338-046-explain-reviewed-integration-policy-changes-withou  file: issue-20261029-112338-046-explain-reviewed-integration-policy-changes-withou.md -->

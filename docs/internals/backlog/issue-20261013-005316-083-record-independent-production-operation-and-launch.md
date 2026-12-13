@@ -1,7 +1,7 @@
 ---
 title: "Record independent production operation and launch authority"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "integrations"
@@ -10,6 +10,7 @@ target_files:
   - "docs/internals/reviews/2026-10-12-integration-contract-completion.md"
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Record independent production operation and launch authority
@@ -22,5 +23,9 @@ Local P617 acceptance covers known fixtures and owned test cgroups only. Final r
 
 **Acceptance:** A named independent reviewer supplies an exact implementation/member/origin/resource decision; the operator explicitly owns launch preparation and the actual delegated cgroup. Unknown or mismatching identities reject before body entry. Test-fixture approval is never promoted to production authority. This is a release prerequisite, not a blocker for accurately labeled local demonstrations.
 
+
+## Deferral (2026-12-13)
+
+- External operator/reviewer governance gate for the superseded Oct-2026 `P617` Portal + delegated-cgroup release candidate; out of scope for Track 0–2.
 ---
 <!-- id: issue-20261013-005316-083-record-independent-production-operation-and-launch  file: issue-20261013-005316-083-record-independent-production-operation-and-launch.md -->

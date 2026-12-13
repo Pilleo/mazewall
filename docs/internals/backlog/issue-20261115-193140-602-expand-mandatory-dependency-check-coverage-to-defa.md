@@ -18,7 +18,8 @@ target_files:
 target_symbols:
   - "dependencyCheckAnalyze"
   - "dependencyCheckSdk"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Expand mandatory Dependency-Check coverage to default SDK production dependencies
@@ -41,5 +42,10 @@ Keep the mandatory consumer keyless and read-only, gated by the existing trusted
 
 **Follow-up checkpoint (2026-11-16):** Local focused Enforcer verification passed both earlier CI-failing methods, all 209 tests in the class, and test lint; this is independent of SCA and does not replace fresh CI. In CI run `43771830610`, Security job `132989220151` verified the trusted database at `22:55:02Z`; its `last.checked` value was `19:06:34Z` (age 3h48, within the four-hour policy). Six owner analyses succeeded, then Codegen Yarn Audit failed at `22:55:46Z` with observed label `YARN_PACKAGE_JSON_MISSING` and a `NoSuchFileException` naming the basename `package.json` in Yarn context. The observer did not establish an exact resolved path or HTTP status. No seventh report was produced, so the SDK scan remains unqualified; the actual cause and a complete seven-report CI result are pending under [issue 225](issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe.md). The temporary observer and its workflow/policy wiring were removed after that one observation; its synthetic controls do not prove the real cause. Core CI for this run remains pending, tracked in [issue 725](issue-20261115-220004-725-separate-confined-helper-drain-observations-from-p.md). The trusted four-hour gate and all scan checks remain in force; no 24-hour relaxation, Yarn exception, or SDK-wide clearance is approved.
 
+
+## Open Questions (2026-12-13)
+
+1. Once one hosted `security-check` run produces all owner reports (with approved `:portals:codegen` Yarn Audit disablement at `build.gradle.kts:424`), can `602` be archived?
+2. Should `ownerPaths` (`build.gradle.kts:390`) and `ci.yml:459` drop `:lockdown` in Track 0's `:lockdown`-retirement commit?
 ---
 <!-- id: issue-20261115-193140-602-expand-mandatory-dependency-check-coverage-to-defa  file: issue-20261115-193140-602-expand-mandatory-dependency-check-coverage-to-defa.md -->

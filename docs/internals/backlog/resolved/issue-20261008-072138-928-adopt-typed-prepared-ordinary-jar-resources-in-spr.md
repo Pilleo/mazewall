@@ -1,7 +1,7 @@
 ---
 title: "Adopt typed prepared ordinary-JAR resources in Spring and prove native JDBC lifecycle"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "spring-integration"
@@ -9,6 +9,7 @@ target_modules: [":integrations:spring:mazewall-spring-boot", ":integrations:spr
 target_files: ["integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/DomainLifecycle.java", "integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/SpringOperationBinder.java", "tests/consumers/spring-jdbc/src/main/java/consumer/spring/NativeJdbcConsumer.java"]
 target_symbols: ["DomainLifecycle", "SpringOperationBinder"]
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Adopt typed prepared ordinary-JAR resources in Spring and prove native JDBC lifecycle
@@ -70,5 +71,9 @@ dependencies and the thin starter's basic Boot dependency, outside core/Portal. 
 stays consumer/test-only. Coordinator adds index row/count and starter include; issue
 stays open pending independent review and remaining combined-release acceptance.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commits `2ddaa8c70`, `898438373`, and `fa6918a95`: production Spring binding enforces typed `PreparedOperationResources` (`SpringOperationBinder.java`, `DomainLifecycle.java`), metadata-only fallback removed, and I1/I2 review fixes merged.
 ---
 <!-- id: issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr  file: issue-20261008-072138-928-adopt-typed-prepared-ordinary-jar-resources-in-spr.md -->

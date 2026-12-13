@@ -46,7 +46,8 @@ target_files:
   - "src/test/kotlin/io/mazewall/testing/containers/ContainerizedTestRunnerOwnershipTest.kt"
   - "exploits/test_web_demo.py"
 target_symbols: []
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Fix cold Spring verification and reduce CI cache churn
@@ -150,5 +151,10 @@ change does not copy the host Gradle home into the privileged container. Local C
 task-output cache measured4MiB versus2.6GiB for the whole home; hosted size/savings
 remain qualification evidence rather than a promised bound.
 
+
+## Open Questions (2026-12-13)
+
+1. Can `764` be archived now that `fe4d42fa4`/`f5ebc4c5c`/`fec020bfe` merged, or does it require one fresh hosted CI timing comparison first?
+2. Should Track 0 pursue host-to-container Gradle task-output cache sharing beyond the local `KernelEnvironmentFingerprint` UP-TO-DATE mechanism?
 ---
 <!-- id: issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c  file: issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c.md -->

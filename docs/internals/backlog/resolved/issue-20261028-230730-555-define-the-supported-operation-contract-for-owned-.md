@@ -1,7 +1,7 @@
 ---
 title: "Define the supported operation contract for owned runtime integrations"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "integrations"
@@ -10,6 +10,7 @@ target_files:
   - "integrations/spring/mazewall-spring-boot/README.md"
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Define the supported operation contract for owned runtime integrations
@@ -42,5 +43,9 @@ does not retain worker dependencies. `OwnerBoundDomainLifecycleTest` already
 holds a worker, withholds the Spring callback, and keeps the owner alive across
 context close. Coordinator publication is not this issue.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commits `56dfd1f56` and `feab47a85`: supported operation lifecycle, retired-generation drop (`LIF-03`), and phase-timeout dependency contract (`SPR-02`) documented in `integrations/spring/mazewall-spring-boot/README.md`, `S1-S2-contract.md`, and `S3-contract.md`, backed by `OwnerBoundDomainLifecycleTest`.
 ---
 <!-- id: issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-  file: issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md -->

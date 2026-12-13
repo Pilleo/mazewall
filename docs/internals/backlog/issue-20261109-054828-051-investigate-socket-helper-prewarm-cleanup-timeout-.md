@@ -18,7 +18,8 @@ target_files:
 target_symbols:
   - "SocketHelperPool"
   - "SocketCleanup"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate socket helper prewarm cleanup timeout during process spawn
@@ -39,3 +40,8 @@ Investigate the retained helper prewarm cleanup timeout observed in the failed 3
 ### Conditional full-build checkpoint — 2026-11-12
 
 The [current full-build report](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/issue338-full-gate-detailed-report002.md) records a successful full build with 4,672 cases, 45 skips and no failures or errors; unit instruction coverage was 80,145/97,726 (82.009905%) and combined coverage was 80,572/97,726 (82.446841%). The owning FreshJvm task used the approved 15,000 ms configuration; full-run supervisor propagation was not sampled. The ordinary five-second default, issue 051 startup cause and default reliability remain unqualified. Three shutdown socket exceptions and three suppressed directory exceptions leave issue 752 resource retirement Unknown. Issues 051, 338 and 569 remain open: pre-typed raw/token ownership, VM and arena gaps, canonical dispatcher and custody limits remain; B5 helper capture requires its next preimplementation review. This conditional checkpoint does not close B5 or the wider roadmap. Earlier pending statements describe their historical checkpoints and are superseded only as to this full-build result.
+
+## Open Questions (2026-12-13)
+
+1. Should `issue-20261103-235434-538` be merged into `051` as a single prewarm timeout tracking item?
+2. Under a privileged `kernelCheck` run with per-helper spawn/ready/reap timestamps, is raising the default `SocketHelperPool.prewarm` timeout from 5s to 15s (currently opt-in via `mazewall.supervisor.prewarmTimeoutMillis`) or serial/lazy prewarm the right permanent fix?

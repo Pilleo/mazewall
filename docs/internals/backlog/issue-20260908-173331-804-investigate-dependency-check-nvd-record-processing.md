@@ -17,7 +17,8 @@ target_files:
   - "docs/internals/designs/core/testing-strategy.md"
 target_symbols:
   - "Run Security Check"
-open_questions: false
+open_questions: true
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate Dependency-Check NVD record processing failure
@@ -69,5 +70,10 @@ Keep this item open with the linked
 Use only eligible ordinary CI runs; do not trigger artificial runs, delete shared
 caches, or start a future-window watcher to obtain the remaining evidence.
 
+
+## Open Questions (2026-12-13)
+
+- Dependency-Check 13.0.0 warm-reuse + default-branch recovery (`ac2c987c3`, `aad6f4f2a`) already merged in PR #554/#555.
+1. Is existing PR #555 warm-reuse + default-branch recovery sufficient to archive `804`, or must it stay open until an ordinary `master` CI run observes a 240-min warm-cache skip?
 ---
 <!-- id: issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing  file: issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md -->

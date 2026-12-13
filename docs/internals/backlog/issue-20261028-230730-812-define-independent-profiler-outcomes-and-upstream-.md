@@ -1,7 +1,7 @@
 ---
 title: "Define independent profiler outcomes and upstream maintenance budget"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -10,6 +10,7 @@ target_files:
   - "profiler/HOTSPOT_AGENTLESS.md"
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Define independent profiler outcomes and upstream maintenance budget
@@ -37,5 +38,9 @@ is not native or Kubernetes persistence acceptance. Current definition-accountin
 work and its original-attachment qualification remain with issue042. No second engine,
 native run or external-release status is inferred by this review.
 
+
+## Deferral (2026-12-13)
+
+- HotSpot-agentless upstream overlay maintenance budget and stop criteria (`profiler/HOTSPOT_AGENTLESS.md`) belong to Track 3–4 outside the active 0.1.0/0.2.0 scope.
 ---
 <!-- id: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-  file: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md -->

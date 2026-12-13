@@ -1,7 +1,7 @@
 ---
 title: "Qualify mounted virtual thread identity and logical scope"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -16,6 +16,7 @@ target_files:
 target_symbols:
   - "Scope"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Qualify mounted virtual thread identity and logical scope
@@ -32,5 +33,9 @@ Pinned JavaThread source resolves/replaces OopHandle values; later reads do not
 identify an earlier event. Keep production logical-scope promotion blocked. See
 [evidence](../../plans/2026-10-05-hotspot-loom-evidence.md).
 
+
+## Deferral (2026-12-13)
+
+- HotSpot-agentless mounted virtual-thread identity (`profiler/hotspot-agentless/`, `experiments/hotspot-agentless/`) belongs to Track 3–4 outside the active 0.1.0/0.2.0 scope.
 ---
 <!-- id: issue-20261005-193139-727-qualify-mounted-virtual-thread-identity-and-logica  file: issue-20261005-193139-727-qualify-mounted-virtual-thread-identity-and-logica.md -->

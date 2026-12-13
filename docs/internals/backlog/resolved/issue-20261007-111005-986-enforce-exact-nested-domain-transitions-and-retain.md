@@ -1,7 +1,7 @@
 ---
 title: "Enforce exact nested domain transitions and retain observed invocation failure"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -34,6 +34,7 @@ target_files:
   - "tests/consumers/java-api/src/callable/java/consumer/UncastCallable.java"
 target_symbols: [Mazewall, ExecutionTransitionGuard, InvocationEvidence, RuntimeWorkerContext]
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Enforce exact nested domain transitions and retain observed invocation failure
@@ -84,5 +85,9 @@ caught fatal, and a later ordinary failure.
 
 Fresh native qualification was not run. Framework-specific bridges remain their own gates.
 
+
+## Resolution (2026-12-13)
+
+- Landed in commits `331c80117` and `feab47a85`: Core C8/C9 transition guard (`OwnedInvocation.kt`, `ManagedRuntime.kt`) and `LIF-02` nested `Error` retention/quarantine, verified by `OwnedRuntimeTest` and packaged consumer pins.
 ---
 <!-- id: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain  file: issue-20261007-111005-986-enforce-exact-nested-domain-transitions-and-retain.md -->

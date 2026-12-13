@@ -1,7 +1,7 @@
 ---
 title: "Require complete class-lifetime coverage before native canonical-cache admission"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -15,6 +15,7 @@ target_symbols:
    - "CanonicalContext"
    - "remember_canonical_context"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Require complete class-lifetime coverage before native canonical-cache admission
@@ -73,5 +74,9 @@ remains implemented; the residual is retained raw-key reuse after copying. The
 is not reopened. Active/resolved reconciliation found no narrower active owner;
 replacement-generation correctness remains its existing separate issue.
 
+
+## Deferral (2026-12-13)
+
+- Optional Tier-E JVMTI C++ `agent.cpp` canonical-cache class-lifetime guard belongs to Track 3–4.
 ---
 <!-- id: issue-20261105-183230-840-require-complete-class-lifetime-coverage-before-na  file: issue-20261105-183230-840-require-complete-class-lifetime-coverage-before-na.md -->
