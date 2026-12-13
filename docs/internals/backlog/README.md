@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 256 | *Total Resolved Issues:* 1004
+*Total Active Issues:* 255 | *Total Resolved Issues:* 1005
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -721,7 +721,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c](issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c.md) | Preserve Tier E resource ownership until cleanup completes | high | profiler |
 | [issue-20260926-121456-910-bound-user-notif-session-evidence-retention](issue-20260926-121456-910-bound-user-notif-session-evidence-retention.md) | Bound USER_NOTIF session evidence retention | high | profiler |
 | Archived [issue-20260926-121505-981-cancel-profiling-workloads-when-the-calling-thread](resolved/issue-20260926-121505-981-cancel-profiling-workloads-when-the-calling-thread.md) (resolved 2026-12-13) | Cancel profiling workloads when the calling thread is interrupted | high | profiler |
-| [issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-](issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-.md) | Make profiler listener startup and native cleanup exception-safe | medium | profiler |
+| Archived [issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-](resolved/issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-.md) (resolved 2026-12-13) | Make profiler listener startup and native cleanup exception-safe | medium | profiler |
 | [issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop](issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop.md) | Integrate a production-owned Tier E collector loop | high | profiler |
 | [issue-20260919-120622-331-establish-allocation-safe-evidence-for-remaining-t](issue-20260919-120622-331-establish-allocation-safe-evidence-for-remaining-t.md) | Establish allocation-safe Tier E evidence | high | profiler |
 | [issue-20260919-222031-545-evaluate-tier-e-scoped-tracepoint-attachment-after](issue-20260919-222031-545-evaluate-tier-e-scoped-tracepoint-attachment-after.md) | Evaluate Tier E scoped tracepoint attachment | high | profiler |

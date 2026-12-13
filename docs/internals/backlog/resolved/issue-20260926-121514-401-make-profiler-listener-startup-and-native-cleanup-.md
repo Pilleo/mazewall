@@ -1,7 +1,7 @@
 ---
 title: "Make profiler listener startup and native cleanup exception-safe"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -53,6 +53,12 @@ session-level fatal ownership was fixed, but listener startup/fatal cleanup stil
 transactional arena ownership and independent cleanup attempts. Coordinate the existing narrow
 seams with new PN05-06 handshake-failure propagation. Assert original fatal/suppressed identity
 and no body readiness on failed startup; reader termination alone is insufficient.
+
+## Resolution (2026-12-13)
+- Added `internal data class ListenerStartupHooks` (`openArena`, `closeArena`, `createInputStream`, `startThread`) and idempotent `arenaClosed` / `arenaCleanupOutcome` tracking (`closeArenaOnce`) in `profiler/src/main/kotlin/io/mazewall/profiler/internal/ProfilerTraceListener.kt`, folded into `cleanupOutcome`.
+- Made `ProfilerTraceListener.start(reportStartup)` transactional with non-blocking readiness gating so `Ready` is never emitted if startup fails, and `rollbackFailedStart` rolls back `eventQueue`, `arena`, `socketFd` (`retryableOwnership` preserved on pre-dispatch errors), and any started reader thread while preserving primary throwable identity.
+- Isolated worker resource cleanup (`cleanupReaderResources`) and guaranteed `workerTerminatedLatch.countDown()` executes unconditionally before propagating any fatal `Error` in `runReaderWorker`.
+- Added 4 deterministic TDD tests in `profiler/src/test/kotlin/io/mazewall/profiler/internal/ProfilerTraceListenerTest.kt` and verified with `./gradlew :profiler:test --tests io.mazewall.profiler.internal.ProfilerTraceListenerTest :profiler:ktlintCheck :profiler:detektMain :profiler:checkKotlinAbi --console=plain` (`BUILD SUCCESSFUL`).
 
 ---
 <!-- id: issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-  file: issue-20260926-121514-401-make-profiler-listener-startup-and-native-cleanup-.md -->

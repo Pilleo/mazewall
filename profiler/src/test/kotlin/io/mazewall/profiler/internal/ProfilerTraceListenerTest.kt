@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.MockNativeFileSystem
 import io.mazewall.enforcer.api.MockNativeMemory
 import io.mazewall.ffi.memory.*
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.networking.SeccompListenerStartup
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -12,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.native.*
 import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.EbpfLoad
@@ -32,6 +34,10 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class ProfilerTraceListenerTest {
     @Test
@@ -879,5 +885,262 @@ class ProfilerTraceListenerTest {
             // Verify the native file system close was called exactly once
             assertEquals(1, closeCount.get())
         }
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start rolls back arena and socket when createInputStream fails with exception or error`() {
+        val failures = listOf(IllegalStateException("stream init boom"), OutOfMemoryError("stream oom"))
+        failures.forEachIndexed { index, boom ->
+            val arenaCloses = AtomicInteger(0)
+            val socketCloses = AtomicInteger(0)
+            val threadStarts = AtomicInteger(0)
+            val startups = mutableListOf<SeccompListenerStartup>()
+            val native = MockNativeEngine(
+                fileSystem = object : MockNativeFileSystem() {
+                    override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        socketCloses.incrementAndGet()
+                        return LinuxNative.SyscallResult.Success(0L)
+                    }
+                },
+            )
+            val listener = ProfilerTraceListener(
+                socketFd = TestFileDescriptors.replace(315 + index),
+                accumulatedLogs = mutableListOf(),
+                stackTracesMap = null,
+                pathCache = mutableMapOf(),
+                threadFor = { null },
+                native = native,
+                startupHooks = ListenerStartupHooks(
+                    closeArena = { arena ->
+                        arenaCloses.incrementAndGet()
+                        arena.close()
+                    },
+                    createInputStream = { _, _, _ -> throw boom },
+                    startThread = { name, task ->
+                        threadStarts.incrementAndGet()
+                        Thread(task, name)
+                    },
+                ),
+            )
+
+            val thrown = assertFailsWith<Throwable> {
+                listener.start { startups += it }
+            }
+
+            assertSame(boom, thrown)
+            assertEquals(1, arenaCloses.get(), "Allocated arena must be closed once on input-stream startup failure")
+            assertEquals(0, threadStarts.get(), "No reader or collector threads may start after stream failure")
+            assertEquals(1, socketCloses.get(), "Socket must be rolled back once on input-stream startup failure")
+            val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
+            assertSame(boom, failedStartup.cause)
+            listener.close()
+            assertEquals(1, arenaCloses.get(), "Subsequent close must never double-close arena")
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start rolls back arena and socket when reader thread startup throws`() {
+        val arenaCloses = AtomicInteger(0)
+        val socketCloses = AtomicInteger(0)
+        val threadAttempts = AtomicInteger(0)
+        val startups = mutableListOf<SeccompListenerStartup>()
+        val boom = OutOfMemoryError("unable to allocate reader pthread")
+        val native = MockNativeEngine(
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    socketCloses.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(317),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { _, _ ->
+                    threadAttempts.incrementAndGet()
+                    throw boom
+                },
+            ),
+        )
+
+        val thrown = assertFailsWith<OutOfMemoryError> {
+            listener.start { startups += it }
+        }
+
+        assertSame(boom, thrown)
+        assertEquals(1, threadAttempts.get(), "Collector thread must never be attempted if reader thread fails")
+        assertEquals(1, arenaCloses.get())
+        assertEquals(1, socketCloses.get())
+        val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
+        assertSame(boom, failedStartup.cause)
+        listener.close()
+        assertEquals(1, arenaCloses.get())
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start retires started reader, arena, and socket when collector thread startup throws`() {
+        val arenaCloses = AtomicInteger(0)
+        val socketCloses = AtomicInteger(0)
+        val readerEntered = CountDownLatch(1)
+        val releaseReader = CountDownLatch(1)
+        val startups = mutableListOf<SeccompListenerStartup>()
+        val startedReader = AtomicReference<Thread>()
+        val boom = IllegalStateException("collector thread creation failed")
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                private var handshake = false
+
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (!handshake) {
+                        handshake = true
+                        buf.writeByte(0, 0xAC.toByte())
+                        return LinuxNative.SyscallResult.Success(1L)
+                    }
+                    readerEntered.countDown()
+                    releaseReader.await(5, TimeUnit.SECONDS)
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    releaseReader.countDown()
+                    return LinuxNative.SyscallResult.Success(count)
+                }
+            },
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    socketCloses.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(318),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { threadName, task ->
+                    if (threadName.startsWith("trace-collector-")) {
+                        assertTrue(readerEntered.await(2, TimeUnit.SECONDS))
+                        throw boom
+                    }
+                    Thread(task, threadName).apply {
+                        isDaemon = true
+                        start()
+                        startedReader.set(this)
+                    }
+                },
+            ),
+        )
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            listener.start { startups += it }
+        }
+
+        assertSame(boom, thrown)
+        assertTrue(listener.workerTerminatedLatch.await(2, TimeUnit.SECONDS), "Rollback must stop and join started reader thread")
+        assertFalse(startedReader.get()!!.isAlive, "Reader thread must not remain orphaned after collector failure")
+        assertEquals(1, arenaCloses.get())
+        assertEquals(1, socketCloses.get())
+        assertTrue(startups.none { it is SeccompListenerStartup.Ready })
+    }
+
+    @Test
+    @Timeout(10)
+    fun `worker finally closes arena and signals termination latch even if socket close throws fatal error`() {
+        val arenaCloses = AtomicInteger(0)
+        val fatal = AssertionError("fatal socket close failure")
+        val uncaught = AtomicReference<Throwable>()
+        val uncaughtLatch = CountDownLatch(1)
+        val readerThread = AtomicReference<Thread>()
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                private var reads = 0
+
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    if (reads++ == 0) {
+                        buf.writeByte(0, 0xAC.toByte())
+                        LinuxNative.SyscallResult.Success(1L)
+                    } else {
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+            },
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    throw fatal
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(319),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { threadName, task ->
+                    Thread(task, threadName).apply {
+                        isDaemon = true
+                        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, t ->
+                            uncaught.set(t)
+                            uncaughtLatch.countDown()
+                        }
+                        if (threadName.startsWith("trace-listener-")) {
+                            readerThread.set(this)
+                        }
+                        start()
+                    }
+                },
+            ),
+        )
+        val startup = java.util.concurrent.CompletableFuture<SeccompListenerStartup>()
+        listener.start { startup.complete(it) }
+        assertEquals(SeccompListenerStartup.Ready, startup.get(2, TimeUnit.SECONDS))
+        assertTrue(
+            listener.workerTerminatedLatch.await(2, TimeUnit.SECONDS),
+            "workerTerminatedLatch must still be signaled after fatal socket close error",
+        )
+        assertTrue(listener.collectorTerminatedLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, arenaCloses.get(), "NativeArena must still be closed once even after fatal socket close error")
+        readerThread.get()!!.join(2_000)
+        assertTrue(uncaughtLatch.await(2, TimeUnit.SECONDS))
+        assertSame(fatal, uncaught.get())
+        val outcome = assertIs<SeccompCleanupOutcome.Incomplete>(listener.cleanupOutcome)
+        assertTrue(outcome.failures.any { (it as Throwable) === fatal || it.cause === fatal })
     }
 }
