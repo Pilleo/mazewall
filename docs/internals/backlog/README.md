@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 258 | *Total Resolved Issues:* 1002
+*Total Active Issues:* 257 | *Total Resolved Issues:* 1003
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -235,7 +235,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261120-170313-197-portal-process-isolation](resolved/issue-20261120-170313-197-portal-process-isolation.md) | Portal process isolation (resolved 2026-12-03) | high | portal-runtime |
 | [issue-20261120-170312-895-reliable-no-exec-protection](issue-20261120-170312-895-reliable-no-exec-protection.md) | Reliable no-exec protection | high | enforcer |
 | [issue-20261120-165855-557-verified-process-wide-seccomp](issue-20261120-165855-557-verified-process-wide-seccomp.md) | Verified process-wide Seccomp | high | enforcer |
-| [issue-20261120-151800-504](issue-20261120-151800-504-investigate-threadcloneinspector-ignoring-inspecti.md) | Investigate ThreadCloneInspector ignoring InspectionContext.allowNonThreadClone on default-ALLOW policies | low | core |
+| Archived [issue-20261120-151800-504](resolved/issue-20261120-151800-504-investigate-threadcloneinspector-ignoring-inspecti.md) (resolved 2026-12-13) | Investigate ThreadCloneInspector ignoring InspectionContext.allowNonThreadClone on default-ALLOW policies | low | core |
 | Archived [issue-20261120-151800-231](resolved/issue-20261120-151800-231-add-jpms-module-info-sources-javadoc-jars-lockdown.md) | Add JPMS module-info, sources/javadoc JARs, lockdown virtual-thread error message, and complete 5-syscall plus NATIVE_IMAGE kernel tests (resolved 2026-11-21) | medium | core |
 | Archived [issue-20261120-151759-970](resolved/issue-20261120-151759-970-make-processfilterinstaller-active-denied-syscall-.md) | Make ProcessFilterInstaller active denied-syscall self-verification opt-in so production startup is safe under strict outer seccomp and IDS (resolved 2026-11-21) | high | core |
 | Archived [issue-20261120-151750-281](resolved/issue-20261120-151750-281-declare-linker-option-firstvariadicarg-1-on-variad.md) | Declare Linker.Option.firstVariadicArg(1) on variadic syscall and prctl FFM downcalls (resolved 2026-11-21) | high | core |

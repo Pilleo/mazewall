@@ -127,13 +127,18 @@ internal class ThreadCloneInspector : SyscallInspector {
         if (arch.clone < 0) return emptyList()
 
         val nr = arch.clone
+        val effectiveAction = context.resolveEffectiveAction(nr)
+        if (effectiveAction == SeccompAction.ACT_ALLOW) {
+            return emptyList()
+        }
+
         return listOf(
             SyscallInspection(
                 syscallNumber = nr,
                 argument = SyscallArgument.FIRST,
                 check = ArgCheck.MaskEquals(CLONE_THREAD, CLONE_THREAD),
                 ifMatched = SeccompAction.ACT_ALLOW, // Bypass supervisor for JVM threads
-                ifNotMatched = context.resolveEffectiveAction(nr),
+                ifNotMatched = effectiveAction,
             ),
         )
     }
