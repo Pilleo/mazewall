@@ -223,6 +223,24 @@ val integrationTest =
         maxParallelForks = 1
     }
 
+if (mazewallKernelLane == "CONFINED") {
+    tasks.register<Test>("integrationTestConfined") {
+        configureEnforcerIntegrationPrerequisites()
+        description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
+        filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
+        val confinedResults = layout.buildDirectory.dir("test-results/integrationTestConfined")
+        reports.junitXml.outputLocation.set(confinedResults)
+        binaryResultsDirectory.set(confinedResults.map { it.dir("binary") })
+        reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/integrationTestConfined"))
+        outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
+        useJUnitPlatform {
+            excludeTags("needs-fresh-jvm")
+        }
+        forkEvery = 0
+        maxParallelForks = 1
+    }
+}
+
 val integrationTestFreshJvm =
     tasks.register<Test>("integrationTestFreshJvm") {
         configureEnforcerIntegrationPrerequisites()

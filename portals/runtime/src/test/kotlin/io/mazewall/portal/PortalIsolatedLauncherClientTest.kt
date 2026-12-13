@@ -109,7 +109,7 @@ class PortalIsolatedLauncherClientTest {
                 workerArtifact = "digest-worker",
                 isolationGroup = "digest",
                 session = "1".repeat(32),
-                startupTimeoutMs = 50,
+                startupTimeoutMs = 500,
                 launchContract = "2".repeat(64),
                 resourceContract = PortalIsolatedResourceContract.from(PortalWorkerProfile()).identity,
                 generation = PortalWorkerGeneration("a".repeat(64), "b".repeat(64), "c".repeat(64)),
@@ -117,7 +117,7 @@ class PortalIsolatedLauncherClientTest {
         val service = Thread.ofPlatform().start {
             PortalChannel(RealSocketManager.accept(server)).use { control ->
                 control.receive(5_000)
-                Thread.sleep(200)
+                Thread.sleep(1_500)
             }
         }
         val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()

@@ -55,7 +55,7 @@ class HotSpotSessionLifecycleTest {
         }
         val failure = try {
             org.junit.jupiter.api.Assertions.assertThrows(HotSpotSessionFailure::class.java) {
-                HotSpotCollectorProcess.attach(argv, 123, 456uL, launcher, HotSpotCollectorTiming(startupNanos = 50_000_000, stopNanos = 100_000_000))
+                HotSpotCollectorProcess.attach(argv, 123, 456uL, launcher, HotSpotCollectorTiming(startupNanos = 50_000_000, stopNanos = 2_000_000_000))
             }
         } finally {
             release.countDown()

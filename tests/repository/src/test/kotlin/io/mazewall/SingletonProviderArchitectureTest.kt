@@ -3,14 +3,44 @@ package io.mazewall.enforcer.api
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
+import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.LocationProvider
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
-@AnalyzeClasses(packages = ["io.mazewall"], importOptions = [ImportOption.DoNotIncludeTests::class])
+class RepositoryCompiledTestOutputs : ImportOption {
+    override fun includes(location: Location): Boolean =
+        listOf("/classes/kotlin/test/", "/classes/java/test/", "/test-classes/")
+            .none(location::contains)
+}
+
+class AllProductionModuleLocations : LocationProvider {
+    override fun get(type: Class<*>): Set<Location> {
+        val representatives =
+            listOf(
+                "io.mazewall.enforcer.api.ContainedExecutors",
+                "io.mazewall.platform.native.LinuxNative",
+                "io.mazewall.profiler.api.Profiler",
+                "io.mazewall.portal.ProcessBroker",
+                "io.mazewall.portal.worker.PortalWorkerMain",
+                "io.mazewall.portal.codegen.PortalStubGenerator",
+            )
+        return representatives.mapTo(mutableSetOf()) { name ->
+            val domain = Class.forName(name).protectionDomain
+            val codeSource = domain.codeSource
+            Location.of(codeSource.location)
+        }
+    }
+}
+
+@AnalyzeClasses(
+    locations = [AllProductionModuleLocations::class],
+    importOptions = [ImportOption.DoNotIncludeTests::class, RepositoryCompiledTestOutputs::class],
+)
 class SingletonProviderArchitectureTest {
     @ArchTest
     fun singletonProvidersMustBeImmutable(allClasses: JavaClasses) {

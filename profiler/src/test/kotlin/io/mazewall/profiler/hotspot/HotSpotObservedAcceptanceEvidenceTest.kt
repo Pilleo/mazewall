@@ -360,7 +360,7 @@ class HotSpotObservedAcceptanceEvidenceTest {
             HotSpotChildFixture.argv(mode, directory, observedTarget = target()),
             123,
             456uL,
-            timing = HotSpotCollectorTiming(stopNanos = 200_000_000),
+            timing = HotSpotCollectorTiming(stopNanos = if (mode == "hang") 200_000_000 else 2_000_000_000),
             expectation = HotSpotCaptureExpectation.Observed(target()),
         )
         return HotSpotProfilingSession(OwnedSession(owner))

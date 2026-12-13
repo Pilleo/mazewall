@@ -1143,6 +1143,7 @@ tasks.register<VerifyDependencyState>("verifyGradleReproducibility") {
             "demos/vulnerable-web-app/gradle.lockfile",
         ).map(layout.projectDirectory::file)
     lockfiles.from(expectedLockfiles)
+    stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
 }
 
 tasks.named("build") {
@@ -1248,8 +1249,11 @@ tasks.register("detektWarningRatchet") {
                 .asFile
         }
     val inventories = detektWarningModules.mapValues { (inventory, _) -> file("config/detekt/warnings/$inventory.txt") }
+    val stamp = layout.buildDirectory.file("verification-stamps/detekt-warning-ratchet.stamp")
     inputs.files(reports.values, inventories.values)
+    outputs.file(stamp)
     doLast(io.mazewall.build.DetektWarningRatchetAction(reports, inventories))
+    doLast(io.mazewall.build.WriteStampAction(stamp.get().asFile))
 }
 
 tasks.named("check") {
@@ -1324,7 +1328,10 @@ val verifySupportedApiSurface =
         // Kotlin must emit a public JVM class for the internal Tier-E daemon main
         // method. It is an executable entry point, not a callable Kotlin API.
         val internalLauncher = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
+        val stamp = layout.buildDirectory.file("verification-stamps/supported-api-surface.stamp")
+        val stampFile = stamp.get().asFile
         inputs.files(snapshots.keys)
+        outputs.file(stamp)
         doLast {
             val violations =
                 snapshots
@@ -1352,6 +1359,8 @@ val verifySupportedApiSurface =
             check(violations.isEmpty()) {
                 "Published API contains implementation declarations:\n${violations.joinToString("\n")}"
             }
+            stampFile.parentFile.mkdirs()
+            stampFile.writeText("ok\n")
         }
     }
 
@@ -1389,7 +1398,10 @@ val verifyPackageTopology =
                 "io.mazewall.profiler.engine",
                 "io.mazewall.profiler.attribution",
             )
+        val stamp = layout.buildDirectory.file("verification-stamps/package-topology.stamp")
+        val stampFile = stamp.get().asFile
         inputs.files(sourceRoots)
+        outputs.file(stamp)
         doLast {
             val packagePattern = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*$")
             val violations =
@@ -1405,6 +1417,8 @@ val verifyPackageTopology =
             check(violations.isEmpty()) {
                 "Domain-first package topology violations:\n${violations.joinToString("\n")}"
             }
+            stampFile.parentFile.mkdirs()
+            stampFile.writeText("ok\n")
         }
     }
 
@@ -1418,9 +1432,12 @@ tasks.register("validateBacklogIndex") {
     mustRunAfter("refreshBacklogTotals")
     val index = layout.projectDirectory.file("docs/internals/backlog/README.md").asFile
     val issues = fileTree(layout.projectDirectory.dir("docs/internals/backlog")) { include("**/issue-*.md") }
+    val stamp = layout.buildDirectory.file("verification-stamps/validate-backlog-index.stamp")
     inputs.file(index)
     inputs.files(issues)
+    outputs.file(stamp)
     doLast(io.mazewall.build.ValidateBacklogIndexAction(index))
+    doLast(io.mazewall.build.WriteStampAction(stamp.get().asFile))
 }
 
 tasks.register("refreshBacklogTotals") {

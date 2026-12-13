@@ -74,6 +74,10 @@ Documentation-only changes need reference/link checks, `git diff --check`, and b
 
 Build maintenance commands are explicit: `./gradlew format` and `./gradlew installGitHooks` mutate source and checkout setup respectively. Use `./gradlew unitCheck` for host-safe verification and `./gradlew kernelCheck` for privileged integration verification. When dependency declarations change, regenerate and review locks and checksums with `./gradlew dependencies --write-locks --write-verification-metadata sha256`.
 
+Verification efficiency defaults:
+- Prefer `--rerun` on the single target task rather than `--rerun-tasks`, which forces upstream `:buildSrc`, `:platform`, and `:enforcer` tasks to re-run unnecessarily.
+- Keep unsandboxed `./gradlew` and `git` commands unchained (avoid joining helper shell/python steps with `&&`) so prefix auto-approval avoids repeated prompt stalls.
+
 ## Code intelligence and backlog
 
 - Use `./scripts/sg.sh` for structural search. Use `./scripts/adkw blast-radius <Symbol>` before changing public or cross-module symbols.

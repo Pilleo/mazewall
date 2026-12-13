@@ -33,7 +33,12 @@ object BuildPolicy {
     fun adaptiveTestHeap(
         isCi: Boolean,
         totalMemGiB: Long,
-    ): String = if (isCi || totalMemGiB < 24L) DEFAULT_TEST_HEAP else "512m"
+    ): String =
+        when {
+            isCi || totalMemGiB < 24L -> DEFAULT_TEST_HEAP
+            totalMemGiB < 32L -> "512m"
+            else -> "768m"
+        }
 
     fun adaptiveSpotBugsHeap(
         isCi: Boolean,
