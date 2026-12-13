@@ -85,8 +85,6 @@ allprojects {
             useJUnitPlatform()
             jvmArgs(
                 "--enable-native-access=ALL-UNNAMED",
-                "-Xmx256m",
-                "-Xms128m",
                 "-Dfile.encoding=UTF-8",
                 "-Dsun.jnu.encoding=UTF-8",
             )
@@ -165,7 +163,6 @@ allprojects {
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_22)
-            freeCompilerArgs.add("-Xcontext-parameters")
             if (project.path != ":detekt-rules") {
                 freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
             }
@@ -564,8 +561,19 @@ subprojects {
             excludeFilter.set(file("$rootDir/config/spotbugs/exclude.xml"))
         }
 
+        val spotbugsHeap =
+            providers
+                .gradleProperty("mazewall.spotbugs.heap")
+                .orElse(
+                    io.mazewall.build.BuildPolicy.adaptiveSpotBugsHeap(
+                        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true),
+                        io.mazewall.build.BuildPolicy.hostMemoryGiB(),
+                    ),
+                )
+
         tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
-            maxHeapSize.set("1g")
+            maxHeapSize.set(spotbugsHeap)
         }
 
         tasks.matching { it.name.startsWith("spotbugsTest") || it.name.startsWith("spotbugsIntegrationTest") || it.name.startsWith("spotbugsSharedTest") }.configureEach {

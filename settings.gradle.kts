@@ -8,6 +8,24 @@ buildCache {
     }
 }
 
+val availableCpus = Runtime.getRuntime().availableProcessors()
+if (gradle.startParameter.maxWorkerCount == availableCpus && providers.gradleProperty("org.gradle.workers.max").orNull == null) {
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    val totalMemGiB =
+        (java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean)
+            ?.totalMemorySize
+            ?.div(1024L * 1024L * 1024L)
+            ?: 8L
+    gradle.startParameter.maxWorkerCount =
+        if (isCi) {
+            2.coerceAtMost(availableCpus)
+        } else {
+            minOf((availableCpus / 2).coerceAtLeast(2), (totalMemGiB / 6L).toInt().coerceAtLeast(2)).coerceIn(2, 8)
+        }
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     // Use Maven Central as the default repository (where Gradle will download dependencies) in all subprojects.

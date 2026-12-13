@@ -1,5 +1,7 @@
 package io.mazewall.build
 
+import java.lang.management.ManagementFactory
+
 object BuildPolicy {
     const val GROUP = "io.mazewall"
     const val VERSION = "0.1.0-SNAPSHOT"
@@ -8,4 +10,38 @@ object BuildPolicy {
     const val DEFAULT_TEST_HEAP = "256m"
     const val DEFAULT_TEST_MIN_HEAP = "128m"
     const val DEFAULT_TEST_FORKS = "1"
+
+    fun hostMemoryGiB(): Long {
+        val osBean = ManagementFactory.getOperatingSystemMXBean()
+        if (osBean is com.sun.management.OperatingSystemMXBean) {
+            return osBean.totalMemorySize / (1024L * 1024L * 1024L)
+        }
+        return 8L
+    }
+
+    fun adaptiveUnitTestForks(
+        isCi: Boolean,
+        cpus: Int,
+        totalMemGiB: Long,
+    ): Int =
+        if (isCi) {
+            1
+        } else {
+            minOf(cpus / 3, (totalMemGiB / 8L).toInt()).coerceIn(1, 4)
+        }
+
+    fun adaptiveTestHeap(
+        isCi: Boolean,
+        totalMemGiB: Long,
+    ): String = if (isCi || totalMemGiB < 24L) DEFAULT_TEST_HEAP else "512m"
+
+    fun adaptiveSpotBugsHeap(
+        isCi: Boolean,
+        totalMemGiB: Long,
+    ): String = if (isCi || totalMemGiB < 24L) "1g" else "2g"
+
+    fun adaptiveProbeParallelism(
+        isCi: Boolean,
+        cpus: Int,
+    ): Int = if (isCi) (cpus / 2).coerceIn(1, 2) else (cpus / 2).coerceIn(2, 6)
 }

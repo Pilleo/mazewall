@@ -176,7 +176,7 @@ tasks.register<Test>("isolatedLauncherQualification") {
 
 tasks.test {
     useJUnitPlatform()
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xmx256m")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
     dependsOn(":portals:worker:jar")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)

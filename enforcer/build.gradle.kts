@@ -327,12 +327,15 @@ val managedLayoutFixtureJar =
 
 val managedFixturePlatformJar = platformJar
 tasks.named<Test>("test") {
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     val probeParallelism =
         providers
             .gradleProperty("mazewall.test.probeParallelism")
             .orNull
             ?.toInt()
-            ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+            ?: io.mazewall.build.BuildPolicy.adaptiveProbeParallelism(isCi, Runtime.getRuntime().availableProcessors())
     systemProperty("junit.jupiter.execution.parallel.enabled", "true")
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")

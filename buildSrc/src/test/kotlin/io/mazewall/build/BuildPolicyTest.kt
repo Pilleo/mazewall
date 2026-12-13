@@ -1,0 +1,30 @@
+package io.mazewall.build
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+class BuildPolicyTest {
+    @Test
+    fun `ci environment keeps conservative worker, fork, and heap budgets`() {
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 12, totalMemGiB = 62))
+        assertEquals("256m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 62))
+        assertEquals("1g", BuildPolicy.adaptiveSpotBugsHeap(isCi = true, totalMemGiB = 62))
+        assertEquals(1, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 2))
+        assertEquals(2, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 4))
+    }
+
+    @Test
+    fun `small non-ci machine stays bounded`() {
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = false, cpus = 4, totalMemGiB = 8))
+        assertEquals("256m", BuildPolicy.adaptiveTestHeap(isCi = false, totalMemGiB = 16))
+        assertEquals("1g", BuildPolicy.adaptiveSpotBugsHeap(isCi = false, totalMemGiB = 16))
+    }
+
+    @Test
+    fun `high-spec workstation scales unit forks, heaps, and probe parallelism`() {
+        assertEquals(4, BuildPolicy.adaptiveUnitTestForks(isCi = false, cpus = 12, totalMemGiB = 62))
+        assertEquals("512m", BuildPolicy.adaptiveTestHeap(isCi = false, totalMemGiB = 62))
+        assertEquals("2g", BuildPolicy.adaptiveSpotBugsHeap(isCi = false, totalMemGiB = 62))
+        assertEquals(6, BuildPolicy.adaptiveProbeParallelism(isCi = false, cpus = 12))
+    }
+}

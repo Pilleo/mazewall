@@ -31,7 +31,6 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_22)
-        freeCompilerArgs.add("-Xcontext-parameters")
         freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
     }
 }

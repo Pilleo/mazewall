@@ -1,4 +1,5 @@
 import dev.detekt.gradle.Detekt
+import io.mazewall.build.BuildPolicy
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import java.io.File
 
@@ -39,8 +40,19 @@ spotbugs {
     reportLevel.set(com.github.spotbugs.snom.Confidence.HIGH)
 }
 
+val spotbugsHeap =
+    providers
+        .gradleProperty("mazewall.spotbugs.heap")
+        .orElse(
+            BuildPolicy.adaptiveSpotBugsHeap(
+                providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                    providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true),
+                BuildPolicy.hostMemoryGiB(),
+            ),
+        )
+
 tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
-    maxHeapSize.set("1g")
+    maxHeapSize.set(spotbugsHeap)
 }
 
 tasks.matching { it.name.startsWith("spotbugsTest") || it.name.startsWith("spotbugsIntegrationTest") }.configureEach {
