@@ -65,6 +65,11 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(kotlin("test"))
     testRuntimeOnly(libs.junit.platform.launcher)
+    if (rootProject.findProject(":detekt-rules") != null) {
+        "detektPlugins"(project(":detekt-rules")) {
+            isTransitive = false
+        }
+    }
 }
 
 tasks.withType<Test> {

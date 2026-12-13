@@ -22,9 +22,10 @@ class BuildPolicyTest {
 
     @Test
     fun `high-spec workstation scales unit forks, heaps, and probe parallelism`() {
-        assertEquals(4, BuildPolicy.adaptiveUnitTestForks(isCi = false, cpus = 12, totalMemGiB = 62))
+        assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = false, cpus = 12, totalMemGiB = 62))
+        assertEquals(4, BuildPolicy.adaptiveUnitTestForks(isCi = false, cpus = 20, totalMemGiB = 64))
         assertEquals("512m", BuildPolicy.adaptiveTestHeap(isCi = false, totalMemGiB = 62))
         assertEquals("2g", BuildPolicy.adaptiveSpotBugsHeap(isCi = false, totalMemGiB = 62))
-        assertEquals(6, BuildPolicy.adaptiveProbeParallelism(isCi = false, cpus = 12))
+        assertEquals(4, BuildPolicy.adaptiveProbeParallelism(isCi = false, cpus = 12))
     }
 }

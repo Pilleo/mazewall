@@ -59,8 +59,22 @@ class SocketHelperOwnerDeathTest {
                 }
             }
             await("helper blocked in native accept") {
-                Files.list(helperPath.resolve("task")).use { paths ->
-                    paths.anyMatch { Files.readString(it.resolve("wchan")).contains("accept") }
+                if (!Files.exists(helperPath.resolve("task"))) {
+                    false
+                } else {
+                    try {
+                        Files.list(helperPath.resolve("task")).use { paths ->
+                            paths.anyMatch { taskDir ->
+                                try {
+                                    Files.readString(taskDir.resolve("wchan")).contains("accept")
+                                } catch (_: java.nio.file.NoSuchFileException) {
+                                    false
+                                }
+                            }
+                        }
+                    } catch (_: java.nio.file.NoSuchFileException) {
+                        false
+                    }
                 }
             }
             owner.destroyForcibly()

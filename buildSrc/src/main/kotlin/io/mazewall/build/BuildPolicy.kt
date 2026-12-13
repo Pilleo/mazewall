@@ -27,7 +27,7 @@ object BuildPolicy {
         if (isCi) {
             1
         } else {
-            minOf(cpus / 3, (totalMemGiB / 8L).toInt()).coerceIn(1, 4)
+            minOf(cpus / 5, (totalMemGiB / 16L).toInt()).coerceIn(1, 4)
         }
 
     fun adaptiveTestHeap(
@@ -43,5 +43,5 @@ object BuildPolicy {
     fun adaptiveProbeParallelism(
         isCi: Boolean,
         cpus: Int,
-    ): Int = if (isCi) (cpus / 2).coerceIn(1, 2) else (cpus / 2).coerceIn(2, 6)
+    ): Int = if (isCi) (cpus / 2).coerceIn(1, 2) else (cpus / 3).coerceIn(2, 4)
 }

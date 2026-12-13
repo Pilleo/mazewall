@@ -74,6 +74,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+    maxParallelForks = 1
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     dependsOn(":portals:runtime:jar", ":platform:jar", ":enforcer:jar")
     val fixtureArgs =

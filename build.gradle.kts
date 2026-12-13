@@ -584,7 +584,8 @@ subprojects {
                     io.mazewall.build.BuildPolicy.adaptiveSpotBugsHeap(
                         providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
                             providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true),
-                        io.mazewall.build.BuildPolicy.hostMemoryGiB(),
+                        io.mazewall.build.BuildPolicy
+                            .hostMemoryGiB(),
                     ),
                 )
 
