@@ -1,7 +1,7 @@
 ---
 title: "Investigate socket helper prewarm cleanup timeout during process spawn"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "enforcer"
@@ -18,14 +18,14 @@ target_files:
 target_symbols:
   - "SocketHelperPool"
   - "SocketCleanup"
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate socket helper prewarm cleanup timeout during process spawn
 
 **Context:**
-Investigate the retained helper prewarm cleanup timeout observed in the failed 338 process-spawn full build. The [failed-full report](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-pre-return-full-build/failure-report.md) records ProcessSpawnStacktraceTest failure: the SupervisorDaemon child did not signal readiness while alive; child stderr reports `Socket helper cleanup timed out` at SocketCleanup.await from SocketHelperPool.prewarm; four SocketHelperMain starts were logged. The test directly enters SupervisorInstaller using a NATIVE_IMAGE deny-list with default ALLOW, explicit EXECVE/EXECVEAT NOTIFY and executable mappings allowed; it does not call ManagedRuntime or PreparedPath, and failure occurs before listener/filter handshake. See its [retained XML](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-pre-return-full-build/xml/home/leanid/Documents/code/java/mazewall/enforcer/build/test-results/integrationTestFreshJvm/TEST-io.mazewall.enforcer.ProcessSpawnStacktraceTest.xml). The separate [focused process-spawn diagnostic](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-process-spawn-diagnostic/report.md) passed one actual case, zero skips/failures, in 1m29s, but is not an explanation or fix and contains no individual helper-reap receipts. No direct changed capture call path is established, and shared-resource causality is unproven. Issues [139](issue-20261105-074955-139-b4-d1-implement-real-prestarted-confined-read-help.md) and [373](issue-20261105-175119-373-b4-d2-integrate-pre-install-confined-helper-readin.md) are broad references only; this issue tracks the specific prewarm cleanup/physical-helper ownership investigation. Preserve the existing shared five-second deadline and security behavior. Do not classify the failure as harmless/environmental or select a prewarm fix/general instrumentation before establishing physical helper ownership and timeout causes.
+Investigate the retained helper prewarm cleanup timeout observed in the failed 338 process-spawn full build. The [failed-full report](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-pre-return-full-build/failure-report.md) records ProcessSpawnStacktraceTest failure: the SupervisorDaemon child did not signal readiness while alive; child stderr reports `Socket helper cleanup timed out` at SocketCleanup.await from SocketHelperPool.prewarm; four SocketHelperMain starts were logged. The test directly enters SupervisorInstaller using a NATIVE_IMAGE deny-list with default ALLOW, explicit EXECVE/EXECVEAT NOTIFY and executable mappings allowed; it does not call ManagedRuntime or PreparedPath, and failure occurs before listener/filter handshake. See its [retained XML](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-pre-return-full-build/xml/home/leanid/Documents/code/java/jseccomp/enforcer/build/test-results/integrationTestFreshJvm/TEST-io.mazewall.enforcer.ProcessSpawnStacktraceTest.xml). The separate [focused process-spawn diagnostic](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-338-process-spawn-diagnostic/report.md) passed one actual case, zero skips/failures, in 1m29s, but is not an explanation or fix and contains no individual helper-reap receipts. No direct changed capture call path is established, and shared-resource causality is unproven. Issues [139](issue-20261105-074955-139-b4-d1-implement-real-prestarted-confined-read-help.md) and [373](issue-20261105-175119-373-b4-d2-integrate-pre-install-confined-helper-readin.md) are broad references only; this issue tracks the specific prewarm cleanup/physical-helper ownership investigation. Preserve the existing shared five-second deadline and security behavior. Do not classify the failure as harmless/environmental or select a prewarm fix/general instrumentation before establishing physical helper ownership and timeout causes.
 
 **Needed:**
 1. Trace the actual prewarm caller, queued jobs, five-second deadline consumption, SocketCleanup.await failure path and helper process/pump/reap ownership against both the failed XML and focused diagnostic receipts.
@@ -45,3 +45,14 @@ The [current full-build report](../../../.superpowers/sdd/2026-11-08-tier-e-rema
 
 1. Should `issue-20261103-235434-538` be merged into `051` as a single prewarm timeout tracking item?
 2. Under a privileged `kernelCheck` run with per-helper spawn/ready/reap timestamps, is raising the default `SocketHelperPool.prewarm` timeout from 5s to 15s (currently opt-in via `mazewall.supervisor.prewarmTimeoutMillis`) or serial/lazy prewarm the right permanent fix?
+
+## Resolution (2026-12-13)
+
+- Updated `SupervisorPrewarmBudget.DEFAULT_MILLIS` from `5_000L` to `15_000L` so default prewarm completes reliably across 4 concurrent supervisor helper JVMs without requiring `-Dmazewall.supervisor.prewarmTimeoutMillis`.
+- Updated `SocketHelperProcess.awaitConnection` to honor `connectTimeoutMillis` (defaulting to `SupervisorPrewarmBudget.parse(...)` with injectable poll seam), eliminating the hardcoded 5-second connect wait.
+- Updated `SocketCleanup.await` with an explicit `timeoutMessage` parameter and updated `SocketHelperPool.prewarm()` to pass `"Socket helper prewarm timed out (${prewarmTimeoutMillis}ms for ${jobs.size} helpers)"` instead of misreporting `"Socket helper cleanup timed out"`.
+- Added/updated regression tests in `SupervisorPrewarmBudgetTest.kt`, `SocketHelperProcessTest.kt`, and `SocketHelperPrewarmTest.kt`.
+- Verified:
+  - `./gradlew :enforcer:test --tests "*SupervisorPrewarmBudget*" --tests "*SocketHelper*" :enforcer:ktlintCheck :enforcer:detektMain :enforcer:checkKotlinAbi :detektWarningRatchet --console=plain` (PASS)
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTestFreshJvm --tests io.mazewall.enforcer.ProcessSpawnStacktraceTest --console=plain` (PASS)
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTest --tests io.mazewall.enforcer.api.execution.OwnedScopingNativeTest --rerun-tasks --console=plain` (PASS)

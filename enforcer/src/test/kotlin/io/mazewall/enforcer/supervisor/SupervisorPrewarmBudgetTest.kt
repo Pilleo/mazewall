@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicReference
 class SupervisorPrewarmBudgetTest {
     @Test
     fun `policy accepts only bounded positive ASCII decimal and preserves default`() {
-        assertEquals(5000L, SupervisorPrewarmBudget.parse(null))
+        assertEquals(15000L, SupervisorPrewarmBudget.parse(null))
         assertEquals(1L, SupervisorPrewarmBudget.parse("1"))
         assertEquals(15000L, SupervisorPrewarmBudget.parse("15000"))
         for (invalid in listOf("", "0", "15001", "-1", "+1", " 1", "1 ", "1.0", "١", "999999999999999999999999999")) {

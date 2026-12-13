@@ -516,6 +516,34 @@ class SocketHelperProcessTest {
         }
     }
 
+    @Test
+    fun `awaitConnection honors explicit connect timeout instead of hanging five seconds`() {
+        val sockets = MockSocketManager()
+        val server = sockets.createUnixServer("/unused/unused-await-timeout.sock")
+        try {
+            val observedTimeouts = mutableListOf<Int>()
+            var polls = 0
+            lateinit var failure: java.io.IOException
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(1)) {
+                failure =
+                    assertThrows(java.io.IOException::class.java) {
+                        SocketHelperProcess.awaitConnection(server, timeoutMillis = 120L) { _, timeout ->
+                            observedTimeouts += timeout
+                            if (++polls > 1) {
+                                throw java.io.IOException("poll expired at ${timeout}ms")
+                            }
+                            false
+                        }
+                    }
+            }
+            assertTrue(observedTimeouts.isNotEmpty())
+            assertTrue(observedTimeouts.all { it in 0..120 }, "Expected bounded poll timeout <= 120ms, got $observedTimeouts")
+            assertTrue(failure.message.orEmpty().contains("timed out") || failure.message.orEmpty().contains("expired"))
+        } finally {
+            sockets.close(server)
+        }
+    }
+
     private fun socket(type: Int): SupervisorOwnedFd =
         (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, type or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
 

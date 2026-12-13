@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 196 | *Total Resolved Issues:* 1064
+*Total Active Issues:* 194 | *Total Resolved Issues:* 1066
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -314,7 +314,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235912-401](resolved/issue-20261103-235912-401-use-canonical-action-ordering-throughout-installed.md) | Use canonical action ordering throughout installed policy planning and state (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-235912-625](resolved/issue-20261103-235912-625-preserve-required-manual-landlock-file-grants-and-.md) | Preserve required manual Landlock file grants and acquisition failures (resolved 2026-11-27) | medium | core |
 | [issue-20261103-235912-820](issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro.md) | Qualify bootstrap-directory loading before synchronous profiler stack capture | medium | profiler |
-| [issue-20261103-235434-538](issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-.md) | Diagnose supervisor helper prewarm failure in the full native gate | high | core |
+| Archived [issue-20261103-235434-538](resolved/issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-.md) (resolved 2026-12-13) | Diagnose supervisor helper prewarm failure in the full native gate | high | core |
 | [issue-20261103-222740-448](issue-20261103-222740-448-reject-oversized-native-trace-custom-label-counts-.md) | Reject oversized native trace custom-label counts before allocation and indexing | high | profiler |
 | Archived [issue-20261103-235244-769](resolved/issue-20261103-235244-769-preserve-descriptor-close-errors-and-pre-dispatch-.md) | Irreversible close claim; full baseline build and confined lane passed | medium | core |
 | Archived [issue-20261103-180145-173](resolved/issue-20261103-180145-173-select-provenance-compatible-native-bundle-before-.md) | Current-patch compatible bundle validated before fresh grant; current-host 5000ms observation passed with safe cleanup and partial coverage, not kernel/policy qualification | high | profiler |
@@ -391,7 +391,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261109-192741-507](resolved/issue-20261109-192741-507-reject-process-wide-act-notify-before-supervisor-a.md) | Reject process-wide ACT_NOTIFY before supervisor acquisition (resolved 2026-11-27) | high | core |
 | Archived [issue-20261109-110052-812](resolved/issue-20261109-110052-812-preserve-prepared-resource-close-failures-across-r.md) | Preserve prepared resource close failures across repeat calls | high | core |
 | Archived [issue-20261109-063230-677](resolved/issue-20261109-063230-677-retain-eventfd-completion-wakeup-ownership-after-c.md) (resolved 2026-12-13) | Retain eventfd completion wakeup ownership after close failure | high | platform |
-| [issue-20261109-054828-051](issue-20261109-054828-051-investigate-socket-helper-prewarm-cleanup-timeout-.md) | Investigate socket helper prewarm cleanup timeout during process spawn | high | enforcer |
+| Archived [issue-20261109-054828-051](resolved/issue-20261109-054828-051-investigate-socket-helper-prewarm-cleanup-timeout-.md) (resolved 2026-12-13) | Investigate socket helper prewarm cleanup timeout during process spawn | high | enforcer |
 | [issue-20261108-190054-405](issue-20261108-190054-405-t4-coordinate-versioned-native-projection-parsing-.md) | T4 coordinate versioned native projection parsing and qualification | high | core |
 | [issue-20261108-141806-423](issue-20261108-141806-423-t4-validate-exact-managed-final-jar-layout.md) | T4 validate exact managed final jar layout | high | core |
 | [issue-20261108-141254-842](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | B5 D4 bind captured-engine confined helper authority | high | core |

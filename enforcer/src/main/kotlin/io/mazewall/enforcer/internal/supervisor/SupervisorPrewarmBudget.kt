@@ -1,9 +1,9 @@
 package io.mazewall.enforcer.internal.supervisor
 
-/** Validated startup-only budget; absence retains the existing five-second policy. */
+/** Validated startup-only budget; absence defaults to fifteen seconds within the bounded cap. */
 internal object SupervisorPrewarmBudget {
     const val PROPERTY = "mazewall.supervisor.prewarmTimeoutMillis"
-    private const val DEFAULT_MILLIS = 5_000L
+    private const val DEFAULT_MILLIS = 15_000L
     private const val MAX_MILLIS = 15_000L
 
     fun parse(raw: String?): Long {

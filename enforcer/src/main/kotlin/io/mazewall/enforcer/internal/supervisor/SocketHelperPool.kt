@@ -157,8 +157,9 @@ internal class SocketHelperPool(
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(prewarmTimeoutMillis)
             // ThreadPoolExecutor assigns each of its first corePoolSize jobs a new worker.
             val jobs = List(executor.corePoolSize) { owner.prewarmSlot() }
+            val prewarmMessage = "Socket helper prewarm timed out (${prewarmTimeoutMillis}ms for ${jobs.size} helpers)"
             jobs.forEach { job ->
-                SocketCleanup.await(deadline - System.nanoTime()) { job.finished.await(it, TimeUnit.NANOSECONDS) }
+                SocketCleanup.await(deadline - System.nanoTime(), prewarmMessage) { job.finished.await(it, TimeUnit.NANOSECONDS) }
                 check(job.result.join() == SocketHelperResult.Connected) { "Authority helper startup failed" }
             }
         }

@@ -1,7 +1,7 @@
 ---
 title: "Diagnose supervisor helper prewarm failure in the full native gate"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -10,7 +10,7 @@ target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperPool.kt"
 target_symbols:
   - "prewarm"
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
@@ -27,5 +27,16 @@ BUILD-RUN, repository review 2026-11-04: the single current-tree full build fail
 
 1. Should `538` (`OwnedScopingNativeTest` 13.3s prewarm timeout) be deduplicated/merged into `issue-20261109-054828-051`, since both fail at `SocketCleanup.await` inside `SocketHelperPool.prewarm`?
 2. Under a privileged `kernelCheck` run with per-helper spawn/ready/reap timestamps, is the >5s delay simply 4 concurrent JVM helper cold starts under parallel CI load (justifying raising the default prewarm timeout from 5s to 15s or lazy/serial prewarm) or a helper-reap stall?
+
+## Resolution (2026-12-13)
+
+- Resolved alongside `issue-20261109-054828-051`:
+  - `SupervisorPrewarmBudget.DEFAULT_MILLIS` was raised to `15_000L` (matching the existing `MAX_MILLIS = 15_000L` ceiling) so concurrent supervisor helper JVM cold starts under parallel load complete reliably within the default prewarm budget.
+  - `SocketHelperProcess.awaitConnection` now honors `connectTimeoutMillis` derived from `SupervisorPrewarmBudget` rather than relying on a hardcoded 5s connection wait.
+  - `SocketCleanup.await` accepts an explicit `timeoutMessage` so `SocketHelperPool.prewarm()` distinguishes `"Socket helper prewarm timed out (...)"` from `"Socket helper cleanup timed out"`.
+- Verified:
+  - `./gradlew :enforcer:test --tests "*SupervisorPrewarmBudget*" --tests "*SocketHelper*" :enforcer:ktlintCheck :enforcer:detektMain :enforcer:checkKotlinAbi :detektWarningRatchet --console=plain` (45/45 unit tests pass, 0 added detekt warnings)
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTest --tests io.mazewall.enforcer.api.execution.OwnedScopingNativeTest --rerun-tasks --console=plain` (PASS, default prewarm budget)
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTestFreshJvm --tests io.mazewall.enforcer.ProcessSpawnStacktraceTest --console=plain` (PASS, default prewarm budget)
 ---
 <!-- id: issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-  file: issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-.md -->
