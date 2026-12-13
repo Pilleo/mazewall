@@ -1,7 +1,7 @@
 ---
 title: "Prove event-correlated inline Java paths with a deterministic operation corpus"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -54,6 +54,10 @@ compiler log validate the selected application segment; a complete stack or
 instruction-boundary-valid BCI is not claimed. Whole-session kernel loss remains
 unknown/partial. USER_NOTIF reference comparison, concurrent/lifecycle/unloading
 matrix, deeper chains and default-runtime inline fidelity are separate gates.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-231643-171-prove-event-correlated-inline-java-paths-with-a-de  file: issue-20260930-231643-171-prove-event-correlated-inline-java-paths-with-a-de.md -->

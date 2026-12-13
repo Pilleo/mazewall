@@ -1,7 +1,7 @@
 ---
 title: "Preserve compound HotSpot collector permission causes across schema3 wire"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -22,6 +22,10 @@ PR540 actual producer EIO plus EACCES probe retains the native error tree but em
 
 **Needed:**
 1. Add RED SDK and real producer-to-decoder regressions for joined EIO and permission causes, then implement bounded validated schema3 causes without changing strict encoding.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-125515-091-preserve-compound-hotspot-collector-permission-cau  file: issue-20261019-125515-091-preserve-compound-hotspot-collector-permission-cau.md -->

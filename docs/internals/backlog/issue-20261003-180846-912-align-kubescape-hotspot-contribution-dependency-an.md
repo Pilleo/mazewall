@@ -1,7 +1,7 @@
 ---
 title: "Align Kubescape HotSpot contribution dependency and storage contracts"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -176,6 +176,10 @@ retirement obligations are not waived by the prior configured228-task build.
 Keep **open**: final Task8/integration/release review, canonical acceptance, broader
 strict/dense qualification and historical unknown-owner limits remain incomplete.
 No native replay, live grant, issue archive or status/count change follows.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an  file: issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an.md -->

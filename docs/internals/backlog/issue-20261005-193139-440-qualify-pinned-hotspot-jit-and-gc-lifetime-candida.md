@@ -1,7 +1,7 @@
 ---
 title: "Qualify pinned HotSpot JIT and GC lifetime candidates"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -49,6 +49,10 @@ reclamation remain unqualified; deeper mismatch attribution is unverified. Keep
 this issue open pending a separately reviewed native mechanism and adversarial
 proof. See [source and actual-run evidence](../../plans/2026-10-17-hotspot-upstream-generation-evidence.md)
 and [mechanism decision](../../plans/2026-10-17-hotspot-jitgc-native-mechanism-decision.md).
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261005-193139-440-qualify-pinned-hotspot-jit-and-gc-lifetime-candida  file: issue-20261005-193139-440-qualify-pinned-hotspot-jit-and-gc-lifetime-candida.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Bind cached Tier E terminal results to admitted snapshot identity"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c"
@@ -86,6 +86,10 @@ in-memory finalization returns the prior result before validating a conflicting 
 session. Test same/changed/wrong-session/mutated/cross-overload retries without repeating
 cleanup. Coordinate runtime state with cleanup405. The first finalization's identity check
 and descriptor-path retry behavior remain valid; no external policy bypass is claimed.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260926-122447-716-bind-cached-tier-e-terminal-results-to-admitted-sn  file: issue-20260926-122447-716-bind-cached-tier-e-terminal-results-to-admitted-sn.md -->

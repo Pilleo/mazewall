@@ -1,7 +1,7 @@
 ---
 title: "Read private Tier E workload receipts through their collector"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -23,6 +23,10 @@ Cycle004 reached READY and ARM, observed 40 committed successful input opens and
 **Needed:**
 1. Use the existing checked collector exec cat path for all three ready/done content reads, preserving the exact expected text, existence poll, wait order, timeouts, UID/modes and all workload counts.
 2. Check integration compilation, profiler ktlint, backlog references and whitespace. Obtain independent review, fresh diagnostic and normal rootful suite/full gate before qualification; the observed runtime failure is the regression evidence, not proof of the fix.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-093857-197-read-private-tier-e-workload-receipts-through-thei  file: issue-20261104-093857-197-read-private-tier-e-workload-receipts-through-thei.md -->

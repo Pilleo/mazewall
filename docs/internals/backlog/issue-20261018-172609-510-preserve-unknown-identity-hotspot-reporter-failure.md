@@ -1,7 +1,7 @@
 ---
 title: "Preserve unknown-identity HotSpot reporter failures through the fatal owner"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -20,6 +20,10 @@ Task3 reproduced unknown-definition replacement and processmanager reporter erro
 
 **Needed:**
 1. Review Task3 immutable unknown-definition storage and original-cause callback routing with its RED/GREEN host evidence before closing this issue.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261018-172609-510-preserve-unknown-identity-hotspot-reporter-failure  file: issue-20261018-172609-510-preserve-unknown-identity-hotspot-reporter-failure.md -->

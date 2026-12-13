@@ -1,7 +1,7 @@
 ---
 title: "Investigate per-CPU Tier E uprobe BPF execution fanout"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -39,6 +39,10 @@ scoped to the engine and its tests listed above, under separate authorization.
 
 **Needed:**
 1. Independently reproduce attachment multiplicity with owned test-only controls, check exactkernel behavior and compare allowedCPU/eventcounts; if proven fix attachment lifecycle once without losing multithread/migration coverage or changing defaultbackend. Preserve existing captured workload and historical evidence.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-101647-045-investigate-per-cpu-tier-e-uprobe-bpf-execution-fa  file: issue-20261104-101647-045-investigate-per-cpu-tier-e-uprobe-bpf-execution-fa.md -->

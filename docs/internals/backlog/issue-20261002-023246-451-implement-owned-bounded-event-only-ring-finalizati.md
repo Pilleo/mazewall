@@ -1,7 +1,7 @@
 ---
 title: "Implement owned bounded event-only ring finalization"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -36,6 +36,10 @@ separate dimensions. See
 [`event-only-finalization.md`](../../../profiler/experiments/hotspot-agentless/results/event-only-finalization.md).
 Keep open for independent lifecycle/detach review; full-mode drain and complete
 loss remain separate gates.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-023246-451-implement-owned-bounded-event-only-ring-finalizati  file: issue-20261002-023246-451-implement-owned-bounded-event-only-ring-finalizati.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Persist decoder-accepted HotSpot readiness before workload gates"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -38,6 +38,10 @@ published bridge v0.2.0/local typed storage; not a released graph).
 Native/cluster qualification, reviewed release selection and actual persisted
 API readback remain outstanding. No live receipt or execution grant is invented;
 this item stays open for that integration/review evidence.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261022-223621-210-persist-decoder-accepted-hotspot-readiness-before-  file: issue-20261022-223621-210-persist-decoder-accepted-hotspot-readiness-before-.md -->

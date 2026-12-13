@@ -1,7 +1,7 @@
 ---
 title: "Record Tier E LSM fingerprints on kernels without process labels"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -27,6 +27,10 @@ Cycle003 passed BPF loading and mapped-object fingerprints but failed preREADY o
 1. Record the host active LSM inventory with owned process label observations, accepting EINVAL only for an explicitly recognized nonlabeling inventory and retaining unavailable status/errno. Preserve permission/unknown-provider failures and qualify with the unchanged fresh diagnostic.
 
 **Host evidence and scope:** Kernel 7.2.11-x64v3-xanmod1 reported the inventory above; securityfs was unavailable inside the owned collector-equivalent probe. This is not evidence of absent LSMs, absent Landlock, or an unconfined process. Scope is the six paths in the metadata: private fingerprint resource and caller, focused tests, design, this issue and index. Keep open until independent review and the fresh unchanged diagnostic qualify the change; host checks do not resolve the missing-open cause.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-092359-647-record-tier-e-lsm-fingerprints-on-kernels-without-  file: issue-20261104-092359-647-record-tier-e-lsm-fingerprints-on-kernels-without-.md -->

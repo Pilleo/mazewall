@@ -1,7 +1,7 @@
 ---
 title: "Assess and patch high-severity compress advisories in agentless Go modules"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -35,6 +35,10 @@ the Java dependency scan does not cover them.
 2. Verify overflow rejection, selected module versions and race-enabled Go tests.
 3. Run the project quality gate and use the scoped review/merge path.
 4. Restore the existing trusted JUnit and coroutines BOM POM checksums in buildSrc metadata so the required CI gate can compile.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261020-213826-813-assess-and-patch-high-severity-compress-advisories  file: issue-20261020-213826-813-assess-and-patch-high-severity-compress-advisories.md -->

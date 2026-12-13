@@ -1,7 +1,7 @@
 ---
 title: "Validate captured interpreted HotSpot method identity before cached lookup"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -150,6 +150,10 @@ checks pass. Exact source/object/image hashes are in the evidence report.
 Keep the parent and focused findings open for independent review; concurrent
 collectors, JIT reclamation, arbitrary JDKs, BCI/loss completeness and overhead
 remain separate gates.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-220901-114-validate-captured-interpreted-hotspot-method-ident  file: issue-20260930-220901-114-validate-captured-interpreted-hotspot-method-ident.md -->

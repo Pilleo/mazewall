@@ -1,7 +1,7 @@
 ---
 title: "Bound total HotSpot line-table decoding and refill allocation"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -44,6 +44,10 @@ Repository-wide review, 2026-11-04: [HS-01](../reviews/2026-11-04-repository-rev
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill  file: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill.md -->

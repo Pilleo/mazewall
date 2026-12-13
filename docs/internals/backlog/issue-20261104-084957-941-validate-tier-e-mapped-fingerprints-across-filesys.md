@@ -1,7 +1,7 @@
 ---
 title: "Validate Tier E mapped fingerprints across filesystem device domains"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -51,6 +51,10 @@ Remain **open** for independent review, controller-owned fresh cycle003 with the
 unchanged 20+20 workload, and the final full gate. Cycle002 and probe evidence
 remain immutable; host success does not qualify a diagnostic arm or resolve the
 historical missing-open cause (A4 FAILED; A3 unresolved).
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-084957-941-validate-tier-e-mapped-fingerprints-across-filesys  file: issue-20261104-084957-941-validate-tier-e-mapped-fingerprints-across-filesys.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Enforce the no-exec boundary for strict HotSpot epoch sessions"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -41,6 +41,10 @@ poison word is checked before/after strict resolution and by the existing pidfd
 watcher. The actual-kernel `TestExecBarrierPoisonsSamePIDBeforeNewImageRuns` passes
 with collector-equivalent host-PID/tracefs configuration. Epoch zero remains
 valid while unsupported exec ends the session; the collector does not rebaseline.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-134412-393-enforce-the-no-exec-boundary-for-strict-hotspot-ep  file: issue-20261001-134412-393-enforce-the-no-exec-boundary-for-strict-hotspot-ep.md -->

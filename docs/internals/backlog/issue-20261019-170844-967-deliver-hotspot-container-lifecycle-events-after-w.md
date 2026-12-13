@@ -1,7 +1,7 @@
 ---
 title: "Deliver HotSpot container lifecycle events after watcher startup"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -52,6 +52,10 @@ work, not an entered callback: feature-owned stop/join remains required. This
 host-only checkpoint does not replace the historical receipts or close the
 release/native/persisted-profile gates. See the
 [remaining plan](../../superpowers/plans/2026-10-23-hotspot-remaining-acceptance.md).
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-170844-967-deliver-hotspot-container-lifecycle-events-after-w  file: issue-20261019-170844-967-deliver-hotspot-container-lifecycle-events-after-w.md -->

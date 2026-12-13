@@ -1,7 +1,7 @@
 ---
 title: "Investigate Tier E delayed artifact coverage dropping one of 72 declared paths"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -32,6 +32,10 @@ diagnose historical 71/72 or qualify the affected reference lane. Strict 72/72
 remains unchanged; no standalone repeat acquisition or instrumentation was
 launched, and no threshold, timeout or expected count changed. See the local
 `.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/a3-investigation-report.md`.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-084828-251-investigate-tier-e-delayed-artifact-coverage-dropp  file: issue-20261019-084828-251-investigate-tier-e-delayed-artifact-coverage-dropp.md -->

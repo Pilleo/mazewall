@@ -1,7 +1,7 @@
 ---
 title: "Reject oversized provider raw frame arrays before decoding"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -27,6 +27,10 @@ frame count >data count before pool access or slicing. The real raw-packet
 regression reproduced the original bounds panic and now passes with `-race`;
 the separate binary epoch/error/pool-reset test also passes. Evidence is included
 in the final host/upstream verification for the epoch implementation.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-152252-722-reject-oversized-provider-raw-frame-arrays-before-  file: issue-20261001-152252-722-reject-oversized-provider-raw-frame-arrays-before-.md -->

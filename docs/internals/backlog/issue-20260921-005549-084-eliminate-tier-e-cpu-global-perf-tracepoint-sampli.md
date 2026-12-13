@@ -1,7 +1,7 @@
 ---
 title: "Eliminate Tier E CPU-global perf tracepoint sampling loss"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -61,6 +61,10 @@ causal conclusions. Keep this issue open and preserve fail-closed event accounti
 3. An unadmitted new or exiting thread is reported as incomplete rather than silently omitted or assigned stale exact attribution.
 4. The sustained-capacity manifest distinguishes a short-pilot result from a durable multi-fork capacity decision.
 5. Direct raw-tracepoint runs classify every main-program/admission mismatch by a durable per-operation reason before they are used for capacity evidence.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli  file: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md -->

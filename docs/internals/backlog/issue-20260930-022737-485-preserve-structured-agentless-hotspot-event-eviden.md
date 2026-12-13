@@ -1,7 +1,7 @@
 ---
 title: "Preserve structured agentless HotSpot event evidence with bounded enrichment"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies:
   - "issue-20260930-020717-934-capture-event-triggered-hotspot-openat-stacks-with"
@@ -63,6 +63,10 @@ Implement Task 2 of the approved standalone plan on fast-master: expose Gadget's
 - Digest-pinned container build and `./gradlew build`: PASS; a fresh live
   repeat of the container-built binary passed in `build/capture.xLLh1Y/`.
 - Keep open until delivery review; do not archive from source inspection alone.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-022737-485-preserve-structured-agentless-hotspot-event-eviden  file: issue-20260930-022737-485-preserve-structured-agentless-hotspot-event-eviden.md -->

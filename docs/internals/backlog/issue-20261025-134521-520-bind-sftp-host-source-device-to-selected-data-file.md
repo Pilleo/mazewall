@@ -1,7 +1,7 @@
 ---
 title: "Bind SFTP host source device to selected data filesystem"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "core"
@@ -35,6 +35,10 @@ Final outcome review R1 confirms hardcoded sourceDevice2049 rejects the selected
 - An actually wrong source device2049 must fail even with internally consistent receipt hashes and links. Retain inode/spec/nonce/hash/writer/terminal corruption rejections, source mount50, and exact device checks; do not remove the check, accept either device, or broadly loosen validation.
 - Reuse actual retained receipts read-only as regression input where useful. Do not rewrite consumed source/manifest/approval/attempt evidence or reclassify its UNKNOWN; correct and review a separately selected successor package.
 - A new reviewed selection with fresh-resource/time bindings is required before any live attempt. No retry, renewed clock, occupied-path reuse, extra guest check, worker/Go/native startup or acquisition is authorized by filing or resolving this issue. Incomplete control and real5373-file seed admission remain separate required gates; no archival of019 follows from an offline fix.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261025-134521-520-bind-sftp-host-source-device-to-selected-data-file  file: issue-20261025-134521-520-bind-sftp-host-source-device-to-selected-data-file.md -->

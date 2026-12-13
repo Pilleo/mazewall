@@ -1,7 +1,7 @@
 ---
 title: "Capture event-triggered HotSpot openat stacks with Gadget"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies:
   - "issue-20260930-012719-798-lock-agentless-hotspot-experiment-dependencies-and"
@@ -46,6 +46,10 @@ Implement the approved first live capture gate using Gadget's existing lifecycle
 - Debug rendering is sufficient only for the initial capture gate. Structured
   results, lost-first-definition recovery, inline fidelity and capacity remain
   separate gates. Keep open until delivery review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-020717-934-capture-event-triggered-hotspot-openat-stacks-with  file: issue-20260930-020717-934-capture-event-triggered-hotspot-openat-stacks-with.md -->

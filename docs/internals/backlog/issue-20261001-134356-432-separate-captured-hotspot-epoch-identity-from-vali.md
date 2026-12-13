@@ -1,7 +1,7 @@
 ---
 title: "Separate captured HotSpot epoch identity from validation outcome"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -40,6 +40,10 @@ The Gadget cache stores both; lookup compares stable captured epochs before
 returning validation rejection. Tests verify changed-epoch unavailability,
 genuine identity conflicts, immutable historical snapshots and rejected
 frame-cache admission. Host/race and useful live unloading gates pass.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-134356-432-separate-captured-hotspot-epoch-identity-from-vali  file: issue-20261001-134356-432-separate-captured-hotspot-epoch-identity-from-vali.md -->

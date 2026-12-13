@@ -1,7 +1,7 @@
 ---
 title: "Evaluate Tier E scoped tracepoint attachment after node-wide cost measurement"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -31,6 +31,10 @@ The global raw sys_enter tracepoint executes its target gate for unrelated host 
 2. The experiment reports paired CPU and throughput intervals rather than a single-host ratio.
 3. The production global raw tracepoint remains unchanged unless the gate is met and a later, separately reviewed prototype passes exact lifecycle and equivalence checks.
 4. All outputs remain `policy_eligibility=false`.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260919-222031-545-evaluate-tier-e-scoped-tracepoint-attachment-after  file: issue-20260919-222031-545-evaluate-tier-e-scoped-tracepoint-attachment-after.md -->

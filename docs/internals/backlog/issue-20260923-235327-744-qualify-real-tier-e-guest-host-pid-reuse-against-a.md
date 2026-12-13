@@ -1,7 +1,7 @@
 ---
 title: "Qualify real Tier E guest-host PID reuse against a rootful collector"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -58,6 +58,10 @@ were created and the guest PID limit was restored in its exit trap.
 1. Retain a bounded registered-host-PID probe, rootful v2 recovery fixture, negative terminal report, raw logs, guest-only pid_max isolation, checksums, and design/backlog references.
 2. Match the registered PID and starttime against the marker proof and the real replacement's live `/proc` starttime. Require `PROCESS_IDENTITY_REUSED`, incomplete lifecycle, zero resolved syscalls, and `policy_eligibility=false`.
 3. Restore the guest's original PID limit, verify `SHA256SUMS`, the Python probe test, native fixture compilation, and `./gradlew build`. Keep unpaused-race frequency and hybrid promotion outside this claim.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260923-235327-744-qualify-real-tier-e-guest-host-pid-reuse-against-a  file: issue-20260923-235327-744-qualify-real-tier-e-guest-host-pid-reuse-against-a.md -->

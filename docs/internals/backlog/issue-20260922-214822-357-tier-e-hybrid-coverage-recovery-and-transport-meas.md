@@ -1,7 +1,7 @@
 ---
 title: "Tier E hybrid coverage recovery and transport measurement"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -218,6 +218,10 @@ the default. `policy_eligibility=false` throughout.
   baseline (`docs/internals/evidence/tier-e-detekt-pre-hybrid-20260923.json`).
   The reviewed inventory contains no new warning rules and its profiler
   cardinality remains 445; `./gradlew build` passed before marker-proof work.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260922-214822-357-tier-e-hybrid-coverage-recovery-and-transport-meas  file: issue-20260922-214822-357-tier-e-hybrid-coverage-recovery-and-transport-meas.md -->

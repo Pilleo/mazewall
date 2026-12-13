@@ -1,7 +1,7 @@
 ---
 title: "Provide bounded Portal batching over explicit batch contracts"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis"
@@ -48,6 +48,10 @@ Portal developer-experience plan P06: amortize IPC by sending bounded chunks thr
 - [Junior implementation walkthrough: P06](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p06--finite-batching-not-a-list-of-scalar-rpcs) describes counting-iterator/held-end fixtures, ordered results and finite cleanup slots.
 - Run `./gradlew :portals:runtime:test --tests '*PortalBatchesTest'`, a generated native batch consumer and P01 scalar/batch comparisons at equal work and limits.
 - Run `./gradlew build`, backlog validation and whitespace checks at completion.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc  file: issue-20261103-090026-291-provide-bounded-portal-batching-over-explicit-batc.md -->

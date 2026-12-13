@@ -1,7 +1,7 @@
 ---
 title: "Release HotSpot bridge v0.2.0 and pin actual provider handoff"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -30,6 +30,10 @@ provider acceptance remains open.
 
 **Needed:**
 1. Register the exact tested SDK source and release scope for review, publish only the new submodule tag after the gate, verify downloaded origin/checksums, then update both native owners and rebuild/qualify actual release artifacts
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-071745-155-release-hotspot-bridge-v0-2-0-and-pin-actual-provi  file: issue-20261019-071745-155-release-hotspot-bridge-v0-2-0-and-pin-actual-provi.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Preserve HotSpot terminal status write failures through pending cleanup"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -30,6 +30,10 @@ suite with zero skips, guards and binary build; the final tree's only added
 save/queue test is separately checked. Receipts live under
 `build/kubescape-dev/node-companion/`; retain this item for control-plane review,
 not automatic archive or a native-acceptance claim.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-114426-737-preserve-hotspot-terminal-status-write-failures-th  file: issue-20261019-114426-737-preserve-hotspot-terminal-status-write-failures-th.md -->

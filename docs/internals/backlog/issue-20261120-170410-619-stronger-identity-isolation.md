@@ -1,7 +1,7 @@
 ---
 title: "Stronger identity isolation"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -22,6 +22,10 @@ Evaluate distinct Unix UIDs, user namespaces, and additional process boundaries 
 3. Document the residual surface and why it remains acceptable where the boundary is unavailable.
 4. Add kernel-aware tests where the boundary is available.
 5. Run owning focused checks and the project completion gate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261120-170410-619-stronger-identity-isolation  file: issue-20261120-170410-619-stronger-identity-isolation.md -->

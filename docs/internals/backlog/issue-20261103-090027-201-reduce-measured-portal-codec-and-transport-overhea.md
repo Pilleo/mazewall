@@ -1,7 +1,7 @@
 ---
 title: "Reduce measured Portal codec and transport overhead without changing wire semantics"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis"
@@ -56,6 +56,10 @@ Portal developer-experience plan P10: optimize only hot paths established by the
 - [Junior implementation walkthrough: P10](../../superpowers/plans/2026-11-03-portal-developer-experience-execution-guide.md#p10--one-measured-optimization-at-a-time) defines one-cost-center experiments, differential regressions and fair before/after evidence.
 - Run focused codec/frame/bounds/deadline tests and affected native integrations, then P01's identical fork/workload/concurrency matrix.
 - Run `./gradlew build`, backlog validation and whitespace checks. Keep each additional measured cost-center change independently reviewable.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea  file: issue-20261103-090027-201-reduce-measured-portal-codec-and-transport-overhea.md -->

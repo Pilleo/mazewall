@@ -1,7 +1,7 @@
 ---
 title: "Bound stateless Portal worker replacement with an explicit restart budget"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20261103-090026-112-add-explicit-portal-warm-up-through-existing-group"
@@ -66,6 +66,10 @@ fails before readiness. Both original calls keep their failure, all three
 children retire, and the second loss cannot spend another permit or reopen
 admission. Both focused restart-budget integration cases and integration
 formatting passed. The separate delegated-cgroup OOM qualification remains open.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-  file: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md -->

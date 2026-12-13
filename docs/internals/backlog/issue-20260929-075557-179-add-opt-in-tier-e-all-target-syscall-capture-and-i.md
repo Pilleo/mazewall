@@ -1,7 +1,7 @@
 ---
 title: "Add opt-in Tier E all-target syscall capture and independent stop barrier"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -42,6 +42,10 @@ Kubescape PoC needs individual target sys_enter records even without active Java
 2. Add a capture gate separate from marker attachment, admitted in BPF only **after** the target handler increments the in-flight counter. Start disabled, enable only after collector start, then disable, wait for in-flight handlers, drain, read counters and close at terminalization. Preserve legacy session-map layout when mode is off; verify the opt-in map value offsets and confined FFM arena lifecycle.
 3. Check raw syscall argument-read helper return values. Preserve six raw argument slots and flag unavailable reads; never present a failed read as an apparently valid argument. Retain individual repetitions and explicit kernel ring-reservation/loss accounting.
 4. Wire a registered-target-only daemon opt-in; leave the existing default path and Tier E policy eligibility unchanged. Add bounded privileged kernel tests for post-disable exclusion and no post-drain producer; record source/kernel/image provenance for the new mode.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260929-075557-179-add-opt-in-tier-e-all-target-syscall-capture-and-i  file: issue-20260929-075557-179-add-opt-in-tier-e-all-target-syscall-capture-and-i.md -->

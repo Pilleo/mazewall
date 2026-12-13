@@ -1,7 +1,7 @@
 ---
 title: "Prove queued shutdown tail and define bounded agentless finalization ownership"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -32,6 +32,10 @@ stop/abort lifetimes, bounded failure and strict component/loss claim semantics.
 See [`queued-tail.md`](../../../profiler/experiments/hotspot-agentless/results/queued-tail.md)
 and the scoped design. Keep open for lifecycle implementation and independent
 verification of producer quiescence and final counter coverage.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-015217-776-prove-queued-shutdown-tail-and-define-bounded-agen  file: issue-20261002-015217-776-prove-queued-shutdown-tail-and-define-bounded-agen.md -->

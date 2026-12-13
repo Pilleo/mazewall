@@ -1,7 +1,7 @@
 ---
 title: "Label bounded enrichment admission rejections as skipped terminals"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -32,6 +32,10 @@ strict summary counter validation now passes while the missing-token gate still
 fails. Original incorrect records in `benchmark.8b6ad46e` remain immutable.
 See [`event-read-loss.md`](../../../profiler/experiments/hotspot-agentless/results/event-read-loss.md).
 Keep open for review of the experimental reporting change.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-012829-939-label-bounded-enrichment-admission-rejections-as-s  file: issue-20261002-012829-939-label-bounded-enrichment-admission-rejections-as-s.md -->

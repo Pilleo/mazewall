@@ -1,7 +1,7 @@
 ---
 title: "Reject unsaveable HotSpot publication after the final profile snapshot"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -35,6 +35,10 @@ success. See [current node evidence](../../plans/2026-10-19-hotspot-companion-lo
 for exact local graph/approval/receipts. Issue stays open: locally addressed only,
 not published/merged; release pins, workspace-off/full privileged CI/image/native
 and actual API-fetched persisted-profile acceptance remain unproved.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-170845-693-reject-unsaveable-hotspot-publication-after-the-fi  file: issue-20261019-170845-693-reject-unsaveable-hotspot-publication-after-the-fi.md -->

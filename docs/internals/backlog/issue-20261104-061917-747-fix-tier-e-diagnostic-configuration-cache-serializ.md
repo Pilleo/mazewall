@@ -1,7 +1,7 @@
 ---
 title: "Fix Tier E diagnostic configuration cache serialization"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -20,6 +20,10 @@ The consumed one-attempt log records 3 configuration-cache problems with 2 uniqu
 
 **Needed:**
 1. Use actual model and configuration-cache host regressions without diagnostic Test execution; preserve both opt-ins, the exact selector, ordinary-build exclusion, no implicit native image preparation, and no retry.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-061917-747-fix-tier-e-diagnostic-configuration-cache-serializ  file: issue-20261104-061917-747-fix-tier-e-diagnostic-configuration-cache-serializ.md -->

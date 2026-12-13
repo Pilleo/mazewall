@@ -1,7 +1,7 @@
 ---
 title: "Make Tier E shutdown terminal across service and control state"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c"
@@ -93,6 +93,10 @@ shutdown leaves command-state admission open, and terminal reducer events can re
 After cleanup405 establishes retained ownership, close admission before fallible retirement;
 regress queued ATTACH/direct shutdown and all terminal event variants with no engine creation.
 No remote asynchronous-completion exploit is inferred from the reducer alone.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260926-122439-817-make-tier-e-shutdown-terminal-across-service-and-c  file: issue-20260926-122439-817-make-tier-e-shutdown-terminal-across-service-and-c.md -->

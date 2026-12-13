@@ -1,7 +1,7 @@
 ---
 title: "Bind HotSpot capture and profile image identities across digest representations"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -54,6 +54,10 @@ vet checks pass on the reviewed final source. This does not establish actual
 manifest-versus-index/config custody, runtime representations or persisted-profile
 acceptance. The issue stays open for those external integration gates; no release
 pin, image, cluster or native execution was performed.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261023-074235-300-bind-hotspot-capture-and-profile-image-identities-  file: issue-20261023-074235-300-bind-hotspot-capture-and-profile-image-identities-.md -->

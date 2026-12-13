@@ -1,7 +1,7 @@
 ---
 title: "Drain owned strict HotSpot definitions before full capture retirement"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -38,6 +38,10 @@ both component drains observed. See
 [`full-definition-finalization.md`](../../../profiler/experiments/hotspot-agentless/results/full-definition-finalization.md).
 Keep open for independent ownership/producer/loss-domain review. Transport drain
 does not prove complete native loss or broader HotSpot lifecycle/BCI fidelity.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-143458-421-drain-owned-strict-hotspot-definitions-before-full  file: issue-20261002-143458-421-drain-owned-strict-hotspot-definitions-before-full.md -->

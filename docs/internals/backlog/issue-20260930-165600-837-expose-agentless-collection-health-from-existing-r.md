@@ -1,7 +1,7 @@
 ---
 title: "Expose agentless collection health from existing reader counters"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -50,6 +50,10 @@ Report existing Gadget and OTel reader loss counters with explicit observed/part
 loss-drain finality, memory/overhead measurements, runtime/JIT/thread matrix,
 HotSpot scope/BCI quality and optional Kubescape integration. This issue does not
 claim these larger gates are complete.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-165600-837-expose-agentless-collection-health-from-existing-r  file: issue-20260930-165600-837-expose-agentless-collection-health-from-existing-r.md -->

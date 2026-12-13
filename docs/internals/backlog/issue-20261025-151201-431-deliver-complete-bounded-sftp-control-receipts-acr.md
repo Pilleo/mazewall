@@ -1,7 +1,7 @@
 ---
 title: "Deliver complete bounded SFTP control receipts across cases"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "core"
@@ -41,6 +41,10 @@ Successor final review establishes cumulative all-case detailed inspection growt
 ## Immutable boundary
 
 Target paths identify frozen evidence, not files authorized for in-place repair. Preserve all source/manifests/approvals/captured specs,33+56 attempt files, original partials and UNKNOWNs byte-identical. No retry/new clock/occupied-path reuse/guest probe/cleanup/worker/Go/native/application/collector/image/import/API/public acquisition is authorized here. Retain original128MiB host aggregate/predecessor84201472 floor,4GiB guest old128MiB/new3968MiB partitions and12GiB backing, public174MiB charged/82MiB remaining; no refund. Issue520's separately confirmed correction does not qualify transport, archive019 or grant a seed/worker handoff.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261025-151201-431-deliver-complete-bounded-sftp-control-receipts-acr  file: issue-20261025-151201-431-deliver-complete-bounded-sftp-control-receipts-acr.md -->

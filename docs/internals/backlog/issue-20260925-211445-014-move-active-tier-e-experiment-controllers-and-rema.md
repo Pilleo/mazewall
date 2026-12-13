@@ -1,7 +1,7 @@
 ---
 title: "Move active Tier E experiment controllers and remaining analysis to typed Kotlin tooling"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -419,6 +419,10 @@ dates former script ownership and links the separate replay pins and current
 operator workflow. This does not complete caller migration, parity/golden
 checks, before/after counts, or supported-configuration qualification; this
 issue remains open and no new runtime qualification is claimed.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema  file: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema.md -->

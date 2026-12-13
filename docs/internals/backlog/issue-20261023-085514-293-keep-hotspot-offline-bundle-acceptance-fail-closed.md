@@ -1,7 +1,7 @@
 ---
 title: "Keep HotSpot offline bundle acceptance fail closed and producer compatible"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -54,6 +54,10 @@ These remain host/synthetic checks, not actual origin/API/native/cleanup custody
 Original failures, pending/unknown owner handling and first diagnostics remain
 retained. Released storage graph, real node permissions, independent artifacts and
 live persisted-profile acceptance are still blocked; the issue remains open.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261023-085514-293-keep-hotspot-offline-bundle-acceptance-fail-closed  file: issue-20261023-085514-293-keep-hotspot-offline-bundle-acceptance-fail-closed.md -->

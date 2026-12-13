@@ -1,7 +1,7 @@
 ---
 title: "Bind strict HotSpot terminal evidence to negotiated provider and captured epoch"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -64,6 +64,10 @@ malformed native producer or policy-eligibility bypass.
   Existing pre-ready and final-summary owners remain separate. Run focused host
   protocol/lifecycle checks and the implementation gate; native production
   behavior qualification remains additional, not established by this review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate  file: issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md -->

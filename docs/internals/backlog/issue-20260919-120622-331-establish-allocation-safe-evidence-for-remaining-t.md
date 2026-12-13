@@ -1,7 +1,7 @@
 ---
 title: "Establish allocation-safe evidence for remaining Tier E collector overhead"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -35,6 +35,10 @@ In-process JFR and per-event allocation counters both perturb exact Tier E attri
 2. Diagnostic output identifies allocation sources without adding events to the controlled workload or modifying decoded evidence.
 3. The evidence includes a paired no-diagnostic control and records whether any residual is conclusively unavoidable.
 4. Rootless Podman is explicitly `INCOMPLETE`; it is not evidence for this issue.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260919-120622-331-establish-allocation-safe-evidence-for-remaining-t  file: issue-20260919-120622-331-establish-allocation-safe-evidence-for-remaining-t.md -->

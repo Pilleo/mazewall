@@ -1,7 +1,7 @@
 ---
 title: "Reject provider key aliases that override canonical HotSpot pins"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -34,6 +34,10 @@ configuration limits. Provider remains comparable; schema2 absence, APIs and bud
 are unchanged. See [current release evidence](../../plans/2026-10-19-hotspot-bridge-release.md#current-shared-review-checkpoint).
 Issue remains open/unpublished: unchanged v0.1.0 is not repaired by local receipts;
 release approval, real pins/sums and released-provider/native gates still apply.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-163139-601-reject-provider-key-aliases-that-override-canonica  file: issue-20261019-163139-601-reject-provider-key-aliases-that-override-canonica.md -->

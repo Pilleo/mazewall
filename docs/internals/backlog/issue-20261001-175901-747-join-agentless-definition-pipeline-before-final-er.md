@@ -1,7 +1,7 @@
 ---
 title: "Join agentless definition pipeline before final error and health sampling"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -37,6 +37,10 @@ report joined workers and `buffers_drained=false`; incomplete joins are session
 errors and unjoined partial snapshots. See
 [`loss-benchmark.md`](../../../profiler/experiments/hotspot-agentless/results/loss-benchmark.md).
 Keep open for independent review and native producer-buffer finality.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-175901-747-join-agentless-definition-pipeline-before-final-er  file: issue-20261001-175901-747-join-agentless-definition-pipeline-before-final-er.md -->

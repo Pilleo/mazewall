@@ -1,7 +1,7 @@
 ---
 title: "Validate controlled event loss and measure bounded agentless capture overhead"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -34,6 +34,10 @@ CPU/RSS windows include startup/discovery/preparation, not workload-only overhea
 kernel memory remains unmeasured. See
 [`loss-benchmark.md`](../../../profiler/experiments/hotspot-agentless/results/loss-benchmark.md).
 Keep open for burst transport/finality and independent measurement review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-175916-973-validate-controlled-event-loss-and-measure-bounded  file: issue-20261001-175916-973-validate-controlled-event-loss-and-measure-bounded.md -->

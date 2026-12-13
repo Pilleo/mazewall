@@ -1,7 +1,7 @@
 ---
 title: "Preserve Tier E resource ownership until cleanup completes"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -206,6 +206,10 @@ closes it at `:1151`. Actual EBADF/FD reuse was not runtime-reproduced here.
 This extends the same physical-ownership issue, not the resolved retention work.
 Do not make bounded result delivery wait indefinitely for retirement or let a
 replacement hide outstanding ownership.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c  file: issue-20260926-121446-405-preserve-tier-e-resource-ownership-until-cleanup-c.md -->

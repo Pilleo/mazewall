@@ -1,7 +1,7 @@
 ---
 title: "Lock agentless HotSpot experiment dependencies and preflight"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -44,6 +44,10 @@ Implement Task 0 of the approved standalone Gadget/OTel experiment on fast-maste
 - Kernel BTF, `__x64_sys_openat` wrapper ABI and temporary BPF load verified.
 - This is dependency/preflight evidence only. Live stack capture/recovery gates
   require separate work packages. Keep open until delivery review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-012719-798-lock-agentless-hotspot-experiment-dependencies-and  file: issue-20260930-012719-798-lock-agentless-hotspot-experiment-dependencies-and.md -->

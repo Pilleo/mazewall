@@ -1,7 +1,7 @@
 ---
 title: "Roll back HotSpot metadata caches after a rejected strict decode"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -41,6 +41,10 @@ case with a permission-preserving rejection and correct same-epoch retry.
 The actual frame-cache admission/hit tests and host race gate pass. Three fresh
 strict unloading runs and final audited repeat resolve all late-generation
 operations with zero wrong labels; the non-epoch control remains red.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-134316-242-roll-back-hotspot-metadata-caches-after-a-rejected  file: issue-20261001-134316-242-roll-back-hotspot-metadata-caches-after-a-rejected.md -->

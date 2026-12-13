@@ -1,7 +1,7 @@
 ---
 title: "Older-kernel support"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -22,6 +22,10 @@ Support sandbox installation before JVM startup where Landlock TSYNC (ABI 8) is 
 3. Add regression tests for pre-TSYNC installation where the kernel supports it.
 4. Wire the new install paths into the readiness/qualification gates.
 5. Run owning focused checks and the project completion gate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261120-170411-175-older-kernel-support  file: issue-20261120-170411-175-older-kernel-support.md -->

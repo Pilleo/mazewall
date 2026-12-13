@@ -1,7 +1,7 @@
 ---
 title: "Avoid verbose verifier log exhaustion in Tier E diagnostics"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -32,6 +32,10 @@ ordinary requests retain level 1. The three focused encoder, layout and evidence
 test classes passed 29 tests, and compile, distribution and quality checks passed.
 The issue remains open pending fresh kernel and integration evidence; host tests
 cannot establish whether the kernel load succeeds or another error is exposed.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-082104-029-avoid-verbose-verifier-log-exhaustion-in-tier-e-di  file: issue-20261104-082104-029-avoid-verbose-verifier-log-exhaustion-in-tier-e-di.md -->

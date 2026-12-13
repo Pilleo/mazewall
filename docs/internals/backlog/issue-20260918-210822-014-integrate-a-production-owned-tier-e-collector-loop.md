@@ -1,7 +1,7 @@
 ---
 title: "Integrate a production-owned Tier E collector loop with bounded adaptive polling"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -70,6 +70,10 @@ retained only as an explicit experiment and continuous polling remains the produ
    `DictionaryBatchPublisherTest.terminal cleanup rejects a late commit from a blocked sink`.
 4. Integrate the reusable loop into the non-harness production Tier E entry point when that entry
    point is introduced, retaining explicit producer closure and all five evidence dimensions.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop  file: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop.md -->

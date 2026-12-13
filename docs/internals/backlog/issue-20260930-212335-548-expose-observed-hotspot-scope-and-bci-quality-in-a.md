@@ -1,7 +1,7 @@
 ---
 title: "Expose observed HotSpot scope and BCI quality in agentless frames"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -54,6 +54,10 @@ process manager logs symbolization failures and appends an unknown placeholder;
 raw errors on retained partial frames are exported, but failures before emitting
 a frame cannot be reconstructed as per-event decoder errors. No complete inline,
 incarnation, loss-finality or overhead guarantee is made.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260930-212335-548-expose-observed-hotspot-scope-and-bci-quality-in-a  file: issue-20260930-212335-548-expose-observed-hotspot-scope-and-bci-quality-in-a.md -->

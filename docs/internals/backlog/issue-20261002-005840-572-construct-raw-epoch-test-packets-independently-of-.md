@@ -1,7 +1,7 @@
 ---
 title: "Construct raw epoch test packets independently of race decoder copies"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -29,6 +29,10 @@ calling the decoder. The oversized-array case requires its actual bounds error.
 The original race test failed repeatedly with origin zero; corrected race and
 non-race tracer tests pass, and the expanded `make verify` gate includes them.
 Keep open for review of the scoped epoch verification evidence.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-005840-572-construct-raw-epoch-test-packets-independently-of-  file: issue-20261002-005840-572-construct-raw-epoch-test-packets-independently-of-.md -->

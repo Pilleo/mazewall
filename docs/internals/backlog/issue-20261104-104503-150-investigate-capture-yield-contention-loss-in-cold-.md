@@ -1,7 +1,7 @@
 ---
 title: "Investigate capture-yield contention loss in cold Tier E diagnostics"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -121,6 +121,10 @@ the actual production unload frame is unchanged, giving measured net delta -16.
 The 6,291,456-byte cap and full 20,928 map-excess allowance are unchanged. These
 host results are subject to independent review and target-byte re-audit, not an
 archive decision. Frozen Cycle006 remains INCOMPLETE; historical A3 is unresolved.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-104503-150-investigate-capture-yield-contention-loss-in-cold-  file: issue-20261104-104503-150-investigate-capture-yield-contention-loss-in-cold-.md -->

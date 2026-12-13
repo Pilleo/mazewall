@@ -30,5 +30,10 @@ In CI run `43760530358`, Security job `132954093915` verified trusted artifact `
 3. Keep this issue OPEN and investigate a maintained Codegen Yarn advisory path that supports the actual lockfile/package-manifest layout; restore Yarn coverage only after the retained security checks and real CI report are verified.
 4. Preserve keyless execution, the trusted four-hour snapshot gate, thresholds, `failOnError`, all other owner checks, and failure propagation. Do not widen the approved exception or restore the removed one-run diagnostic observer.
 
+## Progress & Open Questions (2026-12-13)
+
+- **Steps 1–2 landed:** `build.gradle.kts:424` disables `analyzers.nodeAudit.yarnEnabled` strictly when `path == ":portals:codegen"`, and `buildSrc/src/test/java/io/mazewall/build/SecuritySnapshotVerificationFunctionalTest.java:255-256, 295` verifies that the exception applies only to `:portals:codegen` while all other owners and JVM analyzers remain enabled.
+- **Open question:** Should `:portals:codegen` switch to a maintained Yarn advisory path (or drop Yarn inputs entirely if `:portals:codegen` / `:portals` remains deferred to Track 3–4), or keep the scoped `yarnEnabled = false` exception permanently?
+
 ---
 <!-- id: issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe  file: issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe.md -->

@@ -1,7 +1,7 @@
 ---
 title: "GraalVM Native Image backend"
 severity: "LOW"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "portal-runtime"
@@ -22,6 +22,10 @@ Explore strict executable-memory restrictions where runtime JIT compilation is u
 3. Wire the backend into the build and publication matrix for qualified consumers.
 4. Document backend trade-offs and restrictions in release documentation.
 5. Run owning focused checks and the project completion gate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261120-170411-782-graalvm-native-image-backend  file: issue-20261120-170411-782-graalvm-native-image-backend.md -->

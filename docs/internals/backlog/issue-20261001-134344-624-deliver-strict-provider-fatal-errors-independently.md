@@ -1,7 +1,7 @@
 ---
 title: "Deliver strict provider fatal errors independently of stack lookups"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -41,6 +41,10 @@ that owner; the collector retains bounded first/EPERM/EACCES causes and cancels
 independently of event jobs. Tests cover absent-owner refusal, native failure
 with no lookup, later EACCES after earlier failure and collector cancellation.
 The focused red/green regressions and complete host race/upstream gate pass.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-134344-624-deliver-strict-provider-fatal-errors-independently  file: issue-20261001-134344-624-deliver-strict-provider-fatal-errors-independently.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Package Tier E target registration and attach helper"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -83,6 +83,10 @@ The current combined full gate failed at `:profiler:rootfulContainerTest` (26
 executed, one failure, no skips): the retained `[1] group` sample had 19/20
 `loadTemplate` attributions. See the [open investigation](issue-20261103-190440-355-investigate-retained-all-target-19-of-20-loadtempl.md).
 Earlier successful evidence remains distinct; A4 completion is not qualified.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261103-134641-217-package-tier-e-target-registration-and-attach-help  file: issue-20261103-134641-217-package-tier-e-target-registration-and-attach-help.md -->

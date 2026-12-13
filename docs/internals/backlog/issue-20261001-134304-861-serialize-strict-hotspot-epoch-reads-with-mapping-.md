@@ -1,7 +1,7 @@
 ---
 title: "Serialize strict HotSpot epoch reads with mapping synchronization"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -41,6 +41,10 @@ replaced. Private metadata helpers receive the trace-local copy/ledger.
 mapping synchronization concurrently with strict decoding under `-race`; the
 full host/upstream gate passes. Strict live runs `pq4kaX`, `mBTB50`, `DOGzCx` and
 final audited `FMeuii` pass. See the parent evidence report; keep open for review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-134304-861-serialize-strict-hotspot-epoch-reads-with-mapping-  file: issue-20261001-134304-861-serialize-strict-hotspot-epoch-reads-with-mapping-.md -->

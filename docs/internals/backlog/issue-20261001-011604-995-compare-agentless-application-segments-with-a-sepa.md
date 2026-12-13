@@ -1,7 +1,7 @@
 ---
 title: "Compare agentless application segments with a separate USER_NOTIF reference run"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -43,6 +43,10 @@ missing segments and complete reference coverage. The comparison explicitly
 states independent runs and does not claim the same physical occurrences or BCI
 equality. Reference raw stacks/profile/provenance are retained in its artifact.
 `make verify`, backlog validation and `./gradlew build` passed after the comparison.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-011604-995-compare-agentless-application-segments-with-a-sepa  file: issue-20261001-011604-995-compare-agentless-application-segments-with-a-sepa.md -->

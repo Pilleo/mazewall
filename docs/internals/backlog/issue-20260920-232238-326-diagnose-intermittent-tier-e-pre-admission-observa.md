@@ -1,7 +1,7 @@
 ---
 title: "Diagnose intermittent Tier E pre-admission observation gaps under sustained load"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -253,6 +253,10 @@ now attaches marker, syscall, exec, and benchmark-audit programs on every allowe
   in every arm and zero ring loss. This satisfies the requested clean multi-fork 500/s confirmation
   and did not reproduce the prior gap. The issue remains open until the higher-rate capacity and
   host-noise evidence required by the related CPU-global sampling issue is retained.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa  file: issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md -->

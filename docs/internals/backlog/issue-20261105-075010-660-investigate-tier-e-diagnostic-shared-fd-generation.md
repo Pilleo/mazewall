@@ -1,7 +1,7 @@
 ---
 title: "Investigate Tier E diagnostic shared-FD generation ambiguity across overlapping close and open"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -42,6 +42,10 @@ so the existing chronology reconstruction deliberately refuses that thread.
 and `a4-g5-authenticated-incomplete-handoff.md`, with immutable raw evidence under
 `a4-yield-diagnostic-run-001/`. This issue is queued investigation only; no repair,
 replay or runtime retry is released.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261105-075010-660-investigate-tier-e-diagnostic-shared-fd-generation  file: issue-20261105-075010-660-investigate-tier-e-diagnostic-shared-fd-generation.md -->

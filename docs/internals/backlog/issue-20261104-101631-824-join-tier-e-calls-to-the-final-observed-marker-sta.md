@@ -1,7 +1,7 @@
 ---
 title: "Join Tier E calls to the final observed marker state"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -29,6 +29,10 @@ After J1/J2 correction, immutablecycle005 offline replay has40positiveinput/resu
 Bounded implementation K changes only the six files above. J1/J2 stay preserved;
 attachment/native/BPF changes belong to the separate fanout investigation. Keep
 this issue open pending independent review, fresh cycle006 and the full gate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-101631-824-join-tier-e-calls-to-the-final-observed-marker-sta  file: issue-20261104-101631-824-join-tier-e-calls-to-the-final-observed-marker-sta.md -->

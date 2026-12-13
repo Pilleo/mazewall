@@ -1,7 +1,7 @@
 ---
 title: "Retain late HotSpot admission failures in the active command owner"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -35,6 +35,10 @@ records include the actual late-EACCES and RuntimeController controls,0failures/
 for source/graph/receipt identities. This issue remains open, locally addressed
 but unpushed/unmerged; real released SDK/storage pins, workspace-off/full privileged
 CI, images and native/K8s persisted-profile acceptance remain separate gates.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261019-170845-352-retain-late-hotspot-admission-failures-in-the-acti  file: issue-20261019-170845-352-retain-late-hotspot-admission-failures-in-the-acti.md -->

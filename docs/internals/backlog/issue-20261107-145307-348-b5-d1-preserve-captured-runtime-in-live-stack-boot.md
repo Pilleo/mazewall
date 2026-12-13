@@ -1,7 +1,7 @@
 ---
 title: "B5 D1 preserve captured runtime in live stack bootstrap"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
@@ -27,6 +27,10 @@ Bounded first B5 D1 unit: preserve two-argument bootstrap and reject a supplied 
 
 **Preparation / release state:**
 Recovered and reconciled under `.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/b5-d1-bootstrap-preparation057/`. `plan-fixed1.md` is the reviewed successor; `controller-review.md` records READY_FOR_EXPLICIT_BOUNDED_RELEASE. No production/test edits or implementation release yet. Only the two named files are proposed; counted preparation, helper association, B6, native/public activation and successful native bootstrap remain outside this increment. B4 acceptance has explicit private limits; profiler retirement issue752 and broader qualification remain open.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261107-145307-348-b5-d1-preserve-captured-runtime-in-live-stack-boot  file: issue-20261107-145307-348-b5-d1-preserve-captured-runtime-in-live-stack-boot.md -->

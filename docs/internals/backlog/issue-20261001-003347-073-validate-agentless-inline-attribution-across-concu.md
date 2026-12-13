@@ -1,7 +1,7 @@
 ---
 title: "Validate agentless inline attribution across concurrent platform workers"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -41,6 +41,10 @@ Availability degrades at 16 workers and remains explicit in the machine report.
 The captured worker/TID mapping is checked for consistency and one-to-one mapping;
 it is not an independent JVM-to-OS thread identity oracle. Class unloading/reuse,
 deep chains, cold startup and native transport-loss boundaries remain separate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261001-003347-073-validate-agentless-inline-attribution-across-concu  file: issue-20261001-003347-073-validate-agentless-inline-attribution-across-concu.md -->

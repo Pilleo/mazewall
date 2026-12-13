@@ -1,7 +1,7 @@
 ---
 title: "Carry kernel-symbol permission into the opt-in HotSpot node runner"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -46,6 +46,10 @@ permission is established by host tests. Task5 actual matching images/dedicated
 direct-node/socket/initial-proc/original-trust gate is **BLOCKED**; Tasks6–7 current
 API/persisted positive/recreation/controls are **NOT_RUN**, with null exits. No
 security/live/native grant, default deployment change or issue closure follows.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261023-234809-248-carry-kernel-symbol-permission-into-the-opt-in-hot  file: issue-20261023-234809-248-carry-kernel-symbol-permission-into-the-opt-in-hot.md -->

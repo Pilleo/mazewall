@@ -1,7 +1,7 @@
 ---
 title: "Require path-gated agentless Go tests and vulnerability checks in CI"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "ci"
@@ -144,6 +144,10 @@ package; a controlled authored-test failure must fail the actual CI workload. Re
 and skips. Include HS-01's real decoder-bound regression and current issue042/448 cases; new
 test source presence alone is not qualification. A tiny local-module canary reproduced command
 selection semantics, not execution of the current native graph.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab  file: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md -->

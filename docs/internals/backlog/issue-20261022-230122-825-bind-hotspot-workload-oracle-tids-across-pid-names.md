@@ -1,7 +1,7 @@
 ---
 title: "Bind HotSpot workload oracle TIDs across PID namespaces"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -54,6 +54,10 @@ defines leftmost namespace IDs relative to the procfs mounter, not inherently
 global. Field consistency cannot prove origin. Thread names and event TIDs must
 not be used to invent this custody proof. Keep this item open until owned-runner
 integration, separately authorized native/persisted-profile acceptance and review.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261022-230122-825-bind-hotspot-workload-oracle-tids-across-pid-names  file: issue-20261022-230122-825-bind-hotspot-workload-oracle-tids-across-pid-names.md -->

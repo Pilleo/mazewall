@@ -1,7 +1,7 @@
 ---
 title: "Reconcile Tier E ambient counters with inactive event semantics"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -31,6 +31,10 @@ rejection. Actual cycle005 production comparison accepts ambient2047 against
 2047inactive events/receipts, independently of12567no-storage events. Replay still
 returns INCOMPLETE at multiple marker SET receipts, not production integrity.
 Keep open pending controller review/fresh gate; no historical qualification claim.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261104-095518-684-reconcile-tier-e-ambient-counters-with-inactive-ev  file: issue-20261104-095518-684-reconcile-tier-e-ambient-counters-with-inactive-ev.md -->

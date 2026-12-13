@@ -1,7 +1,7 @@
 ---
 title: "Prove selected HotSpot event conservation and all-source loss inventory"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -461,6 +461,10 @@ synthetic readout tests cannot prove no native writer remains. HS-02 owns actual
 selection. New HS09-03 separately owns strict Kotlin acceptance of missing/contradictory finality;
 do not duplicate that host correction here or treat it as native/all-source qualification.
 Historical selected-conservation acceptance remains scoped to its original source/artifact.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-  file: issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-.md -->

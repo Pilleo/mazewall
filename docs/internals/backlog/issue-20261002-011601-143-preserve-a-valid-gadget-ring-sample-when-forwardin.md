@@ -1,7 +1,7 @@
 ---
 title: "Preserve a valid Gadget ring sample when forwarding loss observations"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "experiment"
@@ -33,6 +33,10 @@ same-thread target-summary event delivered. Equality in that run is not general
 loss proof. Native buffers, producer/cache bounds and loss completeness are unchanged.
 See [`event-read-loss.md`](../../../profiler/experiments/hotspot-agentless/results/event-read-loss.md).
 Keep open for independent patch review; native finality remains a separate gate.
+
+---
+
+**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
 <!-- id: issue-20261002-011601-143-preserve-a-valid-gadget-ring-sample-when-forwardin  file: issue-20261002-011601-143-preserve-a-valid-gadget-ring-sample-when-forwardin.md -->
