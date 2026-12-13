@@ -77,12 +77,14 @@ prerequisite. Run the full gate before local publication.
 ### Commit verification
 
 The version-controlled `scripts/hooks/pre-commit` audits the staged source on every
-commit. With `core.hooksPath=scripts/hooks`, the audit runs against the index
-that Git commits, including an alternate index.
+commit (including alternate indexes, filenames with spaces, and renames) and runs the
+full cached Gradle build (`build`, `:portals:runtime:integrationTest` / `:portals:runtime:test`
+when `:portals:runtime` is included, and the host `BASELINE` + rootful Docker `CONFINED`
+split when `CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
+isolation before invoking Gradle or Docker.
 
-Run `./scripts/run_local_build.sh` for the full local build. It selects the
-host and confined lanes for the available environment. The full GitHub CI gate
-is required before merging.
+Run `./scripts/run_local_build.sh` to invoke the same host and confined lanes
+standalone without committing. The full GitHub CI gate is required before merging.
 
 The hook regression can be run independently:
 
@@ -90,8 +92,9 @@ The hook regression can be run independently:
 bash scripts/tests/git_hook_environment_test.sh
 ```
 
-It exercises disposable Git commits, including alternate indexes and paths with
-spaces, and verifies that the hook does not start Gradle.
+It exercises disposable Git commits, including linked worktrees, alternate indexes,
+filenames with spaces, renames, Git-local env isolation, and full-build / confined-lane
+gating.
 
 ### Optional architecture report
 
