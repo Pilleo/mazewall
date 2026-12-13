@@ -675,11 +675,14 @@ behavior or a new kernel contract. The full merge graph already schedules module
 integration suites; adding identical tasks to the same invocation does not duplicate
 their execution, but repeating the full invocation reruns externally sensitive suites.
 Do not cache kernel/endpoint success as if host configuration were ordinary source input.
-The root test convention enforces this for `integrationTest*` Test tasks: they are
-neither up-to-date reused nor restored from the build cache. Named ordinary host
-tests retain reuse. An executable Gradle fixture checks unchanged repeat execution,
-deleted-output/cache behavior and host-test reuse; a successful container command
-with cached kernel task outputs is not current container protection evidence.
+The root test convention applies `KernelEnvironmentFingerprint` (capturing kernel
+release/sysctl knobs, LSMs, capabilities, mount/user/pid namespaces, container
+sockets, and container env vars) as a task input to `integrationTest*` and
+`rootfulContainerTest` tasks. They are reused locally only when that environment
+fingerprint and the classpath/inputs match, and are never restored from the build
+cache. Host vs container runs differ by namespace identity so container gates
+cannot reuse host outcomes, and `CI=true` or `-Pmazewall.freshKernelEvidence=true`
+forces fresh execution on every run.
 
 Platform's C ABI oracle recompiles against the current host compiler and headers
 whenever `:platform:test` or `:platform:verifyCAbi` requests it. The compile task

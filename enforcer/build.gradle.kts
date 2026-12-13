@@ -189,6 +189,25 @@ fun Test.rejectUnopenableAllLane() {
 }
 // END confined helper CI routing
 
+tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
+    description = "Writes a SHA-256 fingerprint of CONFINED kernel lane inputs for local hook reuse."
+    group = "verification"
+    testRuntimeClasspath.from(sourceSets["integrationTest"].runtimeClasspath)
+    rootDirectory.set(rootProject.layout.projectDirectory)
+    laneInputs.from(
+        rootProject.file("scripts/run_confined_helper_tests.sh"),
+        rootProject.file("scripts/confined_build_lane.sh"),
+        rootProject.file("scripts/verify_confined_helper_results.py"),
+        rootProject.file("scripts/capture_confined_build_log.py"),
+        rootProject.file("infra/dev/Containerfile"),
+        rootProject.file("infra/dev/confined-helper-seccomp.json"),
+        rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
+        layout.projectDirectory.file("build.gradle.kts"),
+    )
+    kernelEnvironment.set(providers.of(io.mazewall.build.KernelEnvironmentFingerprint::class.java) {})
+    fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
+}
+
 val integrationTest =
     tasks.register<Test>("integrationTest") {
         val confined = mazewallKernelLane == "CONFINED"

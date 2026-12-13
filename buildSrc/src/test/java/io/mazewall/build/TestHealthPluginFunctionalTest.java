@@ -143,8 +143,11 @@ public final class TestHealthPluginFunctionalTest {
             equal(TaskOutcome.SUCCESS, kernelFirst.task(":integrationTestFreshJvm").getOutcome());
             BuildResult kernelSecond = run(root, "test", "integrationTest", "integrationTestFreshJvm", "--build-cache");
             equal(TaskOutcome.UP_TO_DATE, kernelSecond.task(":test").getOutcome());
-            equal(TaskOutcome.SUCCESS, kernelSecond.task(":integrationTest").getOutcome());
-            equal(TaskOutcome.SUCCESS, kernelSecond.task(":integrationTestFreshJvm").getOutcome());
+            equal(TaskOutcome.UP_TO_DATE, kernelSecond.task(":integrationTest").getOutcome());
+            equal(TaskOutcome.UP_TO_DATE, kernelSecond.task(":integrationTestFreshJvm").getOutcome());
+            BuildResult kernelForced = run(root, "integrationTest", "integrationTestFreshJvm", "-Pmazewall.freshKernelEvidence=true", "--build-cache");
+            equal(TaskOutcome.SUCCESS, kernelForced.task(":integrationTest").getOutcome());
+            equal(TaskOutcome.SUCCESS, kernelForced.task(":integrationTestFreshJvm").getOutcome());
             for (String directory : List.of("build/test-results", "build/reports/tests")) {
                 Path outputs = root.resolve(directory);
                 try (var paths = Files.walk(outputs)) {
@@ -293,7 +296,7 @@ public final class TestHealthPluginFunctionalTest {
             "test", "integrationTest", "integrationTestFreshJvm", "aggregateTestHealth", "--build-cache", "--max-workers=1"
         };
         assertFreshKernelResults(run(project, kernelArguments));
-        assertFreshKernelResults(run(project, kernelArguments));
+        assertReusedKernelResults(run(project, kernelArguments));
         for (String task : List.of("integrationTest", "integrationTestFreshJvm")) {
             for (String location : List.of("build/test-results/", "build/reports/tests/")) {
                 try (var paths = Files.walk(project.resolve(location + task))) {
@@ -305,7 +308,7 @@ public final class TestHealthPluginFunctionalTest {
         String fresh = Files.readString(report);
         equal(true, fresh.contains("\"currentTasks\": [\":integrationTest\", \":integrationTestFreshJvm\"]"));
         equal(true, fresh.contains("\"executionStatus\":\"completed\""));
-        System.out.println("TEST_HEALTH_RELOCATION_OK cached host results are not fresh forks; integration tasks execute each time");
+        System.out.println("TEST_HEALTH_RELOCATION_OK cached host results are not fresh forks; integration tasks are never restored from cache and unchanged environment reuses local results");
     }
 
     private static void assertFreshKernelResults(BuildResult result) {
@@ -314,10 +317,20 @@ public final class TestHealthPluginFunctionalTest {
         equal(TaskOutcome.SUCCESS, result.task(":integrationTestFreshJvm").getOutcome());
     }
 
+    private static void assertReusedKernelResults(BuildResult result) {
+        equal(TaskOutcome.UP_TO_DATE, result.task(":test").getOutcome());
+        equal(TaskOutcome.UP_TO_DATE, result.task(":integrationTest").getOutcome());
+        equal(TaskOutcome.UP_TO_DATE, result.task(":integrationTestFreshJvm").getOutcome());
+    }
+
     private static BuildResult run(Path root, String... arguments) {
+        var env = new java.util.HashMap<>(System.getenv());
+        env.remove("CI");
+        env.remove("GITHUB_ACTIONS");
         return GradleRunner.create()
             .withProjectDir(root.toFile())
             .withPluginClasspath(pluginClasspath())
+            .withEnvironment(env)
             .withArguments(arguments)
             .forwardOutput()
             .build();

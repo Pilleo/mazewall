@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -65,6 +66,7 @@ class PortalCodegenFunctionalTest {
     @TempDir
     lateinit var projectDir: Path
 
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
     @Test
     fun `independent fixture copies reuse compilation while changed guest bytes rebuild the bundle`() {
         val home = System.getProperty("mazewall.test.gradleUserHome")

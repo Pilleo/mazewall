@@ -81,7 +81,10 @@ commit (including alternate indexes, filenames with spaces, and renames) and run
 full cached Gradle build (`build`, `:portals:runtime:integrationTest` / `:portals:runtime:test`
 when `:portals:runtime` is included, and the host `BASELINE` + rootful Docker `CONFINED`
 split when `CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
-isolation before invoking Gradle or Docker.
+isolation before invoking Gradle or Docker. Kernel integration suites and the `CONFINED`
+container are reused locally when code and the kernel environment are unchanged; set
+`MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or `-Pmazewall.freshKernelEvidence=true` (Gradle)
+to force fresh kernel evidence.
 
 Run `./scripts/run_local_build.sh` to invoke the same host and confined lanes
 standalone without committing. The full GitHub CI gate is required before merging.

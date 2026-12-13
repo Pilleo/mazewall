@@ -100,7 +100,7 @@ SPLIT_CONFINED_LANE=false
 if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts" && ! has_cap_checkpoint_restore; then
   # Confined-helper kernel tests open /proc/self/map_files and require CAP_CHECKPOINT_RESTORE.
   # Run BASELINE on the unprivileged host, then run CONFINED in rootful Docker when available.
-  GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE")
+  GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE" ":enforcer:confinedLaneFingerprint")
   SPLIT_CONFINED_LANE=true
 fi
 GRADLE_ARGS+=(--build-cache --configuration-cache)
@@ -135,14 +135,24 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
     echo "!!! GATE DEGRADED: Skipping CONFINED kernel lane (CAP_CHECKPOINT_RESTORE absent on host; container lane unavailable: $CONFINED_BLOCKER)."
     echo "!!! CI's 'Confined Helper Kernel' job still enforces these tests before merge."
   else
-    echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
-    if ! run_without_git_local_environment \
-      flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1; then
-      echo "--- Confined helper lane failure ---"
-      tail -30 /tmp/mazewall-precommit-confined.log || true
-      echo "------------------------------------"
-      echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log"
-      exit 1
+    CONFINED_FP="$ROOT_DIR/enforcer/build/confined-lane/fingerprint.txt"
+    CONFINED_OK="$ROOT_DIR/enforcer/build/confined-lane/last-success.txt"
+    if [[ "${MAZEWALL_FRESH_KERNEL_EVIDENCE:-0}" != "1" && -s "$CONFINED_FP" && -s "$CONFINED_OK" ]] && cmp -s "$CONFINED_FP" "$CONFINED_OK"; then
+      echo "==> CONFINED kernel lane up-to-date (inputs unchanged since last passing run); skipping. Set MAZEWALL_FRESH_KERNEL_EVIDENCE=1 to force."
+    else
+      rm -f "$CONFINED_OK"
+      echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
+      if ! run_without_git_local_environment \
+        flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1; then
+        echo "--- Confined helper lane failure ---"
+        tail -30 /tmp/mazewall-precommit-confined.log || true
+        echo "------------------------------------"
+        echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log"
+        exit 1
+      fi
+      if [[ -s "$CONFINED_FP" ]]; then
+        cp "$CONFINED_FP" "$CONFINED_OK"
+      fi
     fi
   fi
 fi

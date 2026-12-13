@@ -818,15 +818,14 @@ val integrationTest =
             excludeTags("rootful-container")
         }
         dependsOn("rootfulContainerTest")
-        // Kernel and process state can change without a Gradle input changing.
-        outputs.upToDateWhen { false }
+        // Local up-to-date freshness is keyed by kernelEnvironment; never restore from build cache.
         outputs.cacheIf { false }
         forkEvery = 0
         maxParallelForks = 1
     }
 
-// Availability is external mutable state: a previously skipped rootful test
-// cannot be reused when an endpoint appears (or disappears) at the same URI.
+// Local up-to-date freshness is keyed by kernelEnvironment (including DOCKER_HOST / CONTAINER_HOST
+// and socket availability); never restore from the build cache.
 val rootfulContainerTest =
     tasks.register<Test>("rootfulContainerTest") {
         configureIntegrationSourceSet()
@@ -856,7 +855,7 @@ val rootfulContainerTest =
                         .asFile.absolutePath,
                 ).get(),
         )
-        outputs.upToDateWhen { false }
+        // Freshness is keyed by kernelEnvironment; never restore from the build cache.
         outputs.cacheIf { false }
         maxParallelForks = 1
     }
@@ -869,7 +868,7 @@ val integrationTestFreshJvm =
             includeTags("needs-fresh-jvm")
         }
         forkEvery = 1
-        outputs.upToDateWhen { false }
+        // Freshness is keyed by kernelEnvironment; never restore from the build cache.
         outputs.cacheIf { false }
         doFirst(io.mazewall.build.FreshJvmClassFilterAction())
     }

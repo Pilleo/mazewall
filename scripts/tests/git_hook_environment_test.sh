@@ -286,11 +286,18 @@ run_confined_case() {
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$@" > "$CASE_DIR/gradle-args"
+mkdir -p enforcer/build/confined-lane
+printf 'fp-1\n' > enforcer/build/confined-lane/fingerprint.txt
 exit 0
 GRADLE
   chmod +x "$case_dir/repo/gradlew"
 
-  if [[ $mode == docker ]]; then
+  if [[ $mode == docker-skip ]]; then
+    mkdir -p "$case_dir/repo/enforcer/build/confined-lane"
+    printf 'fp-1\n' > "$case_dir/repo/enforcer/build/confined-lane/last-success.txt"
+  fi
+
+  if [[ $mode == docker || $mode == docker-skip ]]; then
     local csha
     csha=$(sha256sum "$case_dir/repo/infra/dev/Containerfile" | cut -d' ' -f1)
     cat > "$case_dir/bin/docker" <<DOCKER
@@ -327,7 +334,7 @@ RUNNER
 
   export CASE_DIR="$case_dir" RUNNER_STATUS="$runner_status"
   local test_path="$PATH"
-  if [[ $mode == docker ]]; then
+  if [[ $mode == docker || $mode == docker-skip ]]; then
     test_path="$case_dir/bin:$PATH"
   fi
   set +e
@@ -336,13 +343,22 @@ RUNNER
   status=$?
   set -e
 
-  printf '%s\n' build :portals:runtime:integrationTest :portals:runtime:test -PmazewallKernelLane=BASELINE --build-cache --configuration-cache > "$case_dir/expected-args"
+  printf '%s\n' build :portals:runtime:integrationTest :portals:runtime:test -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
 
   if [[ $mode == unavailable ]]; then
     [[ $status == 0 ]] || fail "$label: commit should succeed when confined lane is unavailable"
     grep -q 'GATE DEGRADED: Skipping CONFINED kernel lane' "$case_dir/commit.log" || fail "$label: missing explicit GATE DEGRADED notice"
     echo "PASS: $label — BASELINE host build + explicit GATE DEGRADED skip when confined lane unavailable"
+    return
+  fi
+
+  if [[ $mode == docker-skip ]]; then
+    [[ $status == 0 ]] || fail "$label: skipped confined lane aborted commit"
+    [[ ! -e $case_dir/confined-args ]] || fail "$label: confined runner ran despite matching fingerprint"
+    grep -q 'CONFINED kernel lane up-to-date' "$case_dir/commit.log" || fail "$label: missing up-to-date skip message"
+    [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
+    echo "PASS: $label — BASELINE host build + unchanged CONFINED container lane skipped cleanly"
     return
   fi
 
@@ -353,9 +369,12 @@ RUNNER
   if (( runner_status == 0 )); then
     [[ $status == 0 ]] || fail "$label: successful confined lane aborted commit"
     [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
+    diff -u "$case_dir/repo/enforcer/build/confined-lane/fingerprint.txt" "$case_dir/repo/enforcer/build/confined-lane/last-success.txt" \
+      || fail "$label: last-success.txt did not record matching fingerprint"
     echo "PASS: $label — BASELINE host build + CONFINED container lane succeeded with sanitized Git env"
   else
     [[ $status == 1 ]] || fail "$label: failed confined lane did not abort commit"
+    [[ ! -e $case_dir/repo/enforcer/build/confined-lane/last-success.txt ]] || fail "$label: failed confined lane left last-success.txt behind"
     grep -q 'ERROR: CONFINED kernel lane failed. Commit aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
     [[ $(git -C "$case_dir/repo" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed confined lane advanced HEAD'
     echo "PASS: $label — failed CONFINED container lane aborted commit cleanly"
@@ -374,6 +393,7 @@ if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   if [[ -S /var/run/docker.sock && "$(id -u)" -ne 0 ]] && [[ "$(cat /proc/self/uid_map 2>/dev/null || true)" =~ ^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295[[:space:]]*$ ]]; then
     run_confined_case enforcer-confined-docker-pass docker 0
     run_confined_case enforcer-confined-docker-fail docker 1
+    run_confined_case enforcer-confined-docker-skip docker-skip 0
   fi
 fi
 echo 'PASS: Git hook environment regression'

@@ -37,11 +37,21 @@ public final class TestHealthPlugin implements Plugin<Project> {
             root.allprojects(p -> task.mustRunAfter(p.getTasks().withType(Test.class)));
         });
 
+        boolean forceFresh =
+            "true".equalsIgnoreCase(root.getProviders().gradleProperty("mazewall.freshKernelEvidence").getOrNull())
+                || "true".equalsIgnoreCase(root.getProviders().environmentVariable("CI").getOrNull())
+                || "true".equalsIgnoreCase(root.getProviders().environmentVariable("GITHUB_ACTIONS").getOrNull());
+        var kernelEnvironment = root.getProviders().of(KernelEnvironmentFingerprint.class, ignored -> {});
+
         root.allprojects(project -> project.getTasks().withType(Test.class).configureEach(test -> {
-            if (test.getName().startsWith("integrationTest")) {
-                // Source/classpath identity cannot capture the current kernel, container or permissions.
-                test.getOutputs().upToDateWhen(ignored -> false);
+            if (test.getName().startsWith("integrationTest") || "rootfulContainerTest".equals(test.getName())) {
+                // Local up-to-date reuse is keyed on kernel/namespace/capability/endpoint identity;
+                // it is never restored from the build cache, and CI or -Pmazewall.freshKernelEvidence=true forces fresh execution.
+                test.getInputs().property("kernelEnvironment", kernelEnvironment);
                 test.getOutputs().doNotCacheIf("Kernel integration tests require current external-state evidence", ignored -> true);
+                if (forceFresh) {
+                    test.getOutputs().upToDateWhen(ignored -> false);
+                }
             }
             test.dependsOn(prepare);
             test.systemProperty("io.mazewall.testHealth.module", project.getPath().isBlank() ? ":" : project.getPath());

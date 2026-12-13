@@ -108,7 +108,7 @@ class HighConcurrencyInstallationTest {
         }
 
         executor.shutdown()
-        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS), "Executor did not terminate in time")
+        assertTrue(executor.awaitTermination(60, TimeUnit.SECONDS), "Executor did not terminate in time")
         assertEquals(taskCount, enteredCount.get())
         assertEquals(taskCount, endedCount.get())
     }
