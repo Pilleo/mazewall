@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 209 | *Total Resolved Issues:* 1051
+*Total Active Issues:* 208 | *Total Resolved Issues:* 1052
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -591,7 +591,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261013-005316-083-record-independent-production-operation-and-launch](issue-20261013-005316-083-record-independent-production-operation-and-launch.md) | Record independent production operation and launch authority | medium | integrations |
 | [issue-20261013-005316-364-verify-candidate617-through-authorized-remote-arti](issue-20261013-005316-364-verify-candidate617-through-authorized-remote-arti.md) | Verify candidate617 through authorized remote artifact retrieval | medium | integrations |
 | [issue-20261013-005316-772-provide-a-prepared-offline-presentation-demo-launc](issue-20261013-005316-772-provide-a-prepared-offline-presentation-demo-launc.md) | Provide a readable JUnit feature showcase for presentation | high | demos |
-| [issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-](issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-.md) | Make supervised agent SSRF controls deterministic and local | high | demos |
+| Archived [issue-20261013-005317-053](resolved/issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-.md) (resolved 2026-12-13) | Make supervised agent SSRF controls deterministic and local | high | demos |
 | Archived [issue-20261013-005317-374-derive-web-exploit-report-verdicts-from-actual-out](resolved/issue-20261013-005317-374-derive-web-exploit-report-verdicts-from-actual-out.md) | Derive web exploit report verdicts from actual outcomes | high | demos |
 | Archived [issue-20261013-005317-622-repair-owned-profile-first-vulnerable-web-demo-sta](resolved/issue-20261013-005317-622-repair-owned-profile-first-vulnerable-web-demo-sta.md) | Repair owned profile-first vulnerable web demo startup | high | demos |
 | Archived [issue-20261013-005317-886-expose-a-clear-deterministic-koog-portal-presentat](resolved/issue-20261013-005317-886-expose-a-clear-deterministic-koog-portal-presentat.md) | Expose Koog Portal features through readable JUnit showcase tests | medium | demos |

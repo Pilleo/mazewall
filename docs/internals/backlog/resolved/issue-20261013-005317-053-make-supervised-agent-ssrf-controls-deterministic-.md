@@ -1,7 +1,7 @@
 ---
 title: "Make supervised agent SSRF controls deterministic and local"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "demos"
@@ -10,6 +10,7 @@ target_files:
   - "demos/agent-sandbox-demo/src/main/kotlin/io/mazewall/demo/agent/MockAttackLlm.kt"
 target_symbols: []
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Make supervised agent SSRF controls deterministic and local
@@ -29,6 +30,13 @@ MockAttackLlm deterministically emits tool calls, but ssrf targets169.254.169.25
 actual metadata routing is not a deterministic successful-unrestricted/denied-supervised
 control. Use an acquired local endpoint and preserve exact route/outcome evidence; existing
 HTTP compatibility repairs are not reopened. No real metadata request ran during review.
+
+## Resolution (2026-12-13)
+
+- Added `ssrfTargetUrl: String = DEFAULT_SSRF_URL` injection to `MockAttackLlm` (`demos/agent-sandbox-demo/src/main/kotlin/io/mazewall/demo/agent/MockAttackLlm.kt`).
+- Added `LocalHttpSsrfFixture : AutoCloseable` in `demos/agent-sandbox-demo/src/main/kotlin/io/mazewall/demo/agent/AgentDemo.kt` binding an owned loopback `ServerSocket` on `127.0.0.1:0` with bounded server thread join on `close()`, and wired `runAgentScenario(..., "ssrf", ...)` to target `ssrf.url` while leaving `NetworkAddressClassifier` and `AgentTools` unchanged.
+- Added offline deterministic regression tests in `AgentDemoOutcomeTest.kt` and enabled `"ssrf"` in `AgentScenarioFreshJvmTest.unprotected comparison preserves legitimate and attack capabilities`.
+- Verified with `./gradlew :demos:agent-sandbox-demo:check :detektWarningRatchet --console=plain` (all unit and fresh-JVM supervised tests green).
 
 ---
 <!-- id: issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-  file: issue-20261013-005317-053-make-supervised-agent-ssrf-controls-deterministic-.md -->

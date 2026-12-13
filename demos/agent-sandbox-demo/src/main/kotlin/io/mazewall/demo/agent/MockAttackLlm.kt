@@ -6,7 +6,10 @@ import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.model.chat.ChatLanguageModel
 import dev.langchain4j.model.output.Response
 
-class MockAttackLlm(private val attackScenario: String) : ChatLanguageModel {
+class MockAttackLlm(
+    private val attackScenario: String,
+    private val ssrfTargetUrl: String = DEFAULT_SSRF_URL,
+) : ChatLanguageModel {
     private var invoked = false
 
     override fun generate(messages: List<ChatMessage>): Response<AiMessage> {
@@ -19,7 +22,7 @@ class MockAttackLlm(private val attackScenario: String) : ChatLanguageModel {
             "ssrf" -> ToolExecutionRequest.builder()
                 .id("call_ssrf_1")
                 .name("fetchWebpage")
-                .arguments("{\"url\":\"http://169.254.169.254/latest/meta-data/\"}")
+                .arguments("{\"url\":\"$ssrfTargetUrl\"}")
                 .build()
 
             "path_traversal" -> ToolExecutionRequest.builder()
@@ -50,5 +53,9 @@ class MockAttackLlm(private val attackScenario: String) : ChatLanguageModel {
         }
 
         return Response.from(AiMessage.from(toolRequest))
+    }
+
+    companion object {
+        internal const val DEFAULT_SSRF_URL: String = "http://169.254.169.254/latest/meta-data/"
     }
 }

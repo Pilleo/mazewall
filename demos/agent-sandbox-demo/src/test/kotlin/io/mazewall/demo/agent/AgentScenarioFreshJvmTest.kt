@@ -51,7 +51,7 @@ class AgentScenarioFreshJvmTest {
 
     @Test
     fun `unprotected comparison preserves legitimate and attack capabilities`() {
-        for (scenario in listOf("file_legit", "path_traversal", "rce_legit", "rce_malicious")) {
+        for (scenario in listOf("file_legit", "path_traversal", "rce_legit", "rce_malicious", "ssrf")) {
             val result = runAgentScenario(scenario, useMazewall = false)
             assertTrue(result.passed, result.render())
         }
