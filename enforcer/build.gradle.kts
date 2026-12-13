@@ -337,7 +337,8 @@ tasks.named<Test>("test") {
             .gradleProperty("mazewall.test.probeParallelism")
             .orNull
             ?.toInt()
-            ?: io.mazewall.build.BuildPolicy.adaptiveProbeParallelism(isCi, Runtime.getRuntime().availableProcessors())
+            ?: io.mazewall.build.BuildPolicy
+                .adaptiveProbeParallelism(isCi, Runtime.getRuntime().availableProcessors())
     systemProperty("junit.jupiter.execution.parallel.enabled", "true")
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")

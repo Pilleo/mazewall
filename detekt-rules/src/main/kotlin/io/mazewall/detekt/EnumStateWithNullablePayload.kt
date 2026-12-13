@@ -32,6 +32,11 @@ class EnumStateWithNullablePayload(
         }
         val declarations = storedDeclarations(klass)
         if (declarations.size < 2) return
+        if (declarations.all { it.typeReference != null } &&
+            declarations.none { it.typeReference?.typeElement is org.jetbrains.kotlin.psi.KtNullableType }
+        ) {
+            return
+        }
 
         val stateName = analyze(klass) {
             val typed = declarations.map { declaration -> declaration to declaration.returnType }

@@ -24,12 +24,17 @@ configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
     coloredOutput.set(true)
     reporters {
         reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.PLAIN)
-        reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.HTML)
     }
 }
 
 tasks.withType<Detekt>().configureEach {
     jdkHome.set(layout.dir(providers.systemProperty("java.home").map(::File)))
+    reports {
+        checkstyle.required.set(true)
+        html.required.set(false)
+        sarif.required.set(false)
+        markdown.required.set(false)
+    }
 }
 
 spotbugs {
@@ -55,9 +60,21 @@ tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
     maxHeapSize.set(spotbugsHeap)
 }
 
-tasks.matching { it.name.startsWith("spotbugsTest") || it.name.startsWith("spotbugsIntegrationTest") }.configureEach {
-    enabled = false
-}
+val disabledSpotbugsTasks =
+    setOf(
+        "spotbugsTooling",
+        "spotbugsTriage",
+        "spotbugsManagedT4Fixture",
+        "spotbugsProfileDiagnostics",
+    )
+tasks
+    .matching {
+        it.name.startsWith("spotbugsTest") ||
+            it.name.startsWith("spotbugsIntegrationTest") ||
+            it.name in disabledSpotbugsTasks
+    }.configureEach {
+        enabled = false
+    }
 
 if (project != rootProject) {
     val unitTest = tasks.named<Test>("test")

@@ -15,13 +15,13 @@ import java.util.List;
 
 /** Isolates the packaged fixture's ordered classpath from Gradle project state. */
 public abstract class ManagedFixtureClasspathArgumentProvider implements CommandLineArgumentProvider {
-    @InputFile @PathSensitive(PathSensitivity.ABSOLUTE)
+    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract RegularFileProperty getPlatformJar();
 
-    @InputFile @PathSensitive(PathSensitivity.ABSOLUTE)
+    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract RegularFileProperty getEnforcerJar();
 
-    @InputFile @PathSensitive(PathSensitivity.ABSOLUTE)
+    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract RegularFileProperty getFixtureJar();
 
     // Dependency selection uses exact filenames. Resolve each launch path against the current Gradle home.

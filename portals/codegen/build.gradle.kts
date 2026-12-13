@@ -76,33 +76,13 @@ tasks.test {
     useJUnitPlatform()
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     dependsOn(":portals:runtime:jar", ":platform:jar", ":enforcer:jar")
-    systemProperty(
-        "portal.codegen.portalJar",
-        project(":portals:runtime")
-            .tasks
-            .named<Jar>("jar")
-            .flatMap { it.archiveFile }
-            .get()
-            .asFile,
-    )
-    systemProperty(
-        "portal.codegen.platformJar",
-        project(":platform")
-            .tasks
-            .named<Jar>("jar")
-            .flatMap { it.archiveFile }
-            .get()
-            .asFile,
-    )
-    systemProperty(
-        "portal.codegen.enforcerJar",
-        project(":enforcer")
-            .tasks
-            .named<Jar>("jar")
-            .flatMap { it.archiveFile }
-            .get()
-            .asFile,
-    )
+    val fixtureArgs =
+        objects.newInstance(io.mazewall.build.PortalCodegenFixtureArguments::class.java).apply {
+            portalJar.set(project(":portals:runtime").tasks.named<Jar>("jar").flatMap { it.archiveFile })
+            platformJar.set(project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile })
+            enforcerJar.set(project(":enforcer").tasks.named<Jar>("jar").flatMap { it.archiveFile })
+        }
+    jvmArgumentProviders.add(fixtureArgs)
 }
 
 /** Receipt for the actual Gradle plugin and its resolved producer closure, never generated-source copies. */

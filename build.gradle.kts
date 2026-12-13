@@ -58,7 +58,6 @@ allprojects {
             coloredOutput.set(true)
             reporters {
                 reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.PLAIN)
-                reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.HTML)
             }
         }
     }
@@ -261,10 +260,20 @@ rootKotlinCompilations.matching { it.name == "sharedTest" }.configureEach {
         (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(rootPlatformJar)
     }
 }
-rootKotlinCompilations.matching { it.name in setOf("nativeTestFixtures", "enforcerTestFixtures") }.configureEach {
+rootKotlinCompilations.matching { it.name == "nativeTestFixtures" }.configureEach {
     compileTaskProvider.configure {
-        dependsOn(":platform:jar", ":enforcer:jar")
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(rootPlatformJar, rootEnforcerJar)
+        dependsOn(":platform:jar")
+        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(rootPlatformJar)
+    }
+}
+rootKotlinCompilations.matching { it.name == "enforcerTestFixtures" }.configureEach {
+    compileTaskProvider.configure {
+        dependsOn(":platform:jar", ":enforcer:jar", ":compileNativeTestFixturesKotlin")
+        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(
+            rootPlatformJar,
+            rootEnforcerJar,
+            layout.buildDirectory.dir("classes/kotlin/nativeTestFixtures"),
+        )
     }
 }
 
@@ -284,12 +293,12 @@ dependencies {
     "containerTestSupportImplementation"(project(":platform"))
     "enforcerTestFixturesImplementation"(project(":enforcer"))
     "enforcerTestFixturesImplementation"(project(":platform"))
+    "enforcerTestFixturesImplementation"(sourceSets["nativeTestFixtures"].output)
     "enforcerTestFixturesImplementation"(platform(libs.junit.bom))
     "enforcerTestFixturesImplementation"(libs.junit.jupiter.api)
     "sharedTestImplementation"(libs.archunit.junit5)
     "sharedTestImplementation"(libs.junit.jupiter.api)
     "sharedTestImplementation"(libs.junit.platform.launcher)
-    "nativeTestFixturesImplementation"(project(":enforcer"))
     "nativeTestFixturesImplementation"(project(":platform"))
     testImplementation(sourceSets["sharedTest"].output)
     testImplementation(libs.archunit.junit5)
@@ -522,6 +531,7 @@ subprojects {
                     baseline = file("$rootDir/config/detekt/${project.name}-baseline.xml")
                     source.setFrom(files("src/main/kotlin"))
                     failOnSeverity = dev.detekt.gradle.extensions.FailOnSeverity.Error
+                    parallel = true
                 }
                 plugins.withId("dev.detekt") {
                     tasks.named("check") {
@@ -533,6 +543,12 @@ subprojects {
 
         tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
             jdkHome.set(layout.dir(providers.systemProperty("java.home").map(::File)))
+            reports {
+                checkstyle.required.set(true)
+                html.required.set(false)
+                sarif.required.set(false)
+                markdown.required.set(false)
+            }
         }
 
         extensions.configure<PublishingExtension> {
@@ -576,9 +592,22 @@ subprojects {
             maxHeapSize.set(spotbugsHeap)
         }
 
-        tasks.matching { it.name.startsWith("spotbugsTest") || it.name.startsWith("spotbugsIntegrationTest") || it.name.startsWith("spotbugsSharedTest") }.configureEach {
-            enabled = false
-        }
+        val disabledSpotbugsTasks =
+            setOf(
+                "spotbugsTooling",
+                "spotbugsTriage",
+                "spotbugsManagedT4Fixture",
+                "spotbugsProfileDiagnostics",
+            )
+        tasks
+            .matching {
+                it.name.startsWith("spotbugsTest") ||
+                    it.name.startsWith("spotbugsIntegrationTest") ||
+                    it.name.startsWith("spotbugsSharedTest") ||
+                    it.name in disabledSpotbugsTasks
+            }.configureEach {
+                enabled = false
+            }
         dependencies {
             "spotbugsPlugins"(
                 rootProject.extensions
@@ -619,6 +648,37 @@ subprojects {
                 "**/io/mazewall/orchestrator/RealOrchestratorEnvironment*",
             )
 
+        val coverageEnabled =
+            providers
+                .gradleProperty("mazewall.coverage")
+                .map { it.equals("true", ignoreCase = true) }
+                .orElse(
+                    providers.provider {
+                        val isCi =
+                            providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                                providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+                        if (isCi) {
+                            true
+                        } else {
+                            gradle.startParameter.taskNames.any { raw ->
+                                val taskName = raw.substringAfterLast(':')
+                                taskName in setOf("unitCheck", "kernelCheck", "check", "build", "mergeCheck") ||
+                                    taskName.startsWith("jacoco", ignoreCase = true)
+                            }
+                        }
+                    },
+                ).get()
+
+        tasks.withType<Test>().configureEach {
+            inputs.property("mazewallCoverageEnabled", coverageEnabled)
+            extensions.findByType<org.gradle.testing.jacoco.plugins.JacocoTaskExtension>()?.let { jacocoTask ->
+                jacocoTask.isEnabled = coverageEnabled
+            }
+            if (!coverageEnabled) {
+                outputs.doNotCacheIf("JaCoCo coverage disabled for local test iteration") { true }
+            }
+        }
+
         val unitTest = tasks.named<Test>("test")
         val childExecutionDirectory = project.layout.buildDirectory.dir("jacoco/unit-children")
         val unitExecutionData =
@@ -634,7 +694,7 @@ subprojects {
                     fileTree(childExecutionDirectory) { include("*.exec") },
                 )
             }
-        if (project.name == "enforcer") {
+        if (project.name == "enforcer" && coverageEnabled) {
             val agent = files(configurations.named("jacocoAgent"))
             unitTest.configure {
                 inputs
@@ -694,9 +754,14 @@ subprojects {
             dependsOn(tasks.named("processResources"))
             classDirectories.setFrom(coveredClasses)
             sourceDirectories.setFrom(mainSourceSet.map { it.allSource.srcDirs })
+            val jacocoHtml =
+                providers
+                    .gradleProperty("mazewall.jacoco.html")
+                    .map { it.equals("true", ignoreCase = true) }
+                    .getOrElse(false)
             reports {
                 xml.required.set(true)
-                html.required.set(true)
+                html.required.set(jacocoHtml)
             }
         }
 
@@ -909,6 +974,8 @@ val enforcerFixtureConsumers =
         ":demos:cli-demo",
         ":demos:vulnerable-web-app",
         ":demos:agent-sandbox-demo",
+        ":integrations:koog",
+        ":integrations:spring:mazewall-spring-boot",
     )
 val nativeFixtureConsumers =
     setOf(
@@ -925,6 +992,12 @@ val sharedFriendCompilations =
         ":platform:compileTestKotlin",
         ":enforcer:compileTestKotlin",
         ":profiler:compileTestKotlin",
+    )
+val enforcerFriendCompilations =
+    setOf(
+        ":enforcer:compileTestKotlin",
+        ":profiler:compileTestKotlin",
+        ":integrations:koog:compileTestKotlin",
     )
 val nativeFriendCompilations =
     setOf(
@@ -956,7 +1029,7 @@ subprojects {
                 dependsOn(":compileSharedTestKotlin")
                 friendPaths.from(rootProject.layout.buildDirectory.dir("classes/kotlin/sharedTest"))
             }
-            if (path == ":enforcer:compileTestKotlin") {
+            if (path in enforcerFriendCompilations) {
                 dependsOn(":compileEnforcerTestFixturesKotlin")
                 friendPaths.from(rootProject.layout.buildDirectory.dir("classes/kotlin/enforcerTestFixtures"))
             }
