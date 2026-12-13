@@ -809,19 +809,23 @@ rootProject.allprojects {
     }
 }
 
+fun Test.configureProfilerBaselineLane() {
+    configureIntegrationSourceSet()
+    description = "Kernel tests that do not install on the JUnit worker JVM"
+    useJUnitPlatform {
+        excludeTags("needs-fresh-jvm")
+        excludeTags("rootful-container")
+    }
+    // Local up-to-date freshness is keyed by kernelEnvironment; never restore from build cache.
+    outputs.cacheIf { false }
+    forkEvery = 0
+    maxParallelForks = 1
+}
+
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        configureIntegrationSourceSet()
-        description = "Kernel tests that do not install on the JUnit worker JVM"
-        useJUnitPlatform {
-            excludeTags("needs-fresh-jvm")
-            excludeTags("rootful-container")
-        }
+        configureProfilerBaselineLane()
         dependsOn("rootfulContainerTest")
-        // Local up-to-date freshness is keyed by kernelEnvironment; never restore from build cache.
-        outputs.cacheIf { false }
-        forkEvery = 0
-        maxParallelForks = 1
     }
 
 // Local up-to-date freshness is keyed by kernelEnvironment (including DOCKER_HOST / CONTAINER_HOST
@@ -860,18 +864,36 @@ val rootfulContainerTest =
         maxParallelForks = 1
     }
 
+fun Test.configureProfilerFreshJvmLane() {
+    configureIntegrationSourceSet()
+    description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
+    useJUnitPlatform {
+        includeTags("needs-fresh-jvm")
+    }
+    forkEvery = 1
+    // Freshness is keyed by kernelEnvironment; never restore from the build cache.
+    outputs.cacheIf { false }
+    doFirst(io.mazewall.build.FreshJvmClassFilterAction())
+}
+
 val integrationTestFreshJvm =
     tasks.register<Test>("integrationTestFreshJvm") {
-        configureIntegrationSourceSet()
-        description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
-        useJUnitPlatform {
-            includeTags("needs-fresh-jvm")
-        }
-        forkEvery = 1
-        // Freshness is keyed by kernelEnvironment; never restore from the build cache.
-        outputs.cacheIf { false }
-        doFirst(io.mazewall.build.FreshJvmClassFilterAction())
+        configureProfilerFreshJvmLane()
     }
+
+val focusedKernelRequested =
+    io.mazewall.build.FocusedTestTasks
+        .requested(gradle.startParameter)
+if (focusedKernelRequested) {
+    val integrationTestFocused =
+        tasks.register<Test>("integrationTestFocused") {
+            configureProfilerBaselineLane()
+        }
+    tasks.register<Test>("integrationTestFreshJvmFocused") {
+        configureProfilerFreshJvmLane()
+        mustRunAfter(integrationTestFocused)
+    }
+}
 
 // Rootful Tier E fixtures run in a fresh worker and need their native paths
 // forwarded explicitly; Gradle project properties are not inherited by every

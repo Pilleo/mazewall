@@ -132,16 +132,34 @@ fun findMatchingTaggedClasses(
  * tagged classes before forking, then let JUnit retain method-level tagging.
  */
 val targetingEnforcerIntegration =
-    cliTestFilterArgs.any { it == "integrationTest" || it == ":enforcer:integrationTest" }
+    cliTestFilterArgs.any {
+        it == "integrationTest" ||
+            it == ":enforcer:integrationTest" ||
+            it == "integrationTestFocused" ||
+            it == ":enforcer:integrationTestFocused"
+    }
 if (targetingEnforcerIntegration && cliTestPatterns.isNotEmpty()) {
     val freshOnly = findMatchingTaggedClasses(cliTestPatterns, wantTag = true)
     val plain = findMatchingTaggedClasses(cliTestPatterns, wantTag = false)
     if (plain.isEmpty() && freshOnly.isNotEmpty()) {
         logger.warn(
             "[FILTER HINT] ${freshOnly.joinToString()} are tagged 'needs-fresh-jvm' and will NOT run on " +
-                ":enforcer:integrationTest. Use: ./gradlew :enforcer:integrationTestFreshJvm --tests <pattern>",
+                ":enforcer:integrationTest. Use: ./gradlew :enforcer:integrationTestFreshJvmFocused --tests <pattern>",
         )
     }
+}
+val targetingCanonicalKernel =
+    cliTestFilterArgs.any {
+        it == "integrationTest" ||
+            it == ":enforcer:integrationTest" ||
+            it == "integrationTestFreshJvm" ||
+            it == ":enforcer:integrationTestFreshJvm"
+    }
+if (targetingCanonicalKernel && cliTestPatterns.isNotEmpty()) {
+    logger.warn(
+        "[FILTER HINT] Filtered runs on canonical kernel tasks discard local UP-TO-DATE state. " +
+            "Use :enforcer:integrationTestFocused / :enforcer:integrationTestFreshJvmFocused with --tests.",
+    )
 }
 
 fun Test.configureEnforcerIntegrationPrerequisites() {
@@ -208,19 +226,33 @@ tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFinge
     fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
 }
 
+fun Test.configureBaselineLane() {
+    val confined = mazewallKernelLane == "CONFINED"
+    configureEnforcerIntegrationPrerequisites()
+    configureConfinedHelperLane()
+    if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
+    rejectUnopenableAllLane()
+    description = "Kernel tests that do not install on the JUnit worker JVM"
+    useJUnitPlatform {
+        excludeTags("needs-fresh-jvm")
+    }
+    forkEvery = 0
+    maxParallelForks = 1
+}
+
+fun Test.configureFreshJvmLane() {
+    configureEnforcerIntegrationPrerequisites()
+    description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
+    useJUnitPlatform {
+        includeTags("needs-fresh-jvm")
+    }
+    forkEvery = 1
+    doFirst(io.mazewall.build.FreshJvmClassFilterAction())
+}
+
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        val confined = mazewallKernelLane == "CONFINED"
-        configureEnforcerIntegrationPrerequisites()
-        configureConfinedHelperLane()
-        if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
-        rejectUnopenableAllLane()
-        description = "Kernel tests that do not install on the JUnit worker JVM"
-        useJUnitPlatform {
-            excludeTags("needs-fresh-jvm")
-        }
-        forkEvery = 0
-        maxParallelForks = 1
+        configureBaselineLane()
     }
 
 if (mazewallKernelLane == "CONFINED") {
@@ -243,18 +275,26 @@ if (mazewallKernelLane == "CONFINED") {
 
 val integrationTestFreshJvm =
     tasks.register<Test>("integrationTestFreshJvm") {
-        configureEnforcerIntegrationPrerequisites()
-        description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
+        configureFreshJvmLane()
         // Both kernel suites install restrictive filters. Running their worker processes concurrently
         // can deny HotSpot's post-install native-memory commits, so preserve fresh-JVM isolation
         // across the complete check graph as well as within this task.
         mustRunAfter(integrationTest)
-        useJUnitPlatform {
-            includeTags("needs-fresh-jvm")
-        }
-        forkEvery = 1
-        doFirst(io.mazewall.build.FreshJvmClassFilterAction())
     }
+
+val focusedKernelRequested =
+    io.mazewall.build.FocusedTestTasks
+        .requested(gradle.startParameter)
+if (focusedKernelRequested && mazewallKernelLane != "CONFINED") {
+    val integrationTestFocused =
+        tasks.register<Test>("integrationTestFocused") {
+            configureBaselineLane()
+        }
+    tasks.register<Test>("integrationTestFreshJvmFocused") {
+        configureFreshJvmLane()
+        mustRunAfter(integrationTestFocused)
+    }
+}
 
 tasks.test {
 }

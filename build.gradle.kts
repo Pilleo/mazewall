@@ -660,11 +660,8 @@ subprojects {
                         if (isCi) {
                             true
                         } else {
-                            gradle.startParameter.taskNames.any { raw ->
-                                val taskName = raw.substringAfterLast(':')
-                                taskName in setOf("unitCheck", "kernelCheck", "check", "build", "mergeCheck") ||
-                                    taskName.startsWith("jacoco", ignoreCase = true)
-                            }
+                            !io.mazewall.build.FocusedTestTasks
+                                .allRequestedFocused(gradle.startParameter)
                         }
                     },
                 ).get()

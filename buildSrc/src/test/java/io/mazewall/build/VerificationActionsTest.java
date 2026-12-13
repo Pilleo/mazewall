@@ -72,6 +72,7 @@ public final class VerificationActionsTest {
         GradleSourceInventoryTest.run();
         verifiesBacklogContracts();
         verifiesTestHealthAggregation();
+        verifiesFocusedTestTasks();
         TestHealthPluginFunctionalTest.verify();
         TierEPhaseReplayTaskFunctionalTest.verify();
         TierENativeBuildTaskFunctionalTest.verify();
@@ -346,6 +347,27 @@ public final class VerificationActionsTest {
         } catch (Exception failure) {
             throw new AssertionError("Test-health aggregation contract failed", failure);
         }
+    }
+
+    private static void verifiesFocusedTestTasks() {
+        equal(false, FocusedTestTasks.requested(List.of()));
+        equal(false, FocusedTestTasks.requested(List.of("build")));
+        equal(false, FocusedTestTasks.requested(List.of(":enforcer:integrationTest")));
+        equal(true, FocusedTestTasks.requested(List.of(":enforcer:integrationTestFocused")));
+        equal(true, FocusedTestTasks.requested(List.of("integrationTestFreshJvmFocused")));
+        for (String aggregate : List.of("build", ":enforcer:check", "unitCheck", "kernelCheck", "mergeCheck")) {
+            boolean rejected = false;
+            try {
+                FocusedTestTasks.requested(List.of(aggregate, ":enforcer:integrationTestFocused"));
+            } catch (org.gradle.api.GradleException expected) {
+                rejected = expected.getMessage().contains("cannot be combined with aggregate verification tasks");
+            }
+            equal(true, rejected);
+        }
+        equal(false, FocusedTestTasks.allRequestedFocused(List.of()));
+        equal(true, FocusedTestTasks.allRequestedFocused(List.of(":enforcer:integrationTestFocused")));
+        equal(true, FocusedTestTasks.allRequestedFocused(List.of(":enforcer:integrationTestFocused", ":profiler:integrationTestFreshJvmFocused")));
+        equal(false, FocusedTestTasks.allRequestedFocused(List.of(":enforcer:integrationTestFocused", ":enforcer:test")));
     }
 
     private static void rejects(ThrowingRunnable action, String expected) throws Exception {
