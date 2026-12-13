@@ -174,6 +174,16 @@ It is critical to understand that Seccomp monitors **system calls**, not interna
 By chaining together existing snippets of code (gadgets), an attacker can perform **Return-Oriented Programming (ROP)** or **Jump-Oriented Programming (JOP)** to execute arbitrary logic without ever calling `mprotect` or `mmap`.
 *   **Mitigation:** Protection against ROP/JOP relies on complementary OS and compiler-level features such as **ASLR (Address Space Layout Randomization)**, **Stack Canaries**, and **Control Flow Integrity (CFI)**. Seccomp provides a hard barrier against environment-altering actions (spawn shell, network access), but it is not a complete solution for all memory corruption exploitation techniques.
 
+### Alternative Process-Creation & Async Execution Mechanism Review (`ProcessLockdown`)
+When hardening the Tier 1 `NO_EXEC` baseline across HotSpot JDK 22–25, candidate process-creation and async-execution bypass syscalls were reviewed and either explicitly blocked or documented as already neutralized:
+*   **`execve` and `execveat`:** Always blocked with `EPERM` across all four `ProcessLockdown.Preset`s (`ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, `MAZEWALL_STRICT`), preventing binary and `AT_EMPTY_PATH` descriptor execution.
+*   **`fork` and `vfork`:** Blocked in `ELASTICSEARCH`, `OPENSEARCH`, and `MAZEWALL_STRICT`. Left permitted in the default `MAZEWALL` (`denyProcessCreation`) preset so existing workloads using helper processes or pre-lockdown fork idioms can still evaluate children that unconditionally inherit `PR_SET_NO_NEW_PRIVS` and the no-`execve` filter (though without a sibling `execve`, external binary invocation still fails).
+*   **`clone` and `clone3`:** HotSpot requires `clone` with `CLONE_THREAD` (plus `CLONE_VM`, `CLONE_FS`, `CLONE_FILES`, `CLONE_SIGHAND`, `CLONE_SYSVSEM`, `CLONE_SETTLS`, `CLONE_PARENT_SETTID`, `CLONE_CHILD_CLEARTID`) for Java platform thread creation, C1/C2/GC workers, and Virtual Thread carrier pools. Returning `ENOSYS` for `clone3` forces glibc/HotSpot onto `clone`, where thread creation works cleanly while any forked process inherits the `execve`/`execveat` blockade. (`fork`/`vfork` remain explicitly blockable via `MAZEWALL_STRICT` / `OPENSEARCH`.)
+*   **`posix_spawn`:** Not a Linux kernel syscall; glibc implements `posix_spawn` in userspace via `clone`/`vfork` + `execve`, which is already neutralized by blocking `execve`/`execveat`.
+*   **`memfd_create`:** Blocked in `MAZEWALL` and `MAZEWALL_STRICT` to prevent staging anonymous in-memory ELF payloads (commonly paired with `execveat(..., AT_EMPTY_PATH)` or procfs fd execution).
+*   **`memfd_secret` (rejected standalone block):** Creates an anonymous secret-memory descriptor not mapped in direct kernel page tables; cannot execute an external binary once `execve`/`execveat` are denied with `EPERM`. Left unadded to `:platform`'s `Syscall` enum to preserve the frozen JVM ABI surface.
+*   **`io_uring_setup` / `io_uring_enter` vs. `io_uring_register`:** `io_uring_setup` and `io_uring_enter` are blocked in `MAZEWALL` and `MAZEWALL_STRICT`. `io_uring_register` requires an initialized `io_uring` ring file descriptor returned by `io_uring_setup`; with `io_uring_setup` blocked at Tier 1, `io_uring_register` cannot acquire or bind a ring descriptor and requires no public `Syscall` ABI addition.
+
 
 ---
 
