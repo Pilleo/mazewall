@@ -134,9 +134,16 @@ callable/installing-policy evidence or an independently justified disposition of
 that unknown; do not downgrade or archive it based on these passing controls.
 
 
+## Forensic Inspection & Fresh Verification (2026-12-13)
+
+- **Forensic inspection of `.worktrees/repository-cleanup/enforcer/hs_err_pid88950.log`:** Confirmed the historical Oct 15 pre-fix crash ran under GraalVM 25 JVMCI (`-XX:+EnableJVMCIProduct -XX:+EnableJVMCI`) on a Kotest spec (`pool-1-thread-1 @coroutine#8`, `pool-2-thread-1` `FutureTask.set -> VarHandleGuards -> CodeHeap::expand_by`) **prior** to the Oct 17 fixes (`102`, `259`, `923`, `444`). Repo inspection also confirms zero Kotest specs in `enforcer/src/test/` currently use `NATIVE_IMAGE` on HotSpot worker threads.
+- **Fresh GraalVM 25 verification receipts (`2026-12-13`, Oracle GraalVM `25.0.4.1.1+1-LTS-jvmci-25.4-b23`):**
+  - `./gradlew :enforcer:test --tests io.mazewall.enforcer.SandboxDispatcherCacheTest` — `5 tests, 0 skipped, 0 failures, 0 errors`
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTest --tests io.mazewall.seccomp.MmapProtectionTest` — `18 tests, 0 skipped, 0 failures, 0 errors`
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTestFreshJvm --tests io.mazewall.seccomp.BpfHardeningTest` — `15 tests, 0 skipped, 0 failures, 0 errors`
+
 ## Open Questions (2026-12-13)
 
-1. Given that all four reproducible causes (`102`, `259`, `923`, `444`) are fixed (`49da8dcff`) and `NATIVE_IMAGE`-on-HotSpot late CodeHeap expansion is documented as a substrate limitation (`containment-design.md:234-246`), can we close `494` as resolved-by-children rather than keeping a non-reproducible historical `hs_err` open at `HIGH`?
-2. Or should we run one fresh containerized stress pass of `MmapProtectionTest` / `SandboxDispatcherCacheTest` on GraalVM 25 + OpenJDK 25 as final closure evidence?
+1. Given that all four reproducible causes (`102`, `259`, `923`, `444`) are fixed, forensic inspection ties `hs_err_pid88950.log` to pre-fix GraalVM 25 JVMCI (`CodeHeap::expand_by`), and fresh GraalVM 25 runs pass `SandboxDispatcherCacheTest`, `MmapProtectionTest`, and `BpfHardeningTest`, does the operator approve archiving `494` as resolved or require an additional dedicated GraalVM 25 JVMCI stress/reproducer gate first?
 ---
 <!-- id: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-  file: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-.md -->

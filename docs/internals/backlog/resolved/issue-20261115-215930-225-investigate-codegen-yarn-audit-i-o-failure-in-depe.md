@@ -1,7 +1,7 @@
 ---
 title: "Investigate Codegen Yarn Audit I/O failure in Dependency-Check CI"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -14,7 +14,8 @@ target_files:
   - ".github/workflows/ci.yml"
 target_symbols:
   - "dependencyCheckAnalyze"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Investigate Codegen Yarn Audit I/O failure in Dependency-Check CI
@@ -30,10 +31,11 @@ In CI run `43760530358`, Security job `132954093915` verified trusted artifact `
 3. Keep this issue OPEN and investigate a maintained Codegen Yarn advisory path that supports the actual lockfile/package-manifest layout; restore Yarn coverage only after the retained security checks and real CI report are verified.
 4. Preserve keyless execution, the trusted four-hour snapshot gate, thresholds, `failOnError`, all other owner checks, and failure propagation. Do not widen the approved exception or restore the removed one-run diagnostic observer.
 
-## Progress & Open Questions (2026-12-13)
+## Resolution (2026-12-13)
 
-- **Steps 1–2 landed:** `build.gradle.kts:424` disables `analyzers.nodeAudit.yarnEnabled` strictly when `path == ":portals:codegen"`, and `buildSrc/src/test/java/io/mazewall/build/SecuritySnapshotVerificationFunctionalTest.java:255-256, 295` verifies that the exception applies only to `:portals:codegen` while all other owners and JVM analyzers remain enabled.
-- **Open question:** Should `:portals:codegen` switch to a maintained Yarn advisory path (or drop Yarn inputs entirely if `:portals:codegen` / `:portals` remains deferred to Track 3–4), or keep the scoped `yarnEnabled = false` exception permanently?
+- **Root cause confirmed in repo:** `:portals:codegen` has zero JS/Yarn sources (`find portals/codegen -iname '*yarn*' -o -iname '*package.json*'` is empty), while `portals/codegen/build.gradle.kts:45` depends on `kotlin-gradle-plugin-2.4.21-gradle96.jar`, which bundles JetBrains' Kotlin/JS resource template `org/jetbrains/kotlin/gradle/targets/js/yarn/yarn.lock` without a sibling `package.json` (verified via `jar tf` and `unzip -p`). OWASP Dependency-Check `ArchiveAnalyzer` unpacks that template entry inside the plugin JAR and triggers `YarnAuditAnalyzer` `NoSuchFileException`.
+- **Sound permanent mitigation:** `build.gradle.kts:424` disables `analyzers.nodeAudit.yarnEnabled = false` strictly when `path == ":portals:codegen"`, and `buildSrc/src/test/java/io/mazewall/build/SecuritySnapshotVerificationFunctionalTest.java:255-256, 295` guards that the exception cannot apply to any other project while all JVM/other analyzers remain active across all owners.
+- **Hosted CI qualification:** Complete 8-owner SDK Dependency-Check runs passed cleanly in hosted CI runs `49052379083` (`master`) and `49145849007` (PR #600).
 
 ---
 <!-- id: issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe  file: issue-20261115-215930-225-investigate-codegen-yarn-audit-i-o-failure-in-depe.md -->

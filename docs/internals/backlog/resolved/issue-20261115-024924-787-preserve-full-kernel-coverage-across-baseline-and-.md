@@ -1,7 +1,7 @@
 ---
 title: "Preserve full kernel coverage across baseline and confined CI lanes"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: [issue-20261115-003718-858]
 component: "core"
@@ -25,7 +25,7 @@ target_symbols:
   - "CiCachePolicyTest"
   - "ConfinedHelperLaneFunctionalTest"
   - "VerificationActionsTest"
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
@@ -62,7 +62,12 @@ The initial full-incremental proposal 001 failed only on ktlint formatting in tw
 
 The local private-lane receipts remain 42 tests across the three complete classes, zero skipped/failures/errors; `/dev` and `/dev/null` shared device 108 and the `NO_XDEV` proc-fd case passed. This does not qualify the remote required private lane. PR run 43669767931 remains red, including 19/244 failures and 2 skipped in the ordinary core kernel lane, and the latest NVD HTTP 503 blocked a security scan after snapshot restoration. A fresh remote CI run satisfying both required kernel lanes and the security scan is pending; this issue remains OPEN. See the [focused evidence and full-gate receipt provenance](../evidence/pr567-ci-fixture-corrections-20261115.md).
 
-## Open Questions (2026-12-13)
+## Resolution (2026-12-13)
 
-1. Should one fresh hosted UID 1001 CI run qualify both `BASELINE` and `CONFINED` lanes (`39b338d7c`, `ci.yml:563-671`) and archive `787`?
-2. Since `B4`–`B6` confined-helper work is deferred to Track 3–4, should `confined-helper-kernel` remain a blocking PR lane or become path-gated/scheduled?
+- Qualified on hosted CI run `49145849007` (PR #600, commit `19547fdad`) on UID/GID 1001 hosted runners:
+  - `Core Quality and Kernel Validation` (`BASELINE`, job `151181199487`) passed.
+  - `Confined Helper Kernel` (`CONFINED`, job `151181199401`) passed with verified seccomp profile digest `infra/dev/confined-helper-seccomp.json: OK`, all 7 verification phases (`mounts/host/state/identity/namespace/ownership/confined results verified`), and 42 evidence files uploaded across the three complete confined-helper test classes.
+  - `Security Validation` and aggregate `Build, Test, Security Scan & Publish` (`job 151187005921`) both passed.
+
+---
+<!-- archived -->

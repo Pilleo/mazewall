@@ -1,7 +1,7 @@
 ---
 title: "Bind native open arguments to the live publication"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"
@@ -16,7 +16,8 @@ target_files:
   - "profiler-native/tests/live_stack_agent_test.cpp"
 target_symbols:
   - "publish"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Bind native open arguments to the live publication
@@ -41,4 +42,9 @@ Preserve the existing `copy_v1` ABI, exports, header layout, `NativeEngine`, dia
 
 Root accepted `ACCEPT_PRIVATE_NATIVE_ARGUMENT_PROVENANCE_WITH_EXPLICIT_LIMITS`; see the [portable evidence](../evidence/tier-e-b6-native-argument-provenance-20261114.md), [controller decision](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/b6-native-argument-provenance-implementation001/controller-decision-20261114-001.md), and [independent full audit](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-manager-retirement-preparation/confined-handoff-step2-001/b6-native-argument-full-independent-audit-20261114-001.md). This accepts the private core publication/matcher and actual Open0/Openat0 proxy wiring within the seven existing target files. The hidden matcher returns only Match/Unavailable for exact validated invocation, publication, binding, and scalar inputs. No bridge, memory read, pointer output, native export, public API, permission, effect, guard change, or activation is included.
 
-The reported GREEN010 selected native tests passed 32/32; full Gradle passed 4,823 tests, 45 skips, zero failures/errors. See evidence for the separate native/full graph distinction, symbol/layout comparison, audit, and limitations. Issue 368 remains OPEN and unarchived to retain those qualification limits. This issue's scope does not include future bridge implementation; any later native boundary requires a separate concrete issue/release. Existing release constraints and all historical attempts remain unchanged.
+The reported GREEN010 selected native tests passed 32/32; full Gradle passed 4,823 tests, 45 skips, zero failures/errors. See evidence for the separate native/full graph distinction, symbol/layout comparison, audit, and limitations. Issue 368 previously retained `open` status only to preserve those qualification limits.
+
+## Deferred Status (2026-12-13)
+
+- The bounded native C++ argument-provenance increment (`ACCEPT_PRIVATE_NATIVE_ARGUMENT_PROVENANCE_WITH_EXPLICIT_LIMITS`) is implemented and verified (32/32 native CTests + full Gradle gate) within the explicit limits recorded above.
+- Any future JVM/platform adapter, bridge, or Tier-E B6 activation is deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) alongside the other deferred Tier-E backlog items (`open_questions: false`).

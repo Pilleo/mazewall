@@ -1,7 +1,7 @@
 ---
 title: "Bind prepared core resources and reviewed operation to actual filesystem objects"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -10,7 +10,8 @@ target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/execution/ManagedRuntime.kt"
 target_symbols:
   - "ManagedRuntime"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Bind prepared core resources and reviewed operation to actual filesystem objects
@@ -82,6 +83,16 @@ Clarify the manager's retained rollback contract, then qualify it with a genuine
 owner held across drain and ordinary/fatal cleanup failures. No real descriptor leak is proved
 by the mock. Preserve every implemented resource/retirement correction and the unclosed
 acceptance above; this is a contract/evidence follow-up, not permission to invent FD ownership.
+
+---
+
+## Resolution (2026-12-13)
+
+- Pre-registration rollback cleanup retention across `ManagedRuntime.drain` (`LIF-Q1`) is implemented via `RuntimeLegacyControl` / `LegacyAcquisition` in `enforcer/src/main/kotlin/io/mazewall/enforcer/api/execution/ManagedRuntime.kt`.
+- Freshly verified on `2026-12-13` (Oracle GraalVM `25.0.4.1.1+1-LTS-jvmci-25.4-b23`):
+  - `./gradlew :enforcer:test --tests io.mazewall.enforcer.api.execution.PreparedCloseOwnershipTest` — `33 tests, 0 skipped, 0 failures, 0 errors` (exercises genuinely acquired cleanup owners across `drain` and ordinary/fatal failures).
+  - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTest --tests io.mazewall.enforcer.api.PreparedOperationNativeTest` — `9 tests, 0 skipped, 0 failures, 0 errors`.
+- Explicit architectural limits (`O_PATH` immutability / already-defined bytecode redefinition under transformation) remain documented in `docs/internals/designs/enforcer/prepared-resources-design.md`.
 
 ---
 <!-- id: issue-20261008-034648-678-bind-prepared-core-resources-and-reviewed-operatio  file: issue-20261008-034648-678-bind-prepared-core-resources-and-reviewed-operatio.md -->

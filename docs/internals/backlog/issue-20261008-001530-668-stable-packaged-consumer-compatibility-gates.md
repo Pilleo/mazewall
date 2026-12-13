@@ -72,7 +72,7 @@ Coordinator release gates remain operator work: fleet commit of the consumer fix
 
 ## Open Questions (2026-12-13)
 
-1. Now that standalone `:lockdown` is planned for retirement into `:enforcer` and `:integrations:koog` is dead, which exact packaged consumer matrix (`java-api` + `kotlin-api` against `:platform`/`:enforcer` on JDK 22 & 25) is the release gate for 0.1.0/0.2.0?
-2. Should `tests/consumers/lockdown/` and `:lockdownConsumerCheck` be retired alongside `:lockdown` rather than staged as a separate Maven artifact?
+1. What is the exact beta / `0.2.0` packaged consumer release-gate matrix across JDK 22 and JDK 25 (Java + Kotlin consumers against published `:platform`, `:enforcer`, and `:profiler` artifacts)?
+2. Should `tests/consumers/lockdown/` and `:lockdownConsumerCheck` be retired together with standalone `:lockdown` before `0.2.0` (per `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`), or kept through `0.1.x`?
 ---
 <!-- id: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates  file: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md -->

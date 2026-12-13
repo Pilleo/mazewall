@@ -1,7 +1,7 @@
 ---
 title: "Fix cold Spring verification and reduce CI cache churn"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -46,7 +46,7 @@ target_files:
   - "src/test/kotlin/io/mazewall/testing/containers/ContainerizedTestRunnerOwnershipTest.kt"
   - "exploits/test_web_demo.py"
 target_symbols: []
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
@@ -152,9 +152,10 @@ task-output cache measured4MiB versus2.6GiB for the whole home; hosted size/savi
 remain qualification evidence rather than a promised bound.
 
 
-## Open Questions (2026-12-13)
+## Resolution (2026-12-13)
 
-1. Can `764` be archived now that `fe4d42fa4`/`f5ebc4c5c`/`fec020bfe` merged, or does it require one fresh hosted CI timing comparison first?
-2. Should Track 0 pursue host-to-container Gradle task-output cache sharing beyond the local `KernelEnvironmentFingerprint` UP-TO-DATE mechanism?
+- All delegated Spring verification metadata and CI cache-churn reuse items merged and qualified on hosted CI run `49145849007` with all 6 required lanes green (Core `17m00s`, Build Logic `10m40s`, Optional `16m40s`, Mutation `5m23s`, Security `6m18s`, Confined `8m06s`).
+- Follow-on Track 0 build performance optimizations (portal codegen, ArchUnit, root verification, and confined-lane fingerprinting) landed in `503df0949`; remaining Track 0 velocity work is tracked in `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`.
+
 ---
 <!-- id: issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c  file: issue-20261031-143810-764-fix-cold-spring-verification-and-reduce-ci-cache-c.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Add a native-only wrapper for private argument matching"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies:
   - "issue-20261114-174301-368"
@@ -14,7 +14,8 @@ target_files:
   - "profiler-native/tests/live_stack_context_test.cpp"
 target_symbols:
   - "mazewall_live_match_arguments_v1"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Add a native-only wrapper for private argument matching
@@ -43,4 +44,9 @@ Preserve `live_stack_context_abi.h`, all v1 structures/layouts/statuses/copy beh
 
 Root accepted `ACCEPT_NATIVE_ONLY_MATCH_WRAPPER_WITH_EXPLICIT_LIMITS`; see the [portable evidence](../evidence/tier-e-b6-native-match-wrapper-20261114.md), [controller decision](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/b6-native-match-wrapper-implementation001/controller-decision-20261114-001.md), [independent native audit](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/b6-native-match-wrapper-preparation001/independent-native-audit-20261114-001.md), and [independent full audit](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-manager-retirement-preparation/confined-handoff-step2-001/b6-native-match-wrapper-full-independent-audit-20261114-001.md). The acceptance covers exactly the new native header, wrapper in `live_stack_context.cpp`, and existing context test, with one additive status-only native ABI symbol. v1 ABI/layout/validation/copy behavior remain unchanged; this is not a blanket no-ABI-change claim.
 
-GREEN002 passed 32/32 selected native CTests; the full Gradle gate passed 4,823 tests, 45 skips, zero failures/errors. The portable evidence records the distinct native/full gate sources, export/NEEDED comparisons, exception limits, and qualification boundaries. Issue 192340 remains OPEN and unarchived for qualification limits. Its scope does not include any future platform adapter or bridge; such work requires separate issue/review/release. The deferred duplicate issue 192453 remains unchanged.
+GREEN002 passed 32/32 selected native CTests; the full Gradle gate passed 4,823 tests, 45 skips, zero failures/errors. The portable evidence records the distinct native/full gate sources, export/NEEDED comparisons, exception limits, and qualification boundaries. Issue 192340 previously retained `open` status only to preserve those qualification limits; duplicate issue 192453 remains `deferred`.
+
+## Deferred Status (2026-12-13)
+
+- The bounded native-only wrapper increment (`ACCEPT_NATIVE_ONLY_MATCH_WRAPPER_WITH_EXPLICIT_LIMITS`) is implemented and verified (32/32 native CTests + full Gradle gate) within the explicit limits recorded above.
+- Any future JVM/platform adapter, bridge, or Tier-E B6 activation is deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) alongside the other deferred Tier-E backlog items (`open_questions: false`).
