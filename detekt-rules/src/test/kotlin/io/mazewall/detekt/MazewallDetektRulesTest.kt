@@ -252,7 +252,8 @@ class MazewallDetektRulesTest {
             }
             compiler {
                 jdkHome = Path.of(System.getProperty("java.home"))
-                classpath = System.getProperty("java.class.path")
+                classpath = System
+                    .getProperty("java.class.path")
                     .split(File.pathSeparator)
                     .filter(String::isNotBlank)
                     .map(Path::of)

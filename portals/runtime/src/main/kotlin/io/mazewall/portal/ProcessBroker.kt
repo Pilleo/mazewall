@@ -807,11 +807,14 @@ public class ProcessBroker internal constructor(
             provisionalAttempts.remove(attempt)
             return AcquiredWorker(slot, startedLifecycle)
         } catch (failure: Throwable) {
-            mostRecentWorkerLifecycle =
+            val failedLifecycle =
                 PortalWorkerLifecycle(
                     PortalWorkerLifecycleState.STARTUP_FAILED,
                     detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS),
                 )
+            synchronized(lifecycleGate) {
+                mostRecentWorkerLifecycle = failedLifecycle
+            }
             attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
             val cleanupFailure = runCatching { retireStartupAttempt(attempt) }.exceptionOrNull()
             attempt.pump?.snapshot()?.let { diagnostics ->

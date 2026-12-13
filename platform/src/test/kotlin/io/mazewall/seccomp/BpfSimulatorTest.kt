@@ -89,6 +89,13 @@ internal class BpfSimulatorTest {
             BpfSimulator.simulate(listOf(BpfInstruction.Ld(8), BpfInstruction.Ret(SeccompAction.ACT_ALLOW)), 1, Arch.AMD64)
         }
         assertEquals(true, failure.message?.contains("offset 8"))
+
+        val highIp = assertFailsWith<IllegalStateException> {
+            BpfSimulator.simulate(listOf(BpfInstruction.Ld(12), BpfInstruction.Ret(SeccompAction.ACT_ALLOW)), 1, Arch.AMD64)
+        }
+        assertEquals(true, highIp.message?.contains("offset 12"))
+
+        assertFailsWith<IllegalArgumentException> { BpfInstruction.Ld(17) }
     }
 
     @Test

@@ -10,7 +10,9 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 
 /** A long if/else chain hides a missing case. `when` keeps a closed subject exhaustive. */
-class LongIfElseChain(config: Config) : Rule(
+class LongIfElseChain(
+    config: Config,
+) : Rule(
     config,
     "An if/else chain of this length should be a when so a closed subject cannot grow a silent case.",
 ) {

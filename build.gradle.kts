@@ -969,7 +969,10 @@ tasks.register("unitCheck") {
     )
     dependsOn(
         provider {
-            listOfNotNull(findProject(":detekt-rules")?.tasks?.named("test")) +
+            listOfNotNull(
+                findProject(":detekt-rules")?.tasks?.named("test"),
+                findProject(":detekt-rules")?.tasks?.named("ktlintCheck"),
+            ) +
                 subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") || it.path == ":detekt-rules" }.flatMap { child ->
                     child.tasks.names
                         .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }

@@ -18,8 +18,9 @@ import org.jetbrains.kotlin.psi.KtProperty
  * An enum phase plus a nullable field can be started-without-a-pid.
  * A sealed type makes that combination unrepresentable. A bare enum is fine when variants carry no data.
  */
-class EnumStateWithNullablePayload(config: Config) :
-    Rule(
+class EnumStateWithNullablePayload(
+    config: Config,
+) : Rule(
         config,
         "A lifecycle enum stored beside a nullable payload should be a sealed type.",
     ),
