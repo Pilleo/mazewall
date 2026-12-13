@@ -1122,22 +1122,6 @@ tasks.register<Copy>("installGitHooks") {
     }
 }
 
-tasks.register("updateDiagrams") {
-    group = "documentation"
-    description = "Regenerates the checked-in class diagrams."
-    dependsOn(":enforcer:generateClassDiagrams", ":profiler:generateClassDiagrams")
-}
-
-/**
- * Checked-in PlantUML/SVG files are documentation artifacts, not build outputs. Keeping
- * regeneration opt-in means that a normal verification run cannot silently dirty the tree.
- */
-tasks.register("updateClassDiagrams") {
-    group = "documentation"
-    description = "Regenerates the checked-in enforcer, profiler, and platform class diagrams"
-    dependsOn(":enforcer:generateClassDiagrams", ":profiler:generateClassDiagrams", ":platform:generateClassDiagrams")
-}
-
 /**
  * The reviewed warning inventory is a ceiling, rather than permission for new warning-level
  * debt. Adjusting a budget is an intentional, reviewable quality decision.

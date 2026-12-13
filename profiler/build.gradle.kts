@@ -131,7 +131,6 @@ plugins {
     id("mazewall.quality-conventions")
     application
     id("info.solidsoft.pitest")
-    alias(libs.plugins.plantuml)
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -895,10 +894,7 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
-val plantumlConfig = configurations.create("plantumlConfig")
-
 dependencies {
-    plantumlConfig(libs.plantuml.core)
     api(project(":platform"))
     api(project(":enforcer"))
     implementation(libs.kotlinxSerialization)
@@ -966,63 +962,3 @@ pitest {
 }
 
 apply(from = rootProject.file("gradle/pitest-limits.gradle"))
-
-classDiagrams {
-    plantumlServer = null
-    renderClasspath(plantumlConfig)
-    defaults {
-        style {
-            theme("spacelab")
-            hide("empty members")
-        }
-        exclude(methods().withNameLike("component*") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("copy") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("getEntries") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("profile") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("wrap") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("toPolicy") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("toDsl") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(classes().withNameLike("*\\$*"))
-        exclude(classes().withNameLike("*Kt"))
-        exclude(classes().withName("io.mazewall.profiler.engine.ProfilerConstantsKt"))
-        exclude(classes().withName("io.mazewall.profiler.tierE.collector.LiveEbpfCollector"))
-        exclude(classes().withName("io.mazewall.profiler.collector.LiveEbpfCollector"))
-        exclude(classes().withName("io.mazewall.profiler.strace.StraceProfiler"))
-        exclude(classes().withNameLike("io.mazewall.profiler.tierE.engine.Bpf*Layout"))
-        exclude(classes().withNameLike("io.mazewall.profiler.tierE.ringbuf.*"))
-    }
-
-    diagram {
-        name("Profiler Class Diagram")
-        include(packages().withName("io.mazewall.profiler"))
-        writeTo(file("$rootDir/docs/diagrams/profiler_class_diagram.puml"))
-        renderTo(file("$rootDir/docs/diagrams/profiler_class_diagram.svg"))
-    }
-}
-
-tasks.named("generateClassDiagrams") {
-    dependsOn(generateInvocationStateBtf)
-    val pumlFile = file("$rootDir/docs/diagrams/profiler_class_diagram.puml")
-    val svgFile = file("$rootDir/docs/diagrams/profiler_class_diagram.svg")
-
-    doLast {
-        fun cleanup(file: File) {
-            if (file.exists()) {
-                var content = file.readText()
-                // Strip Kotlin value-class mangling hash suffix (e.g. -r9EpL9Y, -LsA-840, etc.)
-                content = content.replace(Regex("([a-zA-Z0-9_]+)-[a-zA-Z0-9_-]{7,15}(?=\\b|\\(|$)"), "$1")
-                // Strip any leftover internal module access flags (e.g. $io_mazewall_enforcer)
-                content = content.replace(Regex("\\\$[a-zA-Z0-9_]+"), "")
-                content = content.replace("set separator none\n", "")
-                // Fix PlantUML SVG XML parsing error (duplicate data attribute in <g class="entity">)
-                content = content.replace(Regex(" data=\"([^\"]*)\" id=\"([^\"]*)\" data=\"([^\"]*)\""), " data-name=\"$1\" id=\"$2\" data-line=\"$3\"")
-                file.writeText(content)
-            }
-        }
-
-        cleanup(pumlFile)
-        cleanup(svgFile)
-    }
-}
-// Diagram generation writes checked-in documentation. Keep it explicit (`generateClassDiagrams`)
-// so ordinary builds remain read-only with respect to the source tree.

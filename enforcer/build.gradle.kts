@@ -5,7 +5,6 @@ import java.math.BigDecimal
 plugins {
     id("mazewall.quality-conventions")
     id("info.solidsoft.pitest")
-    alias(libs.plugins.plantuml)
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -221,10 +220,7 @@ val integrationTestFreshJvm =
 tasks.test {
 }
 
-val plantumlConfig = configurations.create("plantumlConfig")
-
 dependencies {
-    plantumlConfig(libs.plantuml.core)
     api(project(":platform"))
     compileOnly(libs.kotlinxCoroutines)
     implementation(libs.kotlinxSerialization)
@@ -316,65 +312,6 @@ pitest {
 }
 
 apply(from = rootProject.file("gradle/pitest-limits.gradle"))
-
-classDiagrams {
-    plantumlServer = null
-    renderClasspath(plantumlConfig)
-    defaults {
-        style {
-            theme("spacelab")
-            hide("empty members")
-        }
-        exclude(methods().withNameLike("component*") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("copy") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("getEntries") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("buildFromActions\$io_mazewall_enforcer") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("combineProcessWide") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(methods().withName("combine") as io.gitlab.plunts.gradle.plantuml.plugin.matcher.MethodMatcher)
-        exclude(classes().withNameLike("*\\$*"))
-        exclude(classes().withNameLike("*Kt"))
-        exclude(classes().withName("io.mazewall.platform.syscall.Arch"))
-        exclude(classes().withName("io.mazewall.platform.syscall.Syscall"))
-        exclude(classes().withNameLike("io.mazewall.core.*Mapper"))
-        exclude(classes().withName("io.mazewall.ffi.NativeConstants"))
-        exclude(classes().withName("io.mazewall.ffi.Layouts"))
-    }
-
-    diagram {
-        name("Enforcer Class Diagram")
-        include(packages().withName("io.mazewall.enforcer"))
-        include(packages().withName("io.mazewall.seccomp"))
-        include(packages().withName("io.mazewall.landlock"))
-        writeTo(file("$rootDir/docs/diagrams/enforcer_class_diagram.puml"))
-        renderTo(file("$rootDir/docs/diagrams/enforcer_class_diagram.svg"))
-    }
-}
-
-tasks.named("generateClassDiagrams") {
-    val pumlFile = file("$rootDir/docs/diagrams/enforcer_class_diagram.puml")
-    val svgFile = file("$rootDir/docs/diagrams/enforcer_class_diagram.svg")
-
-    doLast {
-        fun cleanup(file: File) {
-            if (file.exists()) {
-                var content = file.readText()
-                // Strip Kotlin value-class mangling hash suffix (e.g. -r9EpL9Y, -LsA-840, etc.)
-                content = content.replace(Regex("([a-zA-Z0-9_]+)-[a-zA-Z0-9_-]{7,15}(?=\\b|\\(|$)"), "$1")
-                // Strip any leftover internal module access flags (e.g. $io_mazewall_enforcer)
-                content = content.replace(Regex("\\\$[a-zA-Z0-9_]+"), "")
-                content = content.replace("set separator none\n", "")
-                // Fix PlantUML SVG XML parsing error (duplicate data attribute in <g class="entity">)
-                content = content.replace(Regex(" data=\"([^\"]*)\" id=\"([^\"]*)\" data=\"([^\"]*)\""), " data-name=\"$1\" id=\"$2\" data-line=\"$3\"")
-                file.writeText(content)
-            }
-        }
-
-        cleanup(pumlFile)
-        cleanup(svgFile)
-    }
-}
-// Diagram generation writes checked-in documentation. Keep it explicit (`generateClassDiagrams`)
-// so ordinary builds remain read-only with respect to the source tree.
 
 // Narrow, test-owned final-JAR component fixture; no test classes or helper copies enter production archives.
 val managedLayoutFixtureJar =
