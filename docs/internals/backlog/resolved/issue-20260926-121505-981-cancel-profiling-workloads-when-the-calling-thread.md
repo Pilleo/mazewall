@@ -1,7 +1,7 @@
 ---
 title: "Cancel profiling workloads when the calling thread is interrupted"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -53,6 +53,11 @@ Test **caller interruption**, separately from elapsed timeout, with a held inter
 workload. Retain its original cancellation/physical-retirement owner and truthful incomplete
 outcome; notification deadlines cannot complete arbitrary Java work. No duplicate issue or
 historical cold-network diagnosis is implied.
+
+## Resolution (2026-12-13)
+- Updated `ProfilerService.profile(...)` and `ProfilerService.shutdown()` in `profiler/src/main/kotlin/io/mazewall/profiler/api/ProfilerService.kt` with a unified `retireWorker(...)` path handling caller `InterruptedException`, elapsed timeouts, and wait `Error`s: closes the session first via `closeWithResult()`, unconditionally interrupts the worker, runs a monotonic `System.nanoTime()` grace-join loop resilient to further caller interrupts, preserves primary throwables with suppressed cleanup/worker failures, restores caller interruption, and tracks live interrupt-resistant workers in `survivingWorkers` until termination so `shutdown()` reports `Incomplete` while any survivor stays alive.
+- Added latch-coordinated TDD tests in `profiler/src/test/kotlin/io/mazewall/profiler/ProfilerServiceTest.kt` covering blocked-worker cancellation, suppressed `errno=13` cleanup failure preservation, and bounded survivor tracking + cleanup after release.
+- Verified with `./gradlew :profiler:test --tests io.mazewall.profiler.api.ProfilerServiceTest :profiler:ktlintCheck :profiler:detektMain :profiler:checkKotlinAbi --console=plain` (`BUILD SUCCESSFUL`).
 
 ---
 <!-- id: issue-20260926-121505-981-cancel-profiling-workloads-when-the-calling-thread  file: issue-20260926-121505-981-cancel-profiling-workloads-when-the-calling-thread.md -->
