@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 197 | *Total Resolved Issues:* 1063
+*Total Active Issues:* 196 | *Total Resolved Issues:* 1064
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -636,7 +636,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261008-192836-364-require-durable-restart-and-blocked-tool-recovery-](resolved/issue-20261008-192836-364-require-durable-restart-and-blocked-tool-recovery-.md) (resolved 2026-12-13) | Require durable restart and blocked-tool recovery before fleet supervisor adoption | high | orchestrator |
 | Archived [issue-20261008-034925-367-implement-bounded-upstream-koog-portal-tool-and-ge](resolved/issue-20261008-034925-367-implement-bounded-upstream-koog-portal-tool-and-ge.md) (resolved 2026-12-13) | Implement bounded upstream Koog Portal tool and generated packaged consumer | high | integrations |
 | [issue-20261008-034648-678-bind-prepared-core-resources-and-reviewed-operatio](issue-20261008-034648-678-bind-prepared-core-resources-and-reviewed-operatio.md) | Bind prepared core resources and reviewed operation identities | high | enforcer |
-| [issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati](issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md) | Bind approved synchronous Spring singleton operations and JDBC outcomes | high | spring-integration |
+| Archived [issue-20261008-033416-558](resolved/issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md) (resolved 2026-12-13) | Bind approved synchronous Spring singleton operations and JDBC outcomes | high | spring-integration |
 | Archived [issue-20261008-011322-838](resolved/issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv.md) (resolved 2026-12-13) | Prove actual Spring advisor placement on owned invocation chain | high | integrations |
 | Archived [issue-20261008-011223-216-isolate-git-local-commit-environment-from-gradle-f](resolved/issue-20261008-011223-216-isolate-git-local-commit-environment-from-gradle-f.md) | Isolate Git-local commit environment from Gradle foreign repository tests | high | core |
 | Archived [issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei](resolved/issue-20261008-003135-816-bind-portal-readiness-to-actual-installation-recei.md) (resolved 2026-12-04) | Bind Portal readiness to actual installation receipt and launch generation | high | core |

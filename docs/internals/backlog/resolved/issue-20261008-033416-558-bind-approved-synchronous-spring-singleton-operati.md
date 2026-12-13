@@ -1,7 +1,7 @@
 ---
 title: "Bind approved synchronous Spring singleton operations and JDBC outcomes"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "spring-integration"
@@ -12,7 +12,8 @@ target_files:
   - "integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/SpringTransactionGuard.java"
   - "integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcTransactionTest.java"
 target_symbols: ["SpringOperationBinder", "DomainLifecycle", "SpringTransactionGuard"]
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Bind approved synchronous Spring singleton operations and JDBC outcomes
@@ -97,6 +98,12 @@ generation/non-reuse in the actual adapter regression. The successful-rollback f
 qualified-manager fixes remain present. Retained S0 effective-manager selection belongs to838;
 new SPR-02 owns framework phase-timeout runtime-plus-dependency retention. These residuals do
 not erase the earlier accepted adapter slice or authorize widening async/advisor contracts.
+
+## Resolution (2026-12-13)
+
+- Fixed `SPR-01` in `SpringTransactionGuard.QualifiedJdbcTransactionInterceptor.completeTransactionAfterThrowing` (`integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/SpringTransactionGuard.java`): when `super.completeTransactionAfterThrowing(...)` throws (for example `TransactionSystemException` on failed JDBC `rollback()`), an original `Error` (unwrapping `TransactionalFailureBridge`) is rethrown with the rollback failure attached via `addSuppressed`, preserving `Outcome.UNKNOWN`, `SpringTransactionEffects.executionFailure`, and generation retirement/quarantine while keeping ordinary Spring rollback exceptions intact for non-`Error` failures.
+- Added `Fault.ROLLBACK_FAILURE` and four regression tests in `JdbcTransactionTest.java` covering raw `Error`, diagnosed `TransactionalFailureBridge(Error)`, ordinary `RuntimeException` control, and `ManagedRuntimeDispatcher` generation non-reuse.
+- Verified with `./gradlew -PincludeSpringIntegration=true :integrations:spring:mazewall-spring-boot:check --console=plain` (all tests, `spotbugsMain`, and JaCoCo coverage checks green).
 
 ---
 <!-- id: issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati  file: issue-20261008-033416-558-bind-approved-synchronous-spring-singleton-operati.md -->
