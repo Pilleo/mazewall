@@ -1066,7 +1066,7 @@ val triageRuntimeClasspath =
     }
 
 dependencies {
-    add(triageRuntimeClasspath.name, project(":profiler"))
+    add(triageRuntimeClasspath.name, project(path = ":profiler", configuration = "triageRuntimeElements"))
 }
 
 tasks.register<JavaExec>("runTriage") {

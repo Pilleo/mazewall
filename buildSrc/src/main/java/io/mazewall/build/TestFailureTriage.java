@@ -25,18 +25,20 @@ public abstract class TestFailureTriage {
 
     public void wire(Project root, TaskProvider<? extends Task> triage) {
         var explicitFailure = root.getProviders().gradleProperty("triage.failedTask");
-        var barrier = root.getTasks().register("testFailureEventsReady");
+        var barrier = root.getTasks().register("testFailureEventsReady", task ->
+            root.subprojects(p -> task.mustRunAfter(p.getTasks().withType(Test.class))));
+        String barrierPath = root.getPath().equals(":") ? ":" + barrier.getName() : root.getPath() + ":" + barrier.getName();
         var failures = root.getGradle().getSharedServices().registerIfAbsent(
             "mazewallTestFailures", FailureEvents.class, spec -> {
-                spec.getParameters().getBarrierTaskPath().set(barrier.get().getPath());
+                spec.getParameters().getBarrierTaskPath().set(barrierPath);
                 spec.getParameters().getTestTaskPaths().set(root.provider(() -> root.getSubprojects().stream()
-                    .flatMap(project -> project.getTasks().withType(Test.class).stream())
-                    .map(Task::getPath).toList()));
+                    .flatMap(project -> project.getTasks().withType(Test.class).getNames().stream()
+                        .map(name -> project.getPath() + ":" + name))
+                    .toList()));
             });
         getEvents().onTaskCompletion(failures);
         root.subprojects(project -> project.getTasks().withType(Test.class).configureEach(test -> {
             test.finalizedBy(triage);
-            barrier.configure(task -> task.mustRunAfter(test));
         }));
         triage.configure(task -> {
             task.dependsOn(barrier);

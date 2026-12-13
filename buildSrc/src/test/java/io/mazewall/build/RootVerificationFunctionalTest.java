@@ -462,12 +462,25 @@ final class RootVerificationFunctionalTest {
             write(fixture, "build.gradle.kts", build);
             write(fixture, "profiler/build.gradle.kts", """
                 plugins { alias(libs.plugins.kotlin) }
-                dependencies { implementation(libs.kotlinxSerialization) }
+                val triageSourceSet = sourceSets.create("triage")
+                dependencies {
+                    "triageImplementation"(libs.kotlinxSerialization)
+                }
+                val triageJar = tasks.register<Jar>("triageJar") {
+                    archiveClassifier.set("triage")
+                    from(triageSourceSet.output)
+                }
+                configurations.create("triageRuntimeElements") {
+                    isCanBeConsumed = true
+                    isCanBeResolved = false
+                    extendsFrom(configurations.getByName(triageSourceSet.runtimeClasspathConfigurationName))
+                    outgoing.artifact(triageJar)
+                }
                 """);
-            Path triageSources = repository.resolve("profiler/src/main/kotlin/io/mazewall/profiler/triage");
+            Path triageSources = repository.resolve("profiler/src/triage/kotlin/io/mazewall/profiler/triage");
             try (var files = Files.list(triageSources)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".kt")).toList()) {
-                    write(fixture, "profiler/src/main/kotlin/io/mazewall/profiler/triage/" + file.getFileName(), Files.readString(file));
+                    write(fixture, "profiler/src/triage/kotlin/io/mazewall/profiler/triage/" + file.getFileName(), Files.readString(file));
                 }
             }
             write(fixture, "leaf/build.gradle.kts", """
@@ -619,7 +632,7 @@ final class RootVerificationFunctionalTest {
                 """);
             // Compile the collector against the changed fixture buildSrc before withholding Test events.
             fixtureRunner(fixture, fixtureTestKit)
-                .withArguments(":profiler:jar", "--offline", "--no-configuration-cache", "--max-workers=2", "--stacktrace").build();
+                .withArguments(":profiler:triageJar", "--offline", "--no-configuration-cache", "--max-workers=2", "--stacktrace").build();
             for (String label : List.of("delayed-cc-first", "delayed-cc-reuse", "delayed-no-cc")) {
                 BuildResult delayed = label.equals("delayed-no-cc")
                     ? triageRun(fixture, fixtureTestKit, label, true, true, false, ":leaf:test", "--no-configuration-cache")

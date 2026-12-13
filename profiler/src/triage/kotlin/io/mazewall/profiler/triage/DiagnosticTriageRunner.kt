@@ -79,6 +79,22 @@ internal object DiagnosticTriageRunner {
 
     /** Per-operation timeout for reading and awaiting the owned dmesg helper. */
     private const val CAPTURE_TIMEOUT_SECONDS = 10L
+    private const val MAX_HS_ERR_DEPTH = 2
+    private const val MAX_HS_ERR_FILES = 10
+    private const val MAX_HS_ERR_CHARS = 64 * 1024
+    private val EXCLUDED_HS_ERR_DIRS =
+        setOf(
+            ".git",
+            ".gradle",
+            ".worktrees",
+            ".superpowers",
+            ".grok",
+            "build",
+            "hotspot-agentless",
+            "experiments",
+            "node_modules",
+            "generated_images",
+        )
 
     internal fun captureDmesg(
         builder: ProcessBuilder,
@@ -109,12 +125,15 @@ internal object DiagnosticTriageRunner {
             }
         }
 
-    private fun collectHsErrLogs(): String {
+    internal fun collectHsErrLogs(rootDir: File = File(".")): String {
         val sb = StringBuilder()
-        val rootDir = File(".")
         val files = rootDir
             .walkTopDown()
+            .onEnter { dir -> dir == rootDir || dir.name !in EXCLUDED_HS_ERR_DIRS }
+            .maxDepth(MAX_HS_ERR_DEPTH)
             .filter { it.isFile && it.name.startsWith("hs_err_") && it.name.endsWith(".log") }
+            .sortedBy { it.path }
+            .take(MAX_HS_ERR_FILES)
             .toList()
 
         if (files.isEmpty()) {
@@ -123,7 +142,16 @@ internal object DiagnosticTriageRunner {
 
         for (file in files) {
             sb.append("=== Error Report File: ${file.path} ===\n")
-            sb.append(captureOptional(onFailure = { "Failed to read ${file.path}: ${it.message}\n" }) { file.readText() })
+            sb.append(
+                captureOptional(onFailure = { "Failed to read ${file.path}: ${it.message}\n" }) {
+                    val text = file.readText()
+                    if (text.length <= MAX_HS_ERR_CHARS) {
+                        text
+                    } else {
+                        text.take(MAX_HS_ERR_CHARS) + "\n[truncated]"
+                    }
+                },
+            )
             sb.append("\n")
         }
         return sb.toString()

@@ -284,7 +284,7 @@ tasks.withType<JavaExec>().matching { it.name in setOf("verificationActionsTest"
     inputs.dir(layout.projectDirectory.dir("../config/spotbugs/patches"))
         .withPropertyName("spotbugsToolPatches")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(layout.projectDirectory.dir("../profiler/src/main/kotlin/io/mazewall/profiler/triage"))
+    inputs.dir(layout.projectDirectory.dir("../profiler/src/triage/kotlin/io/mazewall/profiler/triage"))
         .withPropertyName("productionTriageSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

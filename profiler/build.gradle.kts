@@ -258,22 +258,38 @@ tasks.register<JavaExec>("tierEA4Replay") {
     argumentProviders.add(CommandLineArgumentProvider { replayArguments.map { it.get() } })
 }
 
+// Standalone failure-triage entrypoint: keeps :runTriage free of :platform/:enforcer/BTF compilation.
+val triageSourceSet = sourceSets.create("triage")
+val triageJar =
+    tasks.register<Jar>("triageJar") {
+        archiveClassifier.set("triage")
+        from(triageSourceSet.output)
+    }
+val triageRuntimeElements =
+    configurations.create("triageRuntimeElements") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+        extendsFrom(configurations.getByName(triageSourceSet.runtimeClasspathConfigurationName))
+        outgoing.artifact(triageJar)
+    }
+
 // Developer-only verification utilities are not part of the published profiler
 // jar. Ordinary Kotlin unit tests can exercise them without Docker/Podman.
 val toolingSourceSet =
     sourceSets.create("tooling") {
-        compileClasspath += sourceSets.main.get().output
-        runtimeClasspath += sourceSets.main.get().output
+        compileClasspath += sourceSets.main.get().output + triageSourceSet.output
+        runtimeClasspath += sourceSets.main.get().output + triageSourceSet.output
     }
 sourceSets.test {
-    compileClasspath += toolingSourceSet.output
-    runtimeClasspath += toolingSourceSet.output
+    compileClasspath += toolingSourceSet.output + triageSourceSet.output
+    runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
 }
 sourceSets.named("integrationTest") {
-    compileClasspath += toolingSourceSet.output
-    runtimeClasspath += toolingSourceSet.output
+    compileClasspath += toolingSourceSet.output + triageSourceSet.output
+    runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
 }
 dependencies {
+    "triageImplementation"(libs.kotlinxSerialization)
     "toolingImplementation"(rootProject.sourceSets["containerTestSupport"].output)
 }
 configurations.named("toolingImplementation") {
@@ -750,6 +766,7 @@ kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("main"))
     associateWith(kotlinCompilations.getByName("test"))
     associateWith(kotlinCompilations.getByName("tooling"))
+    associateWith(kotlinCompilations.getByName("triage"))
 }
 tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileIntegrationTestKotlin") {
     dependsOn("testClasses")
@@ -764,9 +781,11 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileIntegration
 }
 kotlinCompilations.named("test") {
     associateWith(kotlinCompilations.getByName("tooling"))
+    associateWith(kotlinCompilations.getByName("triage"))
 }
 kotlinCompilations.named("tooling") {
     associateWith(kotlinCompilations.getByName("main"))
+    associateWith(kotlinCompilations.getByName("triage"))
 }
 
 configurations.named("integrationTestImplementation") {

@@ -131,7 +131,9 @@ fun findMatchingTaggedClasses(
  * otherwise starts a fresh JVM for every untagged integration class. Select
  * tagged classes before forking, then let JUnit retain method-level tagging.
  */
-if (cliTestPatterns.isNotEmpty()) {
+val targetingEnforcerIntegration =
+    cliTestFilterArgs.any { it == "integrationTest" || it == ":enforcer:integrationTest" }
+if (targetingEnforcerIntegration && cliTestPatterns.isNotEmpty()) {
     val freshOnly = findMatchingTaggedClasses(cliTestPatterns, wantTag = true)
     val plain = findMatchingTaggedClasses(cliTestPatterns, wantTag = false)
     if (plain.isEmpty() && freshOnly.isNotEmpty()) {

@@ -34,8 +34,8 @@ public final class TestHealthPlugin implements Plugin<Project> {
             task.setDescription("Deterministically aggregates fresh per-module/task/fork test-health evidence");
             task.getOutputs().file(output);
             task.getOutputs().upToDateWhen(ignored -> false);
+            root.allprojects(p -> task.mustRunAfter(p.getTasks().withType(Test.class)));
         });
-        Task aggregateTask = aggregate.get();
 
         root.allprojects(project -> project.getTasks().withType(Test.class).configureEach(test -> {
             if (test.getName().startsWith("integrationTest")) {
@@ -52,9 +52,7 @@ public final class TestHealthPlugin implements Plugin<Project> {
                 test.systemProperty("io.mazewall.testHealth.fragmentDir", fragments.get().getAsFile().getAbsolutePath());
                 test.systemProperty("io.mazewall.testHealth.invocationToken", invocation.get().token());
             });
-            // This imposes ordering only when a producer is already in the chosen gate.
-            // It deliberately does not make unitCheck execute kernel/integration tests.
-            aggregateTask.mustRunAfter(test);
+            // Ordering is declared lazily on aggregate via TaskCollection without realizing Test tasks.
         }));
 
         root.getTasks().matching(task -> List.of("unitCheck", "kernelCheck", "check").contains(task.getName()))
@@ -62,8 +60,8 @@ public final class TestHealthPlugin implements Plugin<Project> {
 
         root.getGradle().projectsEvaluated(gradle -> {
             List<String> expectedTasks = root.getAllprojects().stream()
-                .flatMap(project -> project.getTasks().withType(Test.class).stream())
-                .map(Task::getPath)
+                .flatMap(project -> project.getTasks().withType(Test.class).getNames().stream()
+                    .map(name -> project.getPath().equals(":") ? ":" + name : project.getPath() + ":" + name))
                 .sorted()
                 .toList();
             aggregate.configure(task -> {
