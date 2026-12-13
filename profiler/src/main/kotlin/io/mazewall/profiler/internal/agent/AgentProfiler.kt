@@ -1,0 +1,191 @@
+package io.mazewall.profiler.internal.agent
+
+import io.mazewall.ffi.internal.RealNativeEngine
+import io.mazewall.profiler.internal.attribution.ResolutionStatus
+import io.mazewall.profiler.internal.attribution.SessionEpoch
+import io.mazewall.profiler.internal.attribution.TierEOptions
+import io.mazewall.profiler.internal.attribution.TierEProfilerSession
+import io.mazewall.profiler.tierE.daemon.ElfSymbolOffset
+import io.mazewall.profiler.tierE.daemon.TierEProcessIdentityVerifier
+import io.mazewall.profiler.tierE.engine.TierEbpfEngine
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
+/** Child-JVM Tier E agent collection. The result is observational and never policy-eligible. */
+internal object AgentProfiler {
+    internal const val SESSION_TAG: Int = 0x4d5a
+    private const val POLL_WAIT_MILLIS = 50L
+
+    internal fun agentPathArgument(
+        agentLibrary: Path,
+        definitions: Path,
+    ): String {
+        requireTokenPath(agentLibrary, "agent library")
+        requireTokenPath(definitions, "definitions")
+        return "-agentpath:$agentLibrary=session=${sessionHex()},session-bound-definitions,definitions=$definitions,mode=full-stream"
+    }
+
+    internal fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+        start: (List<String>) -> AgentWorkload,
+        openCollector: (Int) -> AgentCollector,
+        markerOffset: (Path) -> Long,
+    ): AgentRunOutcome {
+        require(command.isNotEmpty()) { "agent command must be non-empty" }
+        requireTokenPath(agentLibrary, "agent library")
+        requireTokenPath(definitions, "definitions")
+        val offset = markerOffset(agentLibrary)
+        require(offset >= 0) { "marker offset must be non-negative" }
+        val workload = start(listOf(command.first(), agentPathArgument(agentLibrary, definitions)) + command.drop(1))
+        try {
+            val collection =
+                openCollector(workload.pid).use { collector ->
+                    collector.attach(workload.pid, agentLibrary, offset)
+                    while (workload.isAlive()) {
+                        collector.poll()
+                        workload.waitMillis(POLL_WAIT_MILLIS)
+                    }
+                    collector.poll()
+                    collector.finish(definitions, producerClosed = true)
+                }
+            return AgentRunOutcome(workload.exitCode(), collection)
+        } catch (failure: Throwable) {
+            if (workload.isAlive()) workload.destroy()
+            throw failure
+        }
+    }
+
+    internal fun runLive(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+    ): AgentRunOutcome {
+        require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file" }
+        require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
+        require(!Files.exists(definitions)) { "definitions file already exists" }
+        val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Number)?.toLong()
+        require(uid == 0L) { "TIER_E_AGENT requires root to install the eBPF collector" }
+        return run(
+            agentLibrary,
+            definitions,
+            command,
+            start = { argv -> ProcessAgentWorkload(ProcessBuilder(argv).inheritIO().start()) },
+            openCollector = ::openLiveCollector,
+            markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
+        )
+    }
+
+    private fun openLiveCollector(pid: Int): AgentCollector {
+        val epoch = TierEProcessIdentityVerifier.observeLinuxIncarnation(pid) ?: error("target exited before attach")
+        val session =
+            TierEProfilerSession(
+                TierEbpfEngine(RealNativeEngine),
+                epoch,
+                TierEOptions(),
+                configuredSessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
+            )
+        return SessionAgentCollector(session)
+    }
+
+    private fun sessionHex(): String = SESSION_TAG.toString(16)
+
+    // Comma splits agent options; whitespace splits the daemon command.
+    private fun requireTokenPath(
+        path: Path,
+        label: String,
+    ) {
+        require(path.isAbsolute) { "$label must be absolute" }
+        val text = path.toString()
+        require(!text.contains(',') && !text.contains('%') && text.none(Char::isWhitespace)) {
+            "$label must not contain a comma, percent, or whitespace"
+        }
+    }
+}
+
+internal data class AgentRunOutcome(
+    val exitCode: Int,
+    val collection: AgentCollection,
+)
+
+internal data class AgentCollection(
+    val resolvedSyscalls: Int,
+    val syscallNumbers: Set<Int>,
+)
+
+internal interface AgentWorkload {
+    val pid: Int
+
+    fun isAlive(): Boolean
+
+    fun waitMillis(timeoutMillis: Long)
+
+    fun exitCode(): Int
+
+    fun destroy()
+}
+
+internal interface AgentCollector : AutoCloseable {
+    fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    )
+
+    fun poll()
+
+    fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection
+}
+
+private class ProcessAgentWorkload(
+    private val process: Process,
+) : AgentWorkload {
+    override val pid: Int = process.pid().also { require(it in 1..Int.MAX_VALUE.toLong()) { "target pid is outside the collector range" } }.toInt()
+
+    override fun isAlive(): Boolean = process.isAlive
+
+    override fun waitMillis(timeoutMillis: Long) {
+        process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
+    }
+
+    override fun exitCode(): Int = process.exitValue()
+
+    override fun destroy() {
+        process.destroyForcibly()
+        process.waitFor(1, TimeUnit.SECONDS)
+    }
+}
+
+private class SessionAgentCollector(
+    private val session: TierEProfilerSession,
+) : AgentCollector {
+    override fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    ) {
+        session.installAndAttach(pid, AgentProfiler.SESSION_TAG, agentLibrary, markerOffset)
+    }
+
+    override fun poll() {
+        session.poll()
+    }
+
+    override fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection {
+        val syscalls = session.finish(definitions, producerClosed).syscalls
+        val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
+        return AgentCollection(resolved.size, resolved.map { it.observation.syscallNumber }.toSet())
+    }
+
+    override fun close() {
+        session.close()
+    }
+}
