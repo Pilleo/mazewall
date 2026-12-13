@@ -166,7 +166,9 @@ allprojects {
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_22)
             freeCompilerArgs.add("-Xcontext-parameters")
-            freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
+            if (project.path != ":detekt-rules") {
+                freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
+            }
         }
     }
 
@@ -386,7 +388,7 @@ val verifySecuritySnapshot =
 
 if (securitySnapshotScan) {
     val ownerPaths = listOf(":", ":platform", ":enforcer", ":lockdown", ":profiler", ":portals:runtime", ":portals:worker", ":portals:codegen")
-    val excludedRoots = setOf(":demos", ":integrations", ":tools")
+    val excludedRoots = setOf(":demos", ":detekt-rules", ":integrations", ":tools")
     val actualSdk =
         allprojects
             .map { it.path }
@@ -476,7 +478,7 @@ subprojects {
             }
         }
     }
-    if (project.path == ":demos" || project.path.startsWith(":demos:")) {
+    if (project.path == ":demos" || project.path.startsWith(":demos:") || project.path == ":detekt-rules") {
         return@subprojects
     }
     // Grouping projects own lifecycle tasks, not fabricated Java/Kotlin source sets.
@@ -512,6 +514,13 @@ subprojects {
         if (!path.startsWith(":tools")) {
             plugins.withId("org.jetbrains.kotlin.jvm") {
                 apply(plugin = "dev.detekt")
+                if (rootProject.findProject(":detekt-rules") != null) {
+                    dependencies {
+                        "detektPlugins"(project(":detekt-rules")) {
+                            isTransitive = false
+                        }
+                    }
+                }
                 detekt {
                     baseline = file("$rootDir/config/detekt/${project.name}-baseline.xml")
                     source.setFrom(files("src/main/kotlin"))
@@ -904,6 +913,7 @@ val nativeFriendCompilations =
         ":integrations:koog:compileTestKotlin",
     )
 subprojects {
+    if (path == ":detekt-rules") return@subprojects
     plugins.withId("java") {
         dependencies {
             "testRuntimeOnly"(rootProject.sourceSets["sharedTest"].output)
@@ -959,11 +969,15 @@ tasks.register("unitCheck") {
     )
     dependsOn(
         provider {
-            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
-                child.tasks.names
-                    .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
-                    .map { child.tasks.named(it) }
-            }
+            listOfNotNull(
+                findProject(":detekt-rules")?.tasks?.named("test"),
+                findProject(":detekt-rules")?.tasks?.named("ktlintCheck"),
+            ) +
+                subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") || it.path == ":detekt-rules" }.flatMap { child ->
+                    child.tasks.names
+                        .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
+                        .map { child.tasks.named(it) }
+                }
         },
     )
 }
@@ -973,7 +987,7 @@ tasks.register("kernelCheck") {
     description = "Runs every module's privileged kernel-quality gate."
     dependsOn(
         provider {
-            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") }.flatMap { child ->
+            subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") || it.path == ":detekt-rules" }.flatMap { child ->
                 child.tasks.names
                     .filter { it == "kernelCheck" }
                     .map { child.tasks.named(it) }

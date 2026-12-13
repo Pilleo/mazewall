@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.networking.SeccompConnection
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
@@ -484,7 +485,8 @@ class SeccompDaemonEngineTest {
                     }
                     }
                     check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-                    return LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
+                    daemon.triggerGlobalShutdown("test stop")
+                    return LinuxNative.SyscallResult.Success(0L)
                 }
             }
         }
@@ -565,6 +567,7 @@ class SeccompDaemonEngineTest {
         val attempts = java.util.concurrent.atomic
             .AtomicInteger()
         var polls = 0
+        lateinit var daemon: SeccompDaemonEngine
         val engine = object : NativeEngine by real {
             override val raw = object : RawSyscallOperations by real.raw {
                 override fun poll(
@@ -572,7 +575,12 @@ class SeccompDaemonEngineTest {
                     nfds: Long,
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                    if (++polls <= 2) LinuxNative.SyscallResult.Success(1L) else LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
+                    if (++polls <= 2) {
+                        LinuxNative.SyscallResult.Success(1L)
+                    } else {
+                        daemon.triggerGlobalShutdown("test stop")
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
             }
             override val fileSystem = object : NativeFileSystem by real.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -596,7 +604,7 @@ class SeccompDaemonEngineTest {
             }
         }
         var factoryCalls = 0
-        val daemon = SeccompDaemonEngine(
+        daemon = SeccompDaemonEngine(
             "/unused/unknown.sock",
             notifHandlerFactory = { _, _ ->
             factoryCalls++
@@ -985,13 +993,21 @@ class SeccompDaemonEngineTest {
             real.fileSystem.open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY).getFdOrThrow("actual mock listener", FileDescriptorRole.SeccompNotif)
         }
         var polls = 0
+        lateinit var daemon: SeccompDaemonEngine
         val nativeEngine = MockNativeEngine().apply {
-            onPoll = { _, _, _ -> if (++polls <= 2) LinuxNative.SyscallResult.Success(1L) else LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L) }
+            onPoll = { _, _, _ ->
+                if (++polls <= 2) {
+                    LinuxNative.SyscallResult.Success(1L)
+                } else {
+                    daemon.triggerGlobalShutdown("test stop")
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
         }
         val sockets = object : SocketManager by RealSocketManager.capture(real) {
             override fun recvDescriptor(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>) = listener
         }
-        val daemon = SeccompDaemonEngine(
+        daemon = SeccompDaemonEngine(
             socketPath = "/tmp/test.sock",
             notifHandlerFactory = { _, _ ->
                 object : SeccompNotifHandler, AutoCloseable {
@@ -1044,6 +1060,154 @@ class SeccompDaemonEngineTest {
         } finally {
             socket.close(real.fileSystem)
             listener.close(real.fileSystem)
+        }
+    }
+
+    @Test
+    fun `accept poll failure closes the listener and exits with the errno`() {
+        val sockets = MockSocketManager()
+        val engine = MockNativeEngine().apply {
+            onPoll = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L) }
+        }
+        val daemon = SeccompDaemonEngine(
+            "/unused/accept-poll.sock",
+            notifHandlerFactory = { _, _ -> error("unused") },
+            engine = engine,
+            socketManager = sockets,
+        )
+
+        val failure = kotlin.test.assertFailsWith<IllegalStateException> { daemon.run() }
+
+        assertTrue(failure.message!!.contains("errno=${NativeConstants.EBADF}"))
+        assertTrue(daemon.state is io.mazewall.platform.daemon.UnixListenDaemonState.Terminated)
+        val outcome = kotlin.test.assertIs<SeccompCleanupOutcome.Incomplete>(daemon.cleanupOutcome)
+        assertTrue(outcome.failures.any { it.message?.contains("errno=${NativeConstants.EBADF}") == true })
+        assertEquals(1, sockets.closeCalledCount.get())
+    }
+
+    @Test
+    fun `session poll failure is recorded before the handler closes`() {
+        var notificationHandlerClosed = false
+        val real = LinuxNative.snapshot()
+        val socket = real.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("actual socket", FileDescriptorRole.UnixSocket)
+        val listener = NativeArena.ofConfined().use { arena ->
+            real.fileSystem.open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY).getFdOrThrow("actual mock listener", FileDescriptorRole.SeccompNotif)
+        }
+        var polls = 0
+        val nativeEngine = MockNativeEngine().apply {
+            onPoll = { _, _, _ ->
+                if (++polls <= 2) {
+                    LinuxNative.SyscallResult.Success(1L)
+                } else {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+                }
+            }
+        }
+        val sockets = object : SocketManager by RealSocketManager.capture(real) {
+            override fun recvDescriptor(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>) = listener
+        }
+        val daemon = SeccompDaemonEngine(
+            socketPath = "/unused/session-poll.sock",
+            notifHandlerFactory = { _, _ ->
+                object : SeccompNotifHandler, AutoCloseable {
+                    context(arena: NativeArena) override fun beginNotification(
+                        notif: ManagedSegment,
+                        resp: ManagedSegment,
+                        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                        deadline: Deadline,
+                    ): NotificationWork = error("no notification expected")
+
+                    override fun close() {
+                        notificationHandlerClosed = true
+                    }
+                }
+            },
+            engine = nativeEngine,
+            socketManager = sockets,
+            handshakeWriter = { _, _, _ -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(1L) },
+        )
+        try {
+            daemon.handleConnection(socket)
+            assertTrue(notificationHandlerClosed)
+            assertTrue(daemon.state is io.mazewall.platform.daemon.UnixListenDaemonState.ShuttingDown)
+            val outcome = kotlin.test.assertIs<SeccompCleanupOutcome.Incomplete>(daemon.cleanupOutcome)
+            assertTrue(outcome.failures.any { it.message?.contains("errno=${NativeConstants.EBADF}") == true })
+        } finally {
+            if (socket.isLiveForIo()) socket.close(real.fileSystem)
+            if (listener.isLiveForIo()) listener.close(real.fileSystem)
+        }
+    }
+
+    @Test
+    fun `session poll failure stops the daemon and exits run with the errno`() {
+        var notificationHandlerClosed = false
+        val real = LinuxNative.snapshot()
+        val server = real.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("actual server", FileDescriptorRole.UnixSocket)
+        val socket = real.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("actual socket", FileDescriptorRole.UnixSocket)
+        val listener = NativeArena.ofConfined().use { arena ->
+            real.fileSystem.open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY).getFdOrThrow("actual mock listener", FileDescriptorRole.SeccompNotif)
+        }
+        val accepted = java.util.concurrent.atomic
+            .AtomicBoolean(false)
+        val sessionClosed = java.util.concurrent.CountDownLatch(1)
+        val nativeEngine = MockNativeEngine().apply {
+            onPoll = { fds, nfds, _ ->
+                if (nfds == 3L) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+                } else if (nfds == 1L && PollFdSegment.of(fds).getFd() == server.value) {
+                    if (accepted.compareAndSet(false, true)) {
+                        PollFdSegment.of(fds).setRevents(NativeConstants.POLLIN)
+                        LinuxNative.SyscallResult.Success(1L)
+                    } else {
+                        assertTrue(sessionClosed.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                } else {
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+            }
+        }
+        val sockets = object : SocketManager by RealSocketManager.capture(real) {
+            override fun createUnixServer(socketPath: String) = server
+
+            override fun recvDescriptor(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>) = listener
+        }
+        val daemon = SeccompDaemonEngine(
+            socketPath = "/unused/session-run-poll.sock",
+            notifHandlerFactory = { _, _ ->
+                object : SeccompNotifHandler, AutoCloseable {
+                    context(arena: NativeArena) override fun beginNotification(
+                        notif: ManagedSegment,
+                        resp: ManagedSegment,
+                        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                        deadline: Deadline,
+                    ): NotificationWork = error("no notification expected")
+
+                    override fun close() {
+                        notificationHandlerClosed = true
+                        sessionClosed.countDown()
+                    }
+                }
+            },
+            engine = nativeEngine,
+            socketManager = sockets,
+            hooks = SeccompConnectionHooks(connectionAcceptor = { socket }),
+            handshakeWriter = { _, _, _ -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(1L) },
+        )
+        try {
+            val failure = kotlin.test.assertFailsWith<IllegalStateException> { daemon.run() }
+
+            assertTrue(failure.message!!.contains("session poll failed with errno=${NativeConstants.EBADF}"))
+            assertTrue(notificationHandlerClosed)
+            assertTrue(daemon.state is io.mazewall.platform.daemon.UnixListenDaemonState.Terminated)
+            val outcome = kotlin.test.assertIs<SeccompCleanupOutcome.Incomplete>(daemon.cleanupOutcome)
+            assertTrue(outcome.failures.any { it.message?.contains("errno=${NativeConstants.EBADF}") == true })
+        } finally {
+            if (server.isLiveForIo()) server.close(real.fileSystem)
+            if (socket.isLiveForIo()) socket.close(real.fileSystem)
+            if (listener.isLiveForIo()) listener.close(real.fileSystem)
         }
     }
 }

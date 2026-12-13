@@ -143,6 +143,7 @@ internal class SeccompDaemonEngine(
     private val admissionGate = Any()
     private val admissions = mutableListOf<AdmissionRecord>()
     private var admissionClosed = false
+    private val fatalPollFailure = AtomicReference<IllegalStateException?>(null)
 
     private fun reserveAdmission(): AdmissionRecord? =
         synchronized(admissionGate) {
@@ -217,7 +218,7 @@ internal class SeccompDaemonEngine(
                     pollFd.setFd(if (synchronized(admissionGate) { admissionClosed || admissions.size >= maxConnections }) -1 else serverFd.value)
                     val pollRes = raw.poll(pollFd.managed, 1L, POLL_TIMEOUT_MS)
                     val count = pollRes.recover { errno, _ ->
-                        if (errno != NativeConstants.EINTR) return@use
+                        if (errno != NativeConstants.EINTR) failPoll("accept", errno)
                         0L
                     }
 
@@ -229,11 +230,23 @@ internal class SeccompDaemonEngine(
         } finally {
             applyEvent(UnixListenDaemonEvent.AcceptLoopFinished(serverFd))
         }
+        fatalPollFailure.get()?.let { throw it }
     }
 
     public fun triggerGlobalShutdown(source: String = "unknown") {
         synchronized(admissionGate) { admissionClosed = true }
         applyEvent(UnixListenDaemonEvent.ShutdownRequested(source))
+    }
+
+    /** Records the errno, stops admission, then throws. EINTR is not a failure. */
+    private val failPoll: (String, Int) -> Nothing = { where, errno ->
+        val failure = IllegalStateException("seccomp daemon $where poll failed with errno=$errno")
+        if (fatalPollFailure.compareAndSet(null, failure)) {
+            System.err.println("[SECCOMP-DAEMON] ${failure.message}")
+            recordCleanup(SeccompCleanupOutcome.Incomplete(listOf(failure), emptyList()))
+            triggerGlobalShutdown(checkNotNull(failure.message))
+        }
+        throw fatalPollFailure.get() ?: failure
     }
 
     internal fun applyEvent(event: UnixListenDaemonEvent): UnixListenDaemonTransition {
@@ -873,7 +886,7 @@ internal class SeccompDaemonEngine(
                         pfd3.setRevents(0)
                         val pollRes = raw.poll(pollFds, 3L, sessionHandler.pollTimeoutMillis())
                         val count = pollRes.recover { errno, _ ->
-                            if (errno != NativeConstants.EINTR) return@use
+                            if (errno != NativeConstants.EINTR) failPoll("session", errno)
                             0L
                         }
                         if (count <= 0) {

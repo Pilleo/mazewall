@@ -154,12 +154,12 @@ public class ProcessBroker internal constructor(
             startupCompletion = CountDownLatch(1)
         }
         val deadline = Deadline.afterMillis(limits.startupTimeoutMs)
-        val acquired = ArrayList<WorkerSlot>(limits.workers)
+        val acquired = ArrayList<AcquiredWorker>(limits.workers)
         try {
             repeat(limits.workers) {
                 check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
-                val slot = spawnWorker(deadline) { lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled }
-                acquired += slot
+                val worker = spawnWorker(deadline) { lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled }
+                acquired += worker
                 check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
             }
             synchronized(lifecycleGate) {
@@ -171,8 +171,8 @@ public class ProcessBroker internal constructor(
             }
         } catch (failure: Throwable) {
             val cleanup = CleanupCollector()
-            acquired.forEach { slot ->
-                cleanup.attempt("startup worker rollback") { destroySlot(slot) }
+            acquired.forEach { worker ->
+                cleanup.attempt("startup worker rollback") { destroySlot(worker.slot) }
             }
             synchronized(lifecycleGate) {
                 if (lifecycle == ProcessBrokerLifecycle.Starting) {
@@ -291,13 +291,15 @@ public class ProcessBroker internal constructor(
     internal val workerPids: List<Long>
         get() = trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
-    internal fun health(baseline: PortalServiceHealth): PortalServiceHealth =
-        baseline.copy(
-        cgroupUsage = cgroupUsage,
-        lastWorkerLifecycle = mostRecentWorkerLifecycle,
-        workerPids = workerPids,
-        lastInvocation = mostRecentInvocation,
-    )
+    internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
+        val (lifecycle, pids) = synchronized(lifecycleGate) { mostRecentWorkerLifecycle to workerPids }
+        return baseline.copy(
+            cgroupUsage = cgroupUsage,
+            lastWorkerLifecycle = lifecycle,
+            workerPids = pids,
+            lastInvocation = mostRecentInvocation,
+        )
+    }
 
     internal fun diagnostics(): ExecutionDiagnostics {
         val state = when (lifecycle) {
@@ -660,10 +662,11 @@ public class ProcessBroker internal constructor(
         }
 
         /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
-        fun publishSlot(slot: WorkerSlot) {
-            trackedSlots.add(slot)
-            check(provisionalSlots.remove(slot)) { "portal worker was not registered before publication" }
-            idle.add(slot)
+        fun publishSlot(acquired: AcquiredWorker) {
+            trackedSlots.add(acquired.slot)
+            check(provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
+            idle.add(acquired.slot)
+            mostRecentWorkerLifecycle = acquired.startedLifecycle
         }
 
         /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
@@ -733,7 +736,7 @@ public class ProcessBroker internal constructor(
     private fun spawnWorker(
         deadline: Deadline = Deadline.afterMillis(limits.startupTimeoutMs),
         active: () -> Boolean = { lifecycle == ProcessBrokerLifecycle.Running },
-    ): WorkerSlot {
+    ): AcquiredWorker {
         ContainmentChildLaunch.requireUnfiltered("Portal worker")
         val ep =
             if (launchProfile.isolatedEndpoint == null) {
@@ -800,15 +803,18 @@ public class ProcessBroker internal constructor(
             }
             spawned.incrementAndGet()
             mostRecentGeneration = ExecutionGeneration.PortalInputs(expectedGeneration.inputs, expectedGeneration.manifests, expectedGeneration.runtime)
-            mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid)
+            val startedLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid)
             provisionalAttempts.remove(attempt)
-            return slot
+            return AcquiredWorker(slot, startedLifecycle)
         } catch (failure: Throwable) {
-            mostRecentWorkerLifecycle =
+            val failedLifecycle =
                 PortalWorkerLifecycle(
                     PortalWorkerLifecycleState.STARTUP_FAILED,
                     detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS),
                 )
+            synchronized(lifecycleGate) {
+                mostRecentWorkerLifecycle = failedLifecycle
+            }
             attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
             val cleanupFailure = runCatching { retireStartupAttempt(attempt) }.exceptionOrNull()
             attempt.pump?.snapshot()?.let { diagnostics ->
@@ -1186,15 +1192,23 @@ public class ProcessBroker internal constructor(
                 logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause)
             }
             if (slot.fullyRetired) {
-                mostRecentWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
-                trackedSlots.remove(slot)
-                provisionalSlots.remove(slot)
+                val retiredLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
+                synchronized(lifecycleGate) {
+                    mostRecentWorkerLifecycle = retiredLifecycle
+                    trackedSlots.remove(slot)
+                    provisionalSlots.remove(slot)
+                }
                 val retirementFailure = slot.retirementFailure
                 if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
             }
             attemptFailure?.let(::raiseBrokerFailure)
             slot.fullyRetired
         } ?: false
+
+    private data class AcquiredWorker(
+        val slot: WorkerSlot,
+        val startedLifecycle: PortalWorkerLifecycle,
+    )
 
     private class WorkerSlot(
         val process: PortalWorkerLaunchHandle,
