@@ -514,13 +514,14 @@ Use `io.mazewall.enforcer.engine.JvmFloorPresets.fullJvmFloor()` (or at minimum
 `BOOTSTRAP_READ_CLOSURE`) instead of hand-rolled lists, and validate narrow floors once with
 `-Dio.mazewall.selfVerify=true` in CI. See `security-considerations.md §9.1`.
 
-### Landlock TSYNC (ABI 8 / Linux 7.0+)
+### Landlock TSYNC (ABI 8 / Linux 7.0+) & Ordering
 
 Historically, Landlock rulesets were strictly thread-scoped and could not be applied retroactively to sibling threads. To lock down a multi-threaded JVM process on older kernels, a wrapper launcher (e.g., C or Rust) must apply the ruleset before invoking `execve` on the JVM.
 
-Linux 7.0 (ABI 8) introduces `LANDLOCK_RESTRICT_SELF_TSYNC` which synchronizes the ruleset to all existing threads in the process atomically. However, `mazewall` keeps this flag **disabled by default** (always passing `flags=0L` during enforcement ruleset application) due to:
-1. **Sibling Thread Transparency:** The JIT compiler and GC worker threads often require system path permissions that sandboxed application threads lack. Retroactive lockdown causes process deadlocks or aborts.
-2. **Test Suite Collisions:** TSYNC sandboxes the parent Gradle worker process during execution, crashing completely unrelated sibling tests with `AccessDeniedException`.
+Linux 7.0 (ABI 8) introduces `LANDLOCK_RESTRICT_SELF_TSYNC`, which synchronizes a Landlock ruleset across all existing threads in a process atomically. Mazewall separates its usage by containment boundary:
+1. **In-Process Workers (`flags = 0L` default):** For `ManagedRuntime` / `ContainedExecutors` worker threads sharing a host JVM, `LANDLOCK_RESTRICT_SELF_TSYNC` remains **disabled by default** (`flags = 0L`) because retroactively restricting HotSpot JIT compiler, GC, and sibling test/service threads with worker VFS paths would break JVM internal paths and unrelated sibling workloads.
+2. **Process-Wide Dedicated Enforcement (`LANDLOCK_RESTRICT_SELF_TSYNC` when requested):** Dedicated single-purpose worker processes (such as `:portals:worker` before readiness) explicitly enable `LANDLOCK_RESTRICT_SELF_TSYNC` (requiring ABI v8+) so every carrier/helper thread inside that isolated child process shares the Landlock filesystem domain.
+3. **Baseline-Before-Local-Domain Ordering:** Always install the Tier 1 process baseline before entering local filesystem domains (including manually restricted parked sibling threads). Note also that process-wide Seccomp installation uses `SECCOMP_FILTER_FLAG_TSYNC` while `MazewallProcess` subprocess launch strictly forbids both `SECCOMP_FILTER_FLAG_TSYNC` and `LANDLOCK_RESTRICT_SELF_TSYNC`.
 
 ### `applyRestrictiveBarrier()` vs. `applyRuleset(policy)`
 

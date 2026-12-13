@@ -95,7 +95,7 @@ and syscall metadata live in [Platform](../platform).
 
 ## Installation
 
-Follow [Getting Started: Installation](../GETTING_STARTED.md#installation) to build
+Follow [Getting Started: Installation](../GETTING_STARTED.md#installation) and the [Qualified Platform Envelopes Matrix](../STABILITY.md#qualified-platform-envelopes-matrix) to build
 and consume `io.mazewall:enforcer:0.1.0-SNAPSHOT` locally with JDK 25, or configure
 one of the optional package repositories. The guide distinguishes the build JDK
 from the JDK 22+ application runtime requirement.

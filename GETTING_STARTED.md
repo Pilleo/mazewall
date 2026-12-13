@@ -8,7 +8,7 @@ Read [STABILITY.md](STABILITY.md) and the [threat model](docs/internals/designs/
 
 Start with the [Enforcer and Profiler quickstarts](README.md#quickstart-process-wide-lockdown).
 Use [local snapshot installation](#installation) and see the [preview runtime
-scope](STABILITY.md#developer-preview) for qualification details.
+scope](STABILITY.md#developer-preview) and [Qualified Platform Envelopes Matrix](STABILITY.md#qualified-platform-envelopes-matrix) for exact supported tuples.
 
 ## Legacy standalone Lockdown
 

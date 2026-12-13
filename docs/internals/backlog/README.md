@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 189 | *Total Resolved Issues:* 1071
+*Total Active Issues:* 188 | *Total Resolved Issues:* 1072
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -510,7 +510,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261028-232811-578](resolved/issue-20261028-232811-578-bind-measured-profile-coverage-to-its-observed-beh.md) (resolved 2026-12-13) | Bind measured profile coverage to its observed behavior | medium | core |
 | Archived [issue-20261028-232811-964](resolved/issue-20261028-232811-964-reject-installation-receipts-containing-both-succe.md) | Reject installation receipts containing both success and failure (resolved 2026-11-21) | medium | core |
 | Archived [issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit](resolved/issue-20261028-230623-718-organize-adoption-guidance-around-explicit-securit.md) (resolved 2026-12-04) | Architecture 1: Organize adoption guidance around explicit security boundaries | high | core |
-| [issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont](issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) | Architecture 2: Publish qualified platform envelopes for each containment mode | high | core |
+| Archived [issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont](resolved/issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md) (resolved 2026-12-13) | Architecture 2: Publish qualified platform envelopes for each containment mode | high | core |
 | Archived [issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-](resolved/issue-20261028-230730-555-define-the-supported-operation-contract-for-owned-.md) (resolved 2026-12-13) | Architecture 3: Define the supported operation contract for owned runtime integrations | high | integrations |
 | [issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-](issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) | Architecture 4: Define independent profiler outcomes and upstream maintenance budget | high | profiler |
 | Archived [issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p](resolved/issue-20261028-230731-061-separate-production-portal-worker-packaging-from-p.md) | Architecture 5a: Separate production Portal worker packaging from profiler tooling (resolved 2026-12-03) | high | portal-runtime |

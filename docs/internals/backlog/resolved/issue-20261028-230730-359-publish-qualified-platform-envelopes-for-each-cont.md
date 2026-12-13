@@ -1,7 +1,7 @@
 ---
 title: "Publish qualified platform envelopes for each containment mode"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -9,7 +9,7 @@ target_modules: []
 target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainedExecutors.kt"
 target_symbols: []
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
@@ -44,9 +44,10 @@ The first promotion tuple remains an operator decision. No native matrix or fall
 relaxation was performed, and historical receipts retain their original scope.
 
 
-## Open Questions (2026-12-13)
+## Resolution (2026-12-13)
 
-1. What is the exact first supported production deployment tuple (OS/kernel version, glibc floor e.g. >= 2.34 for `MazewallProcess`, JDK 22/25 vendor, `x86_64` vs `aarch64`, outer OCI seccomp profile) to publish in the compatibility matrix?
-2. Should the matrix cover only Track 0–2 promoted modes (`ProcessLockdown` presets, `ManagedRuntime`, `MazewallProcess`, `USER_NOTIF` profiler) and explicitly mark Portals ABI-8 / HotSpot-agentless as experimental/deferred?
+- Published the maintained **Qualified Platform Envelopes Matrix** in `STABILITY.md#qualified-platform-envelopes-matrix` (cross-linked from `GETTING_STARTED.md` and `enforcer/README.md`), separating feature minimums, tested deployment tuples (`ubuntu-26.04` hosted CI + local Ubuntu 26.04.1 `x86_64` on HotSpot JDK 22/25 & Kotlin 2.4.21), and unsupported/deferred dimensions across all five modes (Process Lockdown, Managed Workers Seccomp+Landlock, `USER_NOTIF` Profiler, Process Portals ABI v8, and Agentless HotSpot / Tier-E eBPF).
+- Updated `docs/internals/designs/enforcer/containment-design.md` ("Landlock TSYNC (ABI 8 / Linux 7.0+) & Ordering") to replace stale unconditional `flags = 0L` wording, distinguishing thread-local worker `flags = 0L` from dedicated Portal `LANDLOCK_RESTRICT_SELF_TSYNC` and documenting baseline-before-local-filesystem-domain ordering (including parked manually restricted siblings).
+- Verified reference/link integrity (`./gradlew refreshBacklogTotals validateBacklogIndex --console=plain` and `git diff --check`).
 ---
 <!-- id: issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont  file: issue-20261028-230730-359-publish-qualified-platform-envelopes-for-each-cont.md -->
