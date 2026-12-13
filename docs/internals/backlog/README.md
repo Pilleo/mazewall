@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 211 | *Total Resolved Issues:* 1049
+*Total Active Issues:* 210 | *Total Resolved Issues:* 1050
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -304,7 +304,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261103-235358-819](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement | medium | core |
 | Archived [issue-20261103-235400-034](resolved/issue-20261103-235400-034-escape-observed-paths-as-kotlin-literals-in-genera.md) | Escape observed paths as Kotlin literals in generated policy DSL | medium | profiler |
 | Archived [issue-20261103-235400-350](resolved/issue-20261103-235400-350-hide-incomplete-conversion-test-seams-from-ordinar.md) | Hide incomplete-conversion test seams from ordinary Java consumers | medium | profiler |
-| [issue-20261103-235400-690](issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel.md) | Own late-created strace descendants through cancellation and retirement | medium | profiler |
+| Archived [issue-20261103-235400-690](resolved/issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel.md) (resolved 2026-12-13) | Own late-created strace descendants through cancellation and retirement | medium | profiler |
 | Archived [issue-20261103-235400-980](resolved/issue-20261103-235400-980-reject-unknown-io-uring-operations-as-complete-rea.md) | Reject unknown io_uring operations as complete read-only evidence | medium | profiler |
 | Archived [issue-20261103-235401-320](resolved/issue-20261103-235401-320-report-iterative-profiling-exhaustion-separately-f.md) | Report iterative profiling exhaustion separately from convergence | medium | profiler |
 | Archived [issue-20261103-235401-641](resolved/issue-20261103-235401-641-distinguish-failed-dmesg-probes-from-successful-em.md) | Distinguish failed dmesg probes from successful empty triage evidence (resolved 2026-11-25) | medium | profiler |

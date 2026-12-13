@@ -1,7 +1,7 @@
 ---
 title: "Own late-created strace descendants through cancellation and retirement"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -11,6 +11,7 @@ target_files:
 target_symbols:
   - "StraceProcessTree"
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Own late-created strace descendants through cancellation and retirement
@@ -28,6 +29,13 @@ Repository-wide review, 2026-11-04: [EVID-06](../reviews/2026-11-04-repository-r
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Resolution (2026-12-13)
+
+- Added platform process-group and signaling FFM primitives in `:platform`: `NativeConstants.SIGKILL`/`SIGTERM`, `NativeProcess.kill`/`getpgid`/`getpgrp`, `RealNativeEngine` FFM bindings, and `NativeProcessGroupTest`.
+- Updated `StraceProcessTree` in `StraceCollector.kt` with `OwnedStraceProcess`, `start(...)` launching strace workloads in a dedicated session/process group (`setsid --`) with verified non-ambient `pgid`, `await(owned, ...)` / `terminate(owned, native, timeout)` escalating from group `SIGTERM` to bounded `SIGKILL` and throwing explicitly if the group fails to retire (preserving caller interruption), and unconditional `spawnAndRead` `finally` cleanup even after early root exit.
+- Added TDD regression tests in `StraceProcessTreeTest` covering TERM-handler late-created grandchildren, parent-first exit background children, and bounded incomplete-retirement failures without signaling the caller's ambient process group.
+- Verified with `:platform:test --tests io.mazewall.platform.native.NativeProcessGroupTest`, `:profiler:test --tests io.mazewall.profiler.collector.StraceProcessTreeTest --tests io.mazewall.profiler.strace.StraceProfilerTest --tests io.mazewall.profiler.strace.StraceWorkloadRunnerTest`, and `ktlintCheck`/`detektMain`/`checkKotlinAbi` on both `:platform` and `:profiler`.
 
 ---
 <!-- id: issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel  file: issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel.md -->
