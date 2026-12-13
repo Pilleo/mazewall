@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 194 | *Total Resolved Issues:* 1066
+*Total Active Issues:* 193 | *Total Resolved Issues:* 1067
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -689,7 +689,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-](issue-20261005-193140-042-prove-selected-hotspot-event-conservation-and-all-.md) | Prove selected HotSpot event conservation and all-source loss inventory | high | profiler |
 | [issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-](issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-.md) | Bound interpreter self-profiling asset validation and dense readout cost | high | profiler |
 | [issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an](issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an.md) | 2026-10-24: fork published/resolved/host-tested; image/node blocked, API/live NOT_RUN, lint failed; canonical/final acceptance open | medium | experiment |
-| [issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int](issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md) | Investigate intermittent process-wide profiler integration capture failure | medium | profiler |
+| Archived [issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int](resolved/issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md) (resolved 2026-12-13) | Investigate intermittent process-wide profiler integration capture failure | medium | profiler |
 | [issue-20261002-143458-421-drain-owned-strict-hotspot-definitions-before-full](issue-20261002-143458-421-drain-owned-strict-hotspot-definitions-before-full.md) | Drain owned strict HotSpot definitions before full capture retirement | high | experiment |
 | [issue-20261002-023246-451-implement-owned-bounded-event-only-ring-finalizati](issue-20261002-023246-451-implement-owned-bounded-event-only-ring-finalizati.md) | Implement owned bounded event-only ring finalization | high | experiment |
 | [issue-20261002-015217-776-prove-queued-shutdown-tail-and-define-bounded-agen](issue-20261002-015217-776-prove-queued-shutdown-tail-and-define-bounded-agen.md) | Prove queued shutdown tail and define bounded agentless finalization ownership | high | experiment |

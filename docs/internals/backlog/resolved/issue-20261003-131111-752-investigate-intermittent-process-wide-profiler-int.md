@@ -1,7 +1,7 @@
 ---
 title: "Investigate intermittent process-wide profiler integration capture failure"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -10,7 +10,7 @@ target_files:
   - "profiler/src/integrationTest/kotlin/io/mazewall/profiler/ProcessWideProfilerIntegrationTest.kt"
 target_symbols:
   - "ProcessWideProfilerIntegrationTest"
-open_questions: true
+open_questions: false
 updated: "2026-12-13"
 ---
 
@@ -175,5 +175,15 @@ zero skips; it does not resolve the endpoint-retirement investigation.
 1. In `mazewall-child-shutdown`, is `RealProcessLauncher.deleteIfExists` returning `ENOSYS` on `profiler.sock` because a permanent process-wide `SECCOMP_RET_USER_NOTIF` filter traps `unlinkat` on the shutdown-hook thread after the profiler daemon has already closed its listener FD?
 2. Should socket/directory cleanup for process-wide `USER_NOTIF` sessions run *before* daemon teardown (or be owned by the uncontained daemon/parent) so JVM shutdown hooks never invoke trapped `unlinkat` against a dead listener?
 3. Under a fresh privileged container `kernelCheck` run with the `:profiler` reliability fixes (`981`/`401`/`910`) in place, does the intermittent ACK `errno=32` / missed `/etc/hostname` failure in `ProcessWideProfilerIntegrationTest` still reproduce?
+## Resolution (2026-12-13)
+
+- **Root cause:** After a `processWide = true` `USER_NOTIF` profiling session, the child JVM retains a process-wide seccomp filter with the profiler daemon holding `listenerFd` in `PASS_THROUGH` (forwarding `CONTINUE` for syscalls such as `unlinkat`) until daemon shutdown. Previously, both explicit `Profiler.shutdown()` (`ProfilerDaemonManager.cleanupDaemon` -> `triggerDaemonShutdown` sent `'S'`, daemon exited and closed `listenerFd`, and only then `resources.close()` called `endpoint.close()`) and JVM exit (`mazewall-child-shutdown` -> `resources.close()` killed the daemon and only then called `endpoint.close()`) unlinked `profiler.sock` and its temp directory *after* the daemon exited, causing kernel `ENOSYS` (`FileSystemException: Function not implemented`) and leaking `/tmp/mazewall-profiler-*`.
+- **Fix:**
+  - Made `PrivateUnixEndpoint.close()` `@Synchronized` and idempotent (`closed` set strictly after `cleanup.finish()` succeeds, preserving retryability on deletion failure).
+  - Updated `ProfilerDaemonManager.startDaemon` shutdown hook to call `startup.endpoint.close()` after `lifetime.awaitSessions(...)` and before `ChildProcessResources.close()` terminates the daemon.
+  - Updated `ProfilerDaemonManager.cleanupDaemon` / `triggerDaemonShutdown` to retire `endpoint.close()` while connected to the daemon and before writing `SHUTDOWN_COMMAND_BYTE`.
+- **Verified:**
+  - `./gradlew :platform:test :profiler:test :platform:ktlintCheck :profiler:ktlintCheck :platform:detektMain :profiler:detektMain :platform:checkKotlinAbi :profiler:checkKotlinAbi :detektWarningRatchet --console=plain` (PASS, including new unit regressions in `ChildStartupTransactionTest` and `ProfilerDaemonManagerTest`)
+  - `./gradlew -PmazewallKernelLane=BASELINE :profiler:integrationTest --tests io.mazewall.profiler.api.ProcessWideProfilerIntegrationTest :profiler:integrationTestFreshJvm --tests "io.mazewall.profiler.api.ProfilerIntegrationTest.first process-wide network profile completes in a cold owned JVM" --rerun-tasks --console=plain` (PASS, zero occurrences of `Function not implemented`, `ENOSYS`, or ACK `errno=32`)
 ---
 <!-- id: issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int  file: issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md -->
