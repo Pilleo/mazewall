@@ -1150,6 +1150,7 @@ class SeccompDaemonEngineTest {
         }
         val accepted = java.util.concurrent.atomic
             .AtomicBoolean(false)
+        val sessionClosed = java.util.concurrent.CountDownLatch(1)
         val nativeEngine = MockNativeEngine().apply {
             onPoll = { fds, nfds, _ ->
                 if (nfds == 3L) {
@@ -1159,7 +1160,7 @@ class SeccompDaemonEngineTest {
                         PollFdSegment.of(fds).setRevents(NativeConstants.POLLIN)
                         LinuxNative.SyscallResult.Success(1L)
                     } else {
-                        Thread.sleep(10)
+                        assertTrue(sessionClosed.await(5, java.util.concurrent.TimeUnit.SECONDS))
                         LinuxNative.SyscallResult.Success(0L)
                     }
                 } else {
@@ -1186,6 +1187,7 @@ class SeccompDaemonEngineTest {
 
                     override fun close() {
                         notificationHandlerClosed = true
+                        sessionClosed.countDown()
                     }
                 }
             },
