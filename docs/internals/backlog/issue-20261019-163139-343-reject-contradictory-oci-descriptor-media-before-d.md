@@ -1,7 +1,7 @@
 ---
 title: "Reject contradictory OCI descriptor media before digest deduplication"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

@@ -1,7 +1,7 @@
 ---
 title: "Compare the portal codec with one schema backend"
 severity: "LOW"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies:
   - "issue-20261203-020602-122-inspect-micronaut-reuse-before-a-portal-codec-chan"

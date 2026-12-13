@@ -1,7 +1,7 @@
 ---
 title: "Post-validate owned binding state after provider install failure"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

@@ -1,7 +1,7 @@
 ---
 title: "Separate confined-helper drain observations from physical retirement"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

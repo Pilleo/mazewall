@@ -1,7 +1,7 @@
 ---
 title: "Measure realistic packaged application adoption and containment cost"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "benchmarks"

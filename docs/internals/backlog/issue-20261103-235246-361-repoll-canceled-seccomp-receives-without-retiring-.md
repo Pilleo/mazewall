@@ -10,7 +10,7 @@ target_files:
   - "platform/src/main/kotlin/io/mazewall/platform/seccomp/daemon/UserNotifReceive.kt"
 target_symbols:
   - "UserNotifReceive"
-open_questions: false
+open_questions: true
 ---
 
 # 🟡 [Severity: MEDIUM]: Repoll canceled seccomp receives without retiring a live listener
@@ -41,6 +41,9 @@ The session test injects one canceled receive and checks that the next readiness
 event can deliver one normal reply on the same listener. `UserNotifReceive` now
 returns `RetryAfterPoll` for `ENOENT`, preserving the existing send-side behavior.
 The isolated native cancellation schedule remains open for qualification.
+
+## Open Questions / Status (2026-12-13)
+- Host fix (`UserNotifReceive.kt` `EINTR, ENOENT -> RetryAfterPoll`) and unit test landed in commit `23cbd5faf`. Remaining gate: isolated native two-tracee `kernelCheck` cancellation run.
 
 ---
 <!-- id: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-  file: issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md -->

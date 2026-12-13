@@ -1,7 +1,7 @@
 ---
 title: Supervisor Proxy Pattern (FD Injection) & Stacktrace Scoping
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

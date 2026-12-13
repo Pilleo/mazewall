@@ -1,7 +1,7 @@
 ---
 title: "Release confined runtime admission after queued preparation cancellation"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

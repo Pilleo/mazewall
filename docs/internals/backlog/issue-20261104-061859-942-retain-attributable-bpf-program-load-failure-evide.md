@@ -1,7 +1,7 @@
 ---
 title: "Retain attributable BPF program load failure evidence"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"

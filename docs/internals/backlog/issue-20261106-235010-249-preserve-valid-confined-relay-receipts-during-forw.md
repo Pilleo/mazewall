@@ -1,7 +1,7 @@
 ---
 title: "Preserve valid confined relay receipts during forwarding completion"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

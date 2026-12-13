@@ -1,7 +1,7 @@
 ---
 title: "Show owned invocation admission cancellation and physical drain"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "demos"

@@ -1,7 +1,7 @@
 ---
 title: "Bind checked stack association to canonical runtime owner"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies:
   - "issue-20261111-224650-335-revalidate-checked-native-stack-association-at-pro"

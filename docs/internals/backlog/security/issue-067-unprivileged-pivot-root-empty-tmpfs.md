@@ -1,7 +1,7 @@
 ---
 title: Unprivileged Pivot Root (Empty `tmpfs`)
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

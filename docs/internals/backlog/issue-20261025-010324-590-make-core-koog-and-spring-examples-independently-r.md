@@ -1,7 +1,7 @@
 ---
 title: "Make core Koog and Spring examples independently runnable and copyable"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "demos"

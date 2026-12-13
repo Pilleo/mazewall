@@ -1,7 +1,7 @@
 ---
 title: "Investigate owned-worker scoped socket denial in non-root checkpoint profile"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

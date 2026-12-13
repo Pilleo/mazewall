@@ -1,7 +1,7 @@
 ---
 title: "Accept valid relative OCI layer root directories without weakening path checks"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "core"

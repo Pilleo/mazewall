@@ -1,7 +1,7 @@
 ---
 title: "Bind checked live bootstrap to original request and runtime references"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

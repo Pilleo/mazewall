@@ -1,7 +1,7 @@
 ---
 title: "Verify candidate617 through authorized remote artifact retrieval"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "integrations"

@@ -1,7 +1,7 @@
 ---
 title: "B6 bind authenticated listener authorization to exact Live worker task"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

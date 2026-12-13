@@ -1,7 +1,7 @@
 ---
 title: Algebraic Policy Composition (Semigroup/Monoid)
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

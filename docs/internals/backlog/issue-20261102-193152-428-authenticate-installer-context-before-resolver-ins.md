@@ -1,7 +1,7 @@
 ---
 title: "Authenticate installer context before resolver inspection"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

@@ -1,7 +1,7 @@
 ---
 title: "Include approved bridge license material in selected-module distributions"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

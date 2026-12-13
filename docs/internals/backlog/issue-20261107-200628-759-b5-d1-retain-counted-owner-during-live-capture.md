@@ -1,7 +1,7 @@
 ---
 title: "B5 D1 retain counted owner during live capture"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

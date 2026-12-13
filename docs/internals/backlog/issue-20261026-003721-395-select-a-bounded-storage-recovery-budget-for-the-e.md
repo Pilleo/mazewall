@@ -1,7 +1,7 @@
 ---
 title: "Select a bounded storage recovery budget for the exhausted offline Node build"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "core"

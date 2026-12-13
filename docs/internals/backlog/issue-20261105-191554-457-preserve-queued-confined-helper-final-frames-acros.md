@@ -1,7 +1,7 @@
 ---
 title: "Preserve queued confined helper final frames across peer hangup"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

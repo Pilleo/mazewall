@@ -1,7 +1,7 @@
 ---
 title: "Repair node-agent legacy package guard target after test relocation"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

@@ -1,7 +1,7 @@
 ---
 title: "Rehearse the complete feature tour with an unfamiliar developer"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "demos"

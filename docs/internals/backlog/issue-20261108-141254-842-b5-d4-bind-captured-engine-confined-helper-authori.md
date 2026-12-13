@@ -1,7 +1,7 @@
 ---
 title: "B5 D4 bind captured-engine confined helper authority"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

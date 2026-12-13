@@ -1,7 +1,7 @@
 ---
 title: "Align presentation deck and demo guidance with current feature evidence"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "docs"

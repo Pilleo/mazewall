@@ -1,7 +1,7 @@
 ---
 title: "Reject oversized native trace custom-label counts before allocation and indexing"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

@@ -1,7 +1,7 @@
 ---
 title: "Fix pre-existing storage watcher identity test data race"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

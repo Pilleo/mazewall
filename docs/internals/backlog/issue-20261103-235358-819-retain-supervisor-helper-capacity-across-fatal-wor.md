@@ -10,7 +10,7 @@ target_files:
   - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperPool.kt"
 target_symbols:
   - "SocketHelperPool"
-open_questions: false
+open_questions: true
 ---
 
 # 🟡 [Severity: MEDIUM]: Retain supervisor helper capacity across fatal worker replacement
@@ -56,6 +56,9 @@ replacement, a second admission, and a later successful reap.
 ## Still open
 
 Native helper qualification was not run. The host capacity regression is the landed slice.
+
+## Open Questions / Status (2026-12-13)
+- Host capacity reservation and `SocketHelperPoolTest` regression landed in commit `ab9314f37`. Remaining gate: containerized native helper qualification.
 
 ---
 <!-- id: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor  file: issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md -->

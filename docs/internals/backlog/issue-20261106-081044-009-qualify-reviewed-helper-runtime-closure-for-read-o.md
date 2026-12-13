@@ -1,7 +1,7 @@
 ---
 title: "Qualify reviewed helper runtime closure for read-only shared gconv mappings"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

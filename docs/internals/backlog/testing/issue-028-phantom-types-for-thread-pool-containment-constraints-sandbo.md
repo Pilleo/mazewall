@@ -1,7 +1,7 @@
 ---
 title: Phantom Types for Thread Pool Containment Constraints (`SandboxedExecutor`)
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

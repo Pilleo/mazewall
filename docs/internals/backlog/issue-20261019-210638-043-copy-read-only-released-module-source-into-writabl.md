@@ -1,7 +1,7 @@
 ---
 title: "Copy read-only released module source into writable distribution staging"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

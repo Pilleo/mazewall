@@ -1,7 +1,7 @@
 ---
 title: "Contain allocation failure inside native profiler capture boundaries"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

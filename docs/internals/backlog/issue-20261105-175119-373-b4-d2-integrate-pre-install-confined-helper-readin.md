@@ -1,7 +1,7 @@
 ---
 title: "B4 D2 integrate pre-install confined helper readiness and retryable runtime retirement"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

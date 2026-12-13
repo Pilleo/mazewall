@@ -1,7 +1,7 @@
 ---
 title: "Preserve executable-info ownership across partial map-installation failures"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

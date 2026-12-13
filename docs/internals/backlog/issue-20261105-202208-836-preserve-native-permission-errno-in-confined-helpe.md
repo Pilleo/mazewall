@@ -1,7 +1,7 @@
 ---
 title: "Preserve native permission errno in confined helper peer authentication"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

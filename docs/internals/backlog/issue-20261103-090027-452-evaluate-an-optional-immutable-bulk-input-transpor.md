@@ -1,7 +1,7 @@
 ---
 title: "Evaluate an optional immutable bulk-input transport for Portals"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: low
 dependencies:
   - "issue-20261103-085927-123-compare-warm-portal-calls-with-executor-and-persis"

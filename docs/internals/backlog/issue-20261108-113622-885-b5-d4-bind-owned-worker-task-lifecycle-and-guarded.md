@@ -1,7 +1,7 @@
 ---
 title: "B5 D4 bind owned worker task lifecycle and guarded preinstall"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

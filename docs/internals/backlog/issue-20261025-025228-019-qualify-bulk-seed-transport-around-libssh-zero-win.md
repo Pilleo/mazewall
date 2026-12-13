@@ -1,7 +1,7 @@
 ---
 title: "Qualify bulk seed transport around libssh zero-window false EOF"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "core"

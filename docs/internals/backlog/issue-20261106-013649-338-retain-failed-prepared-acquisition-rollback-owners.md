@@ -1,7 +1,7 @@
 ---
 title: "Retain failed prepared acquisition rollback owners for explicit retry"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

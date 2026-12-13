@@ -1,7 +1,7 @@
 ---
 title: Refactor Profiler Daemon to use Coroutines (Structured Concurrency)
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

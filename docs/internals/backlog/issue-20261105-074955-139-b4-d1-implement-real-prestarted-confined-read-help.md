@@ -1,7 +1,7 @@
 ---
 title: "B4 D1: implement real prestarted confined read helper with staged ownership and bounded retirement"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

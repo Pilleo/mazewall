@@ -1,7 +1,7 @@
 ---
 title: Introduce Context Parameters for Memory and Engine Scopes
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

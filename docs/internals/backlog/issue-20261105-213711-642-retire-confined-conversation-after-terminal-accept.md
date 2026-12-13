@@ -1,7 +1,7 @@
 ---
 title: "Retire confined conversation after terminal accepted socket close failure"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

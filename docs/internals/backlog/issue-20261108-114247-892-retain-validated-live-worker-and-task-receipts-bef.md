@@ -1,7 +1,7 @@
 ---
 title: "Retain validated live worker and task receipts before wrapping"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

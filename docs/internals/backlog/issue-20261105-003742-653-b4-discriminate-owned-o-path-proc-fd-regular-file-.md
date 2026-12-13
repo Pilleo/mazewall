@@ -1,7 +1,7 @@
 ---
 title: "B4: discriminate owned O_PATH/proc-FD regular-file reopen under real Landlock in isolated JVMs"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

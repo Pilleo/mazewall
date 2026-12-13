@@ -1,7 +1,7 @@
 ---
 title: "Remove SpotBugs auxiliary classpath truncation workaround when upstream is fixed"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

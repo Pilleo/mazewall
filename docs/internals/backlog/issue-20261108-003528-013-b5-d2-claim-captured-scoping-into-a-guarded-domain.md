@@ -1,7 +1,7 @@
 ---
 title: "B5 D2 claim captured scoping into a guarded domain"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

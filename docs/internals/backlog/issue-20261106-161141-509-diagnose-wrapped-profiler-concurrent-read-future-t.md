@@ -20,7 +20,7 @@ target_files:
   - "profiler/src/test/kotlin/io/mazewall/profiler/engine/ProfilerPreparationProtocolTest.kt"
 target_symbols:
   - "ProfilerIntegrationTest"
-open_questions: false
+open_questions: true
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose wrapped profiler concurrent-read future timeout
@@ -54,6 +54,9 @@ Historical diagnostic scope included an identity-preserving temporary internal `
 **Needed:**
 1. Retain the original workload and deadlines, capture bounded task phases and actual worker stacks on timeout, and diagnose the owning class context before any functional change or retry-to-green claim.
 2. Attribute cold necessary initialization without observer/scheduling confounds before selecting a behavior change. No further diagnostic run or fix is authorized by the completed investigation.
+
+## Open Questions / Status (2026-12-13)
+- Needs fresh-JVM `USER_NOTIF` `kernelCheck` re-run after Batch 1 fix `8a5858912` (`issue-20260926-121456-910`) replaced O(N^2) `CopyOnWriteArrayList` appends on collector ingestion.
 
 ---
 <!-- id: issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t  file: issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t.md -->

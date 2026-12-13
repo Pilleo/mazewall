@@ -1,7 +1,7 @@
 ---
 title: "Preserve static syscall denials when adding scoping notifications"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "enforcer"

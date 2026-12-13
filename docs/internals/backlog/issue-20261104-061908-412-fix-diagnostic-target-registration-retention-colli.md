@@ -1,7 +1,7 @@
 ---
 title: "Fix diagnostic target registration retention collision"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: medium
 dependencies: []
 component: "profiler"

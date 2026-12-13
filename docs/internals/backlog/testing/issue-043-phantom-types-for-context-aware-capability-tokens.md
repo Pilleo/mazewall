@@ -1,7 +1,7 @@
 ---
 title: Phantom Types for Context-Aware Capability Tokens
 severity: ENHANCEMENT
-status: open
+status: "deferred"
 priority: low
 dependencies: []
 target_files:

@@ -1,7 +1,7 @@
 ---
 title: "Prevent root-owned outputs from containerized tests and Tier E gates"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "testing"

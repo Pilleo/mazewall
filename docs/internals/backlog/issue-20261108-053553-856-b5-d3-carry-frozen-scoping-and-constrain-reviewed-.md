@@ -1,7 +1,7 @@
 ---
 title: "B5 D3 carry frozen scoping and constrain reviewed routes"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

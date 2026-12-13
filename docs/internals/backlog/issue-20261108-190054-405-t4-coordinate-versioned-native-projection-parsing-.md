@@ -1,7 +1,7 @@
 ---
 title: "T4 coordinate versioned native projection parsing and qualification"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

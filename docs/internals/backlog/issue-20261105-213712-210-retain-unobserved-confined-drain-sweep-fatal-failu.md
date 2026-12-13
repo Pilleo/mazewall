@@ -1,7 +1,7 @@
 ---
 title: "Retain unobserved confined drain sweep fatal failures before replacement"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

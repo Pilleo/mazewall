@@ -1,7 +1,7 @@
 ---
 title: "Record qualification source receipts and linked-worktree Go VCS limitations"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

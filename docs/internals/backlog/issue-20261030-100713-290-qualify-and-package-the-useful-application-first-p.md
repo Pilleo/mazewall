@@ -1,7 +1,7 @@
 ---
 title: "Qualify and package the useful application first pitch"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "integrations"

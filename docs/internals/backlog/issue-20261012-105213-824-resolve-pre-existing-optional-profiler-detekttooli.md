@@ -1,7 +1,7 @@
 ---
 title: "Resolve pre-existing optional profiler detektTooling debt"
 severity: "MEDIUM"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

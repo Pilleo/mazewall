@@ -1,7 +1,7 @@
 ---
 title: "Add AOT Reachability Assessment for Thread-Containment Eligibility"
 severity: "ENHANCEMENT"
-status: "open"
+status: "deferred"
 priority: low
 dependencies: []
 component: "enforcer"

@@ -1,7 +1,7 @@
 ---
 title: "Preserve fatal rollback identity after ordinary confined helper setup failure"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

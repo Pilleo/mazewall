@@ -1,7 +1,7 @@
 ---
 title: "Revalidate checked native stack association at producer use"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

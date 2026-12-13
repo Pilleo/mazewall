@@ -1,7 +1,7 @@
 ---
 title: "Qualify copied pitch consumers measurements and honest rehearsal handoff"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "integrations"

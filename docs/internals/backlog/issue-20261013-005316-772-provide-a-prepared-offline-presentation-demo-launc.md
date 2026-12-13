@@ -1,7 +1,7 @@
 ---
 title: "Provide a readable JUnit feature showcase for presentation"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "demos"

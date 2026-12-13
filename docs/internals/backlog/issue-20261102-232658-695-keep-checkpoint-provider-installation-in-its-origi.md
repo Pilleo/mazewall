@@ -1,7 +1,7 @@
 ---
 title: "Keep checkpoint provider installation in its original setup phase"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"

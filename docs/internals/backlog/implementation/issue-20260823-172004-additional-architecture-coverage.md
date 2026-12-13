@@ -1,7 +1,7 @@
 ---
 title: "Additional Architecture Coverage: s390x, ppc64le, riscv64"
 severity: "LOW"
-status: "open"
+status: "deferred"
 priority: low
 component: "enforcer"
 target_modules:

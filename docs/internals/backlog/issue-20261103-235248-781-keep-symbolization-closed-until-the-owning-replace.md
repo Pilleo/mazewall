@@ -1,7 +1,7 @@
 ---
 title: "Keep symbolization closed until the owning replacement completes"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "profiler"

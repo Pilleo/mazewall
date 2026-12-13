@@ -1,7 +1,7 @@
 ---
 title: "Provide live pre-call stack context before USER_NOTIF authorization"
 severity: "HIGH"
-status: "open"
+status: "deferred"
 priority: high
 dependencies: []
 component: "core"
