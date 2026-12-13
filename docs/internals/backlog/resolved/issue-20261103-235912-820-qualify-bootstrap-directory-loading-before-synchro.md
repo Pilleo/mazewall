@@ -1,7 +1,7 @@
 ---
 title: "Qualify bootstrap-directory loading before synchronous profiler stack capture"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -10,7 +10,8 @@ target_files:
   - "profiler/src/main/kotlin/io/mazewall/profiler/internal/ProfilerTraceListener.kt"
 target_symbols:
   - "ProfilerTraceListener"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Qualify bootstrap-directory loading before synchronous profiler stack capture
@@ -58,7 +59,14 @@ This cycle survives complete preloading of the listener's known classes: the blo
 - Extracted `ProfilerBypassPaths` (`profiler/src/main/kotlin/io/mazewall/profiler/internal/ProfilerBypassPaths.kt`) and wired `ProfilerRuntime` with injectable `jvmInputArguments` and `loaderBypassRoots`.
 - Added fail-closed `validateStackCaptureRuntimeBoundary(...)` at the top of `ProfilerService.openSession(...)` so `-Xbootclasspath/a:` directories outside JVM loader bypass roots fail with `UnsupportedOperationException` before preloads or daemon startup when `captureStackTraces = true`, while allowing ZIP/JAR entries, directories inside bypass roots, and `captureStackTraces = false`.
 - Verified with host unit tests in `profiler/src/test/kotlin/io/mazewall/profiler/BootstrapStackCaptureBoundaryTest.kt`, `ProfilerServiceTest`, `ktlintCheck`, `detektMain`, and `checkKotlinAbi`.
-- **Open question / remaining gate before archiving:** Containerized fresh-JVM native qualification test (`Class.forName` from `-Xbootclasspath/a:<dir>` under `kernelCheck`) remains for Batch 2 before marking `status: "resolved"`.
+
+## Resolution (2026-12-13)
+
+- Added `IsolatedProcessTester.runIsolatedTestWithJvmArgs` (`tests/repository/src/sharedTest/kotlin/io/mazewall/IsolatedProcessTester.kt`) and fresh-JVM native qualification `profiler/src/integrationTest/kotlin/io/mazewall/profiler/BootstrapDirectoryQualificationNativeTest.kt` (`@NeedsFreshJvm`) compiling `fixture.BootOnly` into an appended `-Xbootclasspath/a:<boot-extra>` directory outside `java.home` and `java.class.path`.
+- Verified all 3 fresh-JVM controls via `./gradlew -PmazewallKernelLane=BASELINE :profiler:integrationTestFreshJvm --tests io.mazewall.profiler.api.BootstrapDirectoryQualificationNativeTest :profiler:ktlintCheck :ktlintCheck :detektWarningRatchet --console=plain` (`3 tests, 0 skipped, 0 failures`):
+  1. Unfiltered `-Xbootclasspath/a:` bootstrap class load succeeds with `classLoader == null`.
+  2. `Profiler.profile(processWide = true, captureStackTraces = true)` fails closed with `UnsupportedOperationException` before installing any seccomp filter (`/proc/self/status` `Seccomp: 0`), leaving subsequent class loading intact.
+  3. `Profiler.profile(processWide = true, captureStackTraces = false)` completes cleanly under `USER_NOTIF` and loads `fixture.BootOnly`.
 
 ---
 <!-- id: issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro  file: issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro.md -->

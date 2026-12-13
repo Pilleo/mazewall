@@ -131,6 +131,13 @@ object IsolatedProcessTester {
         testClassName: String,
         vararg args: String,
         onDescendantsObserved: (List<ProcessHandle>) -> Unit = {},
+    ) = runIsolatedTestWithJvmArgs(testClassName, emptyList(), *args, onDescendantsObserved = onDescendantsObserved)
+
+    fun runIsolatedTestWithJvmArgs(
+        testClassName: String,
+        extraJvmArgs: List<String>,
+        vararg args: String,
+        onDescendantsObserved: (List<ProcessHandle>) -> Unit = {},
     ) {
         // Validate configuration before acquiring a child-process resource. A bad
         // test setting must never launch an unowned process.
@@ -149,10 +156,15 @@ object IsolatedProcessTester {
             // JDK 25's posix_spawn helper performs an earlier exec that the NO_EXEC filter
             // correctly denies, hiding the behavior under test.
             "-Djdk.lang.Process.launchMechanism=FORK",
-            "-cp",
-            classpath,
-            "--enable-native-access=ALL-UNNAMED",
-            testClassName,
+        )
+        command.addAll(extraJvmArgs)
+        command.addAll(
+            listOf(
+                "-cp",
+                classpath,
+                "--enable-native-access=ALL-UNNAMED",
+                testClassName,
+            ),
         )
         command.addAll(args)
 

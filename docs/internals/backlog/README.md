@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 193 | *Total Resolved Issues:* 1067
+*Total Active Issues:* 192 | *Total Resolved Issues:* 1068
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -313,7 +313,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235912-106](resolved/issue-20261103-235912-106-install-effective-allow-list-narrowing-and-restric.md) | Install effective allow-list narrowing and restrictive default escalation (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-235912-401](resolved/issue-20261103-235912-401-use-canonical-action-ordering-throughout-installed.md) | Use canonical action ordering throughout installed policy planning and state (resolved 2026-11-21) | high | core |
 | Archived [issue-20261103-235912-625](resolved/issue-20261103-235912-625-preserve-required-manual-landlock-file-grants-and-.md) | Preserve required manual Landlock file grants and acquisition failures (resolved 2026-11-27) | medium | core |
-| [issue-20261103-235912-820](issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro.md) | Qualify bootstrap-directory loading before synchronous profiler stack capture | medium | profiler |
+| Archived [issue-20261103-235912-820](resolved/issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro.md) (resolved 2026-12-13) | Qualify bootstrap-directory loading before synchronous profiler stack capture | medium | profiler |
 | Archived [issue-20261103-235434-538](resolved/issue-20261103-235434-538-diagnose-supervisor-helper-prewarm-failure-in-the-.md) (resolved 2026-12-13) | Diagnose supervisor helper prewarm failure in the full native gate | high | core |
 | [issue-20261103-222740-448](issue-20261103-222740-448-reject-oversized-native-trace-custom-label-counts-.md) | Reject oversized native trace custom-label counts before allocation and indexing | high | profiler |
 | Archived [issue-20261103-235244-769](resolved/issue-20261103-235244-769-preserve-descriptor-close-errors-and-pre-dispatch-.md) | Irreversible close claim; full baseline build and confined lane passed | medium | core |
