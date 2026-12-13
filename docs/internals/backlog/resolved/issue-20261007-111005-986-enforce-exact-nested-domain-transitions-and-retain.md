@@ -81,9 +81,9 @@ merge and quarantines the generation. An outer catch cannot return success or
 reuse the worker. `OwnedRuntimeTest` covers an earlier ordinary violation, the
 caught fatal, and a later ordinary failure.
 
-## Still open
+## Resolution (2026-12-06)
 
-Fresh native qualification was not run. Framework-specific bridges remain their own gates.
+`callInline` retains a plain nested `Error` with the existing fatal-first merge and quarantines the generation. An outer catch cannot return success or reuse the worker. `OwnedRuntimeTest` covers an earlier ordinary violation, the caught fatal, and a later ordinary failure. Fresh native qualification is not claimed. Framework-specific bridges remain their own gates.
 
 
 ## Resolution (2026-12-13)

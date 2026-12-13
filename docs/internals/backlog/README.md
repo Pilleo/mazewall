@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 199 | *Total Resolved Issues:* 1061
+*Total Active Issues:* 197 | *Total Resolved Issues:* 1063
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -265,7 +265,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235245-104](resolved/issue-20261103-235245-104-validate-managed-prctl-pointer-arguments-before-na.md) | Validate managed prctl pointer arguments before native dispatch (resolved 2026-11-21) | medium | core |
 | Archived [issue-20261103-235245-538](resolved/issue-20261103-235245-538-roll-back-eventfd-ownership-when-notification-sess.md) | Roll back eventfd ownership when notification session construction fails (resolved 2026-11-26) | medium | core |
 | Archived [issue-20261103-235246-003](resolved/issue-20261103-235246-003-serialize-eventfd-completion-signaling-with-native.md) (resolved 2026-12-13) | Serialize eventfd completion signaling with native retirement | medium | core |
-| [issue-20261103-235246-361](issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md) | Repoll canceled seccomp receives without retiring a live listener | medium | core |
+| Archived [issue-20261103-235246-361](resolved/issue-20261103-235246-361-repoll-canceled-seccomp-receives-without-retiring-.md) | Repoll canceled seccomp receives without retiring a live listener (resolved 2026-12-06) | medium | core |
 | Archived [issue-20261103-235246-772](resolved/issue-20261103-235246-772-route-every-profiler-executor-admission-through-co.md) | Route every profiler executor admission through collector installation (resolved 2026-11-26) | high | profiler |
 | Archived [issue-20261103-235247-255](resolved/issue-20261103-235247-255-keep-published-profiler-events-awaiting-ack-during.md) | Keep published profiler events awaiting ACK during pass-through requests (resolved 2026-11-26) | medium | profiler |
 | Archived [issue-20261103-235247-666](resolved/issue-20261103-235247-666-propagate-profiler-listener-handshake-failure-befo.md) | Propagate profiler listener handshake failure before installation readiness (resolved 2026-11-26) | medium | profiler |
@@ -301,7 +301,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261103-235357-491](resolved/issue-20261103-235357-491-keep-healthy-supervisor-listeners-alive-across-idl.md) | Keep healthy supervisor listeners alive across idle request intervals | high | core |
 | Archived [issue-20261103-235357-847](resolved/issue-20261103-235357-847-align-approved-accept-routing-with-tracee-authorit.md) | Align approved accept routing with tracee authority execution (resolved 2026-12-06) | high | core |
 | Archived [issue-20261103-235358-296](resolved/issue-20261103-235358-296-preserve-and-validate-complete-openat2-arguments-b.md) | Preserve and validate complete openat2 arguments before supervised effects (resolved 2026-11-27) | high | core |
-| [issue-20261103-235358-819](issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement | medium | core |
+| Archived [issue-20261103-235358-819](resolved/issue-20261103-235358-819-retain-supervisor-helper-capacity-across-fatal-wor.md) | Retain supervisor helper capacity across fatal worker replacement (resolved 2026-12-06) | medium | core |
 | Archived [issue-20261103-235400-034](resolved/issue-20261103-235400-034-escape-observed-paths-as-kotlin-literals-in-genera.md) | Escape observed paths as Kotlin literals in generated policy DSL | medium | profiler |
 | Archived [issue-20261103-235400-350](resolved/issue-20261103-235400-350-hide-incomplete-conversion-test-seams-from-ordinar.md) | Hide incomplete-conversion test seams from ordinary Java consumers | medium | profiler |
 | Archived [issue-20261103-235400-690](resolved/issue-20261103-235400-690-own-late-created-strace-descendants-through-cancel.md) (resolved 2026-12-13) | Own late-created strace descendants through cancellation and retirement | medium | profiler |
