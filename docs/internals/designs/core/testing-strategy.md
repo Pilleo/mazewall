@@ -360,7 +360,7 @@ the replay must report literal cache reuse in retained diagnostics.
 
 Enforcer's packaged unit-test fixture tracks runtime dependencies by filename
 and bytes across Gradle homes. A fresh launch still resolves the seven JARs to
-their canonical paths. The generated fixture JARs retain absolute path tracking.
+their canonical paths. The three generated fixture JARs use `@Classpath` normalization.
 
 The helper hashes current bytes and NUL-delimited relative names of Git-tracked
 Gradle/Groovy/Kotlin build scripts, root/nested `gradle.properties` and

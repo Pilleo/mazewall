@@ -2,7 +2,7 @@ package io.mazewall.build;
 
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
-import org.gradle.api.tasks.InputFile;
+import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
@@ -15,13 +15,13 @@ import java.util.List;
 
 /** Isolates the packaged fixture's ordered classpath from Gradle project state. */
 public abstract class ManagedFixtureClasspathArgumentProvider implements CommandLineArgumentProvider {
-    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
+    @Classpath
     public abstract RegularFileProperty getPlatformJar();
 
-    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
+    @Classpath
     public abstract RegularFileProperty getEnforcerJar();
 
-    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
+    @Classpath
     public abstract RegularFileProperty getFixtureJar();
 
     // Dependency selection uses exact filenames. Resolve each launch path against the current Gradle home.

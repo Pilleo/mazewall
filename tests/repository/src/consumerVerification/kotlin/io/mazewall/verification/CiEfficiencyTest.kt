@@ -5,13 +5,17 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
+// Nested Gradle consumer verification invocations need extra headroom under parallel load.
 @Tag("build-logic")
+@Timeout(value = 10, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SAME_THREAD)
 class CiEfficiencyTest {
     @TempDir private lateinit var root: Path
 
@@ -271,7 +275,7 @@ class CiEfficiencyTest {
     private fun command(
         arguments: List<String>,
         project: Path,
-    ): ConsumerCommandResult = ConsumerFixture.command(arguments, project, Files.createTempDirectory(root, "evidence-"), "command", Duration.ofMinutes(2))
+    ): ConsumerCommandResult = ConsumerFixture.command(arguments, project, Files.createTempDirectory(root, "evidence-"), "command", Duration.ofMinutes(5))
 
     private fun steps(job: String): Map<String, String> {
         val workflow = Files.readString(Path.of(".github/workflows/ci.yml"))

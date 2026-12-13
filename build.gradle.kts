@@ -7,7 +7,6 @@ import org.owasp.dependencycheck.gradle.tasks.ConfiguredTask
 import java.io.File
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
-import java.util.jar.JarFile
 
 /** Demos and tools keep their existing explicit analyzer selection. */
 fun Project.skipsKotlinStyleTools(): Boolean = path.startsWith(":demos") || path.startsWith(":tools")
@@ -703,19 +702,7 @@ subprojects {
                     .withPropertyName("ownedChildJacocoAgent")
                     .withPathSensitivity(PathSensitivity.NONE)
                 outputs.dir(childExecutionDirectory).withPropertyName("ownedChildExecutionData")
-                doFirst {
-                    val directory = childExecutionDirectory.get().asFile
-                    check(directory.deleteRecursively()) { "Cannot clear owned child coverage directory: $directory" }
-                    check(directory.mkdirs()) { "Cannot create fresh owned child coverage directory: $directory" }
-                    val agentJar = directory.resolve("jacocoagent.jar")
-                    JarFile(agent.singleFile).use { archive ->
-                        archive.getInputStream(checkNotNull(archive.getJarEntry("jacocoagent.jar"))).use { input ->
-                            agentJar.outputStream().use { output -> input.copyTo(output) }
-                        }
-                    }
-                    systemProperty("mazewall.test.childCoverage.agent", agentJar.absolutePath)
-                    systemProperty("mazewall.test.childCoverage.directory", directory.absolutePath)
-                }
+                doFirst(io.mazewall.build.PrepareOwnedChildCoverageAction(agent, childExecutionDirectory))
             }
         }
         val kernelExecutionData =
