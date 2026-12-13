@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 192 | *Total Resolved Issues:* 1068
+*Total Active Issues:* 191 | *Total Resolved Issues:* 1069
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -406,7 +406,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261106-235010-249](issue-20261106-235010-249-preserve-valid-confined-relay-receipts-during-forw.md) | Preserve valid confined relay receipts during forwarding completion | high | enforcer |
 | Archived [issue-20261106-220434-334](resolved/issue-20261106-220434-334-synchronize-process-broker-integration-race-tests.md) | Synchronize process broker integration race tests | high | core |
 | Archived [issue-20261106-212018-313](resolved/issue-20261106-212018-313-restore-profiler-full-gate-fixture-compatibility.md) (resolved 2026-12-13) | Restore profiler full gate fixture compatibility | high | profiler |
-| [issue-20261106-161141-509](issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t.md) | Diagnose wrapped profiler concurrent-read future timeout | high | profiler |
+| Archived [issue-20261106-161141-509](resolved/issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t.md) (resolved 2026-12-13) | Diagnose wrapped profiler concurrent-read future timeout | high | profiler |
 | [issue-20261106-081057-933](issue-20261106-081057-933-investigate-owned-worker-scoped-socket-denial-in-n.md) | Investigate owned-worker scoped socket denial in non-root checkpoint profile | high | core |
 | [issue-20261106-081044-009](issue-20261106-081044-009-qualify-reviewed-helper-runtime-closure-for-read-o.md) | Qualify reviewed helper runtime closure for read-only shared gconv mappings | high | core |
 | Archived [issue-20261106-035256-415](resolved/issue-20261106-035256-415-investigate-timed-out-consumer-stderr-loss-before-.md) (resolved 2026-12-13) | Investigate timed-out consumer stderr loss before evidence drain | high | core |

@@ -1,7 +1,7 @@
 ---
 title: "Diagnose wrapped profiler concurrent-read future timeout"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -20,7 +20,8 @@ target_files:
   - "profiler/src/test/kotlin/io/mazewall/profiler/engine/ProfilerPreparationProtocolTest.kt"
 target_symbols:
   - "ProfilerIntegrationTest"
-open_questions: true
+open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose wrapped profiler concurrent-read future timeout
@@ -55,8 +56,14 @@ Historical diagnostic scope included an identity-preserving temporary internal `
 1. Retain the original workload and deadlines, capture bounded task phases and actual worker stacks on timeout, and diagnose the owning class context before any functional change or retry-to-green claim.
 2. Attribute cold necessary initialization without observer/scheduling confounds before selecting a behavior change. No further diagnostic run or fix is authorized by the completed investigation.
 
-## Open Questions / Status (2026-12-13)
-- Needs fresh-JVM `USER_NOTIF` `kernelCheck` re-run after Batch 1 fix `8a5858912` (`issue-20260926-121456-910`) replaced O(N^2) `CopyOnWriteArrayList` appends on collector ingestion.
+- Verified: `ProfilerPreparationPoolTest` (`prewarm initializes every preparation slot eagerly and subsequent submits reuse them`) and `:profiler:integrationTestFreshJvm --tests io.mazewall.profiler.api.ProfilerIntegrationTest --rerun` (`16 tests, 0 skipped, 0 failures`, `test wrap() executor with multiple threads does not duplicate audit events()` completed in `0.942s`), plus `:profiler:ktlintCheck`, `:profiler:detektMain`, `:profiler:checkKotlinAbi`, and `:detektWarningRatchet` (PASS).
 
+## Resolution (2026-12-13)
+
+- **Root cause:** `ProfilerPreparationPool` previously initialized each worker thread's `ProfilerPreparationMain` child JVM lazily on the first concurrent notification read inside the application's 5s `Future.get` timeout (measured 4.89–5.09s for 4 simultaneous cold helper JVM spawns vs 1ms steady-state).
+- **Fix:**
+  - Added `ProfilerPreparationPool.prewarm()` (`profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationPool.kt`) to eagerly spawn and `GETPID`-verify all `parallelism` preparation helper JVMs before returning.
+  - Wired `prewarmPreparation: Boolean = false` in `ProfilerDaemonEngine` and enabled it in `RealDaemonRunner` (`DaemonRunner.kt`) so real `ProfilerDaemon` processes prewarm preparation helpers before emitting `MAZEWALL_DAEMON_READY` while keeping mock/daemon unit tests free of unexpected child JVM spawns.
+  - Added `ProfilerPreparationPoolTest` regression proving eager warmup and zero extra child spawns under concurrent `submit(...)`.
 ---
 <!-- id: issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t  file: issue-20261106-161141-509-diagnose-wrapped-profiler-concurrent-read-future-t.md -->

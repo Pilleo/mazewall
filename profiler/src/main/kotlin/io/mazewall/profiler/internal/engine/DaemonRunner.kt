@@ -9,7 +9,12 @@ internal interface DaemonRunner {
 internal class RealDaemonRunner(
     private val exitFn: (Int) -> Unit = { kotlin.system.exitProcess(it) },
     private val stdinReader: java.io.Reader = System.`in`.reader(),
-    private val engineFactory: (String) -> ProfilerDaemonEngine = { ProfilerDaemonEngine(it) },
+    private val engineFactory: (String) -> ProfilerDaemonEngine = {
+        ProfilerDaemonEngine(
+            socketPath = it,
+            prewarmPreparation = true,
+        )
+    },
     private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
     private val removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
 ) : DaemonRunner {
