@@ -2,6 +2,7 @@ package io.mazewall.profiler.internal
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeFileSystem
 import io.mazewall.enforcer.api.MockNativeMemory
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.*
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.networking.SeccompListenerStartup
@@ -11,6 +12,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.*
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
@@ -25,6 +27,7 @@ import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -1142,5 +1145,221 @@ class ProfilerTraceListenerTest {
         assertSame(fatal, uncaught.get())
         val outcome = assertIs<SeccompCleanupOutcome.Incomplete>(listener.cleanupOutcome)
         assertTrue(outcome.failures.any { (it as Throwable) === fatal || it.cause === fatal })
+    }
+
+    @Test
+    @Timeout(15)
+    fun `continuously drained session bounds retained events bytes stacks and dedup entries while ACKing all frames`() {
+        val limits = ProfilerRetentionLimits(
+            maxRetainedEvents = 12,
+            maxRetainedBytes = 4_096L,
+            maxStackKeys = 5,
+            maxStackSamplesPerKey = 2,
+            maxTotalStackSamples = 6,
+            maxDedupEntries = 6,
+        )
+        val evidence = BoundedSessionEvidence(limits = limits, captureStackTraces = true)
+        val pathCache = mutableMapOf<String, Long>()
+        val worker = Thread.currentThread()
+
+        val repeatedEvents = (0 until 6).map { idx ->
+            openAtEvent("/tmp/repeated-${idx % 2}", flags = 0L, tid = 77)
+        }
+        val uniqueEvents = (0 until 20).map { idx ->
+            openAtEvent("/tmp/unique-$idx-${"x".repeat(40)}", flags = 0L, tid = 77)
+        }
+        val oversizedEvent = openAtEvent("/tmp/oversized-${"z".repeat(3_500)}", flags = 0L, tid = 77)
+        val allEvents = repeatedEvents + uniqueEvents + listOf(oversizedEvent)
+
+        val acks = streamFramesIntoListener(
+            frames = allEvents.map { TraceEventEncoder.encode(it) },
+            pathCache = pathCache,
+            evidence = evidence,
+            maxDedupEntries = limits.maxDedupEntries,
+            threadFor = { tid -> if (tid.value == 77) worker else null },
+        )
+
+        assertEquals(allEvents.size, acks, "Reader must ACK every frame independently of downstream retention capacity")
+        assertTrue(evidence.retainedEventCount <= limits.maxRetainedEvents, "Retained event count must respect cap")
+        assertTrue(evidence.retainedBytes <= limits.maxRetainedBytes, "Retained byte footprint must respect cap")
+        assertTrue(evidence.retainedStackKeyCount <= limits.maxStackKeys, "Stack key count must respect cap")
+        assertTrue(evidence.retainedStackSampleCount <= limits.maxTotalStackSamples, "Total stack samples must respect cap")
+        assertTrue(
+            evidence.snapshotStackProfiles().values.all { it.size <= limits.maxStackSamplesPerKey },
+            "Per-key stack samples must respect cap",
+        )
+        assertTrue(pathCache.size <= limits.maxDedupEntries, "Dedup cache size must respect maxDedupEntries")
+        val dropped = (evidence.droppedEvents + evidence.droppedStackSamples).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        assertTrue(dropped > 0, "Dropped events or stack samples must be accounted for when caps trigger")
+        val coverage = listenerCoverage(
+            observations = evidence.snapshotLogs().map(ProfileObservation::fromTraceEvent),
+            dropped = dropped,
+            drained = true,
+        )
+        assertFalse(coverage.complete, "Coverage must never claim complete when retained evidence was discarded")
+    }
+
+    @Test
+    @Timeout(15)
+    fun `dedup cache eviction keeps pathCache bounded without counting cache eviction as observation loss`() {
+        val limits = ProfilerRetentionLimits(
+            maxRetainedEvents = 100,
+            maxRetainedBytes = 1024L * 1024L,
+            maxStackKeys = 100,
+            maxStackSamplesPerKey = 16,
+            maxTotalStackSamples = 200,
+            maxDedupEntries = 8,
+        )
+        val evidence = BoundedSessionEvidence(limits = limits, captureStackTraces = false)
+        val pathCache = mutableMapOf<String, Long>()
+        val events = (0 until 40).map { idx -> openAtEvent("/tmp/cache-evict-$idx", flags = 0L, tid = 88) }
+
+        val acks = streamFramesIntoListener(
+            frames = events.map { TraceEventEncoder.encode(it) },
+            pathCache = pathCache,
+            evidence = evidence,
+            maxDedupEntries = limits.maxDedupEntries,
+        )
+
+        assertEquals(40, acks)
+        assertTrue(pathCache.size <= 8, "Expected pathCache <= 8 after evictions, got ${pathCache.size}")
+        assertEquals(0L, evidence.droppedEvents, "Dedup cache eviction must not misreport observation loss")
+        assertEquals(0L, evidence.droppedStackSamples)
+        assertEquals(40, evidence.retainedEventCount)
+        val coverage = listenerCoverage(
+            observations = evidence.snapshotLogs().map(ProfileObservation::fromTraceEvent),
+            dropped = 0,
+            drained = true,
+        )
+        assertTrue(coverage.complete)
+    }
+
+    @Test
+    @Timeout(15)
+    fun `same-path mode transitions and incomplete open flags within 500ms window are preserved across single and shared caches`() {
+        val readWriteSamePath = listOf(
+            openAtEvent("/tmp/rw-target", flags = 0L),
+            openAtEvent("/tmp/rw-target", flags = 1L),
+            openAtEvent("/tmp/wr-target", flags = 1L),
+            openAtEvent("/tmp/wr-target", flags = 0L),
+            openAtEvent("/tmp/opath-read-target", flags = NativeConstants.O_PATH.toLong()),
+            openAtEvent("/tmp/opath-read-target", flags = 0L),
+        )
+        val incompleteFlagsEvent = SyscallEvent.fromResolution<SyscallEventState.Resolved>(
+            Tid(7),
+            "OPENAT",
+            listOf(-100L, 4096L),
+            PathResolution.Resolved(listOf("/tmp/incomplete-target")),
+        )
+        val incompleteThenRead = listOf(
+            incompleteFlagsEvent,
+            openAtEvent("/tmp/incomplete-target", flags = 0L),
+        )
+        val identicalReads = listOf(
+            openAtEvent("/tmp/dup-read-target", flags = 0L),
+            openAtEvent("/tmp/dup-read-target", flags = 0L),
+        )
+
+        val sharedCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val evidenceA = BoundedSessionEvidence(captureStackTraces = false)
+        val acksA = streamFramesIntoListener(
+            frames = (readWriteSamePath + incompleteThenRead + identicalReads).map { TraceEventEncoder.encode(it) },
+            pathCache = sharedCache,
+            evidence = evidenceA,
+            maxDedupEntries = 32,
+        )
+        assertEquals(readWriteSamePath.size + incompleteThenRead.size + identicalReads.size, acksA)
+
+        val logsA = evidenceA.snapshotLogs()
+        assertTrue(logsA.size >= 9, "Distinct modes and incomplete-flags observations must not be deduplicated: $logsA")
+        assertEquals(1, logsA.count { it.paths == listOf("/tmp/dup-read-target") }, "Identical read->read within window still deduplicates")
+        val bob = BobCompiler.compile(
+            logsA.filter { ev -> (ev as? TraceEvent.Open)?.openFlagsEvidence is OpenFlagsEvidence.Complete },
+        )
+        assertTrue("/tmp/rw-target" in bob.fsWritePaths, "read->write must retain write capability in BobCompiler")
+        assertTrue("/tmp/wr-target" in bob.fsWritePaths, "write->read must retain write capability in BobCompiler")
+        assertTrue("/tmp/opath-read-target" in bob.opens, "O_PATH->read must retain read capability in BobCompiler")
+        assertTrue(
+            logsA.any {
+                it.paths == listOf("/tmp/incomplete-target") &&
+                    (it as? TraceEvent.Open)?.openFlagsEvidence is OpenFlagsEvidence.Incomplete
+            },
+            "Incomplete open flags must never be suppressed",
+        )
+
+        // Second listener sharing the same pathCache after a read sees write as distinct and keeps cache bounded.
+        val evidenceB = BoundedSessionEvidence(captureStackTraces = false)
+        val acksB = streamFramesIntoListener(
+            frames = listOf(TraceEventEncoder.encode(openAtEvent("/tmp/dup-read-target", flags = 1L))),
+            pathCache = sharedCache,
+            evidence = evidenceB,
+            maxDedupEntries = 32,
+        )
+        assertEquals(1, acksB)
+        assertTrue(sharedCache.size <= 32)
+        val bobB = BobCompiler.compile(evidenceB.snapshotLogs())
+        assertTrue("/tmp/dup-read-target" in bobB.fsWritePaths, "Shared cache must still preserve write distinction after prior read")
+    }
+
+    private fun openAtEvent(
+        path: String,
+        flags: Long,
+        tid: Int = 7,
+    ): SyscallEvent<SyscallEventState.Resolved> =
+        SyscallEvent.fromResolution(
+            Tid(tid),
+            "OPENAT",
+            listOf(-100L, 4096L, flags, 0L),
+            PathResolution.Resolved(listOf(path)),
+        )
+
+    private fun streamFramesIntoListener(
+        frames: List<ByteArray>,
+        pathCache: MutableMap<String, Long>,
+        evidence: BoundedSessionEvidence,
+        maxDedupEntries: Int,
+        threadFor: (Tid) -> Thread? = { null },
+    ): Int {
+        val bytes = byteArrayOf(0xAC.toByte()) + frames.flatMap { it.toList() }.toByteArray()
+        val input = java.io.ByteArrayInputStream(bytes)
+        val eof = CountDownLatch(1)
+        val acks = AtomicInteger(0)
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    val chunk = input.readNBytes(count.toInt())
+                    chunk.forEachIndexed { index, byte -> buf.writeByte(index.toLong(), byte) }
+                    if (chunk.isEmpty()) eof.countDown()
+                    return LinuxNative.SyscallResult.Success(chunk.size.toLong())
+                }
+
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (count == 1L && buf.readByte(0L) == 0xAC.toByte()) acks.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(count)
+                }
+            },
+        )
+        ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(325),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = pathCache,
+            threadFor = threadFor,
+            native = native,
+            evidence = evidence,
+            maxDedupEntries = maxDedupEntries,
+        ).use { listener ->
+            listener.start {}
+            assertTrue(eof.await(5, TimeUnit.SECONDS))
+        }
+        return acks.get()
     }
 }

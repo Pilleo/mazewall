@@ -139,7 +139,7 @@ class ProfilerExecutorSnapshotTest {
     fun `wrapper snapshot retains incomplete path coverage and freezes history`() {
         val session = session()
         val failure = PathResolutionFailure(0, PathResolutionFailure.Reason.Truncated, "missing path tail")
-        session.logs += TraceEvent.fromSyscallEvent(SyscallEvent.fromResolution<SyscallEventState.Resolved>(Tid(1), "RENAME", emptyList(), PathResolution.Failed(listOf(failure))))
+        session.recordLog(TraceEvent.fromSyscallEvent(SyscallEvent.fromResolution<SyscallEventState.Resolved>(Tid(1), "RENAME", emptyList(), PathResolution.Failed(listOf(failure)))))
         val delegate = Executors.newSingleThreadExecutor()
         try {
             val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)

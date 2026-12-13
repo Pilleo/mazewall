@@ -1,7 +1,7 @@
 ---
 title: "Bound USER_NOTIF session evidence retention"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -81,6 +81,12 @@ controls. Assert both ACKs, retained write capability and honest completeness.
 Current listener tests cover failed operands and path ordering, not this case.
 The recursive review ran no regression/native test; existing loss-accounting
 requirements justify extending this issue rather than creating a duplicate.
+
+## Resolution (2026-12-13)
+- Added `ProfilerRetentionLimits` and `BoundedSessionEvidence` (`profiler/src/main/kotlin/io/mazewall/profiler/internal/BoundedSessionEvidence.kt`) using synchronized `ArrayDeque` storage (eliminating per-append `CopyOnWriteArrayList` copies), deterministic per-event/stack byte estimation, stack key/per-key/total caps, and atomic dropped event/stack counters folded into `ProfilerSession.result()` coverage accounting (`droppedEvents`, preventing false `complete = true`), while keeping reader ACKs independent of retention capacity.
+- Updated `Profiler.ProfilerExecutorWrapper.recentLogs` / `recentStackProfiles` in `Profiler.kt` to snapshot getters preserving the exact JVM ABI (`getRecentLogs()Ljava/util/concurrent/CopyOnWriteArrayList;`), preloaded the new classes in `ProfilerAckPreload.kt`, and wired `ProfilerRuntime.retentionLimits` into `ProfilerSession.kt`.
+- Fixed `PN-DEDUP` in `ProfilerTraceListener.kt` (`shouldDeduplicate`): never deduplicates incomplete open flags or failed resolutions, distinguishes `O_PATH` / `WRITE` / `READ` buckets on `OPEN`/`OPENAT`/`OPENAT2` within the 500ms window, and bounds shared `pathCache` size via synchronized expired-then-oldest eviction without misreporting cache eviction as observation loss.
+- Added TDD retention, cache-eviction, PN-DEDUP matrix, and end-to-end session cap tests in `ProfilerTraceListenerTest.kt` and `ProfilerServiceTest.kt`; verified via `./gradlew :profiler:unitCheck :profiler:ktlintCheck :profiler:detektMain :profiler:spotbugsMain :profiler:checkKotlinAbi --console=plain` (`BUILD SUCCESSFUL`).
 
 ---
 <!-- id: issue-20260926-121456-910-bound-user-notif-session-evidence-retention  file: issue-20260926-121456-910-bound-user-notif-session-evidence-retention.md -->

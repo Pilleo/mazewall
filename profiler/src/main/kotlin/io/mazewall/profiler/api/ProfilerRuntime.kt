@@ -5,6 +5,7 @@ import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.native.NativeEngine
 import io.mazewall.profiler.internal.ProfilerBypassPaths
 import io.mazewall.profiler.internal.ProfilerDaemonManager
+import io.mazewall.profiler.internal.ProfilerRetentionLimits
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import io.mazewall.profiler.internal.engine.RealProfilerInstaller
 import java.lang.management.ManagementFactory
@@ -25,6 +26,7 @@ internal data class ProfilerRuntime(
     val loaderBypassRoots: () -> List<Path> = {
         ProfilerBypassPaths.safePaths
     },
+    val retentionLimits: ProfilerRetentionLimits = ProfilerRetentionLimits.DEFAULT,
 ) {
     companion object {
         fun default(): ProfilerRuntime {

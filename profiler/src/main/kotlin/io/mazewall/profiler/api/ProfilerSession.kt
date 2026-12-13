@@ -12,6 +12,7 @@ import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.BoundedSessionEvidence
 import io.mazewall.profiler.internal.DaemonContext
 import io.mazewall.profiler.internal.ProfilerTraceListener
 import java.nio.channels.ClosedByInterruptException
@@ -30,9 +31,17 @@ internal class ProfilerSession(
     private val captureStackTraces: Boolean,
     private val onClosed: (ProfilerSession) -> Unit,
 ) : AutoCloseable {
-    val logs = CopyOnWriteArrayList<TraceEvent>()
-    val stackProfiles = ConcurrentHashMap<TraceEvent, MutableList<Array<StackTraceElement>>>()
+    internal val evidence = BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces)
+    val logs: List<TraceEvent>
+        get() = evidence.snapshotLogs()
+    val stackProfiles: Map<TraceEvent, List<Array<StackTraceElement>>>
+        get() = evidence.snapshotStackProfiles()
     val state = ProfilerSessionState()
+
+    fun recordLog(event: TraceEvent) {
+        evidence.record(event, event.jvmStackTrace)
+    }
+
     private val pathCache = ConcurrentHashMap<String, Long>()
     private val listeners = CopyOnWriteArrayList<ProfilerTraceListener>()
     private val appliedThreads = ConcurrentHashMap.newKeySet<Thread>()
@@ -89,8 +98,8 @@ internal class ProfilerSession(
             installer.installProfilingFilterForThread(
                 context.socketPath,
                 policy,
-                logs,
-                if (captureStackTraces) stackProfiles else null,
+                CopyOnWriteArrayList(),
+                if (captureStackTraces) ConcurrentHashMap() else null,
                 pathCache,
                 processWide,
             ) { fd, _, _, _, ready ->
@@ -100,8 +109,8 @@ internal class ProfilerSession(
                     // observations or resolve TIDs through an already closed session.
                     val listener = ProfilerTraceListener(
                         fd,
-                        if (late) CopyOnWriteArrayList() else logs,
-                        if (!late && captureStackTraces) stackProfiles else null,
+                        CopyOnWriteArrayList(),
+                        null,
                         if (late) ConcurrentHashMap() else pathCache,
                         if (late) {
                             { null }
@@ -109,6 +118,8 @@ internal class ProfilerSession(
                             state::threadFor
                         },
                         runtime.native,
+                        evidence = if (late) BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces = false) else evidence,
+                        maxDedupEntries = runtime.retentionLimits.maxDedupEntries,
                     )
                     listeners.add(listener)
                     // start only launches the uncontained reader/collector; it does not await I/O.
@@ -190,22 +201,29 @@ internal class ProfilerSession(
                     listeners.all { it.drainComplete }
             )
         }
-        val events = logs.toList()
+        val events = evidence.snapshotLogs()
+        val stacks = evidence.snapshotStackProfiles()
         val observations = events.map(ProfileObservation::fromTraceEvent)
+        val totalDropped =
+            (
+                listeners.sumOf { it.eventQueue.droppedCount + it.droppedEvents.toLong() } +
+                    evidence.droppedEvents +
+                    evidence.droppedStackSamples
+            ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val inferred = ProfilingCoverage.infer(
             strategy = ProfileStrategy.USER_NOTIF,
             strategyReason = "Profiler.profile USER_NOTIF session",
             processWide = processWide,
             observations = observations,
             stacks = if (captureStackTraces) StackAttribution.CAPTURED else StackAttribution.SKIPPED,
-            droppedEvents = listeners.sumOf { it.eventQueue.droppedCount + it.droppedEvents.toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            droppedEvents = totalDropped,
             drainComplete = drained,
             environment = runtime.environment(),
         )
         val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
         val cutoff = if (executorEvidence == ExecutorEvidence.CutOff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
         val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
-        return ProfilingResult(value, BobCompiler.compileObservations(observations).copy(stackProfile = stackProfiles), stackProfiles, coverage, observations)
+        return ProfilingResult(value, BobCompiler.compileObservations(observations).copy(stackProfile = stacks), stacks, coverage, observations)
     }
 }
 

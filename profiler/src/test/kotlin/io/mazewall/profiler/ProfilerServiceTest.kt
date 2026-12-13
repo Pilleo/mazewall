@@ -20,6 +20,7 @@ import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerDaemonManager
+import io.mazewall.profiler.internal.ProfilerRetentionLimits
 import io.mazewall.profiler.internal.ProfilerSocket
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
@@ -67,7 +68,7 @@ class ProfilerServiceTest {
                         PathResolution.NotApplicable,
                         ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "native memory errno=$errno"),
                     )
-                    session.logs += TraceEvent.fromSyscallEvent(event)
+                    session.recordLog(TraceEvent.fromSyscallEvent(event))
                 }
                 session.close()
                 val result = session.result(Unit)
@@ -502,6 +503,36 @@ class ProfilerServiceTest {
             assertTrue(service.survivingWorkers().isEmpty())
             service.shutdown()
             assertEquals(SeccompCleanupOutcome.Complete, service.cleanupOutcome)
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    fun `session enforces retention limits end-to-end and marks dropped events incomplete`() {
+        StreamInstaller().use { stream ->
+            val session = ProfilerService(
+                runtime(stream).copy(retentionLimits = ProfilerRetentionLimits(maxRetainedEvents = 2)),
+            ).openSession(captureStackTraces = true)
+            val delegate = Executors.newSingleThreadExecutor()
+            try {
+                val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
+                session.installOnCurrentThread()
+                repeat(4) { idx -> stream.emit("/tmp/session-bounded-$idx") }
+                session.close()
+
+                val snapshot = wrapper.recentLogs
+                assertEquals(2, snapshot.size)
+                snapshot.clear()
+                assertEquals(2, session.logs.size, "Clearing wrapper.recentLogs must not mutate retained session evidence")
+
+                val result = session.result(Unit)
+                assertEquals(2, result.observations.size)
+                assertTrue(result.coverage.droppedEvents >= 2, "Dropped events from session cap must be accounted in coverage")
+                assertFalse(result.coverage.complete, "Dropped retained observations must prevent complete coverage")
+            } finally {
+                delegate.shutdownNow()
+                session.close()
+            }
         }
     }
 
