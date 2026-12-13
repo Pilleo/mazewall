@@ -10,7 +10,7 @@ target_files:
   - "profiler/src/main/kotlin/io/mazewall/profiler/internal/ProfilerTraceListener.kt"
 target_symbols:
   - "ProfilerTraceListener"
-open_questions: false
+open_questions: true
 ---
 
 # 🟡 [Severity: MEDIUM]: Qualify bootstrap-directory loading before synchronous profiler stack capture
@@ -53,6 +53,12 @@ This cycle survives complete preloading of the listener's known classes: the blo
 
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
+
+## Progress (2026-12-13)
+- Extracted `ProfilerBypassPaths` (`profiler/src/main/kotlin/io/mazewall/profiler/internal/ProfilerBypassPaths.kt`) and wired `ProfilerRuntime` with injectable `jvmInputArguments` and `loaderBypassRoots`.
+- Added fail-closed `validateStackCaptureRuntimeBoundary(...)` at the top of `ProfilerService.openSession(...)` so `-Xbootclasspath/a:` directories outside JVM loader bypass roots fail with `UnsupportedOperationException` before preloads or daemon startup when `captureStackTraces = true`, while allowing ZIP/JAR entries, directories inside bypass roots, and `captureStackTraces = false`.
+- Verified with host unit tests in `profiler/src/test/kotlin/io/mazewall/profiler/BootstrapStackCaptureBoundaryTest.kt`, `ProfilerServiceTest`, `ktlintCheck`, `detektMain`, and `checkKotlinAbi`.
+- **Open question / remaining gate before archiving:** Containerized fresh-JVM native qualification test (`Class.forName` from `-Xbootclasspath/a:<dir>` under `kernelCheck`) remains for Batch 2 before marking `status: "resolved"`.
 
 ---
 <!-- id: issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro  file: issue-20261103-235912-820-qualify-bootstrap-directory-loading-before-synchro.md -->

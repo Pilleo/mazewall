@@ -48,6 +48,7 @@ import io.mazewall.profiler.ffi.SeccompReplyResult
 import io.mazewall.profiler.ffi.SeccompResponder
 import io.mazewall.profiler.ffi.TraceEventPublisher
 import io.mazewall.profiler.ffi.controlMemory
+import io.mazewall.profiler.internal.ProfilerBypassPaths
 import java.io.IOException
 
 /**
@@ -531,26 +532,4 @@ internal class ProfilerSessionHandler(
     private class ReplyAttempt(
         var attempted: Boolean = false,
     )
-}
-
-/** Profiler-local, fail-closed bypass roots used only to classify JVM loader noise. */
-private object ProfilerBypassPaths {
-    val safePaths: List<java.nio.file.Path> = buildList {
-        val candidates = buildList {
-            System.getProperty("java.home")?.takeIf(String::isNotBlank)?.let { add(it) }
-            System
-                .getProperty("java.class.path")
-                ?.split(java.io.File.pathSeparator)
-                ?.filter(String::isNotBlank)
-                ?.let(::addAll)
-        }
-        candidates.forEach { candidate ->
-            runCatching {
-                java.nio.file.Paths
-                .get(candidate)
-                .toRealPath()
-            }.getOrNull()
-                ?.let(::add)
-        }
-    }
 }

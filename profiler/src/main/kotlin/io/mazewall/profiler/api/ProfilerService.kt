@@ -9,6 +9,9 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
 import io.mazewall.profiler.internal.TraceListenerMachine
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicReference
@@ -42,6 +45,11 @@ internal class ProfilerService(
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
     ): ProfilerSession {
+        validateStackCaptureRuntimeBoundary(
+            captureStackTraces = captureStackTraces,
+            jvmInputArguments = runtime.jvmInputArguments(),
+            bypassRoots = runtime.loaderBypassRoots(),
+        )
         ProfilerNativeCommandWriter.preload()
         TraceListenerMachine.preload()
         ProfilerAckPreload.ensureLoaded()
@@ -147,4 +155,33 @@ internal class ProfilerService(
     @Volatile
     var cleanupOutcome: SeccompCleanupOutcome = SeccompCleanupOutcome.Complete
         private set
+}
+
+private const val BOOT_CLASSPATH_APPEND_PREFIX = "-Xbootclasspath/a:"
+
+internal fun validateStackCaptureRuntimeBoundary(
+    captureStackTraces: Boolean,
+    jvmInputArguments: List<String>,
+    bypassRoots: List<Path>,
+) {
+    if (!captureStackTraces) return
+    for (arg in jvmInputArguments) {
+        if (!arg.startsWith(BOOT_CLASSPATH_APPEND_PREFIX)) continue
+        val entries = arg.substring(BOOT_CLASSPATH_APPEND_PREFIX.length).split(File.pathSeparator)
+        for (entry in entries) {
+            if (entry.isBlank()) continue
+            val resolved =
+                runCatching {
+                    val path = Path.of(entry)
+                    if (Files.exists(path)) path.toRealPath() else path
+                }.getOrNull() ?: continue
+            if (Files.isDirectory(resolved) && bypassRoots.none { resolved.startsWith(it) }) {
+                throw UnsupportedOperationException(
+                    "Synchronous profiler stack capture is unsupported with appended -Xbootclasspath/a directory " +
+                        "'$resolved' outside JVM loader bypass roots; re-run with captureStackTraces = false or " +
+                        "remove the directory from -Xbootclasspath/a:.",
+                )
+            }
+        }
+    }
 }
