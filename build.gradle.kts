@@ -622,10 +622,18 @@ subprojects {
         val unitTest = tasks.named<Test>("test")
         val childExecutionDirectory = project.layout.buildDirectory.dir("jacoco/unit-children")
         val unitExecutionData =
-            files(
-                project.layout.buildDirectory.file("jacoco/test.exec"),
-                fileTree(childExecutionDirectory) { include("*.exec") },
-            )
+            if (project.name == "profiler") {
+                files(
+                    project.layout.buildDirectory.file("jacoco/test.exec"),
+                    project.layout.buildDirectory.file("jacoco/installedDistributionTest.exec"),
+                    fileTree(childExecutionDirectory) { include("*.exec") },
+                )
+            } else {
+                files(
+                    project.layout.buildDirectory.file("jacoco/test.exec"),
+                    fileTree(childExecutionDirectory) { include("*.exec") },
+                )
+            }
         if (project.name == "enforcer") {
             val agent = files(configurations.named("jacocoAgent"))
             unitTest.configure {
@@ -695,7 +703,9 @@ subprojects {
         tasks.named<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport") {
             description = "Generates host-safe unit-test coverage only."
             dependsOn(unitTest)
+            dependsOn(provider { tasks.names.filter { it == "installedDistributionTest" }.map { tasks.named(it) } })
             mustRunAfter(unitTest)
+            mustRunAfter(provider { tasks.names.filter { it == "installedDistributionTest" }.map { tasks.named(it) } })
             executionData.setFrom(unitExecutionData)
             configureClasses()
         }
@@ -712,7 +722,13 @@ subprojects {
             group = "verification"
             description = "Generates informational combined unit and kernel coverage."
             dependsOn(unitTest)
-            dependsOn(provider { tasks.names.filter { it == "integrationTest" || it == "integrationTestFreshJvm" }.map { tasks.named(it) } })
+            dependsOn(
+                provider {
+                    tasks.names
+                        .filter { it == "integrationTest" || it == "integrationTestFreshJvm" || it == "installedDistributionTest" }
+                        .map { tasks.named(it) }
+                },
+            )
             // Platform's native wrappers are also exercised by enforcer containment
             // tests.  Make those execution-data producers explicit so Gradle does not
             // reject this cross-project report as an implicit dependency.

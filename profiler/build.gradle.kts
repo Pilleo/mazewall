@@ -898,8 +898,13 @@ tasks.named<ProcessResources>("processTestResources") {
     }
 }
 
-tasks.test {
-    dependsOn("installDist")
+val installedDistributionTestClasses =
+    listOf(
+        "io.mazewall.profiler.tierE.tools.TierEInstalledLauncherTest",
+        "io.mazewall.profiler.tierE.daemon.TierETargetHelperTest",
+    )
+
+fun Test.configureHotSpotObservedEnvironment() {
     val observedHotSpotAcceptance = providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
     inputs.property("observedHotSpotAcceptance", observedHotSpotAcceptance)
     outputs.upToDateWhen { !observedHotSpotAcceptance }
@@ -907,10 +912,35 @@ tasks.test {
     for (name in listOf("MW_HOTSPOT_OBSERVED_ACCEPTANCE", "MW_HOTSPOT_OBSERVED_JAVA", "MW_HOTSPOT_ASSET_TEST_DIR")) {
         environment(name, providers.environmentVariable(name).orElse("").get())
     }
-    inputs
-        .dir(layout.buildDirectory.dir("install/tier-e-daemon"))
-        .withPropertyName("installedTierEDistribution")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.test {
+    configureHotSpotObservedEnvironment()
+    filter {
+        installedDistributionTestClasses.forEach { excludeTestsMatching(it) }
+    }
+}
+
+val installedDistributionTest =
+    tasks.register<Test>("installedDistributionTest") {
+        description = "Runs profiler tests that exercise the installed tier-e-daemon distribution."
+        group = "verification"
+        testClassesDirs = sourceSets["test"].output.classesDirs
+        classpath = sourceSets["test"].runtimeClasspath
+        dependsOn("installDist")
+        inputs
+            .dir(layout.buildDirectory.dir("install/tier-e-daemon"))
+            .withPropertyName("installedTierEDistribution")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        useJUnitPlatform()
+        configureHotSpotObservedEnvironment()
+        filter {
+            installedDistributionTestClasses.forEach { includeTestsMatching(it) }
+        }
+    }
+
+tasks.named("unitCheck") {
+    dependsOn(installedDistributionTest)
 }
 
 dependencies {
