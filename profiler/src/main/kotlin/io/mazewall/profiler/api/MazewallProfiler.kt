@@ -115,8 +115,9 @@ public class MazewallProfiler private constructor(
             val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
             if (known != null) mapped += known
             val name = known?.name ?: "syscall_${event.syscallNumber}"
-            val trace = TraceEvent.Generic(Tid(event.tid), name, emptyList(), emptyList(), listOf("${event.className}.${event.methodName}"))
-            val frame = arrayOf(StackTraceElement(event.className, event.methodName, null, -1))
+            val frames = event.frames.ifEmpty { listOf(event.className to event.methodName) }
+            val trace = TraceEvent.Generic(Tid(event.tid), name, emptyList(), emptyList(), frames.map { "${it.first}.${it.second}" })
+            val frame = frames.map { StackTraceElement(it.first, it.second, null, -1) }.toTypedArray()
             trace.jvmStackTrace = frame
             stackProfile[trace] = listOf(frame)
         }

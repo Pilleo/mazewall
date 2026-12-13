@@ -142,6 +142,7 @@ internal data class AgentEvent(
     val tid: Int,
     val className: String,
     val methodName: String,
+    val frames: List<Pair<String, String>> = listOf(className to methodName),
 )
 
 internal data class AgentCollection(
@@ -218,10 +219,16 @@ private class SessionAgentCollector(
         val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
         val events =
             resolved.mapNotNull { syscall ->
-                val frame = syscall.stackDefinition?.frames?.firstOrNull { it.kind == ManagedFrameKind.JAVA }
-                    ?: syscall.stackDefinition?.frames?.firstOrNull()
-                    ?: return@mapNotNull null
-                AgentEvent(syscall.observation.syscallNumber, syscall.observation.task.tid, frame.className, frame.methodName)
+                val captured = syscall.stackDefinition?.frames.orEmpty()
+                val frames = captured.filter { it.kind == ManagedFrameKind.JAVA }.ifEmpty { captured }
+                val frame = frames.firstOrNull() ?: return@mapNotNull null
+                AgentEvent(
+                    syscall.observation.syscallNumber,
+                    syscall.observation.task.tid,
+                    frame.className,
+                    frame.methodName,
+                    frames.map { it.className to it.methodName },
+                )
             }
         return AgentCollection(resolved.size, events)
     }
