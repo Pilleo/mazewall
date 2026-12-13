@@ -23,7 +23,7 @@ cmake --build profiler/native/build --target mazewall_stack_agent
 ./gradlew :profiler:installDist
 ```
 
-Run it as root, or in rootful Docker with `--privileged --pid=host`. The collector installs the host PID. A container without the initial PID namespace is refused before launch. The command creates the definitions file, launches the JVM, inserts the agent argument, attaches, then releases `main`. The definitions path is optional. When set, it must not already exist, and its directory must.
+Run it in the initial user namespace with `CAP_BPF`, `CAP_PERFMON`, or `CAP_SYS_ADMIN`. Rootful Docker with `--privileged --pid=host` has that. uid 0 inside a user namespace does not. A container without the initial PID namespace is refused before launch. The runner chooses the definitions path. The agent writes that file at exit. The definitions path is optional. When set, it must not already exist, and its directory must.
 
 ```text
 env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock run --rm \

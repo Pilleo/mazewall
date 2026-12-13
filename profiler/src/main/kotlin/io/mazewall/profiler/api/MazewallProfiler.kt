@@ -47,8 +47,8 @@ public class MazewallProfiler private constructor(
 
     public fun <T> profile(block: () -> T): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
-        if (resolved == ProfileStrategy.TIER_E_AGENT) {
-            throw IllegalArgumentException("TIER_E_AGENT profiles a child JVM via profileCommand; it cannot observe the current JVM")
+        require(resolved != ProfileStrategy.TIER_E_AGENT) {
+            "TIER_E_AGENT profiles a child JVM via profileCommand; it cannot observe the current JVM"
         }
         if (resolved == ProfileStrategy.HOTSPOT_AGENTLESS) {
             return profile(checkNotNull(hotSpotOptions) { "HotSpotOptions are required for workload profiling" }, block)
@@ -81,7 +81,9 @@ public class MazewallProfiler private constructor(
         check(!closed) { "MazewallProfiler is closed" }
         require(resolved == ProfileStrategy.TIER_E_AGENT) { "profileCommand requires explicit TIER_E_AGENT" }
         val selected = checkNotNull(agentOptions) { "AgentOptions are required" }
+        // shortcut: an empty library path means MAZEWALL_TIER_E_AGENT; reject it when callers need a missing-path error.
         val library = selected.agentLibrary.takeIf { it.toString().isNotEmpty() } ?: agentLibraryFromEnvironment()
+        // shortcut: this temp directory is never deleted; remove it after finish() once a failed launch must not leave files behind.
         val definitions = selected.definitions ?: AgentProfiler.prepareOwnedFiles(Files.createTempDirectory("tier-e-agent")).definitions
         return agentResult(agentRunner.run(library, definitions, command))
     }
@@ -98,12 +100,10 @@ public class MazewallProfiler private constructor(
 
     private fun agentLibraryFromEnvironment(): Path {
         val configured = System.getenv("MAZEWALL_TIER_E_AGENT")
-        if (configured.isNullOrBlank()) {
-            throw IllegalArgumentException(
-                "Set MAZEWALL_TIER_E_AGENT or pass an agent library. " +
-                    "Build it with: cmake -S profiler/native -B profiler/native/build && " +
-                    "cmake --build profiler/native/build --target mazewall_stack_agent",
-            )
+        require(!configured.isNullOrBlank()) {
+            "Set MAZEWALL_TIER_E_AGENT or pass an agent library. " +
+                "Build it with: cmake -S profiler/native -B profiler/native/build && " +
+                "cmake --build profiler/native/build --target mazewall_stack_agent"
         }
         return Path.of(configured)
     }
@@ -307,17 +307,18 @@ public class MazewallProfiler private constructor(
                     "HotSpot requires processWide/captureStacks and supports no recorded-log or io_uring override"
                 }
             }
-            if (options.strategy == ProfileStrategy.TIER_E_AGENT) {
-                require(agentOptions != null) { "AgentOptions are required" }
-                require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
-                    "TIER_E_AGENT requires processWide/captureStacks and supports no recorded-log or io_uring override"
+            val admittedAgent =
+                if (options.strategy == ProfileStrategy.TIER_E_AGENT) {
+                    require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
+                        "TIER_E_AGENT requires processWide/captureStacks and supports no recorded-log or io_uring override"
+                    }
+                    requireNotNull(agentOptions) { "AgentOptions are required" }
+                } else {
+                    agentOptions
                 }
-            }
-            if (options.strategy == ProfileStrategy.STRACE) {
-                throw IllegalArgumentException(
-                    "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
-                        "Descendant strace is an internal floor/lab probe, not a workload API.",
-                )
+            require(options.strategy != ProfileStrategy.STRACE) {
+                "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
+                    "Descendant strace is an internal floor/lab probe, not a workload API."
             }
             val env = ProfileEnvironment(
                 kernelRelease = runCatching { Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim() }
@@ -330,7 +331,7 @@ public class MazewallProfiler private constructor(
                 ioUringDisabled = options.ioUringDisabled,
             )
             val (resolved, reason) = resolve(options.strategy, env.ebpfLoad)
-            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory, agentOptions, agentRunner)
+            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory, admittedAgent, agentRunner)
         }
 
         internal fun resolve(

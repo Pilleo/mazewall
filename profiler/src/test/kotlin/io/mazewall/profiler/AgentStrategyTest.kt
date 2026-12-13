@@ -1,23 +1,23 @@
 package io.mazewall.profiler
 
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.AgentCommandRunner
 import io.mazewall.profiler.api.AgentOptions
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.MazewallProfiler
+import io.mazewall.profiler.api.PathResolutionQuality
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileOptions
 import io.mazewall.profiler.api.ProfileStrategy
-import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.PathResolutionQuality
 import io.mazewall.profiler.internal.agent.AgentCollection
 import io.mazewall.profiler.internal.agent.AgentEvent
 import io.mazewall.profiler.internal.agent.AgentRunOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,10 +46,25 @@ class AgentStrategyTest {
         val runner =
             AgentCommandRunner { _, _, command ->
                 assertEquals(listOf("java", "-version"), command)
-                AgentRunOutcome(0, AgentCollection(1, listOf(AgentEvent(1, 9, "Hold", "main"))))
+                AgentRunOutcome(
+                    0,
+                    AgentCollection(
+                        1,
+                        listOf(
+                            AgentEvent(
+                                1,
+                                9,
+                                "java.lang.Object",
+                                "toString",
+                                listOf("java.lang.Object" to "toString", "Hold" to "main"),
+                            ),
+                        ),
+                    ),
+                )
             }
         val result =
-            MazewallProfiler.open(
+            MazewallProfiler
+                .open(
                 ProfileOptions(strategy = ProfileStrategy.TIER_E_AGENT, processWide = true),
                 AgentOptions(Path.of("/opt/agent.so"), Path.of("/opt/definitions.mzse")),
                 runner,
@@ -63,10 +78,15 @@ class AgentStrategyTest {
         val event = result.stackProfile.keys.single()
         val expectedName = Syscall.entries.find { it.numberFor(Arch.current()) == 1 }?.name ?: "syscall_1"
         assertEquals(expectedName, event.syscallName)
-        val frame = result.stackProfile.values.single().single().single()
-        assertEquals("Hold", frame.className)
-        assertEquals("main", frame.methodName)
-        assertEquals(-1, frame.lineNumber)
+        val frames =
+            result.stackProfile.values
+                .single()
+                .single()
+        assertEquals("java.lang.Object", frames[0].className)
+        assertEquals("toString", frames[0].methodName)
+        assertEquals("Hold", frames[1].className)
+        assertEquals("main", frames[1].methodName)
+        assertEquals(-1, frames[1].lineNumber)
         assertEquals(PathResolutionQuality.NONE, result.coverage.pathResolution)
         assertTrue(result.behavior.opens.isEmpty())
     }

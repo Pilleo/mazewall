@@ -1,6 +1,8 @@
 package io.mazewall.profiler.internal.agent
 
 import io.mazewall.ffi.internal.RealNativeEngine
+import io.mazewall.profiler.api.EbpfCapability
+import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.internal.attribution.ManagedFrameKind
 import io.mazewall.profiler.internal.attribution.ResolutionStatus
 import io.mazewall.profiler.internal.attribution.SessionEpoch
@@ -16,6 +18,7 @@ import java.util.concurrent.TimeUnit
 /** Child-JVM Tier E agent collection. The result is observational and never policy-eligible. */
 internal object AgentProfiler {
     internal const val SESSION_TAG: Int = 0x4d5a
+    private const val SESSION_HEX_RADIX: Int = 16
     private const val POLL_WAIT_MILLIS = 50L
 
     internal fun agentPathArgument(
@@ -41,6 +44,7 @@ internal object AgentProfiler {
         return OwnedAgentFiles(parent.resolve("definitions.mzse"), parent.resolve("ready"))
     }
 
+    @Suppress("TooGenericExceptionCaught") // A failed attach must kill the child, including Error, or it stays blocked on the ready gate.
     internal fun run(
         agentLibrary: Path,
         definitions: Path,
@@ -61,6 +65,7 @@ internal object AgentProfiler {
             val collection =
                 openCollector(workload.pid).use { collector ->
                     collector.attach(workload.pid, agentLibrary, offset)
+                    if (!workload.isAlive()) error("target exited before attach")
                     if (readyGate != null) Files.writeString(readyGate, "ready\n")
                     while (workload.isAlive()) {
                         collector.poll()
@@ -84,8 +89,7 @@ internal object AgentProfiler {
         require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file" }
         require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
         require(!Files.exists(definitions)) { "definitions file already exists" }
-        val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Number)?.toLong()
-        require(uid == 0L) { "TIER_E_AGENT requires root to install the eBPF collector" }
+        requireCollectorAuthority(EbpfCapability.probe())
         HostPidGate.requireInitialNamespaceFromProc()
         val readyGate = definitions.resolveSibling("ready")
         require(!Files.exists(readyGate)) { "ready gate already exists" }
@@ -100,6 +104,16 @@ internal object AgentProfiler {
         )
     }
 
+    internal fun requireCollectorAuthority(load: EbpfLoad) {
+        val reason =
+            when (load) {
+                EbpfLoad.Available -> null
+                EbpfLoad.UserNamespaceRoot -> "uid 0 inside a user namespace cannot load tracing eBPF"
+                is EbpfLoad.Denied -> load.reason
+            }
+        require(reason == null) { "TIER_E_AGENT cannot load tracing eBPF: $reason" }
+    }
+
     private fun openLiveCollector(pid: Int): AgentCollector {
         val epoch = TierEProcessIdentityVerifier.observeLinuxIncarnation(pid) ?: error("target exited before attach")
         val session =
@@ -112,7 +126,7 @@ internal object AgentProfiler {
         return SessionAgentCollector(session)
     }
 
-    private fun sessionHex(): String = SESSION_TAG.toString(16)
+    private fun sessionHex(): String = SESSION_TAG.toString(SESSION_HEX_RADIX)
 
     // Comma splits agent options; whitespace splits the daemon command.
     private fun requireTokenPath(
