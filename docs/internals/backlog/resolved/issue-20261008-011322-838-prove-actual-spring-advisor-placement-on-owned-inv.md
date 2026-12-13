@@ -1,7 +1,7 @@
 ---
 title: "Prove actual Spring advisor placement on owned invocation chain"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "integrations"
@@ -9,6 +9,7 @@ target_modules: ["integrations:spring:mazewall-spring-boot"]
 target_files: ["integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/BoundInvocationInterceptor.java"]
 target_symbols: ["BoundInvocationInterceptor"]
 open_questions: false
+updated: "2026-12-13"
 ---
 
 # 🟡 [Severity: MEDIUM]: Prove actual Spring advisor placement on owned invocation chain
@@ -54,6 +55,12 @@ S0 validating the configured default manager rather than the manager actually se
 Spring for the advised method. Qualify named/qualified/effective-manager selection through
 real advisor dispatch before readiness; retain the single-manager restriction. S2's related
 qualified-manager correction and common helper/classloader work remain implemented.
+
+## Resolution (2026-12-13)
+
+- Updated `BoundInvocationInterceptor` (`integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/BoundInvocationInterceptor.java`) to inspect Spring's protected `TransactionAspectSupport.getTransactionManagerBeanName()` and `TransactionAspectSupport.determineTransactionManager(TransactionAttribute, Class<?>)` via fail-closed `MethodHandles.privateLookupIn` lookups, plus `BeanFactoryAnnotationUtils.getQualifierValue(target.getClass())`, rejecting named (`transactionManagerBeanName`), qualified-target (`@Qualifier`), and effective-manager substitutions on S0 `bind()`, in `transactionDefinition(...)`, and in `Placement.validate()`.
+- Added regression tests in `AdvisorPlacementTest.java` (`rejectsConfiguredTransactionManagerBeanNameOnS0Bind`, `rejectsPostBindTransactionManagerBeanNameDriftBeforeTargetEntry`, `rejectsTargetClassQualifierSubstitutionOnS0Bind`).
+- Verified with `./gradlew -PincludeSpringIntegration=true :integrations:spring:mazewall-spring-boot:check --console=plain` (all tests, `spotbugsMain`, ktlint script check, and JaCoCo coverage checks passing).
 
 ---
 <!-- id: issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv  file: issue-20261008-011322-838-prove-actual-spring-advisor-placement-on-owned-inv.md -->

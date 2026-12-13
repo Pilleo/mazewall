@@ -545,6 +545,66 @@ class AdvisorPlacementTest {
         }
     }
 
+    @Test void rejectsConfiguredTransactionManagerBeanNameOnS0Bind() {
+        List<Event> events = new ArrayList<>();
+        try (var dispatch = new HostDispatch(events)) {
+            Fixture fixture = new Fixture(dispatch, events, false, false);
+            TransactionInterceptor tx = (TransactionInterceptor) fixture.transaction.getAdvice();
+            fixture.beans.registerSingleton("alternate", new Transactions(events));
+            tx.setBeanFactory(fixture.beans);
+            tx.setTransactionManagerBeanName("alternate");
+            assertThrows(IllegalStateException.class, fixture::bind);
+        }
+    }
+
+    @Test void rejectsPostBindTransactionManagerBeanNameDriftBeforeTargetEntry() throws Exception {
+        List<Event> events = new ArrayList<>();
+        try (var dispatch = new HostDispatch(events)) {
+            Fixture fixture = new Fixture(dispatch, events, false, false);
+            fixture.bind();
+            TransactionInterceptor tx = (TransactionInterceptor) fixture.transaction.getAdvice();
+            fixture.beans.registerSingleton("alternate", new Transactions(events));
+            tx.setBeanFactory(fixture.beans);
+            tx.setTransactionManagerBeanName("alternate");
+            assertThrows(IllegalStateException.class, fixture.proxy::run);
+            assertEquals(0, fixture.calls.get());
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Qualifier("alternate")
+    static final class QualifiedTarget implements Operation {
+        final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public String run() {
+            calls.incrementAndGet();
+            return "qualified";
+        }
+    }
+
+    @Test void rejectsTargetClassQualifierSubstitutionOnS0Bind() throws Exception {
+        List<Event> events = new ArrayList<>();
+        try (var dispatch = new HostDispatch(events)) {
+            Transactions primary = new Transactions(events);
+            Transactions alternate = new Transactions(events);
+            DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+            beans.registerSingleton("alternate", alternate);
+            var attributes = new MatchAlwaysTransactionAttributeSource();
+            attributes.setTransactionAttribute(new RuleBasedTransactionAttribute());
+            TransactionInterceptor tx = new TransactionInterceptor(primary, attributes);
+            tx.setBeanFactory(beans);
+            Advisor transaction = new DefaultPointcutAdvisor(tx);
+            Advisor diagnosis = new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed());
+            Advisor authorization = new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed());
+            BoundInvocationInterceptor boundary = BoundInvocationInterceptor.forTrustedHostCharacterization(dispatch);
+            QualifiedTarget qualified = new QualifiedTarget();
+            assertThrows(IllegalStateException.class, () -> boundary.createProxy(
+                    qualified, transaction, diagnosis, authorization, List.of(Operation.class.getMethod("run"))));
+            assertEquals(0, qualified.calls.get());
+            assertTrue(events.isEmpty());
+        }
+    }
+
     @SuppressWarnings("unchecked")
     static <T, E extends Throwable> T raise(Throwable failure) throws E { throw (E) failure; }
 }
