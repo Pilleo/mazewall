@@ -1,7 +1,8 @@
 ---
 title: "Bind strict HotSpot terminal evidence to negotiated provider and captured epoch"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
+updated: "2026-12-14"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -68,6 +69,16 @@ malformed native producer or policy-eligibility bypass.
 ---
 
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+
+## Resolution (2026-12-14)
+Implemented negotiated strict HotSpot provider, identity, epoch, and original-first occurrence binding matching Go `profiler/hotspot-agentless/internal/bridge/wire/{decoder.go,identity.go}` without breaking legacy schema 1 replay:
+- Added `profiler/src/main/kotlin/io/mazewall/profiler/internal/hotspot/HotSpotNegotiatedWire.kt` (`validateProvider`, `validateTerminalProvider`, `validateHotSpotIdentity`, `validateEventOccurrence`, `validateTerminalOccurrence`).
+- Updated `HotSpotProtocol.kt` to validate terminal `provider` provenance for both `Strict` and `Observed` streams.
+- Updated `HotSpotEvidenceAssembler.kt` with a sealed `OccurrenceState` (`Legacy | AwaitingTerminal | Paired`) preserving schema 1 out-of-order replay (`expectation == null`) while enforcing original-first ordering, `session:cpu:sequence` identity, `cpu = 0` / `epoch = 0` validity, even `epoch` `< 2^63` with `read_error == 0`, strict `temurin25_xint_serial` profile, `stable -> safepoint_epoch_checked` epoch matching, and scalar identity retention even when `maxRetainedOccurrences = 0` or `maxRetainedBytes = 0`.
+- Updated `HotSpotProviderAliasTest.kt` strict fixture identity and added `HotSpotStrictIdentityTest.kt` driving `HotSpotSessionInterpreter` through full `WireReader`/`wireReceipt`/stop lifecycles.
+
+Verification:
+- `./gradlew :profiler:test :profiler:ktlintCheck :profiler:detektMain :profiler:checkKotlinAbi :detektWarningRatchet --console=plain` passed (`HotSpotStrictIdentityTest`: 4 tests, 0 failures, 0 skipped; `HotSpotProviderAliasTest`: 4 tests, 0 failures, 0 skipped; `:profiler:test` total: 1,838 tests, 0 failures, 5 pre-existing environment-gated skips in unrelated suites).
 
 ---
 <!-- id: issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate  file: issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md -->

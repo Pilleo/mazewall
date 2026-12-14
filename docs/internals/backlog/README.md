@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 179 | *Total Resolved Issues:* 1081
+*Total Active Issues:* 178 | *Total Resolved Issues:* 1082
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -277,7 +277,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261103-235249-904](issue-20261103-235249-904-bind-packaged-hotspot-executables-to-their-actual-.md) | Bind packaged HotSpot executables to their actual build and source provenance | medium | profiler |
 | Archived [issue-20261103-235250-240](resolved/issue-20261103-235250-240-verify-materialized-hotspot-dependency-sources-bef.md) | Verify materialized HotSpot dependency sources before preparation reuse | medium | profiler |
 | Archived [issue-20261103-235250-506](resolved/issue-20261103-235250-506-accept-contract-permitted-pre-ready-hotspot-events.md) | Accept contract-permitted pre-ready HotSpot events in the shared Go decoder | high | profiler |
-| [issue-20261103-235250-806](issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md) | Bind strict HotSpot terminal evidence to negotiated provider and captured epoch | medium | profiler |
+| Archived [issue-20261103-235250-806](resolved/issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md) (resolved 2026-12-14) | Bind strict HotSpot terminal evidence to negotiated provider and captured epoch | medium | profiler |
 | [issue-20261103-235251-281](issue-20261103-235251-281-validate-strict-hotspot-finalization-and-selected-.md) | Validate strict HotSpot finalization and selected accounting before completion | medium | profiler |
 | Archived [issue-20261103-235251-822](resolved/issue-20261103-235251-822-keep-autonomous-hotspot-deadline-enforcement-activ.md) | Keep autonomous HotSpot deadline enforcement active through finishing | medium | profiler |
 | Archived [issue-20261103-235252-265](resolved/issue-20261103-235252-265-reject-duplicate-decoded-keys-at-the-hotspot-kotli.md) | Reject duplicate decoded keys at the HotSpot Kotlin wire boundary | medium | profiler |

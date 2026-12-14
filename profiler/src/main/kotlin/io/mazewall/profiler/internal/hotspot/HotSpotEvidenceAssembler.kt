@@ -17,8 +17,21 @@ internal class HotSpotEvidenceAssembler(
 
     fun begin(): Accumulator = Accumulator()
 
+    private sealed interface OccurrenceState {
+        data object Legacy : OccurrenceState
+
+        data class AwaitingTerminal(
+            val identity: NegotiatedOccurrenceIdentity,
+        ) : OccurrenceState
+
+        data class Paired(
+            val identity: NegotiatedOccurrenceIdentity,
+        ) : OccurrenceState
+    }
+
     private class Tracked(
         val retain: Boolean,
+        var state: OccurrenceState = OccurrenceState.Legacy,
     ) {
         var event: HotSpotEvent? = null
         var evidence: HotSpotStackEvidence? = null
@@ -65,7 +78,7 @@ internal class HotSpotEvidenceAssembler(
                 "enrichment" -> acceptTerminal(row)
                 "recovery" -> {
                     if (++recoveryCount > limits.maxTrackedOccurrences) throw HotSpotProtocolException("recovery record limit exceeded")
-                    if (expectation is HotSpotCaptureExpectation.Observed) {
+                    if (expectation != null) {
                         acceptRecovery(row)
                     } else {
                         row.objectValue.objectField("recovery")
@@ -219,10 +232,19 @@ internal class HotSpotEvidenceAssembler(
             val record = occurrence(row)
             checkHotSpotProtocol(!record.seenEvent, "duplicate occurrence event")
             val event = mapper.event(row)
-            if (expectation is HotSpotCaptureExpectation.Observed) {
-                HotSpotObservedWire.event(row, expectation.target)
-                record.cpu = row.objectValue.objectField("event").uint("cpu")
-                record.correlationId = event.correlationId
+            if (expectation != null) {
+                val negotiated = HotSpotNegotiatedWire.validateEventOccurrence(
+                    row,
+                    row.objectValue.objectField("event"),
+                    event,
+                    expectation,
+                )
+                if (expectation is HotSpotCaptureExpectation.Observed) {
+                    HotSpotObservedWire.event(row, expectation.target)
+                }
+                record.state = OccurrenceState.AwaitingTerminal(negotiated)
+                record.cpu = negotiated.cpu
+                record.correlationId = negotiated.correlationId
             }
             val identity = event.pid.value to event.processStartTicks
             checkHotSpotProtocol(target == null || target == identity, "target/process generation changed")
@@ -233,13 +255,29 @@ internal class HotSpotEvidenceAssembler(
             if (record.retained) record.event = event
         }
 
+        private fun terminalRecord(row: HotSpotWireRecord): Tracked {
+            val id = row.eventId ?: throw HotSpotProtocolException("occurrence record lacks event ID")
+            return if (expectation != null) {
+                tracked[id] ?: throw HotSpotProtocolException("terminal preceded original event")
+            } else {
+                occurrence(row)
+            }
+        }
+
         private fun acceptTerminal(row: HotSpotWireRecord) {
-            val record = occurrence(row)
-            if (record.seenTerminal) throw HotSpotProtocolException("duplicate occurrence terminal")
+            val record = terminalRecord(row)
+            checkHotSpotProtocol(!record.seenTerminal, "duplicate occurrence terminal")
             val evidence = mapper.evidence(row)
-            if (expectation is HotSpotCaptureExpectation.Observed) {
-                checkHotSpotProtocol(record.seenEvent, "observed terminal preceded event")
-                checkHotSpotProtocol(evidence.attribution != "event_correlated" || record.correlationId > 0uL, "resolved evidence lacks correlation")
+            if (expectation != null) {
+                val awaiting = record.state as? OccurrenceState.AwaitingTerminal
+                    ?: throw HotSpotProtocolException("terminal preceded original event")
+                HotSpotNegotiatedWire.validateTerminalOccurrence(
+                    row.objectValue.objectField("evidence"),
+                    evidence,
+                    awaiting.identity,
+                    expectation,
+                )
+                record.state = OccurrenceState.Paired(awaiting.identity)
             }
             when (evidence.attribution) {
                 "event_correlated" -> resolved++
