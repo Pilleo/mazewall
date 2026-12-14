@@ -16,6 +16,7 @@ import io.mazewall.platform.native.InstallationState
 import io.mazewall.platform.native.InvocationId
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.native.LiveAbsentReason
+import io.mazewall.platform.native.LiveArgumentMatch
 import io.mazewall.platform.native.LiveBinding
 import io.mazewall.platform.native.LiveCompletion
 import io.mazewall.platform.native.LiveFailure
@@ -23,6 +24,7 @@ import io.mazewall.platform.native.LiveFailureReason
 import io.mazewall.platform.native.LiveFailureStatus
 import io.mazewall.platform.native.LiveFrame
 import io.mazewall.platform.native.LiveIncompleteReason
+import io.mazewall.platform.native.LiveMatchArguments
 import io.mazewall.platform.native.LivePendingReason
 import io.mazewall.platform.native.LiveRead
 import io.mazewall.platform.native.LiveSetup
@@ -30,6 +32,7 @@ import io.mazewall.platform.native.LiveSnapshot
 import io.mazewall.platform.native.LiveStaleReason
 import io.mazewall.platform.native.LiveUnsupportedReason
 import io.mazewall.platform.native.MethodToken
+import io.mazewall.platform.native.NativeStackArgumentMatcher
 import io.mazewall.platform.native.NativeStackContexts
 import io.mazewall.platform.native.ProcessCookie
 import io.mazewall.platform.native.ProcessIdentity
@@ -91,6 +94,10 @@ private const val STATUS_UNSUPPORTED = 5
 private const val STATUS_INVALID_ARGUMENT = 6
 private const val STATUS_EXHAUSTED = 7
 private const val STATUS_INTERNAL_FAILURE = 8
+
+private const val MATCH_STATUS_UNAVAILABLE = 0
+private const val MATCH_STATUS_MATCH = 1
+private const val MATCH_STATUS_MALFORMED = 2
 
 private const val REASON_NONE = 0
 private const val REASON_NO_TASK = 1
@@ -187,11 +194,30 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("binding_mask"),
         JAVA_INT.withName("reserved"),
     )
+    val matchRequest: StructLayout = MemoryLayout.structLayout(
+        request.withName("request"),
+        JAVA_LONG.withName("expected_publication"),
+        JAVA_INT.withName("kind"),
+        JAVA_INT.withName("flags_bits"),
+        JAVA_INT.withName("mode_bits"),
+        JAVA_INT.withName("dirfd_bits"),
+        JAVA_LONG.withName("path_bits"),
+        JAVA_LONG.withName("reserved"),
+    )
+    private val rawMatchResult: StructLayout = MemoryLayout.structLayout(
+        JAVA_INT.withName("abi_version"),
+        JAVA_INT.withName("struct_bytes"),
+        JAVA_INT.withName("status"),
+        JAVA_INT.withName("reserved"),
+    )
+    val matchResult: StructLayout = rawMatchResult.withByteAlignment(JAVA_LONG.byteAlignment())
 
     val requestBytes = request.byteSize().toInt()
     val snapshotBytes = snapshot.byteSize().toInt()
     val receiptBytes = receipt.byteSize().toInt()
     val infoBytes = info.byteSize().toInt()
+    val matchRequestBytes = matchRequest.byteSize().toInt()
+    val matchResultBytes = matchResult.byteSize().toInt()
     val alignment = info.byteAlignment()
     val versionOffset = info.byteOffset(groupElement("abi_version"))
     val bytesOffset = info.byteOffset(groupElement("struct_bytes"))
@@ -253,6 +279,15 @@ internal object LiveStackLayouts {
     val infoFrames = info.byteOffset(groupElement("max_frames"))
     val infoBindings = info.byteOffset(groupElement("binding_mask"))
     val infoReserved = info.byteOffset(groupElement("reserved"))
+
+    val matchRequestExpectedPublication = matchRequest.byteOffset(groupElement("expected_publication"))
+    val matchRequestKind = matchRequest.byteOffset(groupElement("kind"))
+    val matchRequestFlagsBits = matchRequest.byteOffset(groupElement("flags_bits"))
+    val matchRequestModeBits = matchRequest.byteOffset(groupElement("mode_bits"))
+    val matchRequestDirfdBits = matchRequest.byteOffset(groupElement("dirfd_bits"))
+    val matchRequestPathBits = matchRequest.byteOffset(groupElement("path_bits"))
+    val matchRequestReserved = matchRequest.byteOffset(groupElement("reserved"))
+    val matchResultReserved = matchResult.byteOffset(groupElement("reserved"))
 }
 
 internal interface LiveStackBridge {
@@ -277,7 +312,8 @@ internal class RealNativeStackContexts private constructor(
     private val bridge: LiveStackBridge,
     private val bindingMask: Int,
     private val afterValidated: (Int) -> Unit,
-) : NativeStackContexts {
+) : NativeStackContexts,
+    NativeStackArgumentMatcher {
     private constructor(binding: Binding, runtime: RuntimeSnapshot, process: ProcessIdentity, bridge: LiveStackBridge, bindingMask: Int) :
         this(binding, runtime, process, bridge, bindingMask, noAfterValidated)
 
@@ -333,6 +369,7 @@ internal class RealNativeStackContexts private constructor(
         val info: MethodHandle,
         val lifecycle: MethodHandle,
         val copy: MethodHandle,
+        val matchArguments: MethodHandle?,
     )
 
     private data class Receipt(
@@ -518,22 +555,65 @@ internal class RealNativeStackContexts private constructor(
             tid: Tid? = null,
             invocation: InvocationId? = null,
         ): MemorySegment =
-        arena.allocate(LiveStackLayouts.request).also { request ->
-        request.fill(0)
-        request.set(JAVA_INT, LiveStackLayouts.requestVersion, LIVE_ABI_VERSION)
-        request.set(JAVA_INT, LiveStackLayouts.requestSize, LiveStackLayouts.requestBytes)
-        request.set(JAVA_INT, LiveStackLayouts.requestOperation, operation.wire)
-        request.set(JAVA_LONG, LiveStackLayouts.requestCookie, process.cookie.value.toLong())
-        request.set(JAVA_LONG, LiveStackLayouts.requestStartTicks, process.startTicks.value.toLong())
-        request.set(JAVA_LONG, LiveStackLayouts.requestInstallation, owner?.installation?.value ?: 0)
-        request.set(JAVA_LONG, LiveStackLayouts.requestWorker, worker?.worker?.value ?: 0)
-        request.set(JAVA_LONG, LiveStackLayouts.requestTask, task?.task?.value ?: 0)
-        request.set(JAVA_LONG, LiveStackLayouts.requestGeneration, generation?.value ?: worker?.enrollment?.generation?.value ?: 0)
-        request.set(JAVA_LONG, LiveStackLayouts.requestInvocation, invocation?.value ?: 0)
-        request.set(JAVA_INT, LiveStackLayouts.requestPid, process.pid.value)
-        request.set(JAVA_INT, LiveStackLayouts.requestTid, tid?.value ?: worker?.tid?.value ?: 0)
-        request.set(JAVA_INT, LiveStackLayouts.requestCapacity, capacity?.value ?: 0)
-    }
+            arena.allocate(LiveStackLayouts.request).also { request ->
+                writeRequestFields(request, process, operation, owner, worker, task, capacity, generation, tid, invocation)
+            }
+
+        fun matchRequest(
+            process: ProcessIdentity,
+            arena: Arena,
+            task: TaskLease,
+            snapshot: LiveSnapshot,
+            arguments: LiveMatchArguments,
+        ): MemorySegment =
+            arena.allocate(LiveStackLayouts.matchRequest).also { request ->
+                writeRequestFields(
+                    target = request,
+                    process = process,
+                    operation = Operation.Copy,
+                    owner = task.worker.owner,
+                    worker = task.worker,
+                    task = task,
+                    invocation = snapshot.invocation,
+                )
+                request.set(JAVA_LONG, LiveStackLayouts.matchRequestExpectedPublication, snapshot.publication.value)
+                arguments.encode { kind, dirfdBits, pathBits, flagsBits, modeBits ->
+                    request.set(JAVA_INT, LiveStackLayouts.matchRequestKind, kind)
+                    request.set(JAVA_INT, LiveStackLayouts.matchRequestFlagsBits, flagsBits)
+                    request.set(JAVA_INT, LiveStackLayouts.matchRequestModeBits, modeBits)
+                    request.set(JAVA_INT, LiveStackLayouts.matchRequestDirfdBits, dirfdBits)
+                    request.set(JAVA_LONG, LiveStackLayouts.matchRequestPathBits, pathBits)
+                }
+                request.set(JAVA_LONG, LiveStackLayouts.matchRequestReserved, 0L)
+            }
+
+        private fun writeRequestFields(
+            target: MemorySegment,
+            process: ProcessIdentity,
+            operation: Operation,
+            owner: InstallationOwner?,
+            worker: WorkerOwner? = null,
+            task: TaskLease? = null,
+            capacity: WorkerCapacity? = null,
+            generation: CodeGeneration? = null,
+            tid: Tid? = null,
+            invocation: InvocationId? = null,
+        ) {
+            target.fill(0)
+            target.set(JAVA_INT, LiveStackLayouts.requestVersion, LIVE_ABI_VERSION)
+            target.set(JAVA_INT, LiveStackLayouts.requestSize, LiveStackLayouts.requestBytes)
+            target.set(JAVA_INT, LiveStackLayouts.requestOperation, operation.wire)
+            target.set(JAVA_LONG, LiveStackLayouts.requestCookie, process.cookie.value.toLong())
+            target.set(JAVA_LONG, LiveStackLayouts.requestStartTicks, process.startTicks.value.toLong())
+            target.set(JAVA_LONG, LiveStackLayouts.requestInstallation, owner?.installation?.value ?: 0)
+            target.set(JAVA_LONG, LiveStackLayouts.requestWorker, worker?.worker?.value ?: 0)
+            target.set(JAVA_LONG, LiveStackLayouts.requestTask, task?.task?.value ?: 0)
+            target.set(JAVA_LONG, LiveStackLayouts.requestGeneration, generation?.value ?: worker?.enrollment?.generation?.value ?: 0)
+            target.set(JAVA_LONG, LiveStackLayouts.requestInvocation, invocation?.value ?: 0)
+            target.set(JAVA_INT, LiveStackLayouts.requestPid, process.pid.value)
+            target.set(JAVA_INT, LiveStackLayouts.requestTid, tid?.value ?: worker?.tid?.value ?: 0)
+            target.set(JAVA_INT, LiveStackLayouts.requestCapacity, capacity?.value ?: 0)
+        }
 
         fun validate(
             output: MemorySegment,
@@ -720,6 +800,52 @@ internal class RealNativeStackContexts private constructor(
             LiveRead.Incomplete(LiveIncompleteReason.MalformedNativeResult)
         } finally {
             Reference.reachabilityFence(retained)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    override fun matchArguments(
+        task: TaskLease,
+        snapshot: LiveSnapshot,
+        arguments: LiveMatchArguments,
+    ): LiveArgumentMatch {
+        val requiredBit = if (arguments.binding == LiveBinding.Open0) OPEN0_BINDING else OPENAT0_BINDING
+        val poisoned = corruption.get()
+        val handle = binding.matchArguments
+        return when {
+            snapshot.task !== task || snapshot.binding != arguments.binding || !owns(task.worker.owner) ->
+                LiveArgumentMatch.Unavailable
+            (bindingMask and requiredBit) == 0 -> LiveArgumentMatch.Unsupported
+            poisoned != null -> LiveArgumentMatch.Corrupt(poisoned.failure)
+            handle == null -> LiveArgumentMatch.Unsupported
+            else -> {
+                val retained = binding
+                var interrupted = Thread.currentThread().isInterrupted
+                try {
+                    Arena.ofConfined().use { arena ->
+                        val request = LifecycleCodec.matchRequest(process, arena, task, snapshot, arguments)
+                        val input = request.toArray(JAVA_INT)
+                        val output = arena.allocate(LiveStackLayouts.matchResult)
+                        val raw = SyscallInvoker.liveBufferStatus(
+                            handle,
+                            request,
+                            LiveStackLayouts.matchRequestBytes,
+                            output,
+                            LiveStackLayouts.matchResultBytes,
+                        )
+                        nativeCheck(input.contentEquals(request.toArray(JAVA_INT)))
+                        decodeMatchStatus(output, raw)
+                    }
+                } catch (failure: InterruptedException) {
+                    interrupted = true
+                    LiveArgumentMatch.Corrupt(poison(task.worker.owner, failure).failure)
+                } catch (failure: Exception) {
+                    LiveArgumentMatch.Corrupt(poison(task.worker.owner, failure).failure)
+                } finally {
+                    Reference.reachabilityFence(retained)
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+            }
         }
     }
 
@@ -1011,7 +1137,8 @@ internal class RealNativeStackContexts private constructor(
             val descriptor = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT)
             val lifecycle = linker.downcallHandle(lookup.find("mazewall_live_lifecycle_v1").orElseThrow(), descriptor)
             val copy = linker.downcallHandle(lookup.find("mazewall_live_copy_v1").orElseThrow(), descriptor)
-            val binding = Binding(arena, lookup, info, lifecycle, copy)
+            val matchArguments = resolveOptionalMatchHandle(lookup) { symbol, fnDescriptor -> linker.downcallHandle(symbol, fnDescriptor) }
+            val binding = Binding(arena, lookup, info, lifecycle, copy, matchArguments)
             val mask = identity.routeSubset().fold(0) { bits, route -> bits or if (route == OPEN_ROUTE) OPEN0_BINDING else OPENAT0_BINDING }
             readInfo(binding, process, mask)
             return RealNativeStackContexts(binding, runtime, process, JniBridge, mask)
@@ -1083,6 +1210,15 @@ internal class RealNativeStackContexts private constructor(
             }
         }
 
+        internal fun resolveOptionalMatchHandle(
+            lookup: SymbolLookup,
+            bind: (MemorySegment, FunctionDescriptor) -> MethodHandle,
+        ): MethodHandle? =
+            lookup
+                .find("mazewall_live_match_arguments_v1")
+                .map { symbol -> bind(symbol, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT)) }
+                .orElse(null)
+
         private fun deploymentProcess(tuple: LongArray): ProcessIdentity {
             nativeCheck(tuple.size == PROCESS_TUPLE_SIZE && tuple[COOKIE_INDEX] != 0L && tuple[START_TICKS_INDEX] != 0L && tuple[PID_INDEX] in 1..Int.MAX_VALUE.toLong())
             return ProcessIdentity(Pid(tuple[PID_INDEX].toInt()), ProcessCookie(tuple[COOKIE_INDEX].toULong()), ProcessStartTicks(tuple[START_TICKS_INDEX].toULong()))
@@ -1142,6 +1278,20 @@ internal class RealNativeStackContexts private constructor(
                     output.get(JAVA_INT, LiveStackLayouts.statusOffset) == raw,
             )
             return output.get(JAVA_INT, LiveStackLayouts.reasonOffset)
+        }
+
+        private fun decodeMatchStatus(
+            output: MemorySegment,
+            raw: Int,
+        ): LiveArgumentMatch {
+            val reserved = header(output, LiveStackLayouts.matchResultBytes, raw)
+            nativeCheck(reserved == 0 && output.get(JAVA_INT, LiveStackLayouts.matchResultReserved) == 0)
+            return when (raw) {
+                MATCH_STATUS_MATCH -> LiveArgumentMatch.Match
+                MATCH_STATUS_UNAVAILABLE -> LiveArgumentMatch.Unavailable
+                MATCH_STATUS_MALFORMED -> throw MalformedResult()
+                else -> throw MalformedResult()
+            }
         }
 
         private fun zeroPayload(output: MemorySegment) {

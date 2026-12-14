@@ -115,6 +115,65 @@ internal object UnsupportedNativeStackContexts : NativeStackContexts {
     ): LiveRead = LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
 }
 
+internal sealed class LiveMatchArguments {
+    internal abstract val binding: LiveBinding
+
+    internal abstract fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R
+
+    final override fun toString(): String = "${javaClass.simpleName}(redacted)"
+
+    internal class Open0(
+        private val pathBits: Long,
+        private val flagsBits: Int,
+        private val modeBits: Int,
+    ) : LiveMatchArguments() {
+        override val binding: LiveBinding get() = LiveBinding.Open0
+
+        override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(1, 0, pathBits, flagsBits, modeBits)
+    }
+
+    internal class Openat0(
+        private val dirfdBits: Int,
+        private val pathBits: Long,
+        private val flagsBits: Int,
+        private val modeBits: Int,
+    ) : LiveMatchArguments() {
+        override val binding: LiveBinding get() = LiveBinding.Openat0
+
+        override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(2, dirfdBits, pathBits, flagsBits, modeBits)
+    }
+}
+
+internal sealed interface LiveArgumentMatch {
+    data object Match : LiveArgumentMatch
+
+    data object Unavailable : LiveArgumentMatch
+
+    data object Unsupported : LiveArgumentMatch
+
+    data class Corrupt(
+        val failure: LiveFailure,
+    ) : LiveArgumentMatch
+}
+
+internal interface NativeStackArgumentMatcher {
+    fun matchArguments(
+        task: TaskLease,
+        snapshot: LiveSnapshot,
+        arguments: LiveMatchArguments,
+    ): LiveArgumentMatch
+}
+
+internal fun matchLiveArguments(
+    task: TaskLease,
+    snapshot: LiveSnapshot,
+    arguments: LiveMatchArguments,
+): LiveArgumentMatch {
+    if (snapshot.task !== task || snapshot.binding != arguments.binding) return LiveArgumentMatch.Unavailable
+    val matcher = task.worker.owner.capability as? NativeStackArgumentMatcher ?: return LiveArgumentMatch.Unsupported
+    return matcher.matchArguments(task, snapshot, arguments)
+}
+
 internal fun NativeEngine.stackContextsOrUnsupported(): NativeStackContexts = (this as? NativeStackContextProvider)?.stackContexts ?: UnsupportedNativeStackContexts
 
 // Incarnation values are native uint64 bits, not members of the semantic ID allocator.

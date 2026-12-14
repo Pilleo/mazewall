@@ -88,6 +88,7 @@ val compileCAbiOracle =
         val includeDir = rootProject.layout.projectDirectory.dir("profiler/native/include")
         inputs.file(sourceFile)
         inputs.file(includeDir.file("live_stack_context_abi.h"))
+        inputs.file(includeDir.file("live_stack_match_abi.h"))
         inputs.property(
             "preprocessedHostAbiFingerprint",
             providers.of(io.mazewall.build.CAbiOracleFingerprint::class.java) {
