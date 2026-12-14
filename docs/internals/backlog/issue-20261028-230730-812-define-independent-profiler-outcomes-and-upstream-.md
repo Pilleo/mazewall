@@ -9,7 +9,7 @@ target_modules: []
 target_files:
   - "profiler/HOTSPOT_AGENTLESS.md"
 target_symbols: []
-open_questions: true
+open_questions: false
 updated: "2026-12-14"
 ---
 
@@ -40,10 +40,8 @@ native run or external-release status is inferred by this review.
 
 ---
 
-## Open Decision (Keep/Split vs. Retire)
+## Current Status
 
-1. Fix broken Go overlay tests (`HS-02`) + `HS-01` and split `profiler/hotspot-agentless` into an independently owned repo (deleting the duplicate `profiler/experiments/hotspot-agentless/` tree), OR freeze/retire it in favor of rootless CI profiling + `BobYamlExporter`?
-
-- **Upstream disposition update (2026-12-14):** Both external upstream submissions opened during profiler work are now closed — `golang/vulndb#6827` (closed as superseded after upstream fixed `GO-2026-5064`/`5338`/`5622`/`6791`) and `kubescape/storage#455` (closed `not planned`; its `IgnoreRule` sync landed in `#473`, and the `Pilleo/storage` fork is retired as an upstream target). See [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md). No pending external upstream commitment blocks retiring or splitting `profiler/hotspot-agentless`.
+`profiler/hotspot-agentless` is retained per Track 4.1 (`STABILITY.md:31`) distinct from `BobYamlExporter`. Both external upstream submissions opened during profiler work are now closed — `golang/vulndb#6827` (closed as superseded after upstream fixed `GO-2026-5064`/`5338`/`5622`/`6791`) and `kubescape/storage#455` (closed `not planned`; its `IgnoreRule` sync landed in `#473`, and the `Pilleo/storage` fork is retired as an upstream target). See [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md). Remaining work is codifying the observational baseline (`400/400` ops, `380/400` useful routes, `coverage.complete=false`, `policyEligibility=false`), stop criteria (`issue-042`), and the full 25-patch overlay inventory with owners/upstream-disposition/freeze-budget in `profiler/HOTSPOT_AGENTLESS.md` and `profiler/hotspot-agentless/patches/README.md`.
 
 <!-- id: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-  file: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md -->

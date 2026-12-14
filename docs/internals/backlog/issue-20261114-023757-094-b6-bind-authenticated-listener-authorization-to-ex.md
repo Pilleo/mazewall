@@ -1,7 +1,7 @@
 ---
 title: "B6 bind authenticated listener authorization to exact Live worker task"
 severity: "HIGH"
-status: "blocked"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -54,9 +54,8 @@ target_symbols:
   - "ArchitectureTest"
   - "TraceeMemoryReader"
   - "TraceeMemoryReaderTest"
-open_questions: true
-blocked_by:
-  - "issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no"
+open_questions: false
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: B6 bind authenticated listener authorization to exact Live worker task
@@ -82,7 +81,7 @@ The authority chain follows the original `OwnedDomain` through `ContainedExecuto
 
 ## Current Status
 
-Stage 1 authenticated listener framing landed (`LiveListenerHandler.kt`); Stage 2 `ADDFD`/`CONTINUE` authorization routes remain `blocked` on `issue-20261103-085251-359`.
+Stage 1 authenticated listener framing landed (`LiveListenerHandler.kt`); Stage 2 `ADDFD+SEND` authorization routes (strictly no `CONTINUE`, per `live-stack-scoping.md:111,533`) remain `open` for Stage 2 implementation.
 
 <!-- id: issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex  file: issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md -->
 

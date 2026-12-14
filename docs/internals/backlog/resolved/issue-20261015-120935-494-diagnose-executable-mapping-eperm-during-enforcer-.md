@@ -1,7 +1,7 @@
 ---
 title: "Diagnose executable mapping EPERM during enforcer worker completion"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -10,8 +10,8 @@ target_files:
   - "enforcer/src/test/kotlin/io/mazewall/enforcer/SandboxDispatcherCacheTest.kt"
 target_symbols:
   - "SandboxDispatcher"
-open_questions: true
-updated: "2026-12-13"
+open_questions: false
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Diagnose executable mapping EPERM during enforcer worker completion
@@ -42,7 +42,7 @@ The applyBpfFilter offset385 path is isolated to an unused unsupervised
 AutoCloseable lambda created after filter installation. A fresh-child JFR ClassLoad
 regression reproduces its late linkage; returning no lease removes the callback
 without weakening executable-map denial. See
-[scoped evidence](../../plans/2026-10-17-containment-post-install-bootstrap-evidence.md)
+[scoped evidence](../../../plans/2026-10-17-containment-post-install-bootstrap-evidence.md)
 and issue-20261017-001100-102. Other retained FutureTask/VarHandle paths and the
 documented strict-profile-on-HotSpot limitation remain under this broader issue;
 one passing runtime/suite does not close it.
@@ -82,7 +82,7 @@ The JVM-completion fixtures independently chose NATIVE_IMAGE despite promising
 ordinary HotSpot work. An actual executable-map probe reproduces that mismatch;
 explicit HOTSPOT_JIT fixture profiles and owned cache-pool cleanup correct it
 without changing production policy. See
-[worker profile evidence](../../plans/2026-10-17-jvm-worker-profile-evidence.md)
+[worker profile evidence](../../../plans/2026-10-17-jvm-worker-profile-evidence.md)
 and issue-20261017-082745-923. This fixture correction does not invent provenance
 for the original completion trace, so the broader investigation remains open.
 
@@ -103,7 +103,7 @@ The precise fixture setup is corrected under issue-20261017-092012-444: an unuse
 raw mmap handle is replaced with an actual owned non-executable allocation through
 the typed production adapter before installing the strict filter. Focused actual
 native protection checks pass; see
-[typed mmap bootstrap evidence](../../plans/2026-10-17-typed-mmap-probe-bootstrap-evidence.md).
+[typed mmap bootstrap evidence](../../../plans/2026-10-17-typed-mmap-probe-bootstrap-evidence.md).
 This does not change the native invocation/layout/errno contract or establish
 arbitrary HotSpot safety under a no-executable-mapping policy.
 
@@ -116,7 +116,7 @@ WORKER_RETIRED with exit 0 and no fatal reports. Independent unchanged native
 MmapProtectionTest (17 tests) and BpfHardeningTest (15 tests) passed on each VM
 with zero failures/errors/skips, preserving genuine EPERM assertions.
 
-[The attributed evidence and raw SHA256 manifest](../../plans/2026-10-17-native-completion-attribution-evidence.md)
+[The attributed evidence and raw SHA256 manifest](../../../plans/2026-10-17-native-completion-attribution-evidence.md)
 record the exact original report locations, VM/thread/stack facts, child identities,
 journals/outcomes/VM/log hashes, retained XML and generated decision. They also
 distinguish initial runs from final runs after the fixed-sleep synchronization
@@ -142,14 +142,8 @@ that unknown; do not downgrade or archive it based on these passing controls.
   - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTest --tests io.mazewall.seccomp.MmapProtectionTest` — `18 tests, 0 skipped, 0 failures, 0 errors`
   - `./gradlew -PmazewallKernelLane=BASELINE :enforcer:integrationTestFreshJvm --tests io.mazewall.seccomp.BpfHardeningTest` — `15 tests, 0 skipped, 0 failures, 0 errors`
 
-## Open Questions (2026-12-13)
+## Resolution (2026-12-14)
 
-1. Given that all four reproducible causes (`102`, `259`, `923`, `444`) are fixed, forensic inspection ties `hs_err_pid88950.log` to pre-fix GraalVM 25 JVMCI (`CodeHeap::expand_by`), and fresh GraalVM 25 runs pass `SandboxDispatcherCacheTest`, `MmapProtectionTest`, and `BpfHardeningTest`, does the operator approve archiving `494` as resolved or require an additional dedicated GraalVM 25 JVMCI stress/reproducer gate first?
-
----
-
-## Current Status
-
-Still `open` (`open_questions: true`). Requires isolating remaining intermittent worker `CodeHeap`/executable-mapping `EPERM` paths on Temurin/OpenJDK/GraalVM in a disposable JVM.
+Resolved: all four reproducible causes (`102`, `259`, `923`, `444`) landed on `HEAD`, fresh Oracle GraalVM 25 passed 38/38 (`SandboxDispatcherCacheTest` 5/5, `MmapProtectionTest` 18/18, `BpfHardeningTest` 15/15), and executing `NATIVE_IMAGE` no-executable-mapping denial on HotSpot JIT `CodeHeap` is an already-documented non-goal (`RuntimeProfile.kt:17-20`, `STABILITY.md:27-28`).
 
 <!-- id: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-  file: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-.md -->

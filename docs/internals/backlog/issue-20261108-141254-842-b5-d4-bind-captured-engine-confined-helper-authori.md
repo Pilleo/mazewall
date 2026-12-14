@@ -1,7 +1,7 @@
 ---
 title: "B5 D4 bind captured-engine confined helper authority"
 severity: "HIGH"
-status: "blocked"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -12,8 +12,7 @@ target_files:
 target_symbols:
   - "OwnedStackScopingBootstrap"
 open_questions: false
-blocked_by:
-  - "issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: B5 D4 bind captured-engine confined helper authority
@@ -98,7 +97,7 @@ Root accepted `ACCEPT_SCOPED_HISTORY_ONLY_HELPER_RETIREMENT_WITH_SYNTHETIC_LIMIT
 
 ## D4 worker/task lifecycle cross-reference — 2026-11-14
 
-The bounded structural lifecycle acceptance is recorded under primary [issue 885](issue-20261108-113622-885-b5-d4-bind-owned-worker-task-lifecycle-and-guarded.md) with [portable evidence](../evidence/tier-e-b5-worker-task-lifecycle-20261114.md). Issue 842 remains the separate captured-helper authority, custody and native/helper qualification dependency; it stays open and all Needed entries remain unchanged. B6 remains closed.
+The bounded structural lifecycle acceptance is recorded under primary [issue 885](resolved/issue-20261108-113622-885-b5-d4-bind-owned-worker-task-lifecycle-and-guarded.md) with [portable evidence](../evidence/tier-e-b5-worker-task-lifecycle-20261114.md). Issue 842 remains the separate captured-helper authority, custody and native/helper qualification dependency; it stays open and all Needed entries remain unchanged. B6 remains closed.
 
 
 ## Packaged helper: bounded private flow checkpoint — 2026-11-14

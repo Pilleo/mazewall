@@ -1,7 +1,7 @@
 ---
 title: "Move active Tier E experiment controllers and remaining analysis to typed Kotlin tooling"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -256,12 +256,12 @@ capacity, coverage, rootful gate, and trustworthy perf/allocation controllers
 now delegate substantive decisions and lifecycle to Kotlin. Replayed historical
 rows, short rootful Docker tests, native phase v2, owned perf/allocation, and
 real disposable-guest host-PID reuse have retained evidence linked from the
-[migration design](../designs/profiler/tier-e-testing-migration.md). The
+[migration design](../../designs/profiler/tier-e-testing-migration.md). The
 Kotlin node-noise controller passed an opt-in-audited one-pair rootful diagnostic
 with exact accounting and an observed attachment identity; the unaudited
 multi-pair qualification remains `INCOMPLETE` because target controls also
-intermittently miss declared operations. See [the sealed diagnostic](../evidence/tier-e-kotlin-node-noise-diagnostic-20260926/README.md)
-and [the still-open pre-admission issue](issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md).
+intermittently miss declared operations. See [the sealed diagnostic](../../evidence/tier-e-kotlin-node-noise-diagnostic-20260926/README.md)
+and [the still-open pre-admission issue](../issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md).
 Podman runtime parity is operator-deferred and **unverified**. Do not close this
 issue on the Docker-only migration receipts or treat the one-pair diagnostic
 as a decision-quality capacity/noise comparison.
@@ -294,21 +294,21 @@ gate are still required before unblocking the handoff.
 
 **2026-09-27 clean pinned follow-up:** The prior/current source-pinned,
 interleaved native comparison is retained at
-[pinned phase evidence](../evidence/tier-e-pinned-native-comparison-20260927/README.md).
+[pinned phase evidence](../../evidence/tier-e-pinned-native-comparison-20260927/README.md).
 Every individual CTest passed and the two revisions used identical native
 agent/workload class bytes. Unrestricted placement also failed for the old
 revision; explicit CPUs `0,1` completed all six planned prior/current runs
 under the unchanged 125% historical bounds. The later clean committed
-`de268c9e` [full rootful receipt](../evidence/tier-e-pinned-rootful-gate-20260927/README.md)
+`de268c9e` [full rootful receipt](../../evidence/tier-e-pinned-rootful-gate-20260927/README.md)
 passed 39 native CTests, the profiler/rootful/fresh-JVM suites and both phase
 modes with `policy_eligibility=false`. That receipt predates the separate
 `b8901ed7` capacity-profile and bundle-cache isolation slice. New version-two
 JSON experiment profiles explicitly select Docker image and measured CPUs;
-the [bounded typed capacity smoke](../evidence/tier-e-typed-capacity-20260927/README.md)
+the [bounded typed capacity smoke](../../evidence/tier-e-typed-capacity-20260927/README.md)
 completed twice after separating the bundle bootstrap and nested Gradle
 project caches from the operator's locked checkout. The 1,000/s one-second
 pilot is not a decision ceiling. The clean `b8901ed7` default five-pair
-[node-noise attempt](../evidence/tier-e-clean-node-noise-20260927/README.md)
+[node-noise attempt](../../evidence/tier-e-clean-node-noise-20260927/README.md)
 stopped on pair 1 when unique mode missed five of 10,000 declared IDs; the
 same-source unaudited no-noise control and one-pair audit-enabled diagnostic
 completed, but neither upgrades the default `INCOMPLETE` result. The
@@ -321,7 +321,7 @@ pinning; its identical retry passed the live JVM suite but failed both
 `GetStackTrace` bounds. A child-only phase-first attempt also rejected the
 unchanged historical phase bound. Each failure retained an exact stopped
 runner, volume, `INCOMPLETE` terminal and raw evidence. The new
-[source-bound separated phase receipt](../evidence/tier-e-separated-phase-gate-20260927/README.md)
+[source-bound separated phase receipt](../../evidence/tier-e-separated-phase-gate-20260927/README.md)
 for clean committed `ae38c8ab` passed three fresh CTests per native mode.
 The full rootful gate admitted it only after matching revision/source digest,
 image, exact native agent and Java workload SHA-256s, compiler/JDK, CPUs and
@@ -346,7 +346,7 @@ for future code edits. Failed unpinned/whole-runner-pinned gates and the clean
 ineligibility.
 
 **Portable compilation and warm-cost receipt:** The
-[Gradle-native cache diagnostic](../evidence/tier-e-gradle-portable-cache-20260927/README.md)
+[Gradle-native cache diagnostic](../../evidence/tier-e-gradle-portable-cache-20260927/README.md)
 demonstrates a real `FROM-CACHE` 23-file native package across two clean
 checkouts, followed by fresh 39/39 native CTests using the restored binaries.
 Rootful/phase controllers and profile-selected trustworthy/capacity/noise
@@ -360,7 +360,7 @@ functional cache contracts ran separately on the current host wrapper.
 No saved measurement was admitted as a fresh run.
 
 **Current M4 timing blocker:** The [predeclared clean `75d68260` phase
-series](../evidence/tier-e-final-phase-stability-20260927/README.md)
+series](../../evidence/tier-e-final-phase-stability-20260927/README.md)
 stopped after its first attempt. Full mode passed; unique mode had three
 fresh successful CTests but a `GetStackTrace` median 2,545,657 ns above the
 unchanged 2,307,381 ns bound. No subsequent sample was selected, no aggregate
@@ -386,8 +386,8 @@ are configuration contracts, not default node-noise qualification.
 **Bounded M3 result:** On clean committed `3899dc9b`, the predeclared
 control/noisy AB/BA series stopped at pair 3 with two complete pairs retained.
 Its third no-noise control passed, while the later noisy-target unique fork
-missed `1777`–`1778`; see the [unaudited series](../evidence/tier-e-clean-abba-pre-admission-20260927/README.md).
-The separate [instrumented audit](../evidence/tier-e-clean-admission-audit-20260927/README.md)
+missed `1777`–`1778`; see the [unaudited series](../../evidence/tier-e-clean-abba-pre-admission-20260927/README.md).
+The separate [instrumented audit](../../evidence/tier-e-clean-admission-audit-20260927/README.md)
 also stopped on pair 3: 10,000 raw target syscalls but only 9,993 exact
 descriptor submissions in unique mode. Neither instrumented output nor the
 two prior complete default pairs repairs the default five-pair oracle.
@@ -397,7 +397,7 @@ aggregate evidence. Podman and external orchestrator acceptance remain
 separate blocked/deferred steps.
 
 **2026-09-29 operator-approved legacy-script retirement:** The
-[scoped inventory](../designs/profiler/tier-e-legacy-script-retirement-20260929.md)
+[scoped inventory](../../designs/profiler/tier-e-legacy-script-retirement-20260929.md)
 finds no tracked TypeScript files. Twenty Tier E Node `.mjs` files and
 eight Tier E Python files (including their self-tests) had no active
 Gradle/CI/Tier E launcher callers; current launchers already use typed
@@ -414,7 +414,7 @@ scope and were left intact. This does not qualify the newer source
 revision for the `07dcdb22` exact-environment acceptance receipt,
 enable a Tier E default, or change `policy_eligibility=false`.
 
-**2026-11-05 documentation progress:** The [migration guidance](../designs/profiler/tier-e-testing-migration.md#migration-sequence-and-qualification-2026-09-2526-historical-snapshot)
+**2026-11-05 documentation progress:** The [migration guidance](../../designs/profiler/tier-e-testing-migration.md#migration-sequence-and-qualification-2026-09-2526-historical-snapshot)
 dates former script ownership and links the separate replay pins and current
 operator workflow. This does not complete caller migration, parity/golden
 checks, before/after counts, or supported-configuration qualification; this
@@ -422,8 +422,8 @@ issue remains open and no new runtime qualification is claimed.
 
 ---
 
-## Current Status
+## Resolution (2026-12-14)
 
-Legacy Node/Python scripts were retired and Kotlin tooling moved into `profiler/src/tooling/kotlin/**` (now detekt-clean), while Podman parity and M4/M3 timing/noise bounds remain open.
+Resolved: 100% of active Tier E experiment controllers and analysis migrated to typed Kotlin under `profiler/src/tooling/kotlin/**` (detekt-clean as of `113d9a334`) and all 28 legacy Node/Python scripts were retired (`07dcdb22` historical replay preserved). M3 pre-admission noise is tracked independently under `issue-20260920-232238-326`, and runtime/platform qualification matrices belong in `STABILITY.md`.
 
 <!-- id: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema  file: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema.md -->

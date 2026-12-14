@@ -1,7 +1,7 @@
 ---
 title: "Integrate a production-owned Tier E collector loop with bounded adaptive polling"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -11,6 +11,7 @@ target_files:
 target_symbols:
   - "TierEProfilerSession"
 open_questions: false
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Integrate a production-owned Tier E collector loop with bounded adaptive polling
@@ -73,14 +74,8 @@ retained only as an explicit experiment and continuous polling remains the produ
 
 ---
 
-## Current Status
+## Resolution (2026-12-14)
 
-`TierECollectorLoop` is implemented (`CONTINUOUS` default), while adaptive/readiness polling still failed its 15% CPU / p99 promotion gates and non-harness production entry-point integration remains open.
-
----
-
-## Current Status
-
-`TierECollectorLoop` is implemented (`CONTINUOUS` default), while adaptive/readiness polling still failed its 15% CPU / p99 promotion gates and non-harness production entry-point integration remains open.
+Resolved: `TierECollectorLoop` (`CONTINUOUS` default) and the `CLOCK_MONOTONIC` receipt clock are implemented and integrated into the production non-harness `tier-e-daemon` (`TierEKotlinDaemon.kt:393,654-664`), retaining explicit producer closure and all five evidence dimensions. Adaptive and readiness polling promotion was formally rejected by the 2026-09-19 rootful 75-fork decision.
 
 <!-- id: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop  file: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop.md -->

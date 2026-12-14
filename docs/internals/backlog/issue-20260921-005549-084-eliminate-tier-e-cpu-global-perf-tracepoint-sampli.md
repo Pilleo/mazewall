@@ -11,6 +11,7 @@ target_files:
 target_symbols:
   - "TierEbpfEngine"
 open_questions: false
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Eliminate Tier E CPU-global perf tracepoint sampling loss
@@ -66,12 +67,6 @@ causal conclusions. Keep this issue open and preserve fail-closed event accounti
 
 ## Current Status
 
-Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEKotlinDaemon.kt`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
-
----
-
-## Current Status
-
-Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEKotlinDaemon.kt`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
+Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEbpfEngine.kt:305-317`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
 
 <!-- id: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli  file: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md -->

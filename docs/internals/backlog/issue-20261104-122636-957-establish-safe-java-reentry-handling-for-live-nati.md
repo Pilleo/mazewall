@@ -14,7 +14,7 @@ target_files:
 target_symbols:
   - "InvocationScope"
 open_questions: false
-updated: "2026-12-13"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Establish safe Java reentry handling for live native open snapshots
@@ -248,6 +248,6 @@ serial-integration gate remain pending; this issue and all requirements stay ope
 
 ## Current Status
 
-Still `open` (`profiler/native/src/agent.cpp` merged via PR #601): mapped-library discrepancies (`libjimage`, `libmanagement`, `libsimdsort`, `libzip`) and pinned-JDK reentry/upcall qualification remain unresolved.
+Still `open` (`profiler/native/src/agent.cpp` merged via PR #601): `libjimage`/`libmanagement`/`libsimdsort`/`libzip` are already declared in `LiveStackBootstrap.java` and `live_distribution_manifest.cpp`; remaining scope is the written source-nonreach audit receipt, `LiveRetransformAgent.java`, and Needed #3 negative tests.
 
 <!-- id: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati  file: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md -->
