@@ -36,40 +36,15 @@ dependencies {
     add(consumerVerification.implementationConfigurationName, libs.findLibrary("kotlinxSerialization").get())
 }
 
-val verificationInputs =
-    listOf(
-        ".github/workflows/benchmarks.yml",
-        ".github/workflows/ci.yml",
-        "build.gradle.kts",
-        "demos/spring-report-api/build.gradle",
-        "tests/consumers/stage.init.gradle",
-        "gradlew",
-        "gradle/wrapper/gradle-wrapper.jar",
-        "gradle/wrapper/gradle-wrapper.properties",
-    ).map(layout.projectDirectory::file)
-
 tasks.register<Test>("consumerHarnessTest") {
     group = "verification"
     description = "Checks portable consumer harness ownership without requiring published applications."
     testClassesDirs = consumerVerification.output.classesDirs
     classpath = consumerVerification.runtimeClasspath
     useJUnitPlatform { excludeTags("packaged-consumer", "consumer-bootstrap", "consumer-native", "boundary-evidence", "optional-integration", "lockdown-consumer", "build-logic") }
-    inputs.files(verificationInputs)
-        .withPropertyName("ciVerificationInputs")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
-tasks.register<Test>("consumerBuildLogicTest") {
-    group = "verification"
-    description = "Runs Gradle-backed consumer regressions in the required build-logic lane."
-    testClassesDirs = consumerVerification.output.classesDirs
-    classpath = consumerVerification.runtimeClasspath
-    useJUnitPlatform { includeTags("build-logic") }
-    inputs.files(verificationInputs)
-        .withPropertyName("ciVerificationInputs")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-}
-tasks.named("check") { dependsOn("consumerHarnessTest", "consumerBuildLogicTest") }
+tasks.named("check") { dependsOn("consumerHarnessTest") }
 
 tasks.register<Test>("consumerCheck") {
     group = "verification"

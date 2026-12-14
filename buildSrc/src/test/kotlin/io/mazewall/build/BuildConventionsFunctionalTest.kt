@@ -15,6 +15,10 @@ class BuildConventionsFunctionalTest {
     @Test
     fun `conventions expose the shared JVM quality and publishing contract`() {
         Files.writeString(
+            projectDir.resolve("gradle.properties"),
+            "org.gradle.jvmargs=-Xms256m -XX:MaxRAMPercentage=12.0 -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED\n",
+        )
+        Files.writeString(
             projectDir.resolve("settings.gradle.kts"),
             """
             dependencyResolutionManagement {

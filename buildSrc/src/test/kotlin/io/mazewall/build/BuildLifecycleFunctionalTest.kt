@@ -79,11 +79,19 @@ class BuildLifecycleFunctionalTest {
         assertTrue(failure.buildResult.output.contains("repository 'MavenRepo' was added by build file"))
     }
 
-    private fun run(vararg arguments: String) =
-        GradleRunner
+    private fun run(vararg arguments: String): org.gradle.testkit.runner.BuildResult {
+        val gradleProperties = projectDir.resolve("gradle.properties")
+        if (!Files.exists(gradleProperties)) {
+            Files.writeString(
+                gradleProperties,
+                "org.gradle.jvmargs=-Xms256m -XX:MaxRAMPercentage=12.0 -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED\n",
+            )
+        }
+        return GradleRunner
             .create()
             .withProjectDir(projectDir.toFile())
             .withPluginClasspath()
             .withArguments(*arguments, "--stacktrace")
             .build()
+    }
 }

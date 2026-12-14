@@ -51,8 +51,7 @@ jobs:
                   sudo apt-get install -y build-essential cmake pkg-config clang llvm systemtap-sdt-dev
             - name: Build Existing Boundary Harness
               run: |
-                  python3 scripts/ci_resource_probe.py --output "$BOUNDARY_EVIDENCE/build-resources.json" -- \
-                      timeout --kill-after=30s 900s bash -euo pipefail -c '
+                  timeout --kill-after=30s 900s bash -euo pipefail -c '
                           modules=(platform enforcer profiler portals:runtime portals:worker portals:codegen integrations:koog demos:koog-contained-tool:service-api koog-denied-api demos:koog-contained-tool)
                           tasks=()
                           for module in "${modules[@]}"; do tasks+=(":$module:publishAllPublicationsToConsumerBaselineRepository"); done
@@ -84,8 +83,7 @@ jobs:
             - name: Run Benchmark
               run: |
                   cd "$BOUNDARY_EVIDENCE"
-                  python3 "$GITHUB_WORKSPACE/scripts/ci_resource_probe.py" --output native-resources.json -- \
-                      timeout --kill-after=30s 240s java -Xmx256m --enable-native-access=ALL-UNNAMED \
+                  timeout --kill-after=30s 240s java -Xmx256m --enable-native-access=ALL-UNNAMED \
                       "-Djava.io.tmpdir=$BOUNDARY_TMP" "-Dbenchmark.cache=$BOUNDARY_EVIDENCE/worker-cache" \
                       -cp "$BOUNDARY_LIB/*" io.mazewall.benchmark.BoundariesKt \
                       --samples 8 --size 1024 --pressure 4 --seconds 60 --concurrency 1 \

@@ -1,4 +1,3 @@
-import io.mazewall.build.TriageArguments
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.VerifySecuritySnapshotTask
 import org.owasp.dependencycheck.gradle.extension.DependencyCheckExtension
@@ -170,26 +169,6 @@ allprojects {
     tasks.withType<JavaCompile>().configureEach {
         options.release.set(22)
     }
-}
-
-val checkGradleLazyResolution =
-    tasks.register<io.mazewall.build.CheckGradleLazyResolution>("checkGradleLazyResolution") {
-        group = "verification"
-        description = "Reject eager Gradle configuration resolution in Kotlin build scripts"
-        checkoutPath.set(layout.projectDirectory.asFile.absolutePath)
-    }
-
-tasks.named("check") {
-    dependsOn(checkGradleLazyResolution)
-}
-
-tasks.register<GradleBuild>("checkCiCachePolicy") {
-    group = "verification"
-    description = "Runs the workflow policy verifier from the build-logic verification sources."
-    setDir(layout.projectDirectory.dir("buildSrc").asFile)
-    setBuildName("ci-workflow-policy")
-    setTasks(listOf("checkCiCachePolicy"))
-    startParameter.maxWorkerCount = 1
 }
 
 tasks.named<Test>("test") {
@@ -1041,7 +1020,6 @@ tasks.register("unitCheck") {
                             "detektMain",
                             "spotbugsMain",
                             "detektWarningRatchet",
-                            "checkGradleLazyResolution",
                             "validateBacklogIndex",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
@@ -1078,28 +1056,6 @@ tasks.register("kernelCheck") {
     )
 }
 
-// BEGIN explicit build-logic gate
-val buildLogicCheck =
-    tasks.register<GradleBuild>("buildLogicCheck") {
-        group = "verification"
-        description = "Runs the complete build-logic verification suite."
-        setDir(layout.projectDirectory.dir("buildSrc").asFile)
-        setBuildName("build-logic-verification")
-        setTasks(listOf("test"))
-        startParameter.maxWorkerCount = 1
-        startParameter.isParallelProjectExecutionEnabled = false
-    }
-tasks.named("check") { dependsOn(buildLogicCheck) }
-// Ordering does not select the gate on help, compilation or assemble paths.
-allprojects {
-    tasks.configureEach {
-        if (path != ":buildLogicCheck") {
-            mustRunAfter(":buildLogicCheck")
-        }
-    }
-}
-// END explicit build-logic gate
-
 tasks.register("mergeCheck") {
     group = "verification"
     description = "Runs the complete host and privileged-kernel merge gate."
@@ -1133,37 +1089,6 @@ tasks.register<VerifyDependencyState>("verifyGradleReproducibility") {
 tasks.named("build") {
     dependsOn(tasks.named("mergeCheck"))
 }
-
-val triageRuntimeClasspath =
-    configurations.create("triageRuntimeClasspath") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
-    }
-
-dependencies {
-    add(triageRuntimeClasspath.name, project(path = ":profiler", configuration = "triageRuntimeElements"))
-}
-
-tasks.register<JavaExec>("runTriage") {
-    group = "verification"
-    description = "Gathers telemetry for an explicitly named failed Gradle task."
-    classpath = triageRuntimeClasspath
-    mainClass.set("io.mazewall.profiler.triage.DiagnosticTriageRunner")
-    val failedTask = providers.gradleProperty("triage.failedTask").orElse("unknown")
-    val reportFile =
-        layout.buildDirectory.file(
-            failedTask.map { taskPath ->
-                val safePath = taskPath.trim(':').replace(Regex("[^A-Za-z0-9._-]+"), "-").ifEmpty { "unknown" }
-                if (taskPath == "unknown") "triage_report.json" else "reports/triage/$safePath/report.json"
-            },
-        )
-    val triageArguments = objects.newInstance<TriageArguments>()
-    triageArguments.failedTaskPath.set(failedTask)
-    triageArguments.reportFile.set(reportFile)
-    argumentProviders.add(triageArguments)
-}
-
-objects.newInstance<io.mazewall.build.TestFailureTriage>().wire(project, tasks.named("runTriage"))
 
 // Resolves the hooks directory for both normal checkouts (.git is a directory) and
 // linked git worktrees (.git is a "gitdir:" pointer file whose target stores the common

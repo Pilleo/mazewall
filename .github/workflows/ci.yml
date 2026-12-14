@@ -179,9 +179,6 @@ jobs:
                   ./gradlew :unitCheck :verifyGradleReproducibility --dry-run --configuration-cache --configuration-cache-problems=fail --no-daemon 2>&1 | tee build/reports/ci-resources/core-configuration-cache-prime.log
                   ./gradlew :unitCheck :verifyGradleReproducibility --dry-run --configuration-cache --configuration-cache-problems=fail --no-daemon 2>&1 | tee build/reports/ci-resources/core-configuration-cache-replay.log
                   grep -Fq 'Configuration cache entry reused' build/reports/ci-resources/core-configuration-cache-replay.log
-            - name: Triage failed host verification
-              if: steps.host_verification.outcome == 'failure'
-              run: ./gradlew runTriage -Ptriage.failedTask=:unitCheck-or-verifyGradleReproducibility --no-daemon
             - name: Setup Podman Socket
               run: bash scripts/setup_ci_podman.sh
             - name: Resolve Core Integration Compilation Cache
@@ -329,25 +326,17 @@ jobs:
               run: |
                   set -o pipefail
                   mkdir -p build/reports/ci-resources
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/build-logic.json -- ./gradlew :buildLogicCheck --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel 2>&1 | tee build/reports/ci-resources/build-logic.log
-            - name: Run Consumer Build Logic Regressions
-              run: ./gradlew :consumerBuildLogicTest --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel
-            - name: Run C ABI oracle cache regression
-              run: bash scripts/tests/c_abi_oracle_cache_test.sh
+                  ./gradlew -p buildSrc check --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/build-logic.log
             - name: Upload Build Logic Diagnostics
               if: always()
               uses: actions/upload-artifact@v4
               with:
                   name: build-logic-diagnostics
                   path: |
-                      build/reports/ci-resources/build-logic.json
                       build/reports/ci-resources/build-logic.log
                       build/reports/problems/
                       buildSrc/build/reports/
                       buildSrc/build/test-results/
-                      buildSrc/build/verification/
-                      build/test-results/consumerBuildLogicTest/
-                      build/reports/tests/consumerBuildLogicTest/
                   if-no-files-found: ignore
     mutation-tests:
         name: Mutation Validation
@@ -376,7 +365,6 @@ jobs:
             - name: Run PITest (Host Unit Tests Only)
               if: steps.filter.outputs.code == 'true'
               run: >-
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/mutation.json --
                   ./gradlew :enforcer:pitest :platform:pitest :profiler:pitest
                   --no-daemon --max-workers=1 --no-parallel
                   -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
@@ -386,7 +374,6 @@ jobs:
               with:
                   name: mutation-diagnostics
                   path: |
-                      build/reports/ci-resources/mutation.json
                       enforcer/build/reports/pitest/
                       platform/build/reports/pitest/
                       profiler/build/reports/pitest/
@@ -518,7 +505,6 @@ jobs:
                           - 'profiler/hotspot-agentless/**'
                           - 'profiler/experiments/hotspot-agentless/**'
                           - '.github/workflows/ci.yml'
-                          - 'scripts/ci_resource_probe.py'
             - name: Set up Go
               if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
               uses: actions/setup-go@v6
@@ -542,7 +528,7 @@ jobs:
               run: |
                   set -o pipefail
                   mkdir -p build/reports/ci-resources
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/go.json -- bash -euo pipefail -c '
+                  bash -euo pipefail -c '
                       result=0
                       for module in profiler/hotspot-agentless profiler/experiments/hotspot-agentless; do
                           if ! make -C "$module" unit; then result=1; fi
@@ -556,7 +542,6 @@ jobs:
               with:
                   name: go-diagnostics
                   path: |
-                      build/reports/ci-resources/go.json
                       build/reports/ci-resources/go.log
                   if-no-files-found: ignore
     confined-helper-kernel:

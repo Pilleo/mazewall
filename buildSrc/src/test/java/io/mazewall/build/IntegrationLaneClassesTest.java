@@ -9,12 +9,12 @@ import java.util.Set;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import org.gradle.api.GradleException;
+import org.junit.jupiter.api.Test;
 
 /** Verifies fail-closed per-lane class slicing for compiled test directories. */
 final class IntegrationLaneClassesTest {
-    private IntegrationLaneClassesTest() {}
-
-    static void verify() throws Exception {
+    @Test
+    void verify() throws Exception {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw new IllegalStateException("System Java compiler is required for IntegrationLaneClassesTest");

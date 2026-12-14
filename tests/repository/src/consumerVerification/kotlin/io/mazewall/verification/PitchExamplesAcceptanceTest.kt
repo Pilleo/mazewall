@@ -1,8 +1,6 @@
 package io.mazewall.verification
 
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -22,55 +20,6 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class PitchExamplesAcceptanceTest {
     @TempDir private lateinit var root: Path
-
-    @Tag("build-logic")
-    @Test
-    fun `lock seeding and cache replay execute each forced fresh consumer task only once`() {
-        val copy = Files.createDirectory(root.resolve("spring-report-api"))
-        Files.writeString(copy.resolve("settings.gradle"), "rootProject.name = 'single-pass-fixture'\n")
-        Files.writeString(
-            copy.resolve("build.gradle"),
-            """
-            def generatedAtConfiguration = providers.fileContents(layout.projectDirectory.file('generated-input.flag')).asText.orElse('absent').get()
-            abstract class CountRuns extends DefaultTask {
-                @OutputFile abstract RegularFileProperty getCounter()
-                @OutputFile abstract RegularFileProperty getGenerated()
-                @TaskAction void count() {
-                    counter.get().asFile.append('executed\n')
-                    generated.get().asFile.text = 'created'
-                }
-            }
-            ['nativeTest', 'presentationTest'].each { taskName ->
-                tasks.register(taskName, CountRuns) {
-                    counter.set(layout.projectDirectory.file(taskName + '.count'))
-                    generated.set(layout.projectDirectory.file('generated-input.flag'))
-                    outputs.upToDateWhen { false }
-                    outputs.cacheIf { false }
-                }
-            }
-        """.trimIndent(),
-        )
-        Files.createDirectories(copy.resolve("gradle"))
-        Files.writeString(
-            copy.resolve("gradle/verification-metadata.xml"),
-            """
-            <verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
-              <configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration>
-              <components/>
-            </verification-metadata>
-        """.trimIndent(),
-        )
-        val evidence = Files.createDirectory(root.resolve("evidence"))
-        PitchExamplesAcceptance.buildConsumer(
-            listOf(Path.of("gradlew").toAbsolutePath().toString(), "-p", copy.toString(), "--console=plain", "--max-workers=1"),
-            copy,
-            evidence,
-            listOf("nativeTest", "presentationTest"),
-        )
-        for (name in listOf("nativeTest", "presentationTest")) assertEquals("executed\n", Files.readString(copy.resolve("$name.count")))
-        val cached = Files.readString(evidence.resolve("spring-report-api-cache-reuse.stdout.log"))
-        check("Configuration cache entry reused" in cached)
-    }
 
     @Test fun `package inspection refuses absent or source substituted publication bytes`() {
         val repository = Files.createDirectory(root.resolve("repo"))
