@@ -1,6 +1,8 @@
+import io.mazewall.build.grantFriendAccess
+
 plugins {
     id("mazewall.quality-conventions")
-    `maven-publish`
+    id("mazewall.publishing-conventions")
 }
 
 publishing {
@@ -46,13 +48,9 @@ sourceSets {
 
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
-val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest") }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(platformJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(platformJar)
-    }
-}
+grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform")
+grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
+
 kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("main"))
     associateWith(kotlinCompilations.getByName("test"))
@@ -135,7 +133,6 @@ val integrationTest =
         systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
         forkEvery = 1
         maxParallelForks = 1
-        doFirst(io.mazewall.build.JUnitTestClassFilterAction())
         // Worker classpath resolution happens at EXECUTION time (Gradle 9 forbids eager
         // configuration-time resolution), so the producer must be built explicitly or the
         // resolved path is missing worker classes -> ClassNotFoundException in the worker JVM.
@@ -186,6 +183,9 @@ dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
     portalWorkerClasspath(project(":portals:worker"))
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

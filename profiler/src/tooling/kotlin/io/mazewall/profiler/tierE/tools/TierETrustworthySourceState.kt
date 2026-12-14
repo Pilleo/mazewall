@@ -15,7 +15,7 @@ public object TierETrustworthySourceState {
         "gradlew",
         "gradlew.bat",
         "gradle",
-        "buildSrc",
+        "build-logic",
         "enforcer",
         "platform",
         "profiler",

@@ -1,3 +1,4 @@
+import io.mazewall.build.grantFriendAccess
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -6,6 +7,7 @@ import java.util.Properties
 
 plugins {
     id("mazewall.quality-conventions")
+    id("mazewall.publishing-conventions")
     `java-gradle-plugin`
 }
 
@@ -31,15 +33,7 @@ kotlin {
     }
 }
 
-val portalCodegenKotlin = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
-val portalCodegenPortalJar = project(":portals:runtime").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-val portalCodegenPlatformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-portalCodegenKotlin.target.compilations.matching { it.name == "test" }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(portalCodegenPortalJar, portalCodegenPlatformJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(portalCodegenPortalJar, portalCodegenPlatformJar)
-    }
-}
+grantFriendAccess(setOf("test"), ":portals:runtime", ":platform")
 
 dependencies {
     implementation(libs.kotlinGradlePlugin)
@@ -77,6 +71,9 @@ tasks.test {
     maxParallelForks = 1
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     dependsOn(":portals:runtime:jar", ":platform:jar", ":enforcer:jar")
+    evaluationDependsOn(":portals:runtime")
+    evaluationDependsOn(":platform")
+    evaluationDependsOn(":enforcer")
     val fixtureArgs =
         objects.newInstance(io.mazewall.build.PortalCodegenFixtureArguments::class.java).apply {
             portalJar.set(project(":portals:runtime").tasks.named<Jar>("jar").flatMap { it.archiveFile })
@@ -170,7 +167,7 @@ tasks.register<ExportPortalPluginClasspath>("exportPluginClasspath") {
     producerSources.from(
         rootProject.fileTree(rootProject.projectDir) {
             include("*.gradle", "*.gradle.kts", "gradle.properties", "gradlew", "gradle/**")
-            listOf("buildSrc", "platform", "enforcer", "portals/runtime", "portals/worker", "portals/codegen").forEach {
+            listOf("build-logic", "platform", "enforcer", "portals/runtime", "portals/worker", "portals/codegen").forEach {
                 include("$it/src/**", "$it/*.gradle", "$it/*.gradle.kts")
             }
             exclude("portals/worker/src/profileDiagnostics/**")

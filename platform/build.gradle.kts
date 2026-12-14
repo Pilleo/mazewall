@@ -1,8 +1,10 @@
+import io.mazewall.build.grantFriendAccess
 import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
-    id("info.solidsoft.pitest")
+    id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
 }
 
 publishing {
@@ -124,7 +126,11 @@ tasks.test {
     inputs.file(cAbiOracle).withPropertyName("cAbiOracle").withPathSensitivity(PathSensitivity.NONE)
 }
 
+grantFriendAccess(setOf("test", "integrationTest"), ":test-support:shared", ":test-support:native-fixtures")
+
 dependencies {
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -178,5 +184,3 @@ pitest {
     mutationThreshold.set(61)
     testStrengthThreshold.set(98)
 }
-
-apply(from = rootProject.file("gradle/pitest-limits.gradle"))

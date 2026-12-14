@@ -1,5 +1,6 @@
 plugins {
-    `java-library`
+    id("mazewall.java-quality-conventions")
+    id("mazewall.publishing-conventions")
 }
 
 java {

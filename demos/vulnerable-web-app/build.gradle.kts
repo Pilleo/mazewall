@@ -1,8 +1,8 @@
 plugins {
     id("mazewall.quality-conventions")
+    id("mazewall.demo-conventions")
     alias(libs.plugins.kotlinPluginSpring)
     alias(libs.plugins.springBoot)
-    id("jacoco")
 }
 
 configurations.all {
@@ -62,6 +62,8 @@ dependencies {
     // XStream 1.4.17 for CVE-2021-39144
     implementation(libs.vulnerable.xstream)
 
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(kotlin("test"))
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -107,14 +109,6 @@ tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
             "src/main/kotlin/demo/vulnapp/VulnAppApplication.kt",
         ),
     )
-}
-
-tasks.configureEach {
-    if (name.contains("detekt", ignoreCase = true) ||
-        name.contains("ktlint", ignoreCase = true)
-    ) {
-        enabled = true
-    }
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

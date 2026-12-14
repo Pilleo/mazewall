@@ -1,0 +1,78 @@
+package io.mazewall.build
+
+import org.gradle.api.Project
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** Value source probing whether the current JVM process has `CAP_CHECKPOINT_RESTORE` (bit 40). */
+abstract class CapCheckpointRestoreValueSource : ValueSource<Boolean, ValueSourceParameters.None> {
+    override fun obtain(): Boolean {
+        return try {
+            val status = Files.readString(Path.of("/proc/self/status"))
+            val capEffHex =
+                status
+                    .lineSequence()
+                    .firstOrNull { it.startsWith("CapEff:") }
+                    ?.substringAfter(':')
+                    ?.trim()
+                    ?: return false
+            val capEff = capEffHex.toULongOrNull(16) ?: return false
+            (capEff and (1uL shl 40)) != 0uL
+        } catch (_: IOException) {
+            false
+        }
+    }
+}
+
+/** Grants internal Kotlin visibility across [friendProjectPaths] using packaged JAR artifacts. */
+fun Project.grantFriendAccess(
+    compilationNames: Set<String>,
+    vararg friendProjectPaths: String,
+) {
+    val targetProject = this
+    val allowedFriends = friendProjectPaths.toSet()
+    val jarElement = objects.named(LibraryElements::class.java, LibraryElements.JAR)
+    extensions
+        .getByType(KotlinJvmProjectExtension::class.java)
+        .target
+        .compilations
+        .matching { it.name in compilationNames }
+        .configureEach {
+            val compileConfig = targetProject.configurations.getByName(compileDependencyConfigurationName)
+            compileConfig.attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, jarElement)
+            val friendJars =
+                compileConfig.incoming
+                    .artifactView {
+                        componentFilter { id ->
+                            id is ProjectComponentIdentifier && id.projectPath in allowedFriends
+                        }
+                    }.files
+            compileTaskProvider.configure {
+                (this as BaseKotlinCompile).friendPaths.from(friendJars)
+            }
+        }
+}
+
+/** Resolves the effective kernel execution lane (`ALL`, `BASELINE`, or `CONFINED`). */
+fun Project.resolveKernelLane(): String {
+    val explicit = providers.gradleProperty("mazewallKernelLane").orNull
+    if (explicit != null) {
+        require(explicit in setOf("ALL", "BASELINE", "CONFINED")) {
+            "Invalid mazewallKernelLane: $explicit"
+        }
+        return explicit
+    }
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    if (isCi) return "ALL"
+    val hasCap = providers.of(CapCheckpointRestoreValueSource::class.java) {}.get()
+    return if (hasCap) "ALL" else "BASELINE"
+}

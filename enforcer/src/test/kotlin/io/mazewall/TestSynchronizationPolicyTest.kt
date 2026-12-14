@@ -18,12 +18,20 @@ class TestSynchronizationPolicyTest {
         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.isDirectory(it.resolve("enforcer/src")) }
         val roots = listOf("enforcer", "platform", "profiler", "portal", "portal-worker", "portal-codegen")
-            .flatMap { module -> listOf("$module/src/test", "$module/src/integrationTest") } +
+            .flatMap { module ->
+                listOf(
+                    "$module/src/test",
+                    "$module/src/integrationTest",
+                    "$module/src/freshJvmTest",
+                    "$module/src/confinedIntegrationTest",
+                    "$module/src/rootfulContainerTest",
+                )
+            } +
             listOf(
-                "tests/repository/src/sharedTest",
-                "tests/repository/src/containerTestSupport",
-                "tests/repository/src/enforcerTestFixtures",
-                "tests/repository/src/nativeTestFixtures",
+                "test-support/shared/src/main",
+                "test-support/containers/src/main",
+                "test-support/enforcer-fixtures/src/main",
+                "test-support/native-fixtures/src/main",
                 "tests/repository/src/test/kotlin/io/mazewall/IsolatedProcessLifecycleFixture.kt",
                 "tests/repository/src/test/kotlin/io/mazewall/testing/containers/EnabledIfRootfulContainerAvailable.kt",
             )

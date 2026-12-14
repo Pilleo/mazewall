@@ -1,7 +1,8 @@
 import io.mazewall.build.PublicCompileClasspathArguments
 
 plugins {
-    `java-library`
+    id("mazewall.java-quality-conventions")
+    id("mazewall.publishing-conventions")
 }
 
 java {
@@ -36,6 +37,9 @@ dependencies {
     testImplementation("jakarta.annotation:jakarta.annotation-api")
     testImplementation("javax.annotation:javax.annotation-api:1.3.2")
     testImplementation("com.h2database:h2")
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

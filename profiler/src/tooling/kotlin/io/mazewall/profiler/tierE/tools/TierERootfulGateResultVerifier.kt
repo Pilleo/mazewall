@@ -53,7 +53,7 @@ public object TierERootfulGateResultVerifier {
         ) {
             "Rootful gate lacks passing native, profiler, or benchmark evidence"
         }
-        val directory = output.resolve("integrationTestFreshJvm")
+        val directory = output.resolve("freshJvmTest")
         require(Files.isDirectory(directory)) { "Rootful fresh JVM results missing" }
         val reports = Files.list(directory).use { files -> files.filter { it.fileName.toString().endsWith(".xml") }.toList() }
         val factory = DocumentBuilderFactory.newInstance().apply {

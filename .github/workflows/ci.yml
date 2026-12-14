@@ -235,7 +235,7 @@ jobs:
                                   task, outcome = match.groups()
                                   if task.startswith('compile'):
                                       kind = 'Compilation'
-                                  elif task in {'test', 'integrationTest', 'integrationTestFreshJvm', 'consumerHarnessTest'}:
+                                  elif task in {'test', 'integrationTest', 'freshJvmTest', 'consumerHarnessTest'}:
                                       kind = 'Tests'
                                   else:
                                       continue
@@ -326,7 +326,7 @@ jobs:
               run: |
                   set -o pipefail
                   mkdir -p build/reports/ci-resources
-                  ./gradlew -p buildSrc check --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/build-logic.log
+                  ./gradlew -p build-logic check --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/build-logic.log
             - name: Upload Build Logic Diagnostics
               if: always()
               uses: actions/upload-artifact@v4
@@ -335,8 +335,8 @@ jobs:
                   path: |
                       build/reports/ci-resources/build-logic.log
                       build/reports/problems/
-                      buildSrc/build/reports/
-                      buildSrc/build/test-results/
+                      build-logic/build/reports/
+                      build-logic/build/test-results/
                   if-no-files-found: ignore
     mutation-tests:
         name: Mutation Validation
@@ -579,7 +579,7 @@ jobs:
               id: confined_gradle_key
               env:
                   DEPENDENCY_INPUTS: ${{ hashFiles('**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*') }}
-                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'buildSrc/src/**') }}
+                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**') }}
               run: |
                   set -euo pipefail
                   test -n "$DEPENDENCY_INPUTS"

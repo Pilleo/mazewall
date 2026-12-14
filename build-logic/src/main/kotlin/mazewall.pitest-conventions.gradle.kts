@@ -1,0 +1,56 @@
+import info.solidsoft.gradle.pitest.PitestPluginExtension
+import info.solidsoft.gradle.pitest.PitestTask
+import io.mazewall.build.VerifyPitestTargetInventory
+import org.gradle.api.GradleException
+
+plugins {
+    id("info.solidsoft.pitest")
+}
+
+val pitestThreads =
+    providers
+        .gradleProperty("mazewall.pitest.threads")
+        .orElse(providers.systemProperty("pitest.threads"))
+        .orElse("2")
+        .map { value ->
+            val count = value.toIntOrNull() ?: 0
+            if (count < 1) {
+                throw GradleException("PIT threads must be a positive integer: '$value'")
+            }
+            count
+        }
+
+val pitestExtension = extensions.getByType<PitestPluginExtension>()
+pitestExtension.apply {
+    threads.set(pitestThreads)
+    mainProcessJvmArgs.set(
+        listOf("-Xms128m", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
+    )
+    jvmArgs.set(
+        listOf("-Xms128m", "-Xmx256m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
+    )
+}
+
+val inventoryGate =
+    tasks.register<VerifyPitestTargetInventory>("verifyPitestTargetInventory") {
+        group = "verification"
+        description = "Rejects PIT selectors without effective compiled production or test matches."
+        val mutationTask = tasks.named<PitestTask>("pitest").get()
+        targetClasses.set(mutationTask.targetClasses)
+        targetTests.set(
+            providers.provider {
+                val tests = mutationTask.targetTests.getOrElse(emptySet())
+                tests.ifEmpty { mutationTask.targetClasses.get() }
+            },
+        )
+        excludedClasses.set(mutationTask.excludedClasses.orElse(emptySet()))
+        excludedTestClasses.set(mutationTask.excludedTestClasses.orElse(emptySet()))
+        mainClasses.from(mutationTask.mutableCodePaths)
+        testClasses.from(pitestExtension.testSourceSets.map { sets -> sets.map { it.output.classesDirs } })
+        dependsOn(pitestExtension.mainSourceSets.map { sets -> sets.map { it.classesTaskName } })
+        dependsOn(pitestExtension.testSourceSets.map { sets -> sets.map { it.classesTaskName } })
+    }
+
+tasks.named("pitest") {
+    dependsOn(inventoryGate)
+}

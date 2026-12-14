@@ -46,7 +46,7 @@ fi
 # A previous interrupted root build can poison host compilation before the
 # current container even starts. Report the exact owned-output blocker rather
 # than allowing Gradle to fail later with an opaque cache exception.
-for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/buildSrc/build" \
+for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/build-logic/build" \
     "${PROJECT_ROOT}/enforcer/build" "${PROJECT_ROOT}/platform/build" \
     "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build" \
     "${PROJECT_ROOT}/portals/build" "${PROJECT_ROOT}/portals/runtime/build" \

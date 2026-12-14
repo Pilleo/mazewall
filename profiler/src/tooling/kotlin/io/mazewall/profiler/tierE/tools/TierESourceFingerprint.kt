@@ -19,7 +19,7 @@ public object TierESourceFingerprint {
         "settings.gradle.kts",
         "gradle.properties",
         "gradlew",
-        "buildSrc",
+        "build-logic",
         "config/detekt",
         "enforcer/src",
         "platform/src",

@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 public object TierERootfulSourceTransfer {
     private val inputs = listOf(
         "gradle",
-        "buildSrc",
+        "build-logic",
         "enforcer",
         "platform",
         "profiler",

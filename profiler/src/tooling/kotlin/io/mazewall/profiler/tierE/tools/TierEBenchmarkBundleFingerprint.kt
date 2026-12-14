@@ -32,7 +32,7 @@ public object TierEBenchmarkBundleFingerprint {
         require(command("git", "rev-parse", "--is-inside-work-tree").trim() == "true") { "Bundle source is not a Git checkout" }
         val scope = arrayOf(
             "gradle",
-            "buildSrc",
+            "build-logic",
             "enforcer",
             "platform",
             "profiler",

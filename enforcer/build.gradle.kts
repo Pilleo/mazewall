@@ -1,10 +1,17 @@
+import io.mazewall.build.ConfinedLaneFingerprintTask
+import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.KernelEnvironmentFingerprint
+import io.mazewall.build.MapFilesAccessCheckAction
+import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
 import java.io.File
 import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
-    id("info.solidsoft.pitest")
+    id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -21,37 +28,45 @@ sourceSets {
         compileClasspath += main.get().output + test.get().output
         runtimeClasspath += main.get().output + test.get().output
     }
+    create("freshJvmTest") {
+        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+    }
+    create("confinedIntegrationTest") {
+        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+    }
 }
 
-// Associate integration tests with main and test to allow accessing internal members and test utilities
+evaluationDependsOn(":platform")
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
 val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest") }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(platformJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(platformJar)
+for (suite in listOf("integrationTest", "freshJvmTest", "confinedIntegrationTest")) {
+    kotlinCompilations.named(suite) {
+        associateWith(kotlinCompilations.getByName("main"))
+        associateWith(kotlinCompilations.getByName("test"))
+        if (suite != "integrationTest") {
+            associateWith(kotlinCompilations.getByName("integrationTest"))
+        }
+    }
+    configurations.named("${suite}Implementation") {
+        extendsFrom(configurations.testImplementation.get())
+    }
+    configurations.named("${suite}RuntimeOnly") {
+        extendsFrom(configurations.testRuntimeOnly.get())
     }
 }
-kotlinCompilations.named("integrationTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-}
-
-configurations.named("integrationTestImplementation") {
-    extendsFrom(configurations.testImplementation.get())
-}
-
-configurations.named("integrationTestRuntimeOnly") {
-    extendsFrom(configurations.testRuntimeOnly.get())
-}
-
-configurations.named("integrationTestCompileClasspath") {
-    attributes.attribute(
-        org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-        objects.named(org.gradle.api.attributes.LibraryElements.JAR),
-    )
-}
+grantFriendAccess(
+    setOf("main", "test", "integrationTest", "freshJvmTest", "confinedIntegrationTest"),
+    ":platform",
+)
+grantFriendAccess(
+    setOf("test", "integrationTest", "freshJvmTest", "confinedIntegrationTest"),
+    ":test-support:shared",
+    ":test-support:native-fixtures",
+    ":test-support:enforcer-fixtures",
+)
 
 val compileVulnerableRop =
     tasks.register<Exec>("compileVulnerableRop") {
@@ -76,190 +91,40 @@ val compileVulnerableRop =
         commandLine("bash", "$rootDir/scripts/run_cet_demo.sh")
     }
 
-// issue-20260823-172001: CLI --tests filters that match only 'needs-fresh-jvm' classes fail on
-// :enforcer:integrationTest with "No tests found", silently hiding the correct task. Emit a
-// routing hint at CONFIGURATION time (Gradle 9 does not expose CLI patterns to Test tasks).
 val cliTestFilterArgs =
     gradle.startParameter.taskRequests
         .flatMap { it.args }
-
-fun extractCliTestPatterns(args: List<String>): List<String> {
-    val out = mutableListOf<String>()
-    var i = 0
-    while (i < args.size) {
-        val a = args[i]
-        when {
-            a.startsWith("--tests=") -> out += a.substringAfter("=")
-            a == "--tests" && i + 1 < args.size -> {
-                out += args[i + 1]
-                i++
-            }
-        }
-        i++
-    }
-    return out.map { it.trim('*', ' ') }.filter { it.isNotBlank() }
-}
-val cliTestPatterns = extractCliTestPatterns(cliTestFilterArgs)
-
-fun findMatchingTaggedClasses(
-    patterns: List<String>,
-    wantTag: Boolean,
-): List<String> {
-    if (patterns.isEmpty()) return emptyList()
-    val hits = mutableListOf<String>()
-    sourceSets["integrationTest"].output.classesDirs.forEach { dir ->
-        if (!dir.isDirectory) return@forEach
-        dir
-            .walkTopDown()
-            .filter { it.isFile && it.extension == "class" }
-            .filter { cls ->
-                val simple = cls.nameWithoutExtension.substringAfterLast('/')
-                patterns.any { pat -> simple.contains(pat.substringAfterLast('.'), ignoreCase = true) }
-            }.forEach { cls ->
-                val bytes = String(cls.readBytes(), Charsets.ISO_8859_1)
-                val tagged = bytes.contains("NeedsFreshJvm")
-                if (tagged == wantTag) {
-                    hits += cls.nameWithoutExtension.substringAfterLast('/')
-                }
-            }
-    }
-    return hits.distinct()
-}
-
-/**
- * Gradle's tag filter runs after class discovery. With forkEvery = 1 that
- * otherwise starts a fresh JVM for every untagged integration class. Select
- * tagged classes before forking, then let JUnit retain method-level tagging.
- */
-val targetingEnforcerIntegration =
-    cliTestFilterArgs.any {
-        it == "integrationTest" ||
-            it == ":enforcer:integrationTest" ||
-            it == "integrationTestFocused" ||
-            it == ":enforcer:integrationTestFocused"
-    }
-if (targetingEnforcerIntegration && cliTestPatterns.isNotEmpty()) {
-    val freshOnly = findMatchingTaggedClasses(cliTestPatterns, wantTag = true)
-    val plain = findMatchingTaggedClasses(cliTestPatterns, wantTag = false)
-    if (plain.isEmpty() && freshOnly.isNotEmpty()) {
-        logger.warn(
-            "[FILTER HINT] ${freshOnly.joinToString()} are tagged 'needs-fresh-jvm' and will NOT run on " +
-                ":enforcer:integrationTest. Use: ./gradlew :enforcer:integrationTestFreshJvmFocused --tests <pattern>",
-        )
-    }
-}
+val hasCliTestsFilter = cliTestFilterArgs.any { it == "--tests" || it.startsWith("--tests=") }
 val targetingCanonicalKernel =
     cliTestFilterArgs.any {
-        it == "integrationTest" ||
-            it == ":enforcer:integrationTest" ||
-            it == "integrationTestFreshJvm" ||
-            it == ":enforcer:integrationTestFreshJvm"
+        it in setOf("integrationTest", ":enforcer:integrationTest", "freshJvmTest", ":enforcer:freshJvmTest", "confinedIntegrationTest", ":enforcer:confinedIntegrationTest")
     }
-if (targetingCanonicalKernel && cliTestPatterns.isNotEmpty()) {
+if (targetingCanonicalKernel && hasCliTestsFilter) {
     logger.warn(
         "[FILTER HINT] Filtered runs on canonical kernel tasks discard local UP-TO-DATE state. " +
-            "Use :enforcer:integrationTestFocused / :enforcer:integrationTestFreshJvmFocused with --tests.",
+            "Use :enforcer:integrationTestFocused / :enforcer:freshJvmTestFocused with --tests.",
     )
 }
 
-fun Test.configureEnforcerIntegrationPrerequisites() {
+val mazewallKernelLane = resolveKernelLane()
+
+fun Test.configureEnforcerSuite(suiteName: String) {
+    val suite = sourceSets[suiteName]
     group = "verification"
-    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
-    classpath = sourceSets["integrationTest"].runtimeClasspath
+    testClassesDirs = suite.output.classesDirs
+    classpath = suite.runtimeClasspath
     if (System.getProperty("debug.disableSelfVerify") == "true") {
         jvmArgs("-Ddebug.disableSelfVerify=true")
     }
     if (System.getProperty("debug.enableSelfVerify") == "true") {
         jvmArgs("-Dio.mazewall.selfVerify=true")
     }
-    // issue-20260823-172001: routing hints are emitted at CONFIGURATION time (see
-    // cliTestPatterns logic above) because CLI --tests patterns are not visible here.
 }
 
-// BEGIN confined helper CI routing
-val mazewallKernelLane = providers.gradleProperty("mazewallKernelLane").orElse("ALL").get()
-require(mazewallKernelLane in setOf("ALL", "BASELINE", "CONFINED")) {
-    "Invalid mazewallKernelLane: $mazewallKernelLane"
-}
-val confinedHelperClasses =
-    listOf(
-        "io.mazewall.enforcer.api.execution.ConfinedHelperReadinessIntegrationTest",
-        "io.mazewall.ffi.networking.ConfinedHelperProcessIntegrationTest",
-        "io.mazewall.landlock.OwnedProcFdReopenKernelTest",
-    )
-
-fun Test.configureConfinedHelperLane() {
-    inputs.property("mazewallKernelLane", mazewallKernelLane)
-    when (mazewallKernelLane) {
-        "BASELINE" -> filter { confinedHelperClasses.forEach { excludeTestsMatching(it) } }
-        "CONFINED" -> {
-            filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
-            val confinedResults = layout.buildDirectory.dir("test-results/integrationTestConfined")
-            reports.junitXml.outputLocation.set(confinedResults)
-            binaryResultsDirectory.set(confinedResults.map { it.dir("binary") })
-            reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/integrationTestConfined"))
-        }
-    }
-}
-
-fun Test.rejectUnopenableAllLane() {
-    if (mazewallKernelLane == "ALL") doFirst(io.mazewall.build.MapFilesAccessCheckAction())
-}
-// END confined helper CI routing
-
-val integrationRuntimeNonTestClasses =
-    sourceSets["integrationTest"].runtimeClasspath -
-        sourceSets["integrationTest"].output.classesDirs -
-        sourceSets["test"].output.classesDirs
-
-val baselineLaneClasses =
-    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("baselineLaneClasses") {
-        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
-        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
-        lane.set(if (mazewallKernelLane == "BASELINE") "BASELINE" else "ALL")
-        confinedClasses.set(confinedHelperClasses)
-        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/baseline/lane"))
-        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/baseline/support"))
-    }
-
-val freshJvmLaneClasses =
-    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("freshJvmLaneClasses") {
-        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
-        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
-        lane.set("FRESH_JVM")
-        confinedClasses.set(confinedHelperClasses)
-        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/fresh-jvm/lane"))
-        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/fresh-jvm/support"))
-    }
-
-val confinedLaneClasses =
-    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("confinedLaneClasses") {
-        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
-        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
-        lane.set("CONFINED")
-        confinedClasses.set(confinedHelperClasses)
-        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/confined/lane"))
-        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/confined/support"))
-    }
-
-fun Test.useLaneClasses(slice: TaskProvider<io.mazewall.build.IntegrationLaneClassesTask>) {
-    testClassesDirs = files(slice.flatMap { it.laneClassesDir })
-    classpath =
-        files(
-            slice.flatMap { it.laneClassesDir },
-            slice.flatMap { it.supportDir },
-        ) +
-        integrationRuntimeNonTestClasses
-}
-
-tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
+tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
     description = "Writes a SHA-256 fingerprint of CONFINED kernel lane inputs for local hook reuse."
     group = "verification"
-    testRuntimeClasspath.from(
-        confinedLaneClasses.flatMap { it.laneClassesDir },
-        confinedLaneClasses.flatMap { it.supportDir },
-        integrationRuntimeNonTestClasses,
-    )
+    testRuntimeClasspath.from(sourceSets["confinedIntegrationTest"].runtimeClasspath)
     rootDirectory.set(rootProject.layout.projectDirectory)
     laneInputs.from(
         rootProject.file("scripts/run_confined_helper_tests.sh"),
@@ -271,34 +136,26 @@ tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFinge
         rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
         layout.projectDirectory.file("build.gradle.kts"),
     )
-    kernelEnvironment.set(providers.of(io.mazewall.build.KernelEnvironmentFingerprint::class.java) {})
+    kernelEnvironment.set(providers.of(KernelEnvironmentFingerprint::class.java) {})
     fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
 }
 
 fun Test.configureBaselineLane() {
-    val confined = mazewallKernelLane == "CONFINED"
-    configureEnforcerIntegrationPrerequisites()
-    useLaneClasses(if (confined) confinedLaneClasses else baselineLaneClasses)
-    configureConfinedHelperLane()
-    if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
-    rejectUnopenableAllLane()
-    description = "Kernel tests that do not install on the JUnit worker JVM"
-    useJUnitPlatform {
-        excludeTags("needs-fresh-jvm")
+    configureEnforcerSuite("integrationTest")
+    inputs.property("mazewallKernelLane", mazewallKernelLane)
+    if (mazewallKernelLane == "ALL") {
+        doFirst(MapFilesAccessCheckAction())
     }
+    description = "Kernel tests that do not install on the JUnit worker JVM"
     forkEvery = 0
     maxParallelForks = 1
 }
 
 fun Test.configureFreshJvmLane() {
-    configureEnforcerIntegrationPrerequisites()
-    useLaneClasses(freshJvmLaneClasses)
+    configureEnforcerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
-    useJUnitPlatform {
-        includeTags("needs-fresh-jvm")
-    }
     forkEvery = 1
-    doFirst(io.mazewall.build.FreshJvmClassFilterAction())
+    maxParallelForks = 1
 }
 
 val integrationTest =
@@ -306,43 +163,28 @@ val integrationTest =
         configureBaselineLane()
     }
 
-if (mazewallKernelLane == "CONFINED") {
-    tasks.register<Test>("integrationTestConfined") {
-        configureEnforcerIntegrationPrerequisites()
-        useLaneClasses(confinedLaneClasses)
-        description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
-        filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
-        val confinedResults = layout.buildDirectory.dir("test-results/integrationTestConfined")
-        reports.junitXml.outputLocation.set(confinedResults)
-        binaryResultsDirectory.set(confinedResults.map { it.dir("binary") })
-        reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/integrationTestConfined"))
-        outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
-        useJUnitPlatform {
-            excludeTags("needs-fresh-jvm")
-        }
-        forkEvery = 0
-        maxParallelForks = 1
-    }
-}
-
-val integrationTestFreshJvm =
-    tasks.register<Test>("integrationTestFreshJvm") {
+val freshJvmTest =
+    tasks.register<Test>("freshJvmTest") {
         configureFreshJvmLane()
-        // Both kernel suites install restrictive filters. Running their worker processes concurrently
-        // can deny HotSpot's post-install native-memory commits, so preserve fresh-JVM isolation
-        // across the complete check graph as well as within this task.
         mustRunAfter(integrationTest)
     }
 
-val focusedKernelRequested =
-    io.mazewall.build.FocusedTestTasks
-        .requested(gradle.startParameter)
-if (focusedKernelRequested && mazewallKernelLane != "CONFINED") {
+tasks.register<Test>("confinedIntegrationTest") {
+    configureEnforcerSuite("confinedIntegrationTest")
+    description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
+    doFirst(MapFilesAccessCheckAction())
+    outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
+    forkEvery = 1
+    maxParallelForks = 1
+    mustRunAfter(freshJvmTest)
+}
+
+if (FocusedTestTasks.requested(gradle.startParameter)) {
     val integrationTestFocused =
         tasks.register<Test>("integrationTestFocused") {
             configureBaselineLane()
         }
-    tasks.register<Test>("integrationTestFreshJvmFocused") {
+    tasks.register<Test>("freshJvmTestFocused") {
         configureFreshJvmLane()
         mustRunAfter(integrationTestFocused)
     }
@@ -352,6 +194,9 @@ dependencies {
     api(project(":platform"))
     compileOnly(libs.kotlinxCoroutines)
     implementation(libs.kotlinxSerialization)
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -423,8 +268,6 @@ pitest {
     mutationThreshold.set(61)
     testStrengthThreshold.set(76)
 }
-
-apply(from = rootProject.file("gradle/pitest-limits.gradle"))
 
 // Narrow, test-owned final-JAR component fixture; no test classes or helper copies enter production archives.
 val managedLayoutFixtureJar =

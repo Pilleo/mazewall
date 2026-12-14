@@ -1,5 +1,6 @@
 plugins {
     id("mazewall.test-conventions")
+    id("mazewall.demo-conventions")
     application
 }
 
@@ -20,7 +21,13 @@ dependencies {
     implementation(libs.langchain4j)
     implementation(libs.langchain4j.core)
 
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(kotlin("test"))
+}
+
+tasks.named("presentationTest") {
+    mustRunAfter(":demos:cli-demo:presentationTest")
 }

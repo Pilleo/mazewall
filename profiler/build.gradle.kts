@@ -1,10 +1,15 @@
+import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.GenerateInvocationStateBtf
+import io.mazewall.build.grantFriendAccess
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
+import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
+    id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     application
-    id("info.solidsoft.pitest")
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -116,6 +121,14 @@ sourceSets {
         compileClasspath += main.get().output + test.get().output
         runtimeClasspath += main.get().output + test.get().output
     }
+    create("freshJvmTest") {
+        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+    }
+    create("rootfulContainerTest") {
+        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+    }
 }
 
 tasks.named<ProcessResources>("processTestResources") {
@@ -148,23 +161,41 @@ sourceSets.test {
     compileClasspath += toolingSourceSet.output + triageSourceSet.output
     runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
 }
-sourceSets.named("integrationTest") {
-    compileClasspath += toolingSourceSet.output + triageSourceSet.output
-    runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
+for (suite in listOf("integrationTest", "freshJvmTest", "rootfulContainerTest")) {
+    sourceSets.named(suite) {
+        compileClasspath += toolingSourceSet.output + triageSourceSet.output
+        runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
+    }
+    configurations.named("${suite}Implementation") {
+        extendsFrom(configurations.testImplementation.get())
+    }
+    configurations.named("${suite}RuntimeOnly") {
+        extendsFrom(configurations.testRuntimeOnly.get())
+    }
 }
 dependencies {
     "triageImplementation"(libs.kotlinxSerialization)
-    "toolingImplementation"(rootProject.sourceSets["containerTestSupport"].output)
+    "toolingImplementation"(project(":test-support:containers"))
 }
 configurations.named("toolingImplementation") {
     extendsFrom(configurations.implementation.get())
 }
 
+val containerSupportJars =
+    configurations.named("toolingRuntimeClasspath").map { cfg ->
+        cfg.incoming
+            .artifactView {
+                componentFilter { id ->
+                    id is ProjectComponentIdentifier && id.projectPath == ":test-support:containers"
+                }
+            }.files
+    }
+
 val tierEToolingJar =
     tasks.register<Jar>("tierEToolingJar") {
         archiveBaseName.set("tier-e-tools")
         from(toolingSourceSet.output)
-        from(rootProject.sourceSets["containerTestSupport"].output)
+        from(containerSupportJars.map { files -> files.map(::zipTree) })
     }
 
 val tierEToolsStartScripts =
@@ -221,35 +252,32 @@ tasks.named("processResources") {
 // Associate integration tests with main and test to allow accessing internal members and test utilities
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
-val enforcerJar = project(":enforcer").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-// Friend paths name packaged artifacts. Resolve the same artifacts instead of Java-library
-// classes-directory variants, which Kotlin treats as a different visibility boundary.
-configurations.matching { it.name == "compileClasspath" || it.name.endsWith("CompileClasspath") }.configureEach {
-    attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-}
-kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest", "tooling") }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(enforcerJar, platformJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(enforcerJar, platformJar)
-    }
-}
+grantFriendAccess(
+    setOf("main", "test", "integrationTest", "freshJvmTest", "rootfulContainerTest", "tooling"),
+    ":platform",
+    ":enforcer",
+)
+grantFriendAccess(
+    setOf("test", "integrationTest", "freshJvmTest", "rootfulContainerTest"),
+    ":test-support:shared",
+    ":test-support:native-fixtures",
+    ":test-support:enforcer-fixtures",
+    ":test-support:containers",
+)
 kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("main"))
     associateWith(kotlinCompilations.getByName("test"))
     associateWith(kotlinCompilations.getByName("tooling"))
     associateWith(kotlinCompilations.getByName("triage"))
 }
-tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileIntegrationTestKotlin") {
-    dependsOn("testClasses")
-    friendPaths.from(
-        sourceSets.main
-            .get()
-            .output.classesDirs,
-        sourceSets.test
-            .get()
-            .output.classesDirs,
-    )
+for (suite in listOf("freshJvmTest", "rootfulContainerTest")) {
+    kotlinCompilations.named(suite) {
+        associateWith(kotlinCompilations.getByName("main"))
+        associateWith(kotlinCompilations.getByName("test"))
+        associateWith(kotlinCompilations.getByName("tooling"))
+        associateWith(kotlinCompilations.getByName("triage"))
+        associateWith(kotlinCompilations.getByName("integrationTest"))
+    }
 }
 kotlinCompilations.named("test") {
     associateWith(kotlinCompilations.getByName("tooling"))
@@ -260,35 +288,18 @@ kotlinCompilations.named("tooling") {
     associateWith(kotlinCompilations.getByName("triage"))
 }
 
-configurations.named("integrationTestImplementation") {
-    extendsFrom(configurations.testImplementation.get())
-}
-
-configurations.named("integrationTestRuntimeOnly") {
-    extendsFrom(configurations.testRuntimeOnly.get())
-}
-
-fun Test.configureIntegrationSourceSet() {
+fun Test.configureProfilerSuite(suiteName: String) {
+    val suite = sourceSets[suiteName]
     group = "verification"
-    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
-    classpath = sourceSets["integrationTest"].runtimeClasspath
-}
-
-rootProject.allprojects {
-    tasks.withType<Test>().configureEach {
-        environment("TIER_E_A4_DIAGNOSTIC_ARM", "")
-        environment("TIER_E_TEST_BOUNDARY_DIAGNOSTICS", "")
-    }
+    testClassesDirs = suite.output.classesDirs
+    classpath = suite.runtimeClasspath
+    environment("TIER_E_A4_DIAGNOSTIC_ARM", "")
+    environment("TIER_E_TEST_BOUNDARY_DIAGNOSTICS", "")
 }
 
 fun Test.configureProfilerBaselineLane() {
-    configureIntegrationSourceSet()
+    configureProfilerSuite("integrationTest")
     description = "Kernel tests that do not install on the JUnit worker JVM"
-    useJUnitPlatform {
-        excludeTags("needs-fresh-jvm")
-        excludeTags("rootful-container")
-    }
-    // Local up-to-date freshness is keyed by kernelEnvironment; never restore from build cache.
     outputs.cacheIf { false }
     forkEvery = 0
     maxParallelForks = 1
@@ -300,21 +311,16 @@ val integrationTest =
         dependsOn("rootfulContainerTest")
     }
 
-// Local up-to-date freshness is keyed by kernelEnvironment (including DOCKER_HOST / CONTAINER_HOST
-// and socket availability); never restore from the build cache.
 val rootfulContainerTest =
     tasks.register<Test>("rootfulContainerTest") {
-        configureIntegrationSourceSet()
+        configureProfilerSuite("rootfulContainerTest")
         description = "Short endpoint-gated Docker/Podman rootful tests"
         dependsOn("installDist")
         useJUnitPlatform { includeTags("rootful-container") }
-        // A reused Gradle daemon can retain stale DOCKER_HOST values from a
-        // previous invocation. Forward the current operator selection into
-        // this worker, including blanks that clear stale daemon settings.
         for (name in listOf("TIER_E_CONTAINER_ENGINE", "MAZEWALL_DOCKER_HOST", "DOCKER_HOST", "CONTAINER_HOST", "TIER_E_DOCKER_IMAGE")) {
             val selected =
                 if (name == "DOCKER_HOST" && providers.environmentVariable("MAZEWALL_DOCKER_HOST").isPresent) {
-                    "" // Explicit Tier E socket overrides a stale CLI default in this worker.
+                    ""
                 } else {
                     providers.environmentVariable(name).orElse("").get()
                 }
@@ -331,58 +337,43 @@ val rootfulContainerTest =
                         .asFile.absolutePath,
                 ).get(),
         )
-        // Freshness is keyed by kernelEnvironment; never restore from the build cache.
         outputs.cacheIf { false }
+        forkEvery = 1
         maxParallelForks = 1
     }
 
 fun Test.configureProfilerFreshJvmLane() {
-    configureIntegrationSourceSet()
+    configureProfilerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
-    useJUnitPlatform {
-        includeTags("needs-fresh-jvm")
-    }
     forkEvery = 1
-    // Freshness is keyed by kernelEnvironment; never restore from the build cache.
+    maxParallelForks = 1
     outputs.cacheIf { false }
-    doFirst(io.mazewall.build.FreshJvmClassFilterAction())
 }
 
-val integrationTestFreshJvm =
-    tasks.register<Test>("integrationTestFreshJvm") {
+val freshJvmTest =
+    tasks.register<Test>("freshJvmTest") {
         configureProfilerFreshJvmLane()
+        mustRunAfter(integrationTest)
     }
 
-val focusedKernelRequested =
-    io.mazewall.build.FocusedTestTasks
-        .requested(gradle.startParameter)
-if (focusedKernelRequested) {
+if (FocusedTestTasks.requested(gradle.startParameter)) {
     val integrationTestFocused =
         tasks.register<Test>("integrationTestFocused") {
             configureProfilerBaselineLane()
         }
-    tasks.register<Test>("integrationTestFreshJvmFocused") {
+    tasks.register<Test>("freshJvmTestFocused") {
         configureProfilerFreshJvmLane()
         mustRunAfter(integrationTestFocused)
     }
 }
 
-// Rootful Tier E fixtures run in a fresh worker and need their native paths
-// forwarded explicitly; Gradle project properties are not inherited by every
-// test worker automatically.
 tasks.withType<Test>().configureEach {
     System.getProperty("tier.e.agent")?.let { systemProperty("tier.e.agent", it) }
     System.getProperty("tier.e.workloadClasspath")?.let { systemProperty("tier.e.workloadClasspath", it) }
 }
 
-// Fresh-JVM tests spawn a child using this task's runtime classpath. Keep the
-// ordinary integration source set quiescent while that child is loading classes.
-integrationTestFreshJvm.configure {
-    mustRunAfter(integrationTest)
-}
-
 tasks.check {
-    dependsOn(integrationTest, integrationTestFreshJvm)
+    dependsOn(integrationTest, freshJvmTest)
 }
 
 tasks.named<ProcessResources>("processTestResources") {
@@ -442,6 +433,10 @@ dependencies {
     implementation(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
 
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
+    testImplementation(project(":test-support:containers"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -502,5 +497,3 @@ pitest {
     mutationThreshold.set(65)
     testStrengthThreshold.set(75)
 }
-
-apply(from = rootProject.file("gradle/pitest-limits.gradle"))

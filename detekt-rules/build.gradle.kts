@@ -1,9 +1,24 @@
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
+
 plugins {
+    id("mazewall.base-conventions")
     kotlin("jvm")
+    id("org.jlleitschuh.gradle.ktlint")
 }
 
 kotlin {
     jvmToolchain(25)
+}
+
+configure<KtlintExtension> {
+    version.set(libs.versions.ktlintEngine.get())
+    verbose.set(true)
+    outputToConsole.set(true)
+    coloredOutput.set(true)
+    reporters {
+        reporter(ReporterType.PLAIN)
+    }
 }
 
 dependencies {
