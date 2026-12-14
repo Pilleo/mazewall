@@ -9,6 +9,14 @@ import (
 	"strings"
 )
 
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(value string) error {
+	*m = append(*m, value)
+	return nil
+}
+
 // Run is the command boundary shared by the collector and physical experiment snapshot.
 func Run(root string, args []string) error {
 	if len(args) == 0 {
@@ -161,6 +169,31 @@ func Run(root string, args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(report)
+	case "build-receipt":
+		flags := flag.NewFlagSet("build-receipt", flag.ContinueOnError)
+		var inputs, measures multiFlag
+		flags.Var(&inputs, "input", "repeatable root-relative source input file or directory")
+		flags.Var(&measures, "measure", "repeatable measurement invocation token")
+		output := flags.String("output", "", "output binary path")
+		receiptPath := flags.String("receipt", "", "new explicit build receipt JSON destination")
+		dryRun := flags.Bool("dry-run", false, "record requested_not_executed receipt without running build command")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		commandArgs := flags.Args()
+		if len(inputs) == 0 || *output == "" || *receiptPath == "" || len(commandArgs) == 0 {
+			return fmt.Errorf("build-receipt requires --input, --output, --receipt, and build command")
+		}
+		_, err := captureBuildReceipt(buildReceiptRequest{
+			Root:                  root,
+			InputPaths:            inputs,
+			OutputBinary:          *output,
+			ReceiptPath:           *receiptPath,
+			Command:               commandArgs,
+			MeasurementInvocation: measures,
+			Execute:               !*dryRun,
+		})
+		return err
 	default:
 		return fmt.Errorf("unknown collector tools command: %s", args[0])
 	}

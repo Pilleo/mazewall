@@ -59,6 +59,24 @@ This verifies the actual prepared-source identity and generated native hashes,
 stripped/static ELF layout and embedded Go provenance.
 Fault/diagnostic preparer variants have separate manifests and are not bundle inputs.
 
+### Linked-worktree VCS limits and contemporaneous build receipts
+
+Go's automatic VCS stamping requires a `.git` directory and ignores a linked worktree's
+regular `.git` file (stamping the ancestor checkout instead), so automatic VCS metadata
+in `buildinfo` must not be trusted as a source receipt. Canonical `Makefile` targets pass
+`-trimpath -buildvcs=false` to suppress VCS metadata cleanly; suppressing VCS stamps is
+distinct from recording source provenance. For future qualification builds, record a
+before/after source-input, worktree, toolchain, and output-binary SHA-256 receipt without
+rewriting historical receipts:
+
+```bash
+go run ./cmd/mw-collector-tools build-receipt \
+  --input go.mod --input go.sum --input cmd --input internal --input patches \
+  --output build/mw-hotspot-collector --receipt /absolute/new/build-receipt.json \
+  -- go build -modfile build/experiment.go.mod -trimpath -buildvcs=false -o build/mw-hotspot-collector ./cmd/mw-hotspot-collector
+# Pass --dry-run to record a non-executing requested_not_executed receipt to a new file.
+```
+
 The current source-preparation fingerprint is
 `7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
