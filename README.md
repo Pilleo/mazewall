@@ -379,6 +379,7 @@ without excluding `check`; any failed verification blocks the commit. See
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |
 | `demos/spring-boot-sandbox` | Finished-JAR singleton, JDBC and owned execution | Standalone published consumer |
+| `demos/spring-report-api` | Reviewed HTTP report API with Spring Security, H2 JDBC, and owned workers | Standalone published consumer |
 | `:demos:vulnerable-web-app` | Spring Boot CVE demo (Log4Shell, SSRF, XXE…) | 🚫 Demo only |
 
 ---

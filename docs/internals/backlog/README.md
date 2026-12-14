@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 180 | *Total Resolved Issues:* 1080
+*Total Active Issues:* 179 | *Total Resolved Issues:* 1081
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -597,7 +597,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261013-005317-886-expose-a-clear-deterministic-koog-portal-presentat](resolved/issue-20261013-005317-886-expose-a-clear-deterministic-koog-portal-presentat.md) | Expose Koog Portal features through readable JUnit showcase tests | medium | demos |
 | Archived [issue-20261013-005318-218-make-spring-jdbc-and-context-integration-understan](resolved/issue-20261013-005318-218-make-spring-jdbc-and-context-integration-understan.md) | Make Spring JDBC and context integration understandable on stage | medium | demos |
 | [issue-20261013-005318-577-show-owned-invocation-admission-cancellation-and-p](issue-20261013-005318-577-show-owned-invocation-admission-cancellation-and-p.md) | Show owned invocation admission cancellation and physical drain | medium | demos |
-| [issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur](issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md) | Align presentation deck and demo guidance with current feature evidence | high | docs |
+| Archived [issue-20261013-005318-944](resolved/issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md) (resolved 2026-12-14) | Align presentation deck and demo guidance with current feature evidence | high | docs |
 | [issue-20261013-005319-256-rehearse-the-complete-feature-tour-with-an-unfamil](issue-20261013-005319-256-rehearse-the-complete-feature-tour-with-an-unfamil.md) | Rehearse the complete feature tour with an unfamiliar developer | high | demos |
 | [issue-20261012-192946-226-track-unsupported-jdk-fork-launch-callback-bypass-](issue-20261012-192946-226-track-unsupported-jdk-fork-launch-callback-bypass-.md) | Track unsupported JDK FORK launch callback bypass in supervised agent demo | medium | core |
 | Archived [issue-20261012-192945-617-align-external-jdbc-bridge-import-and-bounded-depl](resolved/issue-20261012-192945-617-align-external-jdbc-bridge-import-and-bounded-depl.md) | Align external JDBC bridge import and bounded deployment-origin controls | medium | core |

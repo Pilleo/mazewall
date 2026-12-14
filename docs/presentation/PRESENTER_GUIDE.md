@@ -4,51 +4,31 @@
 
 Choose **one** independent story for the audience:
 
-1. **Koog document agent:** [guide](../../demos/koog-document-agent/README.md).
-   Start with an incident bundle: a real AIAgent reads actual evidence and returns
-   a model-generated hypothesis, citations and next steps. `triageIncident` requires
-   an explicit provider/model; hosted OpenAI avoids local inference load, while
-   Ollama is optional and must already be prepared. Neither is started/downloaded
-   by the demo. Select only synthetic data approved for provider disclosure.
-   Without live inference, the named `IncidentAgentTest`/`IncidentBoundaryTest`
-   runs use an explicitly labelled fixture executor with the real graph and native
-   readers. Show ordinary synthetic-canary access, actual protected refusal, useful
-   work and physical retirement—not a model-injection-resistance claim.
-   Run `outlineFile` on an actual Markdown file in a separate JVM for useful output
-   from the opaque generated worker. Host file acquisition is outside parser
-   containment. Legacy `demoThread`/`runPortal` remain offline engineering examples;
-   `demoPortal` adds a separate test-only denied-read/crash fixture. Never describe
-   that controlled fault worker as an exploit in the parser.
+1. **Core CLI & supervised agent compartments:** [CLI guide](../../demos/cli-demo/README.md#start-here-an-owned-workspace-read) and [agent compartments](../../demos/agent-sandbox-demo/README.md).
+   Start with an approved workspace read beside a real denied sibling open, then show synthetic boundary inputs (`MockAttackLlm`) hitting `OBSERVED_POLICY_DENIAL` under `USER_NOTIF` supervision. Never claim synthetic fixture calls prove live model prompt-injection resistance.
 2. **Spring report API:** [guide](../../demos/spring-report-api/README.md).
    Start with its `presentationTest` tour and actual operational-report body,
    request IDs, transaction outcomes and observed audit effects. For normal service,
    prepare the exact finished deployment and separate trusted review; `serve`
-   never approves itself. Show401 before body, approver200/commit, real denied
-   read/rollback, reader403/post-authorization rollback, then approver recovery.
+   never approves itself. Show 401 before body, approver 200/commit, real denied
+   read/rollback, reader 403/post-authorization rollback, then approver recovery.
    Show request-correlated outcomes, readiness refusal on `drain` and actual close
-   on `stop`. No filesystem report writes or Koog dependency are involved.
+   on `stop`. No filesystem report writes are involved.
 
-Change the Koog input bundle or the Spring template, then inspect the actual changed
-output. Keep them independent: no combined app or Koog/model dependency in Spring.
-For policy maintenance, use the Koog guide's measured reader → coverage gate →
-informational diff → independent review → fresh enforcement recipe. Its named file
-profile is not a trace of the whole agent; Spring's deployment candidate is not a
-syscall profile. Neither flow auto-updates grants/review or retries refused work.
+Change the CLI workspace fixture or the Spring template, then inspect the actual changed
+output. Keep them independent: no combined app or unnecessary dependency in Spring.
+For Spring's deployment candidate, `measure` is not a syscall profile and neither flow
+auto-updates grants/review or retries refused work.
 
 The guides include ordinary distributions/source kits and synthetic inputs. Do not publish or replace an
 operator installation as part of rehearsal. Remote-byte identification and the
-actual-human rehearsal remain separate gates. The [optional global benchmark job](../../benchmarks/integration-boundaries/README.md#optional-global-benchmark-job)
-provides boundary-harness observations, not application/inference timing or a required
-rehearsal gate. A fixture model proves adapter
-execution, not live reasoning, citation truth, model resistance or safe provider
-disclosure. The unchanged ten-second deadline may reject slow inference; live
-quality/timing requires a separate operator-approved smoke test. The newer
+actual-human rehearsal remain separate gates. A fixture model proves adapter
+execution, not live reasoning, citation truth, or model robustness. The newer
 Spring record-result library extension is optional; the headline HTTP path stays String.
 
 ## Start with the runnable application paths
 
-For a first evaluation, choose one independent example rather than building a
-combined Koog/Spring application:
+For a first evaluation, choose one independent example rather than combining modules:
 
 The core CLI source build needs JDK25/Linux/native permissions and Clang with its
 BPF backend because the CLI module also builds profiler resources. Check the
@@ -57,21 +37,18 @@ before a clean first run. No profiling permission is needed for the workspace re
 
 - Core: `./gradlew :demos:cli-demo:runWorkspaceExample --console=plain`.
   [Policy, owned call and expected observations](../../demos/cli-demo/README.md#start-here-an-owned-workspace-read).
-- Koog: the [thread reader and generated Portal commands](../../demos/koog-contained-tool/README.md)
-  use the existing producer wrapper and run in separate JVMs. Their incompatible
-  process baselines must not be combined. These are real Tool examples, not an
-  `AIAgent` loop or a model-selection demonstration.
-  Separate [published agent qualification](../../tests/consumers/koog-portal/README.md#real-agent-loops-without-a-model-account)
-  runs actual offline scripted loops, denied/allowed sequences and queued-agent
-  cancellation. Those engineering checks are not an unfamiliar-human rehearsal.
-- Spring: the [standalone quickstart](../../demos/spring-boot-sandbox/README.md#start-here-ordinary-report-generation)
+- Agent compartments: `./gradlew :demos:agent-sandbox-demo:presentationTest --console=plain`
+  using [the agent demo guide](../../demos/agent-sandbox-demo/README.md).
+- Spring HTTP API: [report API guide](../../demos/spring-report-api/README.md) with
+  finished-JAR review, Spring Security, H2 JDBC, and owned platform workers.
+- Spring standalone: the [standalone quickstart](../../demos/spring-boot-sandbox/README.md#start-here-ordinary-report-generation)
   stages explicit local publications, exercises normal `measure-report`/`generate`
   and retains separate `measure`/`verify` negative scenarios. The JUnit harness is
   external authority for private known fixtures only, not production approval.
 
-The primary source files are `WorkspaceExample.kt`, `ThreadReadTool.kt` /
-`TextTools.kt`, and `ReportService.java`. Each owning guide separates that ordinary
-application code from bootstrap, approval and verification scaffolding and gives
+The primary source files are `WorkspaceExample.kt`, `AgentPresentationTest.kt`,
+`ReportService.java`, and the Spring Boot sandbox `ReportService`. Each owning guide separates
+that ordinary application code from bootstrap, approval and verification scaffolding and gives
 one guided modification. Native support failures remain fatal, not skipped.
 
 ## The story (18 minutes plus questions)
@@ -122,17 +99,9 @@ each module's `build/test-results/presentationTest` and `build/reports/tests/pre
 In an IDE run the individual `@Test` or class; fresh child fixture ownership still applies.
 Display names/order are narrative only. Every test also runs independently.
 
-Koog's already-existing two-stage producer bootstrap is required; do not bypass its
-source/JAR receipt validation:
-
-```bash
-bash scripts/koog-build.sh --console=plain --no-build-cache -- \
-  :demos:koog-contained-tool:presentationTest :demos:koog-contained-tool:portalCheck
-```
-
 For current published-only examples, prepare a fresh current candidate. The complete
-source-bound gate below stages one itself and runs actual Koog, ordinary-JAR
-Security/JDBC and finished-Boot showcases plus ownership/negative controls. It owns
+source-bound gate below stages local publications itself and runs ordinary-JAR
+Security/JDBC, report API, and finished-Boot showcases plus ownership/negative controls. It owns
 its lock internally:
 
 ```bash
@@ -141,6 +110,8 @@ its lock internally:
 : "${repository:?Set the absolute current publication repository}"
 : "${version:?Set its exact producer version}"
 ./gradlew -p demos/spring-boot-sandbox presentationTest \
+  -PconsumerVersion="$version" -PconsumerRepository="$repository" --console=plain --no-configuration-cache
+./gradlew -p demos/spring-report-api presentationTest \
   -PconsumerVersion="$version" -PconsumerRepository="$repository" --console=plain --no-configuration-cache
 ./gradlew -p tests/consumers/spring-jdbc presentationTest -PuseStarter=true \
   -PconsumerVersion="$version" -PconsumerRepository="$repository" --console=plain --no-configuration-cache
@@ -157,8 +128,7 @@ current profile-first native tests for that pipeline; the historical collector-d
 and unresolved-CONNECT defects are not current completion evidence. The core tour does not start Compose or
 `./scripts/run_vulnerable_app_demo.sh`.
 
-After preparation, add `--offline` for rehearsal. The Koog receipt still needs its
-normal bootstrap if producer inputs changed. No live model, public network endpoint,
+After preparation, add `--offline` for rehearsal. No live model, public network endpoint,
 Compose setup or extra shell runner is required for the core sequence.
 
 ## Interpret the outputs honestly
@@ -186,7 +156,7 @@ separately. Rehearse two fresh offline runs on the presentation host. Human
 timing/comprehension, recordings and production/CET approvals remain open until
 genuinely observed; no agent result or generated participant replaces them.
 
-For the integration slice, use separate Koog and Spring applications. Identify
+For the integration slice, use the Spring applications (`demos/spring-report-api` and `demos/spring-boot-sandbox`). Identify
 the actual released artifacts before starting: record resolved versions and JAR
 checksums, not only a mutable SNAPSHOT label. Repository credentials remain
 operator configuration; an unavailable publication is a blocker, not permission

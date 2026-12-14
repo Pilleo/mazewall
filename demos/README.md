@@ -12,7 +12,10 @@ These examples create owned synthetic fixtures, not arbitrary operator files.
 | Example | Start with | What to copy |
 |---|---|---|
 | Core, no framework | `./gradlew :demos:cli-demo:runWorkspaceExample --console=plain` | [WorkspaceExample](cli-demo/src/main/kotlin/demo/WorkspaceExample.kt): explicit baseline, fixed workspace grant and synchronous owned call |
+| Agent compartments | `./gradlew :demos:agent-sandbox-demo:presentationTest --console=plain` | [Agent guide](agent-sandbox-demo/README.md): synthetic `MockAttackLlm` calls blocked by Landlock, Seccomp, and `USER_NOTIF` stack checks |
 | Spring, no agent | [Independent Spring quickstart](spring-boot-sandbox/README.md#start-here-ordinary-report-generation) | Ordinary report code, retained transaction advice and explicitly approved finished-JAR binding |
+| Spring HTTP API | [Reviewed report HTTP API](spring-report-api/README.md) | Spring Security, H2 JDBC rollback/commit, owned platform workers, and Process Portal boundaries |
+| Web CVE matrix | [Vulnerable web app guide](vulnerable-web-app/README.md) | Profile-first web comparison (`admin`, `upload`, `zip-slip`, `ssrf`, `sqli` limit) |
 
 The core command demonstrates an approved read, a real denied sibling open, an
 unaffected host and physical cleanup; the Spring quickstart explicitly stages local
@@ -37,8 +40,9 @@ an owned fresh JVM; teaching order does not create test dependencies.
 | 03 | [OwnedRuntimePresentationTest](cli-demo/src/test/kotlin/demo/OwnedRuntimePresentationTest.kt) | How do virtual callers, context, admission, cancellation and physical cleanup fit? |
 | 04 | [AgentPresentationTest](agent-sandbox-demo/src/test/kotlin/io/mazewall/demo/agent/AgentPresentationTest.kt) | How can an approved analysis tool use a capability while another tool is denied? |
 | 05 | [BootPresentationTest](spring-boot-sandbox/src/test/java/demo/boot/BootPresentationTest.java) | How does a finished Boot singleton retain review, real JDBC and lifecycle semantics? |
-| 06 | [SpringSecurityPresentationTest](../tests/consumers/spring-jdbc/src/test/java/consumer/spring/SpringSecurityPresentationTest.java) | How do principal restoration and post-authorization SQL rollback work? |
-| 07 | [WebPresentationTest](vulnerable-web-app/src/test/kotlin/demo/vulnapp/WebPresentationTest.kt) | What does the existing real web service comparison actually prove? |
+| 06 | [ReportHttpTest](spring-report-api/src/test/java/demo/report/ReportHttpTest.java) | How does a reviewed HTTP API combine Security, H2 transactions, and Process Portal workers? |
+| 07 | [SpringSecurityPresentationTest](../tests/consumers/spring-jdbc/src/test/java/consumer/spring/SpringSecurityPresentationTest.java) | How do principal restoration and post-authorization SQL rollback work? |
+| 08 | [WebPresentationTest](vulnerable-web-app/src/test/kotlin/demo/vulnapp/WebPresentationTest.kt) | What does the existing real web service comparison actually prove? |
 
 Use JDK25 on Linux with supported Seccomp/Landlock. Native prerequisites fail these
 showcase tests rather than silently skipping. Prepare dependencies/artifacts before

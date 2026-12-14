@@ -1,7 +1,8 @@
 ---
 title: "Align presentation deck and demo guidance with current feature evidence"
 severity: "HIGH"
-status: "deferred"
+status: "resolved"
+updated: "2026-12-14"
 priority: high
 dependencies: []
 component: "docs"
@@ -38,6 +39,17 @@ synthetic. Each agent scenario links to its runnable Gradle command.
 ## Still open
 
 The broader presentation rewrite remains open: executable receipts for every current-feature claim, offline deck checks, and the five-demo index. Synthetic labeling is the landed slice.
+
+## Resolution (2026-12-14)
+Aligned the presentation deck, presenter guide, reproduction notes, and module/demo indexes with the current implemented controls after Koog retirement:
+- `docs/presentation/presentation.html`: Replaced stale SVG and intro-panel `eBPF`, `ROP chain`, `DWARF`, `eBPF Stack Unwinder`, and `eBPF Thread Context Map` labels with accurate `Seccomp-BPF + Landlock`, `USER_NOTIF Supervisor`, and `Owned Worker Domain` descriptions; replaced the retired Koog bullet in Slide 5 with current `:portals:runtime` / `:portals:codegen` / `demos/spring-report-api` Process Portal evidence; added offline system-font fallback (`font-family: 'Inter', system-ui, -apple-system, sans-serif`).
+- `docs/presentation/PRESENTER_GUIDE.md`: Removed broken links and retired instructions for `demos/koog-document-agent`, `demos/koog-contained-tool`, `tests/consumers/koog-portal`, `scripts/koog-build.sh`, and `benchmarks/integration-boundaries`, pointing cleanly to `cli-demo`, `agent-sandbox-demo`, `spring-report-api`, `spring-boot-sandbox`, and `vulnerable-web-app` (unfamiliar-developer rehearsal remains tracked separately in `issue-20261013-005319-256`).
+- `docs/REPRODUCING_RESULTS.md`: Replaced the stale 2026-10-13 local Podman/collector-drain blocker paragraph with the current `run_vulnerable_app_demo.sh` / `:demos:vulnerable-web-app:presentationTest` workflow clearly separated from the historical 2026-10-15 `run-c5e6ca7b42bf` acceptance record.
+- `README.md` & `demos/README.md`: Indexed all five active demos (`cli-demo`, `agent-sandbox-demo`, `spring-boot-sandbox`, `spring-report-api`, `vulnerable-web-app`).
+
+Verification:
+- Relative link & offline hygiene check across all five updated files passed (`missing_links: []`, `html_external_urls: []`).
+- `rg -n -i "ebpf|rop|dwarf|koog" docs/presentation/presentation.html docs/presentation/PRESENTER_GUIDE.md` confirmed zero stale references (only the two explicit negation bullets on lines 1165 and 1194 remain).
 
 ---
 <!-- id: issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur  file: issue-20261013-005318-944-align-presentation-deck-and-demo-guidance-with-cur.md -->
