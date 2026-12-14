@@ -69,6 +69,7 @@ internal class HotSpotWireMapper(
         val definition = summary["definition_stop_observation"] as? JsonObject
         val physical = event != null &&
             definition != null &&
+            event.optionalText("error").isNullOrEmpty() &&
             listOf("producers_quiesced", "buffer_drained", "receiver_joined", "final_counter_read", "resources_retired").all { event.boolean(it) } &&
             listOf("reader_stopped", "consumer_stopped", "buffers_drained", "auxiliary_stopped").all { definition.boolean(it) }
         val observedLoss = (summary["event_loss_observation"] as? JsonObject)?.optionalUlong("observed")

@@ -8,10 +8,11 @@ import java.io.InputStream
 internal class HotSpotEvidenceAssembler(
     private val limits: HotSpotReplayLimits = HotSpotReplayLimits(),
     private val expectation: HotSpotCaptureExpectation? = null,
+    private val expectedTarget: Pair<Int, ULong>? = null,
 ) {
     fun read(input: InputStream): StructuredProfileEvidence {
         val replay = begin()
-        val receipt = HotSpotWireReader(limits).read(input, replay::accept)
+        val receipt = HotSpotWireReader(limits, expectation?.schema ?: 1uL).read(input, replay::accept)
         return replay.finish(receipt)
     }
 
@@ -93,12 +94,22 @@ internal class HotSpotEvidenceAssembler(
                         bytes = nextBytes
                     }
                 }
-                "session_summary" -> {
-                    if (expectation is HotSpotCaptureExpectation.Observed) HotSpotObservedWire.summary(row, expectation.target)
-                    summary = mapper.summary(row)
-                }
+                "session_summary" -> acceptSummary(row)
                 else -> throw HotSpotProtocolException("unsupported collector record kind ${row.kind}")
             }
+        }
+
+        private fun acceptSummary(row: HotSpotWireRecord) {
+            if (expectation != null) {
+                val expectedPid = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.pid?.value
+                    ?: expectedTarget?.first
+                    ?: target?.first
+                val expectedStartTicks = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.processStartTicks
+                    ?: expectedTarget?.second
+                    ?: target?.second
+                HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)
+            }
+            summary = mapper.summary(row)
         }
 
         private fun occurrence(row: HotSpotWireRecord): Tracked {
@@ -301,7 +312,7 @@ internal class HotSpotEvidenceAssembler(
             ) {
                     throw HotSpotProtocolException("summary terminal counters do not match delivered records")
                 }
-            if (expectation is HotSpotCaptureExpectation.Observed) validateObservedFinal(final)
+            if (expectation != null) validateNegotiatedFinal(final)
             return build(final, true, receipt)
         }
 
@@ -321,7 +332,7 @@ internal class HotSpotEvidenceAssembler(
             if (!value.optionalText("error").isNullOrEmpty()) recoveryErrors++
         }
 
-        private fun validateObservedFinal(final: HotSpotReplaySummary) {
+        private fun validateNegotiatedFinal(final: HotSpotReplaySummary) {
             val value = Json.parseToJsonElement(final.rawJson) as JsonObject
             val stats = value.objectField("enrichment")
             checkHotSpotProtocol(

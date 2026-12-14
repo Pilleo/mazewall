@@ -1,7 +1,8 @@
 ---
 title: "Validate strict HotSpot finalization and selected accounting before completion"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
+updated: "2026-12-14"
 priority: medium
 dependencies: []
 component: "profiler"
@@ -33,6 +34,15 @@ Repository-wide review, 2026-11-04: [HS09-03](../reviews/2026-11-04-repository-r
 ---
 
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+
+## Resolution (2026-12-14)
+Unified strict schema 2 and observed schema 3 negotiated summary validation against the Go wire contract (`profiler/hotspot-agentless/internal/bridge/wire/validation.go`) while preserving legacy schema 1 replay (`expectation == null`):
+- Extracted shared `HotSpotNegotiatedSummary` (`profiler/src/main/kotlin/io/mazewall/profiler/internal/hotspot/HotSpotNegotiatedSummary.kt`) validating `event_finalization_observation` (`error`, `scope`, `phase`, `stop_cause`, `background_loss_sampler_started`, `native_reserve_failures`, `loss_complete`), `definition_stop_observation` (`semantics`), `selected_event_accounting` (schema/scope/session/PID/start-ticks binding and arithmetic equations), `event_loss_observation`, `unproven_collection_sources`, `collection_health` / unknown-global-loss invariants, and `enrichment` pending budgets.
+- Delegated `HotSpotObservedWire.summary` to `HotSpotNegotiatedSummary` (eliminating duplicate validation), updated `HotSpotProtocol.controlEvent` to validate `"session_summary"` for both `Strict` and `Observed`, updated `HotSpotWireMapper.summary` to reject non-empty `event_finalization_observation.error`, updated `HotSpotSessionInterpreter` to pass `expectedTarget`, and updated `HotSpotEvidenceAssembler` (`read`, `acceptSummary`, `validateNegotiatedFinal`) to enforce negotiated schema versions, summary checks, recovery counts, and `possible_cpus` bounds on both `Strict` and `Observed`.
+- Updated strict schema 2 fixtures (`HotSpotChildFixture.kt`) and added single-field mutation + CPU/recovery/schema-1 regressions in `HotSpotStrictIdentityTest.kt`.
+
+Verification:
+- `./gradlew :profiler:test :profiler:ktlintCheck :profiler:detektMain :profiler:checkKotlinAbi :detektWarningRatchet --console=plain` passed (`HotSpotStrictIdentityTest`: 5 tests, 0 failures, 0 skipped; `HotSpotObservedProtocolTest`: 9 tests, 0 failures, 0 skipped; `HotSpotCollectorProcessTest`: 6 tests, 0 failures, 0 skipped; `:profiler:test` total: 1,839 tests, 0 failures, 5 pre-existing environment-gated skips in unrelated suites).
 
 ---
 <!-- id: issue-20261103-235251-281-validate-strict-hotspot-finalization-and-selected-  file: issue-20261103-235251-281-validate-strict-hotspot-finalization-and-selected-.md -->

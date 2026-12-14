@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HotSpotStrictIdentityTest {
@@ -188,6 +188,95 @@ class HotSpotStrictIdentityTest {
         )
     }
 
+    @Test
+    fun `strict stream validates finalization errors selected accounting global loss and cpu bounds`() {
+        val baselineEvidence = HotSpotEvidenceAssembler(HotSpotReplayLimits(), HotSpotCaptureExpectation.Strict).read(
+            ByteArrayInputStream(sessionLines(cpu = 0, possibleCpus = 2).drop(2).joinToString("\n", postfix = "\n").toByteArray()),
+        )
+        assertTrue(baselineEvidence.summary.physicalDrainComplete)
+        assertFalse(baselineEvidence.collectionLossComplete)
+
+        val validLines = sessionLines(cpu = 0, possibleCpus = 1)
+        assertEquals(HotSpotSessionState.Completed(SESSION), interpret(validLines, HotSpotReplayLimits()))
+
+        val finalizationError = mutateSummary(validLines, """"stop_cause":"request",""", """"stop_cause":"request","error":"native EACCES",""")
+        val selectedBlock =
+            """"selected_event_accounting":{"schema_version":1,"scope":"owned_openat_handler_entry",""" +
+                """"session_id":"$SESSION","host_pid":123,"process_start_ticks":456,"map_id":7,"possible_cpus":1,""" +
+                """"attempted":1,"submitted":1,"reserve_failed":0,"received":1,"terminals":1,"complete":true},"""
+        val missingSelected = mutateSummary(validLines, selectedBlock, "")
+        val wrongSelectedPid = mutateSummary(validLines, """"host_pid":123""", """"host_pid":124""")
+        val wrongSelectedTicks = mutateSummary(validLines, """"process_start_ticks":456""", """"process_start_ticks":457""")
+        val selectedSessionPrefix = """"selected_event_accounting":{"schema_version":1,"scope":"owned_openat_handler_entry","session_id":"$SESSION""""
+        val wrongSelectedSession =
+            mutateSummary(
+                validLines,
+                selectedSessionPrefix,
+                selectedSessionPrefix.replace(""""$SESSION"""", """"other""""),
+            )
+        val incompleteSelected = mutateSummary(validLines, """"complete":true""", """"complete":false""")
+        val selectedReason = mutateSummary(validLines, """"complete":true""", """"complete":true,"reason":"truncated"""")
+        val zeroMapId = mutateSummary(validLines, """"map_id":7""", """"map_id":0""")
+        val zeroPossibleCpus = mutateSummary(validLines, """"possible_cpus":1""", """"possible_cpus":0""")
+        val wrongReserveFailed = mutateSummary(validLines, """"reserve_failed":0""", """"reserve_failed":1""")
+        val submittedExceedsAttempted = mutateSummary(validLines, """"attempted":1,"submitted":1""", """"attempted":1,"submitted":2""")
+        val receivedExceedsSubmitted = mutateSummary(validLines, """"attempted":1,"submitted":1,"reserve_failed":0,"received":1""", """"attempted":2,"submitted":1,"reserve_failed":1,"received":2""")
+        val terminalMismatch = mutateSummary(validLines, """"terminals":1""", """"terminals":2""")
+        val overflowTotals = mutateSummary(validLines, """"resolved":1,"unavailable":0,"skipped":0""", """"resolved":18446744073709551615,"unavailable":1,"skipped":0""")
+        val badStopScope = mutateSummary(validLines, """"scope":"owned_openat_event_ring"""", """"scope":"other"""")
+        val badPhase = mutateSummary(validLines, """"phase":"resources_retired"""", """"phase":"draining"""")
+        val badStopCause = mutateSummary(validLines, """"stop_cause":"request"""", """"stop_cause":"timeout"""")
+        val backgroundLossSampler = mutateSummary(validLines, """"background_loss_sampler_started":false""", """"background_loss_sampler_started":true""")
+        val badDefinitionSemantics = mutateSummary(validLines, """"semantics":"owned_definition_perf_drained_partial_loss_snapshot"""", """"semantics":"other"""")
+        val badEventLossSemantics = mutateSummary(validLines, """"semantics":"quiescent_native_reserve_failures_partial_snapshot"""", """"semantics":"other"""")
+        val claimedGlobalLossComplete = mutateSummary(validLines, """"loss_complete":false""", """"loss_complete":true""")
+        val claimedPartialHealthComplete = mutateSummary(validLines, """"collection_health":"partial"""", """"collection_health":"complete"""")
+        val includedEventLoss = mutateSummary(validLines, """"collection_health":"partial",""", """"collection_health":"partial","event_loss":0,""")
+        val includedDefinitionLoss = mutateSummary(validLines, """"collection_health":"partial",""", """"collection_health":"partial","definition_loss":0,""")
+        val missingUnprovenLane = mutateSummary(validLines, """["definitions","enrichment","wire","retention"]""", """["definitions","enrichment","wire"]""")
+        val exceededPending = mutateSummary(validLines, """"max_pending":1""", """"max_pending":1025""")
+        val exceededPendingBytes = mutateSummary(validLines, """"max_pending_payload_bytes":10""", """"max_pending_payload_bytes":16777217""")
+        val recoveryCountMismatch = mutateSummary(validLines, """"recovery_attempts":0""", """"recovery_attempts":1""")
+        val cpuOutOfRange = sessionLines(cpu = 1, possibleCpus = 1)
+
+        val rejected = listOf(
+            finalizationError,
+            missingSelected,
+            wrongSelectedPid,
+            wrongSelectedTicks,
+            wrongSelectedSession,
+            incompleteSelected,
+            selectedReason,
+            zeroMapId,
+            zeroPossibleCpus,
+            wrongReserveFailed,
+            submittedExceedsAttempted,
+            receivedExceedsSubmitted,
+            terminalMismatch,
+            overflowTotals,
+            badStopScope,
+            badPhase,
+            badStopCause,
+            backgroundLossSampler,
+            badDefinitionSemantics,
+            badEventLossSemantics,
+            claimedGlobalLossComplete,
+            claimedPartialHealthComplete,
+            includedEventLoss,
+            includedDefinitionLoss,
+            missingUnprovenLane,
+            exceededPending,
+            exceededPendingBytes,
+            recoveryCountMismatch,
+            cpuOutOfRange,
+        )
+        for (limits in retentionProfiles()) {
+            for (bad in rejected) {
+                assertFailsWith<HotSpotProtocolException> { interpret(bad, limits) }
+            }
+        }
+    }
+
     private fun retentionProfiles(): List<HotSpotReplayLimits> =
         listOf(
             HotSpotReplayLimits(),
@@ -220,6 +309,12 @@ class HotSpotStrictIdentityTest {
         return interpreter.state
     }
 
+    private fun mutateSummary(
+        lines: List<String>,
+        old: String,
+        replacement: String,
+    ): List<String> = lines.toMutableList().also { rows -> rows[4] = rows[4].replace(old, replacement) }
+
     private fun sessionLines(
         cpu: Int = 0,
         sequence: Int = 1,
@@ -232,6 +327,7 @@ class HotSpotStrictIdentityTest {
         resolvedCount: Int = 1,
         unavailableCount: Int = 0,
         skippedCount: Int = 0,
+        possibleCpus: Int = maxOf(cpu + 1, 1),
     ): List<String> {
         val provider =
             """{"name":"otel-ebpf-profiler-via-gadget","gadget_revision":"$HOTSPOT_GADGET_REVISION","profiler_revision":"$HOTSPOT_PROFILER_REVISION","patch_sha256":"$HOTSPOT_PATCH_SHA256"}"""
@@ -254,7 +350,7 @@ class HotSpotStrictIdentityTest {
         val enrichment =
             """{"schema_version":2,"kind":"enrichment","session_id":"$SESSION","event_id":"$eventId","evidence":{"attribution":"$attribution","walk":"returned","scope_lookup":"mixed"$terminalIdentityField$providerField,"frames":$frames}}"""
         val summary =
-            """{"schema_version":2,"kind":"session_summary","session_id":"$SESSION","summary":{"enrichment":{"received":1,"resolved":$resolvedCount,"unavailable":$unavailableCount,"skipped":$skippedCount},"collection_health":"partial","terminal_accounting_complete":true,"definition_stop_observation":{"reader_stopped":true,"consumer_stopped":true,"buffers_drained":true,"auxiliary_stopped":true},"event_finalization_observation":{"producers_quiesced":true,"buffer_drained":true,"receiver_joined":true,"final_counter_read":true,"resources_retired":true}}}"""
+            """{"schema_version":2,"kind":"session_summary","session_id":"$SESSION","summary":{"enrichment":{"received":1,"resolved":$resolvedCount,"unavailable":$unavailableCount,"skipped":$skippedCount,"max_pending":1,"max_pending_payload_bytes":10,"recovery_attempts":0,"recovery_invalidations":0,"recovery_errors":0},"collection_health":"partial","terminal_accounting_complete":true,"unproven_collection_sources":["definitions","enrichment","wire","retention"],"selected_event_accounting":{"schema_version":1,"scope":"owned_openat_handler_entry","session_id":"$SESSION","host_pid":123,"process_start_ticks":456,"map_id":7,"possible_cpus":$possibleCpus,"attempted":1,"submitted":1,"reserve_failed":0,"received":1,"terminals":1,"complete":true},"definition_stop_observation":{"reader_stopped":true,"consumer_stopped":true,"buffers_drained":true,"auxiliary_stopped":true,"semantics":"owned_definition_perf_drained_partial_loss_snapshot"},"event_finalization_observation":{"scope":"owned_openat_event_ring","phase":"resources_retired","stop_cause":"request","producers_quiesced":true,"buffer_drained":true,"receiver_joined":true,"final_counter_read":true,"resources_retired":true,"native_reserve_failures":0,"background_loss_sampler_started":false,"loss_complete":false},"event_loss_observation":{"observed":0,"complete":false,"semantics":"quiescent_native_reserve_failures_partial_snapshot"}}}"""
         return listOf(started, ready, event, enrichment, summary)
     }
 

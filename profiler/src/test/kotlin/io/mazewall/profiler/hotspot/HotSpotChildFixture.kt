@@ -75,11 +75,8 @@ internal object HotSpotChildFixture {
             identify(payload[2]).toMutableMap().apply {
             put(
                 "summary",
-                JsonObject(
-                    (getValue("summary") as JsonObject).toMutableMap().apply {
-                put("event_finalization_observation", objectValue("""{"producers_quiesced":true,"buffer_drained":true,"receiver_joined":true,"final_counter_read":true,"resources_retired":true}"""))
-                put("definition_stop_observation", objectValue("""{"reader_stopped":true,"consumer_stopped":true,"buffers_drained":true,"auxiliary_stopped":true}"""))
-            },
+                objectValue(
+                    """{"enrichment":{"received":1,"resolved":1,"unavailable":0,"skipped":0,"max_pending":1,"max_pending_payload_bytes":10,"recovery_attempts":0,"recovery_invalidations":0,"recovery_errors":0},"terminal_accounting_complete":true,"collection_health":"partial","unproven_collection_sources":["definitions","enrichment","wire","retention"],"selected_event_accounting":{"schema_version":1,"scope":"owned_openat_handler_entry","session_id":"test-session","host_pid":123,"process_start_ticks":456,"map_id":7,"possible_cpus":16,"attempted":1,"submitted":1,"reserve_failed":0,"received":1,"terminals":1,"complete":true},"event_finalization_observation":{"scope":"owned_openat_event_ring","phase":"resources_retired","stop_cause":"request","producers_quiesced":true,"buffer_drained":true,"receiver_joined":true,"final_counter_read":true,"resources_retired":true,"native_reserve_failures":0,"background_loss_sampler_started":false,"loss_complete":false},"definition_stop_observation":{"reader_stopped":true,"consumer_stopped":true,"buffers_drained":true,"auxiliary_stopped":true,"semantics":"owned_definition_perf_drained_partial_loss_snapshot"},"event_loss_observation":{"observed":0,"complete":false,"semantics":"quiescent_native_reserve_failures_partial_snapshot"}}""",
                 ),
             )
         },

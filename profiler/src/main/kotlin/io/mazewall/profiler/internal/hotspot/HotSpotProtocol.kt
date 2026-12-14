@@ -61,7 +61,11 @@ internal class HotSpotProtocol(
                 HotSpotNegotiatedWire.validateTerminalProvider(evidence, evidence.text("attribution"), expectation)
                 null
             }
-            "recovery", "session_summary" -> null
+            "recovery" -> null
+            "session_summary" -> {
+                HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)
+                null
+            }
             else -> throw HotSpotProtocolException("unsupported production record kind ${row.kind}")
         }
     }
@@ -74,7 +78,6 @@ internal class HotSpotProtocol(
         when (row.kind) {
             "collector_ready" -> HotSpotObservedWire.lifecycle(row.objectValue.objectField("lifecycle"), target, ready = true)
             "event" -> HotSpotObservedWire.event(row, target)
-            "session_summary" -> HotSpotObservedWire.summary(row, target)
         }
     }
 
