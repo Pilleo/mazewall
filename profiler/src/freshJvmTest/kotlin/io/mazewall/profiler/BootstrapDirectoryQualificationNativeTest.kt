@@ -7,10 +7,10 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import javax.tools.ToolProvider
 
@@ -75,16 +75,25 @@ class BootstrapDirectoryQualificationNativeTest : BaseIntegrationTest() {
                     assertEquals("boot-ok", loaded.getMethod("marker").invoke(null))
                 }
                 "stack-capture-enabled" -> {
+                    val before = readSeccompStatus()
                     assertThrows(UnsupportedOperationException::class.java) {
                         Profiler.profile(processWide = true, captureStackTraces = true) {
                             Class.forName("fixture.BootOnly", true, null)
                         }
                     }
-                    val statusLines = Files.readAllLines(Path.of("/proc/self/status"))
-                    assertTrue(
-                        statusLines.any { it.trim() == "Seccomp:\t0" || it.trim() == "Seccomp: 0" || it.startsWith("Seccomp:\t0") },
-                        "Boundary rejection must not install any seccomp filter: ${statusLines.filter { it.startsWith("Seccomp:") }}",
+                    val after = readSeccompStatus()
+                    assertEquals(
+                        before,
+                        after,
+                        "Boundary rejection must not install any seccomp filter (before=$before, after=$after)",
                     )
+                    for ((tid, taskStatus) in readAllTaskSeccompStatuses()) {
+                        assertEquals(
+                            before,
+                            taskStatus,
+                            "Boundary rejection must not install any seccomp filter on thread $tid (before=$before, after=$taskStatus)",
+                        )
+                    }
                     val loaded = Class.forName("fixture.BootOnly", true, null)
                     assertEquals("boot-ok", loaded.getMethod("marker").invoke(null))
                 }
@@ -107,6 +116,43 @@ class BootstrapDirectoryQualificationNativeTest : BaseIntegrationTest() {
     }
 
     companion object {
+        private data class SeccompStatus(
+            val mode: Int,
+            val filters: Int,
+        )
+
+        private fun readSeccompStatus(statusPath: Path = Path.of("/proc/self/status")): SeccompStatus {
+            val lines = Files.readAllLines(statusPath)
+            val mode =
+                lines
+                    .first { it.startsWith("Seccomp:") }
+                    .substringAfter(':')
+                    .trim()
+                    .toInt()
+            val filters =
+                lines
+                    .first { it.startsWith("Seccomp_filters:") }
+                    .substringAfter(':')
+                    .trim()
+                    .toInt()
+            return SeccompStatus(mode = mode, filters = filters)
+        }
+
+        private fun readAllTaskSeccompStatuses(): Map<String, SeccompStatus> {
+            val statuses = LinkedHashMap<String, SeccompStatus>()
+            Files.list(Path.of("/proc/self/task")).use { tasks ->
+                for (taskDir in tasks) {
+                    val tid = taskDir.fileName.toString()
+                    try {
+                        statuses[tid] = readSeccompStatus(taskDir.resolve("status"))
+                    } catch (_: NoSuchFileException) {
+                        // Short-lived helper thread exited during traversal.
+                    }
+                }
+            }
+            return statuses
+        }
+
         @AfterAll
         @JvmStatic
         fun tearDownAll() {

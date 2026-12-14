@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ForkJoinPool
@@ -62,6 +63,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val preset = ProcessLockdown.Preset.valueOf(args.single())
             val preReady = CountDownLatch(1)
             val installed = CountDownLatch(1)
+            val installedDepth = AtomicInteger(0)
             val preTid = AtomicInteger(-1)
             val workerFailure = AtomicReference<Throwable?>()
 
@@ -69,10 +71,16 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
                 try {
                     val tid = LinuxNative.process.gettid().value
                     preTid.set(tid)
-                    assertEquals(0, readSeccompMode(tid), "Pre-existing thread must start unfiltered")
+                    val before = readTaskSeccompStatus(tid)
                     preReady.countDown()
                     check(installed.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "Timed out waiting for install" }
-                    assertEquals(2, readSeccompMode(tid), "TSYNC must transition pre-existing thread to seccomp filter mode")
+                    val after = readTaskSeccompStatus(tid)
+                    assertEquals(2, after.mode, "TSYNC must leave pre-existing thread in seccomp filter mode")
+                    assertEquals(
+                        before.filters + installedDepth.get(),
+                        after.filters,
+                        "TSYNC must install seccomp filter(s) on pre-existing thread (before=$before, after=$after)",
+                    )
                     assertExecDenied("pre-existing platform thread")
                 } catch (failure: Throwable) {
                     workerFailure.compareAndSet(null, failure)
@@ -82,6 +90,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             assertTrue(preReady.await(WAIT_SECONDS, TimeUnit.SECONDS))
             val first = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
             assertTrue(first.filterDepth >= 1, "Installed filter depth must be positive for $preset")
+            installedDepth.set(first.filterDepth)
             installed.countDown()
 
             preExisting.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
@@ -143,17 +152,26 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
     object VirtualThreadRefusalMain {
         @JvmStatic
         fun main(args: Array<String>) {
+            val beforeProcess = readSeccompStatus(Path.of("/proc/self/status"))
             val failure = AtomicReference<Throwable?>()
             val vt = Thread.ofVirtual().start {
                 try {
                     assertThrows(IllegalStateException::class.java) {
                         ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.HOTSPOT_JIT)
                     }
-                    val status = Files.readAllLines(Path.of("/proc/self/status"))
-                    assertTrue(
-                        status.any { it.trim() == "Seccomp:\t0" || it.trim() == "Seccomp: 0" || it.startsWith("Seccomp:\t0") },
-                        "Virtual thread refusal must not install a filter: ${status.filter { it.startsWith("Seccomp:") }}",
+                    val afterProcess = readSeccompStatus(Path.of("/proc/self/status"))
+                    assertEquals(
+                        beforeProcess,
+                        afterProcess,
+                        "Virtual thread refusal must not install a filter (before=$beforeProcess, after=$afterProcess)",
                     )
+                    for ((tid, taskStatus) in readAllTaskSeccompStatuses()) {
+                        assertEquals(
+                            beforeProcess,
+                            taskStatus,
+                            "Virtual thread refusal must not install a filter on thread $tid (before=$beforeProcess, after=$taskStatus)",
+                        )
+                    }
                 } catch (caught: Throwable) {
                     failure.set(caught)
                 }
@@ -262,11 +280,43 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
         const val JIT_WARMUP_ITERATIONS = 20_000
         val ERRNO_EPERM_PATTERN = Regex("""\b(?:error|errno)[=:]\s*1\b""")
 
-        fun readSeccompMode(tid: Int): Int {
-            val line = Files
-                .readAllLines(Path.of("/proc/self/task/$tid/status"))
-                .first { it.startsWith("Seccomp:") }
-            return line.substringAfter(':').trim().toInt()
+        data class SeccompStatus(
+            val mode: Int,
+            val filters: Int,
+        )
+
+        fun readSeccompStatus(statusPath: Path): SeccompStatus {
+            val lines = Files.readAllLines(statusPath)
+            val mode =
+                lines
+                    .first { it.startsWith("Seccomp:") }
+                    .substringAfter(':')
+                    .trim()
+                    .toInt()
+            val filters =
+                lines
+                    .first { it.startsWith("Seccomp_filters:") }
+                    .substringAfter(':')
+                    .trim()
+                    .toInt()
+            return SeccompStatus(mode = mode, filters = filters)
+        }
+
+        fun readTaskSeccompStatus(tid: Int): SeccompStatus = readSeccompStatus(Path.of("/proc/self/task/$tid/status"))
+
+        fun readAllTaskSeccompStatuses(): Map<String, SeccompStatus> {
+            val statuses = LinkedHashMap<String, SeccompStatus>()
+            Files.list(Path.of("/proc/self/task")).use { tasks ->
+                for (taskDir in tasks) {
+                    val tid = taskDir.fileName.toString()
+                    try {
+                        statuses[tid] = readSeccompStatus(taskDir.resolve("status"))
+                    } catch (_: NoSuchFileException) {
+                        // Short-lived helper thread exited during traversal.
+                    }
+                }
+            }
+            return statuses
         }
     }
 }
