@@ -351,3 +351,7 @@ the diagnostic variant must not be used as overhead evidence.
 # Definition accounting retention
 
 The optional symbolizer capability forwards the independently prepared trace-definition binding. Capture retains a copy of the final native rows during the existing readout window. These retained diagnostics do not admit the whole definitions lane or establish complete delivery.
+
+## Bounded HotSpot line-table decoding (`profiler-epoch-memory.patch`)
+
+`RecordingReader` and `instance.go`'s line-table decode loop enforce hard 64 KiB byte (`maxLineTableBytes`) and 65,536 entry (`maxLineTableEntries`) budgets with geometric slice growth instead of quadratic per-chunk reallocation. `RecordingReader` returns `ReadAt` errors directly and rejects unexpected short reads (`io.ErrUnexpectedEOF`), while `unsigned5Decoder` and `getMethodMemory` wrap errors with `%w` to preserve `EPERM`/`EACCES` and fail closed before caching `addrToMethod` on any non-`io.EOF` error.

@@ -260,7 +260,7 @@ func TestPreparationIdentityMatchesAcceptedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Job 5d preparation identity computed over current patches, additions, and scripts/rebuild-profiler-ebpf/main.go
-	if id != "0a84c7bd09649a5d671f7fbf954692feb6943c4cccf965c8ebcb5dc9e4b66e54" {
+	if id != "290e26e3f7b1a969cb51a177b968174c105881ec8b1862ba4ad05fb19a906548" {
 		t.Fatalf("hardened preparation identity changed: %s", id)
 	}
 	identity, err := patchID(root, identityObservations)

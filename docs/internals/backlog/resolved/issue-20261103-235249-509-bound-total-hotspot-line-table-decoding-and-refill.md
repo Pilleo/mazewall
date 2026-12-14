@@ -1,7 +1,7 @@
 ---
 title: "Bound total HotSpot line-table decoding and refill allocation"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -16,7 +16,7 @@ open_questions: false
 # 🟡 [Severity: HIGH]: Bound total HotSpot line-table decoding and refill allocation
 
 **Context:**
-Repository-wide review, 2026-11-04: [HS-01](../reviews/2026-11-04-repository-review-findings.md#hs-01). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
+Repository-wide review, 2026-11-04: [HS-01](../../reviews/2026-11-04-repository-review-findings.md#hs-01). The source review and reproductions below are not release qualification or implementation approval. Historical resolved issues remain archived; this is their newly scoped residual where applicable.
 
 **P1 · reproduced decoder component + connected source defect · confidence high · optional profiler only.**
 
@@ -47,8 +47,13 @@ Repository-wide review, 2026-11-04: [HS-01](../reviews/2026-11-04-repository-rev
 
 ---
 
-## Current Status (Active Defect)
+## Resolution (Resolved)
 
-Reopened from `deferred` to `open`: `getMethodMemory` in `profiler/hotspot-agentless/patches/profiler-epoch-memory.patch` still performs unbounded quadratic line-table refill allocation without a cumulative byte/entry budget.
+Fixed in `profiler/hotspot-agentless/patches/profiler-epoch-memory.patch` with regression tests in `profiler/hotspot-agentless/patches/profiler-additions/interpreter/hotspot/line_table_bounds_test.go.txt` (updated `patch-id` in `profiler/hotspot-agentless/internal/tooling/prepare_test.go` and documented in `profiler/hotspot-agentless/patches/README.md`):
+
+- `RecordingReader` (`recordingreader.go`): added `maxLineTableBytes` (64 KiB) hard cap, geometric backing buffer growth, `n != readLen` short-read guard returning `io.ErrUnexpectedEOF`, and direct `ReadAt` error propagation (instead of zero-byte padding or quadratic reallocation).
+- `unsigned5Decoder` (`unsigned5.go`): wrapped line-table read errors with `%w` so `EPERM`/`EACCES` are preserved through `decodeLineTableEntry`.
+- `instance.go` (`getMethodMemory`): enforced `maxLineTableEntries` (65,536) bound in the line-table decode loop and failed closed (`if err != io.EOF { return nil, fmt.Errorf(...: %w, err) }`) before caching `addrToMethod`.
+- Verified: `go test -race -v -modfile build/experiment.go.mod go.opentelemetry.io/ebpf-profiler/interpreter/hotspot` (including `TestRecordingReaderLinearGrowthAndBudget`, `TestLineTableDecodeValidAtBoundary`, `TestLineTableDecodeBudgetExhaustionFailsClosedWithoutCaching`, `TestLineTableDecodePreservesPermissionErrors`) and `make -C profiler/hotspot-agentless unit` both passed.
 
 <!-- id: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill  file: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill.md -->
