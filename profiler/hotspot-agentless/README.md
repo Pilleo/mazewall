@@ -23,11 +23,11 @@ targets or the Go/Docker toolchains.
 
 The Gradle Go asset tasks are opt-in and only registered when
 `-PincludeHotSpotGoBuild=true` (or `INCLUDE_HOTSPOT_GO_BUILD=true`) is set.
-In `.github/workflows/ci.yml`, `make -C profiler/hotspot-agentless unit` runs
-unconditionally in `core-quality` on Linux hosts.
+In `.github/workflows/ci.yml`, `make -C profiler/hotspot-agentless unit vuln` runs
+unconditionally in `core-quality` on Linux hosts after pre-pulling `gadget_builder`.
 
 ```bash
-# Go 1.26.11 and an explicitly configured rootful Docker builder are needed at build time.
+# Go 1.27.5 and an explicitly configured rootful Docker builder are needed at build time.
 DOCKER_HOST=unix:///var/run/docker.sock ./gradlew :profiler:buildHotSpotAssets -PincludeHotSpotGoBuild=true
 ./gradlew :profiler:verifyHotSpotAssets -PincludeHotSpotGoBuild=true
 ./gradlew :profiler:installHotSpotAssets -PincludeHotSpotGoBuild=true -PhotSpotAssetsDirectory=/absolute/new/assets-directory
@@ -257,13 +257,15 @@ USER_NOTIF and recorded-EBPF behavior remain unchanged.
 ## Verification
 
 `make unit` runs `deps` (`prepare`), `overlay-unit` (all 22 modified dependency
-overlay packages under `-race`), and module unit tests. In `.github/workflows/ci.yml`,
-`core-quality` runs `make -C profiler/hotspot-agentless unit` unconditionally.
-`make vuln` scans the prepared module graph with `govulncheck`; install a
-Go 1.27-compatible scanner with `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`.
-Findings or scanner errors fail `make vuln`; gating `make vuln` alongside upgrading the
-pinned Go toolchain (`1.26.11` in `go.mod` -> `1.27.5`+) and `golang.org/x/net` is
-tracked in `issue-20261214-172627-267`. The [experiment harness](../../experiments/hotspot-agentless/README.md)
-remains a local verification harness (`make -C profiler/experiments/hotspot-agentless unit`).
+overlay packages under `-race`), and module unit tests. `make vuln` scans the
+prepared module graph with `govulncheck`; install a Go 1.27-compatible scanner
+with `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`. Findings or scanner
+errors fail `make vuln`. In `.github/workflows/ci.yml`, `core-quality` pre-pulls the pinned
+`gadget_builder` image, installs `govulncheck@v1.11.0`, and runs
+`make -C profiler/hotspot-agentless unit vuln` unconditionally. On a clean tree
+without cached `build/deps/`, `deps` (`prepare`) requires Docker at
+`unix:///var/run/docker.sock` with the pinned `gadget_builder` image pre-pulled.
+The [experiment harness](../../experiments/hotspot-agentless/README.md)
+remains a local verification harness (`make -C profiler/experiments/hotspot-agentless unit vuln`).
 Promotion does not broaden runtime, syscall, virtual-thread or loss guarantees.
 Release licensing/distribution and public API acceptance remain integration gates.

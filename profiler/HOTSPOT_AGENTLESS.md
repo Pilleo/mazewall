@@ -226,10 +226,10 @@ directory, or install the existing verified local bundle into a **new** director
 Checksum manifests detect corruption/version mismatch; they are trusted operator
 input, not signatures. Do not replace an existing installation in place. Packaging
 requires prepared native source/cache and Go; library use does not. Normal JVM
-builds do not register or depend on these native tasks unless opted in, CI Go
-validation is likewise opt-in via the repository variable `ENABLE_GO_VALIDATION=true`
-or manual `workflow_dispatch` input `enable_go_validation=true`, and collector
-startup never downloads, queries a registry, compiles code or escalates privilege.
+builds do not register or depend on these native tasks unless opted in, while
+`.github/workflows/ci.yml` (`core-quality`) pre-pulls `gadget_builder` and runs
+`make -C profiler/hotspot-agentless unit vuln` (`govulncheck@v1.11.0`) unconditionally.
+Collector startup never downloads, queries a registry, compiles code or escalates privilege.
 
 ### Installed runnable example
 

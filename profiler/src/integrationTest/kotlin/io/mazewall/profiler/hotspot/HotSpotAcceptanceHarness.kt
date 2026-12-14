@@ -144,7 +144,7 @@ internal class HotSpotAcceptanceHarness(
 
     companion object {
         const val JDK = "eclipse-temurin@sha256:119a3d18f160a3e7655a66034d0f43beee31cd7b3b9142d57a5de29772011de6"
-        const val GO = "golang@sha256:672c944cfd07599b5f1bb179869270cdc94c6254e41db4d431259693cb286b82"
+        const val GO = "golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb"
 
         fun command(
             argv: List<String>,

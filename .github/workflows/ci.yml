@@ -58,8 +58,12 @@ jobs:
               with:
                   go-version-file: profiler/hotspot-agentless/go.mod
                   cache: true
-            - name: Run HotSpot Agentless Go Unit Tests
-              run: make -C profiler/hotspot-agentless unit
+            - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
+              run: |
+                  GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
+                  docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
+                  GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+                  make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
             - name: Verify Packaged Consumers on JDK 25
               run: |
                   ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
