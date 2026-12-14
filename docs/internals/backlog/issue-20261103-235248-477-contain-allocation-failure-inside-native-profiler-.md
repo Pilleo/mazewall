@@ -29,5 +29,7 @@ Repository-wide review, 2026-11-04: [TE-02](../reviews/2026-11-04-repository-rev
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
 
+**Landed, not closed:** `contain_allocation` catches `std::bad_alloc` around stack publication, invocation publication, execution insertion, canonical insertion, and the capture-frame reserve. A failed publication rolls back the new stack entry and the byte reservation. `allocation_boundary_test` proves a throwing body rolls back and does not escape. The agent rebuilt. No JVM allocator-fault run. Closure still waits on the project completion gate.
+
 ---
 <!-- id: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-  file: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-.md -->

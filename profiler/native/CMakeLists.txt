@@ -218,6 +218,16 @@ target_include_directories(symbolization_generation_test PRIVATE include)
 target_compile_options(symbolization_generation_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME symbolization_generation_test COMMAND symbolization_generation_test)
 
+add_executable(canonical_admission_test tests/canonical_admission_test.cpp)
+target_include_directories(canonical_admission_test PRIVATE include)
+target_compile_options(canonical_admission_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME canonical_admission_test COMMAND canonical_admission_test)
+
+add_executable(allocation_boundary_test tests/allocation_boundary_test.cpp)
+target_include_directories(allocation_boundary_test PRIVATE include)
+target_compile_options(allocation_boundary_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME allocation_boundary_test COMMAND allocation_boundary_test)
+
 add_executable(capture_timing_diagnostic_test tests/capture_timing_diagnostic_test.cpp)
 target_include_directories(capture_timing_diagnostic_test PRIVATE include)
 target_compile_options(capture_timing_diagnostic_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)

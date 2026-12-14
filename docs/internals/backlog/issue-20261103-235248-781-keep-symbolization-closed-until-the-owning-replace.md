@@ -31,5 +31,7 @@ Repository-wide review, 2026-11-04: [TE-03](../reviews/2026-11-04-repository-rev
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
 
+**Landed, not closed:** `begin_replacement` is an exclusive CAS. An external replacement that overlaps a cooperative one stays `external_replacement_unproven`, so the owner's complete cannot reopen capture. `ClassPrepare` no longer completes a replacement. The begin export sets the thread-local owner flag only after acquisition succeeds. `symbolization_generation_test` failed on the old overlap, then passed, including a two-thread exclusive begin. No JVM retransformation race was run. Closure still waits on the project completion gate.
+
 ---
 <!-- id: issue-20261103-235248-781-keep-symbolization-closed-until-the-owning-replace  file: issue-20261103-235248-781-keep-symbolization-closed-until-the-owning-replace.md -->
