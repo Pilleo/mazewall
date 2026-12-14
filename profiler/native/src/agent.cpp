@@ -172,6 +172,7 @@ std::string lifecycle_barrier_gate_path;
 // Benchmark-only fault injection. The marker has already been cleared before
 // this can run, so the original native call continues without stale exact state.
 std::atomic<bool> force_capture_failure_once{false};
+std::atomic<bool> fail_alloc_stack_publish{false};
 std::string capture_failure_gate_path;
 std::atomic<bool> force_exec_once{false};
 mazewall::profiler::CaptureProfile capture_profile = mazewall::profiler::CaptureProfile::full();
@@ -794,6 +795,7 @@ std::uint32_t intern_stack(std::vector<LogicalFrame> frames, bool truncated, std
     if (!reservation.reserved()) return 0;
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
+            if (fail_alloc_stack_publish.exchange(false, std::memory_order_acq_rel)) throw std::bad_alloc();
             logical_stacks.push_back(std::make_shared<LogicalStack>(LogicalStack{id, std::move(frames), truncated, symbol_epoch}));
             logical_stack_index.emplace(hash, id);
         },
@@ -2114,6 +2116,8 @@ bool apply_options(const char* options) {
             if (lifecycle_barrier_gate_path.empty()) return false;
         } else if (option == "force-capture-failure-once") {
             force_capture_failure_once.store(true, std::memory_order_release);
+        } else if (option == "fail-alloc=stack-publish") {
+            if (fail_alloc_stack_publish.exchange(true, std::memory_order_acq_rel)) return false;
         } else if (option.starts_with("capture-failure-gate=")) {
             capture_failure_gate_path = option.substr(std::strlen("capture-failure-gate="));
             if (capture_failure_gate_path.empty()) return false;

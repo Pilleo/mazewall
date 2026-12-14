@@ -31,5 +31,7 @@ Repository-wide review, 2026-11-04: [TE-02](../reviews/2026-11-04-repository-rev
 
 **Landed, not closed:** `contain_allocation` catches `std::bad_alloc` around stack publication, invocation publication, execution insertion, canonical insertion, and the capture-frame reserve. A failed publication rolls back the new stack entry and the byte reservation. `allocation_boundary_test` proves a throwing body rolls back and does not escape. The agent rebuilt. No JVM allocator-fault run. Closure still waits on the project completion gate.
 
+`agent_alloc_failure_contained` passed: `fail-alloc=stack-publish` throws once inside stack publication, the JVM exits 0, and the summary shows `stack-failures=1` without `std::bad_alloc` or `terminate called`. This is one publication site, not every allocating path. `status` stays open.
+
 ---
 <!-- id: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-  file: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-.md -->
