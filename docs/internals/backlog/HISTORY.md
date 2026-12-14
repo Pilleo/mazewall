@@ -104,7 +104,7 @@ complete, not reopened; no issue archive or backlog-count change follows.
 
 Dated correction (2026-11-04) to the historical HotSpot summary above:
 [issue528 was resolved on 2026-11-03](resolved/issue-20261022-221346-528-restore-profiler-test-detekt-gate-without-weakenin.md);
-[issue912 remains open](resolved/issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an.md).
+[issue912 remained open as of 2026-11-04](resolved/issue-20261003-180846-912-align-kubescape-hotspot-contribution-dependency-an.md) (later archived as `superseded` on `2026-12-14` into [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md); upstream `kubescape/storage#455` closed `not planned`).
 This amendment preserves the earlier summary as historical context and closes no issue.
 
 Agent-development documentation resolved: [canonical build guidance, coding standards, and removal of unused workflow documents](resolved/issue-20261010-223954-987-consolidate-agent-documentation-and-remove-unused-.md).

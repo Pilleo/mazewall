@@ -1,5 +1,7 @@
 # HotSpot persisted-profile acceptance — partial checkpoint, 2026-10-24
 
+> **Historical snapshot (superseded 2026-12-14):** External Kubescape handoff status — including closure of `kubescape/storage#455` (`not planned`) and retirement of the temporary `Pilleo/storage` fork target — is tracked in [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md).
+
 **PARTIAL: reviewed fork/source/host gates, not persisted-profile acceptance.**
 Task5 safe preparation is reviewed; its actual image/node/trust gate is **BLOCKED**.
 Tasks6–7 are **NOT_RUN**, with null exits. Final Task8, whole-integration review
@@ -50,7 +52,7 @@ Task3 node/verifier reuse is supported by unchanged dependency closures.
 SYSLOG is broader than symbol lookup. The opt-in source request preserves UID1000,
 nonprivileged Pod, mounts, baseline sensors, archive, flags and fail-closed errors;
 it proves neither effective credentials after exec nor BPF/target-memory access.
-See [issue248](../backlog/issue-20261023-234809-248-carry-kernel-symbol-permission-into-the-opt-in-hot.md).
+See [issue248](../backlog/resolved/issue-20261023-234809-248-carry-kernel-symbol-permission-into-the-opt-in-hot.md).
 
 ## Concrete environment and quality boundary
 
@@ -75,8 +77,8 @@ plus520 warnings. This is a fresh count, not reuse of the historical16.
 Original stdout/stderr and generated reports are retained, with preexisting
 derivative lint reports copied before execution. No fix, suppression, fixture
 cleanup, rule/config change or opt-in enablement occurred.
-[Issue528](../backlog/issue-20261022-221346-528-restore-profiler-test-detekt-gate-without-weakenin.md)
-owns separate maintenance; [issue752](../backlog/issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md)
+[Issue528](../backlog/resolved/issue-20261022-221346-528-restore-profiler-test-detekt-gate-without-weakenin.md)
+owns separate maintenance; [issue752](../backlog/resolved/issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md)
 retains timing/real endpoint-retirement obligations. Both remain unchanged/open.
 The prior configured228-task M build remains applicable to unchanged executable
 inputs, with its warnings/skips/native opt-ins disabled; it does not cancel this

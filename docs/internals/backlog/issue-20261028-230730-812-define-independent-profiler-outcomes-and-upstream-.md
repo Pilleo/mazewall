@@ -10,7 +10,7 @@ target_files:
   - "profiler/HOTSPOT_AGENTLESS.md"
 target_symbols: []
 open_questions: true
-updated: "2026-12-13"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: MEDIUM]: Define independent profiler outcomes and upstream maintenance budget
@@ -43,5 +43,7 @@ native run or external-release status is inferred by this review.
 ## Open Decision (Keep/Split vs. Retire)
 
 1. Fix broken Go overlay tests (`HS-02`) + `HS-01` and split `profiler/hotspot-agentless` into an independently owned repo (deleting the duplicate `profiler/experiments/hotspot-agentless/` tree), OR freeze/retire it in favor of rootless CI profiling + `BobYamlExporter`?
+
+- **Upstream disposition update (2026-12-14):** Both external upstream submissions opened during profiler work are now closed — `golang/vulndb#6827` (closed as superseded after upstream fixed `GO-2026-5064`/`5338`/`5622`/`6791`) and `kubescape/storage#455` (closed `not planned`; its `IgnoreRule` sync landed in `#473`, and the `Pilleo/storage` fork is retired as an upstream target). See [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md). No pending external upstream commitment blocks retiring or splitting `profiler/hotspot-agentless`.
 
 <!-- id: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-  file: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md -->
