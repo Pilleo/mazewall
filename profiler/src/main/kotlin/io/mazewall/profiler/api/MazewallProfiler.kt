@@ -129,7 +129,10 @@ public class MazewallProfiler private constructor(
                 ioUring = IoUringVisibility.UNSEEN,
                 pathResolution = PathResolutionQuality.NONE,
                 stacks = if (stackProfile.isEmpty()) StackAttribution.SKIPPED else StackAttribution.CAPTURED,
-                droppedEvents = 0,
+                droppedEvents =
+                    outcome.collection.agentLosses
+                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                        .toInt(),
                 drainComplete = false,
                 environment = environment,
                 integrity = ProfileIntegrity(false, listOf("Tier E agent evidence is observational and cannot authorize a policy")),

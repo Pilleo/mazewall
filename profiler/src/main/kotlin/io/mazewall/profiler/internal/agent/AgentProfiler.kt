@@ -3,6 +3,7 @@ package io.mazewall.profiler.internal.agent
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.internal.attribution.AgentDefinitionFile
 import io.mazewall.profiler.internal.attribution.ManagedFrameKind
 import io.mazewall.profiler.internal.attribution.ResolutionStatus
 import io.mazewall.profiler.internal.attribution.SessionEpoch
@@ -162,6 +163,7 @@ internal data class AgentEvent(
 internal data class AgentCollection(
     val resolvedSyscalls: Int,
     val events: List<AgentEvent> = emptyList(),
+    val agentLosses: Long = 0,
 )
 
 internal interface AgentWorkload {
@@ -230,6 +232,7 @@ private class SessionAgentCollector(
         producerClosed: Boolean,
     ): AgentCollection {
         val syscalls = session.finish(definitions, producerClosed).syscalls
+        val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
         val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
         val events =
             resolved.mapNotNull { syscall ->
@@ -244,7 +247,7 @@ private class SessionAgentCollector(
                     frames.map { it.className to it.methodName },
                 )
             }
-        return AgentCollection(resolved.size, events)
+        return AgentCollection(resolved.size, events, agentLosses)
     }
 
     override fun close() {

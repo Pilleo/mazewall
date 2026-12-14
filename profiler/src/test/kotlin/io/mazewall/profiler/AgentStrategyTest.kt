@@ -6,6 +6,7 @@ import io.mazewall.profiler.api.AgentCommandRunner
 import io.mazewall.profiler.api.AgentOptions
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.PathResolutionQuality
 import io.mazewall.profiler.api.ProfileDocument
@@ -49,16 +50,18 @@ class AgentStrategyTest {
                 AgentRunOutcome(
                     0,
                     AgentCollection(
-                        1,
-                        listOf(
-                            AgentEvent(
-                                1,
-                                9,
-                                "java.lang.Object",
-                                "toString",
-                                listOf("java.lang.Object" to "toString", "Hold" to "main"),
+                        resolvedSyscalls = 1,
+                        events =
+                            listOf(
+                                AgentEvent(
+                                    1,
+                                    9,
+                                    "java.lang.Object",
+                                    "toString",
+                                    listOf("java.lang.Object" to "toString", "Hold" to "main"),
+                                ),
                             ),
-                        ),
+                        agentLosses = 4,
                     ),
                 )
             }
@@ -87,6 +90,8 @@ class AgentStrategyTest {
         assertEquals("Hold", frames[1].className)
         assertEquals("main", frames[1].methodName)
         assertEquals(-1, frames[1].lineNumber)
+        assertEquals(4, result.coverage.droppedEvents)
+        assertEquals(IoUringVisibility.UNSEEN, result.coverage.ioUring)
         assertEquals(PathResolutionQuality.NONE, result.coverage.pathResolution)
         assertTrue(result.behavior.opens.isEmpty())
     }
