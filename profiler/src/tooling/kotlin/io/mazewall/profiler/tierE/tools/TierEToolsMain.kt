@@ -28,10 +28,15 @@ public fun main(args: Array<String>) {
         try {
             val request = parseAgentRunArgs(args.drop(1))
             val result =
-                MazewallProfiler.open(
-                    ProfileOptions(strategy = ProfileStrategy.TIER_E_AGENT, processWide = true, captureStacks = true),
-                    if (request.definitions.toString().isEmpty()) AgentOptions(request.agentLibrary) else AgentOptions(request.agentLibrary, request.definitions),
-                ).use { it.profileCommand(request.command) }
+                MazewallProfiler
+                    .open(
+                        ProfileOptions(strategy = ProfileStrategy.TIER_E_AGENT, processWide = true, captureStacks = true),
+                        if (request.definitions.toString().isEmpty()) {
+                            AgentOptions(request.agentLibrary)
+                        } else {
+                            AgentOptions(request.agentLibrary, request.definitions)
+                        },
+                    ).use { it.profileCommand(request.command) }
             writeAgentDocument(request.output, result.toProfileDocumentJson())
             exitProcess(result.value)
         } catch (failure: IllegalArgumentException) {
