@@ -1,17 +1,21 @@
 ---
 title: "Investigate supervisor daemon EBADF during session cleanup"
 severity: "HIGH"
-status: "deferred"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
-target_modules: []
+target_modules: [":enforcer"]
 target_files:
   - "platform/src/main/kotlin/io/mazewall/platform/seccomp/daemon/SeccompDaemonEngine.kt"
+  - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt"
+  - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonEngine.kt"
+  - "enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonManager.kt"
 target_symbols:
   - "recordCleanup"
+  - "runEngine"
 open_questions: false
-updated: "2026-12-13"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Investigate supervisor daemon EBADF during session cleanup
@@ -35,6 +39,13 @@ The daemon now retains the actual session and bounded original admission reserva
 
 Zero socket `NativeCloseFailure` EBADF matches in this run do not close this issue or establish individual listener/helper retirement. Three profiler shutdown ENOSYS occurrences and one eventfd EBADF in a mocked fixture remain unexplained; eventfd cause/retirement remain UNKNOWN and are tracked separately under [issue 677](issue-20261109-063230-677-retain-eventfd-completion-wakeup-ownership-after-c.md). Preserve prior failed packets, wrong-home incidents, and the historical docs source-guard 99.
 
-## Deferral (2026-12-13)
+## Resolution (2026-12-14)
 
-- Bounded control-socket ownership fix landed in `03e70a754` (zero socket EBADF across the 4,579-case gate); the remaining B4/Tier-E per-listener native-retirement tail is deferred alongside `issue-677`.
+- Combined with the prior control-socket ownership fix (`03e70a754`) and resolved companion `issue-677` (`eventfd` completion-wakeup ownership), eliminated the remaining fail-open shutdown gap in `SupervisorDaemon`:
+  - Exposed `delegate.cleanupOutcome` via `SupervisorDaemonEngine.cleanupOutcome`.
+  - Extracted `SupervisorDaemon.runEngine(...)` so `stdin-monitor` drains non-EOF bytes and signals `engine.triggerGlobalShutdown("Stdin EOF")` without calling `exitProcess(0)`, letting `engine.run()` finish `AcceptLoopFinished` cleanup and return exit code `1` whenever `cleanupOutcome` is `SeccompCleanupOutcome.Incomplete` (or on fatal startup/run failure).
+  - Updated `SupervisorDaemonManager.triggerDaemonShutdown` to close daemon `stdin` (`process.outputStream`), send the shutdown socket wakeup byte, and allow a `2_000L` ms graceful exit window for real daemon processes (`100L` ms for mock launchers) before `ChildProcessResources.close()` escalates to `destroyForcibly()`.
+- Fresh verification (`2026-12-14`):
+  - `:enforcer:test`: `SupervisorDaemonEngineTest` (`14 tests, 0 skipped, 0 failures`) and `SupervisorDaemonManagerTest` (`38 tests, 0 skipped, 0 failures`).
+  - `:enforcer:freshJvmTestFocused --tests io.mazewall.seccomp.SupervisorProxyIntegrationTest`: `31 tests, 0 skipped, 0 failures`, asserting `daemonProcess.exitValue() == 0` and zero `[SECCOMP-DAEMON] Incomplete cleanup:`, `NativeCloseFailure`, or `[SUPERVISOR-CLEANUP-INCOMPLETE]` daemon log lines.
+  - `:enforcer:ktlintCheck`, `:enforcer:detektMain`, `:enforcer:checkKotlinAbi`, and `:detektWarningRatchet` passed with zero added warnings.

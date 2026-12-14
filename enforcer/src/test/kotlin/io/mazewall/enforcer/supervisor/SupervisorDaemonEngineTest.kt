@@ -689,4 +689,128 @@ class SupervisorDaemonEngineTest {
         assertTrue(mockSocket.closedFds.contains(13), "Client socket 13 should be closed")
         assertTrue(mockSocket.closedFds.contains(21), "Listener socket 21 should be closed")
     }
+
+    @Test
+    fun `SupervisorDaemon runEngine drains stdin waits for cleanup and returns zero on Complete`() {
+        assertRunEngineCleanupOutcome(failServerClose = false, expectedExitCode = 0)
+    }
+
+    @Test
+    fun `SupervisorDaemon runEngine fails closed and returns one on Incomplete cleanupOutcome`() {
+        assertRunEngineCleanupOutcome(failServerClose = true, expectedExitCode = 1)
+    }
+
+    private fun assertRunEngineCleanupOutcome(
+        failServerClose: Boolean,
+        expectedExitCode: Int,
+    ) {
+        val stdinOut = java.io.PipedOutputStream()
+        val stdinIn = java.io.PipedInputStream(stdinOut)
+        val pollEntered = CountDownLatch(1)
+        val byteDrained = CountDownLatch(1)
+        val releasePoll = CountDownLatch(1)
+        val stdin = object : java.io.InputStream() {
+            private var reads = 0
+
+            override fun read(): Int =
+                when (reads++) {
+                    0 -> 0x41
+                    1 -> {
+                        byteDrained.countDown()
+                        stdinIn.read()
+                    }
+                    else -> stdinIn.read()
+                }
+        }
+        val registeredHooks = mutableListOf<Thread>()
+        val removedHooks = mutableListOf<Thread>()
+        val real = LinuxNative.snapshot()
+        val serverSocket =
+            real.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("test server socket", FileDescriptorRole.UnixSocket)
+
+        val mockEngine = object : NativeEngine by real {
+            override val raw = object : RawSyscallOperations by real.raw {
+                override fun poll(
+                    fds: io.mazewall.ffi.memory.ManagedSegment,
+                    nfds: Long,
+                    timeout: Int,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    pollEntered.countDown()
+                    releasePoll.await(5, TimeUnit.SECONDS)
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        }
+        val mockSocket = object : SocketManager by RealSocketManager {
+            override fun createUnixServer(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = serverSocket
+
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                if (failServerClose && fd === serverSocket) {
+                    throw NativeCloseFailure("injected EBADF on server close")
+                }
+                RealSocketManager.close(fd)
+            }
+        }
+
+        val engine = SupervisorDaemonEngine("/unused/run-engine.sock", engine = mockEngine, socketManager = mockSocket)
+        val resultRef = AtomicReference<Int?>()
+        val runFailure = AtomicReference<Throwable?>()
+        val runner = Thread {
+            try {
+                resultRef.set(
+                    SupervisorDaemon.runEngine(
+                        engine = engine,
+                        stdin = stdin,
+                        registerShutdownHook = { registeredHooks += it },
+                        removeShutdownHook = { removedHooks += it },
+                    ),
+                )
+            } catch (caught: Throwable) {
+                runFailure.set(caught)
+            }
+        }.apply {
+            name = "test-supervisor-run-engine"
+            start()
+        }
+
+        try {
+            assertTrue(pollEntered.await(5, TimeUnit.SECONDS), "daemon accept loop should enter poll")
+            assertTrue(byteDrained.await(5, TimeUnit.SECONDS), "stdin-monitor should drain non-EOF byte and keep reading")
+            assertTrue(runner.isAlive, "non-EOF stdin byte must not exit daemon")
+            assertTrue(
+                engine.state is io.mazewall.platform.daemon.UnixListenDaemonState.Active,
+                "daemon must stay Active while stdin remains open",
+            )
+
+            stdinOut.close()
+            awaitCondition(description = "daemon transitioned to ShuttingDown on stdin EOF") {
+                engine.state is io.mazewall.platform.daemon.UnixListenDaemonState.ShuttingDown
+            }
+            releasePoll.countDown()
+            awaitCondition(description = "SupervisorDaemon.runEngine finished cleanup") { !runner.isAlive }
+            runFailure.get()?.let { throw it }
+
+            assertEquals(expectedExitCode, resultRef.get())
+            assertTrue(
+                engine.state is io.mazewall.platform.daemon.UnixListenDaemonState.Terminated,
+                "engine must finish AcceptLoopFinished before runEngine returns",
+            )
+            assertEquals(1, registeredHooks.size)
+            assertEquals(registeredHooks, removedHooks)
+            if (failServerClose) {
+                assertTrue(
+                    engine.cleanupOutcome is io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome.Incomplete,
+                    "injected close failure must surface as Incomplete cleanupOutcome",
+                )
+            } else {
+                assertEquals(io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome.Complete, engine.cleanupOutcome)
+            }
+        } finally {
+            releasePoll.countDown()
+            stdinOut.close()
+            if (failServerClose && serverSocket.isLiveForIo()) {
+                RealSocketManager.close(serverSocket)
+            }
+        }
+    }
 }

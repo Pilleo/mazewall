@@ -409,7 +409,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         if (!disposableChild) {
             val outcome = ProxyDiagnosticJvm.run("managed-legacy-session")
             outcome.failure?.let { throw it }
-            assertTrue(outcome.lines.any { it == "MANAGED_LEGACY_WORKER_DAEMON_EXITED_LISTENER_UNCONFIRMED" })
+            assertTrue(outcome.lines.any { it == "MANAGED_LEGACY_WORKER_DAEMON_CLEANUP_CONFIRMED" })
             return
         }
         val manager = io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -484,7 +484,17 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
             manager.stop()
             assertTrue(supervisor.daemonProcess.waitFor(10, TimeUnit.SECONDS), "actual supervisor process did not exit")
             assertFalse(supervisor.daemonProcess.isAlive)
-            println("MANAGED_LEGACY_WORKER_DAEMON_EXITED_LISTENER_UNCONFIRMED")
+            assertEquals(0, supervisor.daemonProcess.exitValue(), "supervisor daemon must complete authoritative cleanup with exit code 0")
+            val daemonLogs = supervisor.logTail.reportLines()
+            assertFalse(
+                daemonLogs.any {
+                    it.contains("[SECCOMP-DAEMON] Incomplete cleanup:") ||
+                        it.contains("NativeCloseFailure") ||
+                        it.contains("[SUPERVISOR-CLEANUP-INCOMPLETE]")
+                },
+                "supervisor daemon logs recorded incomplete cleanup: $daemonLogs",
+            )
+            println("MANAGED_LEGACY_WORKER_DAEMON_CLEANUP_CONFIRMED")
         } finally {
             runtime.drain(timeout)
             manager.stop()

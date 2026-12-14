@@ -67,6 +67,10 @@ internal class SupervisorDaemonEngine(
     @JvmField
     internal val clientSockets = delegate.clientSockets
 
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+    internal val cleanupOutcome: io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+        get() = delegate.cleanupOutcome
+
     val state: UnixListenDaemonState
         get() = delegate.state
 

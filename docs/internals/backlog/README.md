@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 182 | *Total Resolved Issues:* 1078
+*Total Active Issues:* 181 | *Total Resolved Issues:* 1079
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -397,7 +397,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261108-141254-842](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | B5 D4 bind captured-engine confined helper authority | high | core |
 | [issue-20261108-114247-892](issue-20261108-114247-892-retain-validated-live-worker-and-task-receipts-bef.md) | Retain validated live worker and task receipts before wrapping | high | core |
 | [issue-20261108-113622-885](issue-20261108-113622-885-b5-d4-bind-owned-worker-task-lifecycle-and-guarded.md) | B5 D4 bind owned worker task lifecycle and guarded preinstall | high | core |
-| [issue-20261108-113441-869](issue-20261108-113441-869-investigate-supervisor-daemon-ebadf-during-session.md) | Investigate supervisor daemon EBADF during session cleanup | high | core |
+| Archived [issue-20261108-113441-869](resolved/issue-20261108-113441-869-investigate-supervisor-daemon-ebadf-during-session.md) (resolved 2026-12-14) | Investigate supervisor daemon EBADF during session cleanup | high | core |
 | [issue-20261108-053553-856](issue-20261108-053553-856-b5-d3-carry-frozen-scoping-and-constrain-reviewed-.md) | B5 D3 carry frozen scoping and constrain reviewed routes | high | core |
 | [issue-20261108-003528-013](issue-20261108-003528-013-b5-d2-claim-captured-scoping-into-a-guarded-domain.md) | B5 D2 claim captured scoping into a guarded domain | high | core |
 | [issue-20261107-200628-759](issue-20261107-200628-759-b5-d1-retain-counted-owner-during-live-capture.md) | B5 D1 retain counted owner during live capture | high | core |

@@ -10,7 +10,9 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import java.io.IOException
+import java.io.InputStream
 import kotlin.system.exitProcess
 
 /**
@@ -67,29 +69,72 @@ internal object SupervisorDaemon {
             }
         }
 
-        Runtime.getRuntime().addShutdownHook(
-            Thread { engine.triggerGlobalShutdown("JVM Shutdown Hook") },
-        )
+        val exitCode = runEngine(engine)
+        if (exitCode != 0) exitProcess(exitCode)
+    }
 
+    @Suppress("TooGenericExceptionCaught") // Daemon main boundary must fail closed on any uncaught startup/run error.
+    internal fun runEngine(
+        engine: SupervisorDaemonEngine,
+        stdin: InputStream = System.`in`,
+        registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
+        removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
+    ): Int {
+        val hook = Thread { engine.triggerGlobalShutdown("JVM Shutdown Hook") }
+        registerShutdownHook(hook)
+        startStdinMonitor(engine, stdin)
+        return try {
+            engine.run()
+            evaluateCleanupOutcome(engine.cleanupOutcome)
+        } catch (expectedFatalFailure: Throwable) {
+            logger.log(java.util.logging.Level.SEVERE, "[SUPERVISOR-FATAL] Fatal error in SupervisorDaemon", expectedFatalFailure)
+            1
+        } finally {
+            unregisterShutdownHook(hook, removeShutdownHook)
+        }
+    }
+
+    private fun startStdinMonitor(
+        engine: SupervisorDaemonEngine,
+        stdin: InputStream,
+    ) {
         Thread {
             try {
-                if (System.`in`.read() == -1) {
-                    engine.triggerGlobalShutdown("Stdin EOF")
+                while (stdin.read() != -1) {
+                    // Drain stdin until parent closes its write end before initiating EOF shutdown.
                 }
+                engine.triggerGlobalShutdown("Stdin EOF")
             } catch (e: IOException) {
                 engine.triggerGlobalShutdown("Stdin Error: ${e.message}")
             }
-            exitProcess(0)
         }.apply {
             isDaemon = true
             name = "stdin-monitor"
         }.start()
+    }
 
+    private fun evaluateCleanupOutcome(outcome: SeccompCleanupOutcome): Int =
+        when (outcome) {
+            SeccompCleanupOutcome.Complete -> 0
+            is SeccompCleanupOutcome.Incomplete -> {
+                logger.severe(
+                    "[SUPERVISOR-CLEANUP-INCOMPLETE] SupervisorDaemon finished with ${outcome.failures.size} " +
+                        "cleanup failure(s) and ${outcome.retryableOwnership.size} unretired descriptor(s): " +
+                        "${outcome.failures}",
+                )
+                1
+            }
+        }
+
+    private fun unregisterShutdownHook(
+        hook: Thread,
+        removeShutdownHook: (Thread) -> Unit,
+    ) {
         try {
-            engine.run()
-        } catch (expectedFatalFailure: Throwable) {
-            logger.log(java.util.logging.Level.SEVERE, "[SUPERVISOR-FATAL] Fatal error in SupervisorDaemon", expectedFatalFailure)
-            exitProcess(1)
+            removeShutdownHook(hook)
+        } catch (alreadyShuttingDown: IllegalStateException) {
+            // Shutdown hook cannot be removed once JVM shutdown has already started.
+            logger.log(java.util.logging.Level.FINE, "JVM shutdown already in progress", alreadyShuttingDown)
         }
     }
 }

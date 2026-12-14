@@ -1426,4 +1426,40 @@ class SupervisorDaemonManagerTest {
             manager.stop()
         }
     }
+
+    @Test
+    fun `stop closes daemon stdin before sending shutdown command and waiting`() {
+        val mockEngine = MockNativeEngine()
+        val mockLauncher = MockProcessLauncher()
+        val stdinClosed =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        val stdinClosedBeforeSocketShutdown =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        val stdinStream = object : java.io.ByteArrayOutputStream() {
+            override fun close() {
+                super.close()
+                stdinClosed.set(true)
+            }
+        }
+        mockLauncher.mockProcess = object : MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n") {
+            override fun getOutputStream(): java.io.OutputStream = stdinStream
+        }
+        val mockSocket = MockSocketManager()
+        mockEngine.memory.onWrite = { _, buf, count ->
+            if (count == 1L && buf.readByte(0L) == 0x53.toByte()) {
+                stdinClosedBeforeSocketShutdown.set(stdinClosed.get())
+            }
+            LinuxNative.SyscallResult.Success(count)
+        }
+
+        val manager = SupervisorDaemonManager(mockEngine, mockSocket, mockLauncher)
+        manager.getOrSpawnSharedDaemon()
+        manager.stop()
+
+        assertTrue(stdinClosed.get(), "stop() must close daemon stdin to signal EOF shutdown")
+        assertTrue(stdinClosedBeforeSocketShutdown.get(), "stop() must close stdin before writing socket wakeup byte")
+        assertTrue(mockSocket.connectCalled)
+    }
 }

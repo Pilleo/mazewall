@@ -48,6 +48,8 @@ internal class SupervisorDaemonManager(
 ) {
     private val logger = Logger.getLogger(SupervisorDaemonManager::class.java.name)
     private val daemonLock = Any()
+    private val shutdownWaitMs: Long =
+        if (processLauncher === RealProcessLauncher) SHUTDOWN_WAIT_MS else MOCK_SHUTDOWN_WAIT_MS
 
     private sealed interface DaemonHandle {
         data object NotStarted : DaemonHandle
@@ -98,7 +100,8 @@ internal class SupervisorDaemonManager(
 
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
-        private const val SHUTDOWN_WAIT_MS = 100L
+        private const val SHUTDOWN_WAIT_MS = 2_000L
+        private const val MOCK_SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private val INSTANCE_DEFAULT = SupervisorDaemonManager()
 
@@ -395,10 +398,14 @@ internal class SupervisorDaemonManager(
         process: Process,
     ) {
         try {
+            process.outputStream.close()
+        } catch (expectedStreamFailure: java.io.IOException) {
+            logger.log(java.util.logging.Level.FINE, "Daemon stdin could not be closed", expectedStreamFailure)
+        }
+        try {
             sendShutdownCommand(socketPath)
         } catch (expectedTransportFailure: Exception) {
             logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
-            return // destroyForcibly() by the caller is the authoritative escalation.
         }
         awaitDaemonExit(process)
     }
@@ -430,7 +437,7 @@ internal class SupervisorDaemonManager(
     }
 
     private fun awaitDaemonExit(process: Process) {
-        val deadline = System.currentTimeMillis() + SHUTDOWN_WAIT_MS
+        val deadline = System.currentTimeMillis() + shutdownWaitMs
         try {
             while (process.isAlive && System.currentTimeMillis() < deadline) {
                 Thread.sleep(10)
