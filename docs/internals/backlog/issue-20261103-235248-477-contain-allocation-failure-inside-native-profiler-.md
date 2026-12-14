@@ -29,5 +29,11 @@ Repository-wide review, 2026-11-04: [TE-02](../reviews/2026-11-04-repository-rev
 **Needed:**
 1. Implement only the bounded correction described above, first reproducing its trigger with the stated negative and positive controls. Preserve all ownership, failure and compatibility invariants; run owning focused checks and the project completion gate before closure. Keep native, hosted and published-artifact qualification separate from source-only or isolated evidence.
 
+**Landed, not closed:** `contain_allocation` catches `std::bad_alloc` around stack publication, invocation publication, execution insertion, canonical insertion, and the capture-frame reserve. A failed publication rolls back the new stack entry and the byte reservation. `allocation_boundary_test` proves a throwing body rolls back and does not escape. The agent rebuilt. No JVM allocator-fault run. Closure still waits on the project completion gate.
+
+`agent_alloc_failure_contained` passed: `fail-alloc=stack-publish` throws once inside stack publication, the JVM exits 0, and the summary shows `stack-failures=1` without `std::bad_alloc` or `terminate called`. This is one publication site, not every allocating path. `status` stays open.
+
+`agent_alloc_failure_frame-reserve`, `agent_alloc_failure_execution-insert`, `agent_alloc_failure_invocation-publish`, and `agent_alloc_failure_canonical-insert` also passed. Each throws once inside its `contain_allocation`, the JVM exits 0, and stderr contains `fail-alloc=contained site=<site>` without `terminate called`. Metadata-cache insertion is still not injected. `status` stays open.
+
 ---
 <!-- id: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-  file: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-.md -->

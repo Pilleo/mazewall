@@ -34,10 +34,16 @@ public:
     }
 
     [[nodiscard]] bool begin_replacement(bool external) noexcept {
-        if (state_.load(std::memory_order_acquire) != State::stable) return false;
-        state_.store(external ? State::external_replacement_unproven : State::replacement_in_progress,
-            std::memory_order_release);
-        return true;
+        auto expected = State::stable;
+        const auto next = external ? State::external_replacement_unproven : State::replacement_in_progress;
+        if (state_.compare_exchange_strong(expected, next, std::memory_order_acq_rel)) return true;
+        if (!external) return false;
+        // An overlapping external replacement must stay closed after the owner completes.
+        auto seen = expected;
+        while (seen != State::external_replacement_unproven) {
+            if (state_.compare_exchange_weak(seen, State::external_replacement_unproven, std::memory_order_acq_rel)) break;
+        }
+        return false;
     }
 
     [[nodiscard]] bool begin_cooperative_replacement() noexcept { return begin_replacement(false); }

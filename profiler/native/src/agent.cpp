@@ -25,7 +25,9 @@
 #include <utility>
 #include <vector>
 
+#include "allocation_boundary.hpp"
 #include "binding_manifest.hpp"
+#include "canonical_admission.hpp"
 #include "capture_profile.hpp"
 #include "capture_timing_diagnostic.hpp"
 #include "capture_yield_recorder.hpp"
@@ -120,6 +122,7 @@ std::atomic<jmethodID> thread_is_virtual{nullptr};
 std::atomic<jmethodID> thread_id{nullptr};
 jvmtiEnv* global_jvmti = nullptr;
 std::string definitions_path;
+std::string ready_gate_path;
 std::string marker_version_proof_path;
 std::string capture_yield_path;
 std::unique_ptr<mazewall::profiler::CaptureYieldRecorder> capture_yield_recorder;
@@ -169,6 +172,22 @@ std::string lifecycle_barrier_gate_path;
 // Benchmark-only fault injection. The marker has already been cleared before
 // this can run, so the original native call continues without stale exact state.
 std::atomic<bool> force_capture_failure_once{false};
+constexpr const char* FAIL_ALLOC_STACK_PUBLISH = "stack-publish";
+constexpr const char* FAIL_ALLOC_FRAME_RESERVE = "frame-reserve";
+constexpr const char* FAIL_ALLOC_EXECUTION_INSERT = "execution-insert";
+constexpr const char* FAIL_ALLOC_INVOCATION_PUBLISH = "invocation-publish";
+constexpr const char* FAIL_ALLOC_CANONICAL_INSERT = "canonical-insert";
+std::atomic<const char*> fail_alloc_site{nullptr};
+
+[[noreturn]] void throw_alloc_fault(const char* site) {
+    std::fprintf(stderr, "mazewall-stack-agent: fail-alloc=contained site=%s\n", site);
+    throw std::bad_alloc();
+}
+
+void take_alloc_fault(const char* site) {
+    const char* expected = site;
+    if (fail_alloc_site.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) throw_alloc_fault(site);
+}
 std::string capture_failure_gate_path;
 std::atomic<bool> force_exec_once{false};
 mazewall::profiler::CaptureProfile capture_profile = mazewall::profiler::CaptureProfile::full();
@@ -391,6 +410,8 @@ struct ScopedNativeReservation final {
     ~ScopedNativeReservation() { if (reserved_) release_native_bytes(bytes_); }
 
     [[nodiscard]] bool reserved() const noexcept { return reserved_; }
+
+    void commit() noexcept { reserved_ = false; }
 
 private:
     std::size_t bytes_ = 0;
@@ -785,9 +806,19 @@ std::uint32_t intern_stack(std::vector<LogicalFrame> frames, bool truncated, std
     }
     const auto id = static_cast<std::uint32_t>(logical_stacks.size() + 1);
     if (id == 0) return 0;
-    if (!reserve_native_bytes(stack_retained_bytes(frames))) return 0;
-    logical_stacks.push_back(std::make_shared<LogicalStack>(LogicalStack{id, std::move(frames), truncated, symbol_epoch}));
-    logical_stack_index.emplace(hash, id);
+    ScopedNativeReservation reservation(stack_retained_bytes(frames));
+    if (!reservation.reserved()) return 0;
+    const auto published = mazewall::profiler::contain_allocation(
+        [&] {
+            take_alloc_fault(FAIL_ALLOC_STACK_PUBLISH);
+            logical_stacks.push_back(std::make_shared<LogicalStack>(LogicalStack{id, std::move(frames), truncated, symbol_epoch}));
+            logical_stack_index.emplace(hash, id);
+        },
+        [&] {
+            if (!logical_stacks.empty() && logical_stacks.back()->id == id) logical_stacks.pop_back();
+        });
+    if (!published) return 0;
+    reservation.commit();
     definition_generation.fetch_add(1, std::memory_order_release);
     return id;
 }
@@ -795,8 +826,15 @@ std::uint32_t intern_stack(std::vector<LogicalFrame> frames, bool truncated, std
 bool record_invocation(InvocationDefinition definition) {
     {
         std::lock_guard lock(definitions_mutex);
-        if (!reserve_native_bytes(sizeof(InvocationDefinition))) return false;
-        invocation_definitions.push_back(definition);
+        ScopedNativeReservation reservation(sizeof(InvocationDefinition));
+        if (!reservation.reserved()) return false;
+        if (!mazewall::profiler::contain_allocation(
+                [&] {
+                    take_alloc_fault(FAIL_ALLOC_INVOCATION_PUBLISH);
+                    invocation_definitions.push_back(definition);
+                },
+                [] {})) return false;
+        reservation.commit();
         definition_generation.fetch_add(1, std::memory_order_release);
     }
     if (live_definitions.load(std::memory_order_acquire)) request_live_publication();
@@ -843,9 +881,20 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
     const ExecutionContext context{execution_id, kind};
     const auto guard = env->NewWeakGlobalRef(thread);
     if (guard == nullptr) return {};
-    executions_by_java_thread_id.emplace(id, ExecutionEntry{context, guard});
-    execution_definitions.push_back(ExecutionDefinition{execution_id, kind});
-    return context;
+    const auto published = mazewall::profiler::contain_allocation(
+        [&] {
+            take_alloc_fault(FAIL_ALLOC_EXECUTION_INSERT);
+            executions_by_java_thread_id.emplace(id, ExecutionEntry{context, guard});
+            execution_definitions.push_back(ExecutionDefinition{execution_id, kind});
+        },
+        [&] {
+            const auto inserted = executions_by_java_thread_id.find(id);
+            if (inserted != executions_by_java_thread_id.end() && inserted->second.thread == guard) {
+                executions_by_java_thread_id.erase(inserted);
+            }
+            env->DeleteWeakGlobalRef(guard);
+        });
+    return published ? context : ExecutionContext{};
 }
 
 void JNICALL on_virtual_thread_end(jvmtiEnv*, JNIEnv* env, jthread thread) noexcept {
@@ -902,11 +951,20 @@ void remember_canonical_context(JNIEnv* env, RawStack stack, std::uint32_t stack
         canonical_contexts.erase(evicted);
     }
     const auto retained_bytes = sizeof(CanonicalContext) + stack.frames.size() * sizeof(RawFrame) + guards.size() * sizeof(jweak);
-    if (!reserve_native_bytes(retained_bytes)) {
+    ScopedNativeReservation reservation(retained_bytes);
+    if (!reservation.reserved()) {
         release_guards(env, guards);
         return;
     }
-    canonical_contexts.emplace(std::move(stack), CanonicalContext{stack_id, std::move(guards), retained_bytes});
+    CanonicalContext owned{stack_id, std::move(guards), retained_bytes};
+    const auto published = mazewall::profiler::contain_allocation(
+        [&] {
+            take_alloc_fault(FAIL_ALLOC_CANONICAL_INSERT);
+            canonical_contexts.emplace(std::move(stack), std::move(owned));
+        },
+        [&] { release_guards(env, owned.class_guards); });
+    if (!published) return;
+    reservation.commit();
 }
 
 void clear_symbolization_caches(JNIEnv* env) noexcept {
@@ -1306,54 +1364,72 @@ private:
         }
         std::vector<LogicalFrame> logical;
         std::vector<jweak> class_guards;
-        logical.reserve(retained);
-        if (emission_mode == EmissionMode::unique_stack_syscall) class_guards.reserve(retained);
-        const auto logical_metadata_started = benchmark_started();
-        for (std::size_t index = 0; index < retained; ++index) {
-            LogicalFrame frame;
-            jweak guard = nullptr;
-            if (!resolve_frame_cached(env, frames[index], raw.symbol_epoch, frame,
-                    !truncated ? &guard : nullptr)) {
-                release_guards(env, class_guards);
-                if (benchmark_phases) benchmark_logical_metadata_nanos.fetch_add(elapsed_nanos(logical_metadata_started), std::memory_order_relaxed);
-                stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
-                return {};
+        Capture outcome{};
+        bool have_outcome = false;
+        const auto allocated = mazewall::profiler::contain_allocation([&] {
+            take_alloc_fault(FAIL_ALLOC_FRAME_RESERVE);
+            logical.reserve(retained);
+            if (emission_mode == EmissionMode::unique_stack_syscall) class_guards.reserve(retained);
+            const auto logical_metadata_started = benchmark_started();
+            for (std::size_t index = 0; index < retained; ++index) {
+                LogicalFrame frame;
+                jweak guard = nullptr;
+                if (!resolve_frame_cached(env, frames[index], raw.symbol_epoch, frame,
+                        !truncated ? &guard : nullptr)) {
+                    release_guards(env, class_guards);
+                    if (benchmark_phases) benchmark_logical_metadata_nanos.fetch_add(elapsed_nanos(logical_metadata_started), std::memory_order_relaxed);
+                    stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
+                    outcome = {};
+                    have_outcome = true;
+                    return;
+                }
+                if (guard != nullptr) class_guards.push_back(guard);
+                logical.push_back(std::move(frame));
             }
-            if (guard != nullptr) class_guards.push_back(guard);
-            logical.push_back(std::move(frame));
-        }
-        if (benchmark_phases) benchmark_logical_metadata_nanos.fetch_add(elapsed_nanos(logical_metadata_started), std::memory_order_relaxed);
-        const auto validation_started = benchmark_started();
-        const auto generation_valid = symbolization_generation.validate(capture_lease);
-        if (benchmark_phases) benchmark_generation_validation_nanos.fetch_add(elapsed_nanos(validation_started), std::memory_order_relaxed);
-        if (!generation_valid) {
-            release_guards(env, class_guards);
-            stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
-            return Capture{0, 5, 0, false};
-        }
-        const auto stack_id = intern_stack(std::move(logical), truncated, raw.symbol_epoch);
-        if (stack_id == 0) {
-            release_guards(env, class_guards);
+            if (benchmark_phases) benchmark_logical_metadata_nanos.fetch_add(elapsed_nanos(logical_metadata_started), std::memory_order_relaxed);
+            const auto validation_started = benchmark_started();
+            const auto generation_valid = symbolization_generation.validate(capture_lease);
+            if (benchmark_phases) benchmark_generation_validation_nanos.fetch_add(elapsed_nanos(validation_started), std::memory_order_relaxed);
+            if (!generation_valid) {
+                release_guards(env, class_guards);
+                stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
+                outcome = Capture{0, 5, 0, false};
+                have_outcome = true;
+                return;
+            }
+            const auto stack_id = intern_stack(std::move(logical), truncated, raw.symbol_epoch);
+            if (stack_id == 0) {
+                release_guards(env, class_guards);
+                stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
+                outcome = {};
+                have_outcome = true;
+                return;
+            }
+            stack_capture_count.fetch_add(1, std::memory_order_relaxed);
+            if (!truncated && canonical_cache_enabled &&
+                mazewall::profiler::canonical_raw_stack_admissible(retained, class_guards.size())) {
+                // A canonical stack is reusable, but an InvocationId is not: it carries the
+                // opaque logical execution owner. Reusing an invocation from another virtual
+                // thread would turn a correct stack match into wrong thread attribution.
+                RawStack owned_raw;
+                owned_raw.flags = raw.flags;
+                owned_raw.symbol_epoch = raw.symbol_epoch;
+                owned_raw.frames.reserve(raw.frame_count);
+                for (std::size_t index = 0; index < raw.frame_count; ++index) {
+                    owned_raw.frames.push_back(RawFrame{reinterpret_cast<std::uintptr_t>(raw.frames[index].method), static_cast<std::int64_t>(raw.frames[index].location)});
+                }
+                remember_canonical_context(env, std::move(owned_raw), stack_id, std::move(class_guards));
+            } else {
+                release_guards(env, class_guards);
+            }
+            outcome = Capture{stack_id, 0, proposed_context_id, true};
+            have_outcome = true;
+        }, [&] { release_guards(env, class_guards); });
+        if (!allocated) {
             stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
             return {};
         }
-        stack_capture_count.fetch_add(1, std::memory_order_relaxed);
-        if (!truncated && canonical_cache_enabled) {
-            // A canonical stack is reusable, but an InvocationId is not: it carries the
-            // opaque logical execution owner. Reusing an invocation from another virtual
-            // thread would turn a correct stack match into wrong thread attribution.
-            RawStack owned_raw;
-            owned_raw.flags = raw.flags;
-            owned_raw.symbol_epoch = raw.symbol_epoch;
-            owned_raw.frames.reserve(raw.frame_count);
-            for (std::size_t index = 0; index < raw.frame_count; ++index) {
-                owned_raw.frames.push_back(RawFrame{reinterpret_cast<std::uintptr_t>(raw.frames[index].method), static_cast<std::int64_t>(raw.frames[index].location)});
-            }
-            remember_canonical_context(env, std::move(owned_raw), stack_id, std::move(class_guards));
-        } else {
-            release_guards(env, class_guards);
-        }
-        return Capture{stack_id, 0, proposed_context_id, true};
+        return have_outcome ? outcome : Capture{};
     }
 
     mazewall::profiler::InvocationRegistry::Scope scope_{};
@@ -1572,9 +1648,8 @@ void JNICALL on_class_file_load(
         mazewall::live::jni::observed_replacement(env, class_being_redefined);
     }
     if (live_startup_mode == LiveStartupMode::Only) return;
-    // Initial class loading can close at ClassPrepare. A replacement callback
-    // has no post-install completion signal, so it remains unproven and exact
-    // captures fail closed until an explicit resynchronization boundary.
+    // A redefinition has no post-install completion signal. It stays unproven
+    // until an explicit resynchronization. ClassPrepare is not that signal.
     if (class_being_redefined != nullptr && !cooperative_replacement) {
         (void)symbolization_generation.begin_replacement(true);
     }
@@ -1582,7 +1657,7 @@ void JNICALL on_class_file_load(
 
 void JNICALL on_class_prepare(jvmtiEnv* jvmti, JNIEnv* env, jthread, jclass klass) noexcept {
     if (live_startup_mode == LiveStartupMode::Only) return;
-    (void)symbolization_generation.complete_replacement();
+    // An unrelated ClassPrepare must not close an owned retransformation.
     if (!callback_suppression_probe_enabled.load(std::memory_order_acquire) ||
         callback_suppression_probe_class.load(std::memory_order_acquire) != nullptr) {
         return;
@@ -2025,7 +2100,7 @@ bool apply_options(const char* options) {
     while (start <= remaining.size()) {
         const auto end = remaining.find(',', start);
         const auto option = remaining.substr(start, end == std::string::npos ? end : end - start);
-        if (!(option.starts_with("definitions=") || option.starts_with("capture-yield=") ||
+        if (!(option.starts_with("definitions=") || option.starts_with("ready-gate=") || option.starts_with("capture-yield=") ||
               option.starts_with("test-open-boundary=") || option.starts_with("session=") ||
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) boundary_compatible = false;
@@ -2034,6 +2109,10 @@ bool apply_options(const char* options) {
         } else if (option.starts_with("definitions=")) {
             definitions_path = option.substr(std::strlen("definitions="));
             if (definitions_path.empty()) return false;
+        } else if (option.starts_with("ready-gate=")) {
+            if (!ready_gate_path.empty()) return false;
+            ready_gate_path = option.substr(std::strlen("ready-gate="));
+            if (ready_gate_path.empty() || ready_gate_path.front() != '/' || ready_gate_path.find('%') != std::string::npos) return false;
         } else if (option.starts_with("capture-yield=")) {
             capture_yield_path = option.substr(std::strlen("capture-yield="));
             if (capture_yield_path.empty()) return false;
@@ -2062,6 +2141,17 @@ bool apply_options(const char* options) {
             if (lifecycle_barrier_gate_path.empty()) return false;
         } else if (option == "force-capture-failure-once") {
             force_capture_failure_once.store(true, std::memory_order_release);
+        } else if (option.starts_with("fail-alloc=")) {
+            const auto site = option.substr(std::strlen("fail-alloc="));
+            const char* known = nullptr;
+            if (site == FAIL_ALLOC_STACK_PUBLISH) known = FAIL_ALLOC_STACK_PUBLISH;
+            else if (site == FAIL_ALLOC_FRAME_RESERVE) known = FAIL_ALLOC_FRAME_RESERVE;
+            else if (site == FAIL_ALLOC_EXECUTION_INSERT) known = FAIL_ALLOC_EXECUTION_INSERT;
+            else if (site == FAIL_ALLOC_INVOCATION_PUBLISH) known = FAIL_ALLOC_INVOCATION_PUBLISH;
+            else if (site == FAIL_ALLOC_CANONICAL_INSERT) known = FAIL_ALLOC_CANONICAL_INSERT;
+            else return false;
+            const char* empty = nullptr;
+            if (!fail_alloc_site.compare_exchange_strong(empty, known, std::memory_order_acq_rel)) return false;
         } else if (option.starts_with("capture-failure-gate=")) {
             capture_failure_gate_path = option.substr(std::strlen("capture-failure-gate="));
             if (capture_failure_gate_path.empty()) return false;
@@ -2192,6 +2282,15 @@ bool apply_options(const char* options) {
     return apply_options(options);
 }
 
+bool wait_for_ready_gate(const std::string& path) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (::access(path.c_str(), F_OK) == 0) return true;
+        ::usleep(10'000);
+    }
+    return ::access(path.c_str(), F_OK) == 0;
+}
+
 } // namespace
 
 int mazewall::live::jni::startup_variant() noexcept {
@@ -2242,14 +2341,14 @@ void* mazewall::live::jni::substituted_original(uint32_t binding) noexcept {
 #endif
 
 extern "C" void mazewall_symbolization_replacement_begin() noexcept {
-    cooperative_replacement = true;
-    (void)symbolization_generation.begin_cooperative_replacement();
+    // A failed acquisition must not own the in-progress replacement.
+    cooperative_replacement = symbolization_generation.begin_cooperative_replacement();
 }
 
 extern "C" void mazewall_symbolization_replacement_end() noexcept {
     if (!cooperative_replacement) return;
-    (void)symbolization_generation.end_cooperative_replacement();
     cooperative_replacement = false;
+    (void)symbolization_generation.end_cooperative_replacement();
 }
 
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*) {
@@ -2285,6 +2384,10 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
     live_startup_mode = selected_mode;
     if (!apply_options(options)) {
         std::fprintf(stderr, "mazewall-stack-agent: load rejected invalid VM or options\\n");
+        return JNI_ERR;
+    }
+    if (!ready_gate_path.empty() && !wait_for_ready_gate(ready_gate_path)) {
+        std::fprintf(stderr, "mazewall-stack-agent: ready gate timed out\n");
         return JNI_ERR;
     }
     if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {

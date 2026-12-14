@@ -2,12 +2,16 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.collector.CollectorDrain
 import io.mazewall.profiler.collector.EbpfCollector
 import io.mazewall.profiler.collector.ObservationMerger
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.agent.AgentProfiler
+import io.mazewall.profiler.internal.agent.AgentRunOutcome
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import java.nio.file.Files
@@ -34,6 +38,8 @@ public class MazewallProfiler private constructor(
     private val reason: String,
     private val hotSpotOptions: HotSpotOptions?,
     private val hotSpotFactory: HotSpotSessionFactory,
+    private val agentOptions: AgentOptions?,
+    private val agentRunner: AgentCommandRunner,
 ) : AutoCloseable {
     private var closed = false
     private var lastSnapshot: ProfilingResult<Unit>? = null
@@ -41,6 +47,9 @@ public class MazewallProfiler private constructor(
 
     public fun <T> profile(block: () -> T): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
+        require(resolved != ProfileStrategy.TIER_E_AGENT) {
+            "TIER_E_AGENT profiles a child JVM via profileCommand; it cannot observe the current JVM"
+        }
         if (resolved == ProfileStrategy.HOTSPOT_AGENTLESS) {
             return profile(checkNotNull(hotSpotOptions) { "HotSpotOptions are required for workload profiling" }, block)
         }
@@ -67,6 +76,18 @@ public class MazewallProfiler private constructor(
         }
     }
 
+    /** Profiles a child JVM started with the Tier E agent. Coverage is always incomplete. */
+    public fun profileCommand(command: List<String>): ProfilingResult<Int> {
+        check(!closed) { "MazewallProfiler is closed" }
+        require(resolved == ProfileStrategy.TIER_E_AGENT) { "profileCommand requires explicit TIER_E_AGENT" }
+        val selected = checkNotNull(agentOptions) { "AgentOptions are required" }
+        // shortcut: an empty library path means MAZEWALL_TIER_E_AGENT; reject it when callers need a missing-path error.
+        val library = selected.agentLibrary.takeIf { it.toString().isNotEmpty() } ?: agentLibraryFromEnvironment()
+        // shortcut: this temp directory is never deleted; remove it after finish() once a failed launch must not leave files behind.
+        val definitions = selected.definitions ?: AgentProfiler.prepareOwnedFiles(Files.createTempDirectory("tier-e-agent")).definitions
+        return agentResult(agentRunner.run(library, definitions, command))
+    }
+
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
     public fun attach(
         pid: Pid,
@@ -75,6 +96,48 @@ public class MazewallProfiler private constructor(
         check(!closed) { "MazewallProfiler is closed" }
         require(resolved == ProfileStrategy.HOTSPOT_AGENTLESS) { "Attach requires explicit HOTSPOT_AGENTLESS" }
         return hotSpotFactory.attach(pid, hotSpotOptions).also { hotSpotSession = it }
+    }
+
+    private fun agentLibraryFromEnvironment(): Path {
+        val configured = System.getenv("MAZEWALL_TIER_E_AGENT")
+        require(!configured.isNullOrBlank()) {
+            "Set MAZEWALL_TIER_E_AGENT or pass an agent library. " +
+                "Build it with: cmake -S profiler/native -B profiler/native/build && " +
+                "cmake --build profiler/native/build --target mazewall_stack_agent"
+        }
+        return Path.of(configured)
+    }
+
+    private fun agentResult(outcome: AgentRunOutcome): ProfilingResult<Int> {
+        val stackProfile = linkedMapOf<TraceEvent, List<Array<StackTraceElement>>>()
+        val mapped = mutableSetOf<Syscall>()
+        for (event in outcome.collection.events) {
+            val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
+            if (known != null) mapped += known
+            val name = known?.name ?: "syscall_${event.syscallNumber}"
+            val frames = event.frames.ifEmpty { listOf(event.className to event.methodName) }
+            val trace = TraceEvent.Generic(Tid(event.tid), name, emptyList(), emptyList(), frames.map { "${it.first}.${it.second}" })
+            val frame = frames.map { StackTraceElement(it.first, it.second, null, -1) }.toTypedArray()
+            trace.jvmStackTrace = frame
+            stackProfile[trace] = listOf(frame)
+        }
+        val coverage =
+            ProfilingCoverage(
+                strategy = ProfileStrategy.TIER_E_AGENT,
+                strategyReason = reason,
+                processWide = true,
+                ioUring = IoUringVisibility.UNSEEN,
+                pathResolution = PathResolutionQuality.NONE,
+                stacks = if (stackProfile.isEmpty()) StackAttribution.SKIPPED else StackAttribution.CAPTURED,
+                droppedEvents =
+                    outcome.collection.agentLosses
+                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                        .toInt(),
+                drainComplete = false,
+                environment = environment,
+                integrity = ProfileIntegrity(false, listOf("Tier E agent evidence is observational and cannot authorize a policy")),
+            )
+        return ProfilingResult(outcome.exitCode, BillOfBehavior(syscalls = mapped, stackProfile = stackProfile), stackProfile, coverage)
     }
 
     public fun snapshot(): ProfilingResult<Unit> = hotSpotSession?.snapshot() ?: lastSnapshot ?: ProfilingResult(Unit, BillOfBehavior(), emptyMap(), emptyCoverage())
@@ -221,30 +284,57 @@ public class MazewallProfiler private constructor(
             return open(options, hotSpotOptions, RealHotSpotSessionFactory)
         }
 
+        public fun open(
+            options: ProfileOptions,
+            agentOptions: AgentOptions,
+        ): MazewallProfiler = open(options, agentOptions, LiveAgentCommandRunner)
+
+        internal fun open(
+            options: ProfileOptions,
+            agentOptions: AgentOptions,
+            runner: AgentCommandRunner,
+        ): MazewallProfiler {
+            require(options.strategy == ProfileStrategy.TIER_E_AGENT) { "AgentOptions require explicit TIER_E_AGENT" }
+            return open(options, null, RealHotSpotSessionFactory, agentOptions, runner)
+        }
+
         internal fun open(
             options: ProfileOptions,
             hotSpotOptions: HotSpotOptions?,
             factory: HotSpotSessionFactory,
+            agentOptions: AgentOptions? = null,
+            agentRunner: AgentCommandRunner = LiveAgentCommandRunner,
         ): MazewallProfiler {
             if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) {
                 require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
                     "HotSpot requires processWide/captureStacks and supports no recorded-log or io_uring override"
                 }
             }
-            if (options.strategy == ProfileStrategy.STRACE) {
-                throw IllegalArgumentException(
-                    "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
-                        "Descendant strace is an internal floor/lab probe, not a workload API.",
-                )
+            val admittedAgent =
+                if (options.strategy == ProfileStrategy.TIER_E_AGENT) {
+                    require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
+                        "TIER_E_AGENT requires processWide/captureStacks and supports no recorded-log or io_uring override"
+                    }
+                    requireNotNull(agentOptions) { "AgentOptions are required" }
+                } else {
+                    agentOptions
+                }
+            require(options.strategy != ProfileStrategy.STRACE) {
+                "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
+                    "Descendant strace is an internal floor/lab probe, not a workload API."
             }
             val env = ProfileEnvironment(
                 kernelRelease = runCatching { Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim() }
                     .getOrElse { System.getProperty("os.version") ?: "unknown" },
-                ebpfLoad = if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) EbpfLoad.Denied("parent unprobed; external collector admits actual authority") else EbpfCapability.probe(),
+                ebpfLoad = if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS || options.strategy == ProfileStrategy.TIER_E_AGENT) {
+                    EbpfLoad.Denied("parent unprobed; the selected collector admits actual authority")
+                } else {
+                    EbpfCapability.probe()
+                },
                 ioUringDisabled = options.ioUringDisabled,
             )
             val (resolved, reason) = resolve(options.strategy, env.ebpfLoad)
-            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory)
+            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory, admittedAgent, agentRunner)
         }
 
         internal fun resolve(
@@ -253,6 +343,7 @@ public class MazewallProfiler private constructor(
         ): Pair<ProfileStrategy, String> {
             return when (strategy) {
                 ProfileStrategy.HOTSPOT_AGENTLESS -> ProfileStrategy.HOTSPOT_AGENTLESS to "explicit external HotSpot process-wide selected-event collector"
+                ProfileStrategy.TIER_E_AGENT -> ProfileStrategy.TIER_E_AGENT to "explicit Tier E agent child-JVM collector"
                 ProfileStrategy.USER_NOTIF ->
                     ProfileStrategy.USER_NOTIF to "explicit USER_NOTIF"
                 ProfileStrategy.STRACE ->
@@ -309,4 +400,20 @@ public class MazewallProfiler private constructor(
             return out
         }
     }
+}
+
+internal fun interface AgentCommandRunner {
+    public fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+    ): AgentRunOutcome
+}
+
+internal object LiveAgentCommandRunner : AgentCommandRunner {
+    override fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+    ): AgentRunOutcome = AgentProfiler.runLive(agentLibrary, definitions, command)
 }
