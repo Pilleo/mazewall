@@ -52,6 +52,7 @@ class TierETrustworthyRunnerTest {
                 isX86 = true,
             )
 
+            assertTrue("--init" in args)
             assertFalse("--privileged" in args)
             assertFalse("--pid=host" in args)
             assertFalse("--userns=host" in args)
@@ -78,6 +79,7 @@ class TierETrustworthyRunnerTest {
             image = "mazewall-test-runner:latest",
         )
 
+        assertTrue("--init" in args)
         assertFalse("--privileged" in args)
         assertFalse("--userns=host" in args)
         assertFalse("--user" in args)

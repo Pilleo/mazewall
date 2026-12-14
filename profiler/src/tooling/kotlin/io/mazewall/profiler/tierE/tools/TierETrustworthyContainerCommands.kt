@@ -47,6 +47,7 @@ internal object TierETrustworthyContainerCommands {
             addAll(
                 listOf(
                     "create",
+                    "--init",
                     "--name",
                     spec.containerName,
                     "--cpuset-cpus=${spec.cpuSet}",
@@ -98,6 +99,7 @@ internal object TierETrustworthyContainerCommands {
     ): List<String> =
         listOf(
             "create",
+            "--init",
             "--name",
             containerName,
             "-v",
