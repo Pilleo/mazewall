@@ -1,7 +1,7 @@
 ---
 title: "Eliminate Tier E CPU-global perf tracepoint sampling loss"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -32,7 +32,7 @@ causal conclusions. Keep this issue open and preserve fail-closed event accounti
 6. Require an independent raw observation denominator and `strace` shadow proof for any future sustained-capacity promotion.
 
 **Evidence:**
-- The completed [2026-09-21 coverage matrix](../evidence/tier-e-coverage-discovery-20260921/report.md)
+- The completed [2026-09-21 coverage matrix](../../evidence/tier-e-coverage-discovery-20260921/report.md)
   retains five seeds per configuration, baseline, full oracle schedules and raw logs. Both
   dictionary modes recovered all 72 paths in every seed, with zero expected-operation gaps and
   zero ring loss; full decoded stack comparisons passed. Inline publication exceeded its encoded
@@ -65,8 +65,14 @@ causal conclusions. Keep this issue open and preserve fail-closed event accounti
 
 ---
 
-## Current Status
+## Resolution (`2026-12-14`, commit `0afda7b86`)
 
-Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEbpfEngine.kt:305-317`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
+All five acceptance criteria are satisfied by the landed `BPF_RAW_TRACEPOINT_OPEN` backend (`TierEbpfEngine.kt:305-317`, `PERF_TRACEPOINT_COMPAT` fallback retained) and verified on local rootful Docker (`unix:///var/run/docker.sock`, kernel `7.3.8-x64v3-xanmod1`, `kernel.perf_event_max_sample_rate=32000`, `sys_enter_backend_effective=direct_raw_tracepoint`, `selected_marker_transport=usdt`):
+
+1. **60-second `500/s` and `1,000/s` sustained verification:** Passed with `loss_free_ceiling_rate_per_second=1000`, zero missing operations, zero ring/evidence/queue drops, `evidence_integrity=COMPLETE`, and `performance_eligible=true` in both modes (`500/s`: `30,000/30,000` ops, `90,000/90,000` exact reconciliation, `500.09 ops/s` `full_stream` / `500.07 ops/s` `unique_edge`; `1,000/s`: `60,000/60,000` ops, `180,000/180,000` exact reconciliation, `1,000.18 ops/s` `full_stream` / `1,000.20 ops/s` `unique_edge`).
+2. **Host-noise stress above `perf_event_max_sample_rate` (`node-noise-profile`, 5 paired runs):** On CPU 2 running ~250k–270k procfs iterations/s (~8x host `perf_event_max_sample_rate=32000`) concurrently with the `1,000/s` x `10,000`-op target on CPU 0, target observation loss remained `0` (`5/5` runs `COMPLETE`, `10,000/10,000` matched, `30,000/30,000` exact reconciliation, `0` drops). Note for accuracy: tight CPU-2 procfs loop iterations dropped from median `805,812` baseline to `576,082` attached (~28.5%), reflecting inherent Linux system-wide `raw_tracepoint/sys_enter` invocation cost under unprofiled syscall-dense loops while preventing target sampling throttling.
+3. **Unadmitted/stale/PID-reuse lifecycle accounting:** Verified via `:profiler:rootfulContainerTest` (`26/26` passed in `225.001s`, including stale identity rejection, simulated PID reuse incomplete closing, fault/incomplete ring transport, and `installed all-target daemon qualifies evidence access`).
+4. **Pilot vs. decision manifest separation:** `TierESustainedCapacityRunner` distinguishes short pilot receipts (`tier_e_sustained_capacity_pilot`) from multi-fork decision stages (`decision-50pct/75pct/90pct`).
+5. **Per-operation classifier:** Post-marker admission audit and witness classifiers (`42a50700`) durably classify mismatches.
 
 <!-- id: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli  file: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md -->

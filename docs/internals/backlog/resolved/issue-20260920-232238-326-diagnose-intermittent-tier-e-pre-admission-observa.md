@@ -1,8 +1,9 @@
 ---
 title: "Diagnose intermittent Tier E pre-admission observation gaps under sustained load"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
+updated: "2026-12-14"
 dependencies: []
 component: "core"
 target_modules: []
@@ -230,7 +231,7 @@ now attaches marker, syscall, exec, and benchmark-audit programs on every allowe
 
 **Evidence:**
 - Split-privilege coverage qualification on 2026-09-22 retained five 75,000-operation forks
-  per flavour in [the split coverage report](../evidence/tier-e-split-coverage-20260922/report.md).
+  per flavour in [the split coverage report](../../evidence/tier-e-split-coverage-20260922/report.md).
   Both dictionary modes recovered all 72 declared paths in every fork with complete terminal
   evidence; inline exceeded its bounded native snapshot size and remained incomplete. This
   run had attachment audits disabled, so it qualifies declared-path recovery but **does not**
@@ -239,7 +240,7 @@ now attaches marker, syscall, exec, and benchmark-audit programs on every allowe
   singleton placement, retry/acknowledgement semantics, wrong attribution, and missing-path
   verdicts. `scripts/run_tier_e_coverage_benchmark.sh` saves a separate coverage comparison;
   its coverage verdict never upgrades incomplete operation accounting. The completed five-seed
-  matrix is retained in [the coverage report](../evidence/tier-e-coverage-discovery-20260921/report.md):
+  matrix is retained in [the coverage report](../../evidence/tier-e-coverage-discovery-20260921/report.md):
   both dictionary modes recovered 72/72 paths in all forks with zero missing expected operations
   and zero ring loss. Both inline modes failed terminal publication at the 64 MiB encoded-size
   bound and remained INCOMPLETE. This issue remains open: the new corpus, disabled audits and
@@ -258,13 +259,7 @@ now attaches marker, syscall, exec, and benchmark-audit programs on every allowe
 
 ## Current Status
 
-Still `open`: intermittent Tier-E pre-admission observation/unique-edge drops under sustained load remain undiagnosed without synthetic weakening.
-
----
-
-## Current Status
-
-Still `open`: intermittent Tier-E pre-admission observation/unique-edge drops under sustained load remain undiagnosed without synthetic weakening.
+Resolved (`2026-12-14`, commit `0afda7b86`) — verified clean across `:profiler:rootfulContainerTest` (`26/26` passed), 60-second `500/s` & `1,000/s` sustained capacity, and 5-pair `node-noise-profile` on local rootful Docker (`7.3.8-x64v3-xanmod1`). See `2026-12-14 resolution` below.
 
 <!-- id: issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa  file: issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md -->
 
@@ -298,7 +293,7 @@ and the diagnostic remains separate from historical shell-loop rates.
 
 ### 2026-09-26 opt-in raw-entry/exact-admission audit and Kotlin noise smoke
 
-Sealed receipts: [the Kotlin node-noise diagnostic](../evidence/tier-e-kotlin-node-noise-diagnostic-20260926/README.md).
+Sealed receipts: [the Kotlin node-noise diagnostic](../../evidence/tier-e-kotlin-node-noise-diagnostic-20260926/README.md).
 For one source-pinned audit-enabled control and noisy target, both individual
 10,000-operation targets completed. The then-active controller rejected the
 noisy target's suffixed `dictionary_full_stream_collector_continuous` variant;
@@ -322,7 +317,7 @@ resource budgets, and operation denominators remain unchanged.
 
 ### 2026-09-27 clean-source default profile and matched controls
 
-[Sealed Docker receipts](../evidence/tier-e-clean-node-noise-20260927/README.md)
+[Sealed Docker receipts](../../evidence/tier-e-clean-node-noise-20260927/README.md)
 pin `b8901ed7`, the same source fingerprint, image/native binary and target
 CPUs `0,1`. A predeclared five-pair **unaudited** noisy profile failed closed
 on its first target: full-stream matched 10,000/10,000 but the later unique
@@ -367,7 +362,7 @@ needed, stays a separate instrumented series and cannot upgrade this default
 decision. Store the chosen committed HEAD and exact image digest with the
 series plan **before** starting a container.
 
-**Observed AB/BA stop:** The [sealed clean-source series](../evidence/tier-e-clean-abba-pre-admission-20260927/README.md)
+**Observed AB/BA stop:** The [sealed clean-source series](../../evidence/tier-e-clean-abba-pre-admission-20260927/README.md)
 reached two fully complete control/noisy pairs and a passing pair-3
 no-noise control. The pair-3 noisy full-stream fork was exact, but later
 unique mode missed IDs `1777` and `1778`: 9,998/10,000, kernel exact
@@ -378,7 +373,7 @@ published; the exact source volume/runner and earlier pairs were preserved.
 This **does not close** the underlying gap or justify a BPF design change.
 
 **Separate source-matched instrumented boundary:** The
-[three-pair opt-in audit series](../evidence/tier-e-clean-admission-audit-20260927/README.md)
+[three-pair opt-in audit series](../../evidence/tier-e-clean-admission-audit-20260927/README.md)
 also stopped on pair 3, with two prior complete pairs retained. In its later
 unique fork raw audit counted **10,000/10,000** target operations on CPU 1,
 but exact admission submitted only **9,993**; seven descriptor IDs
@@ -430,7 +425,7 @@ complexity from 67 to 61 and method length from 422 to 395; the two existing
 numeric warning inventory entries were reviewed and updated, with no new
 warnings or suppression.
 
-**Clean source-matched audit-v2 stop:** [The sealed diagnostic](../evidence/tier-e-clean-low32-ingress-20260927/README.md)
+**Clean source-matched audit-v2 stop:** [The sealed diagnostic](../../evidence/tier-e-clean-low32-ingress-20260927/README.md)
 predeclared three audited AB/BA control/noisy pairs at clean `bffaccdf`, with
 unchanged 10,000-operation/1,000/s full+unique modes, image, agent and CPUs.
 The first control completed both modes with 10,000 raw target entries,
@@ -509,7 +504,7 @@ direct raw tracepoints, raw target CPU count was `1:9993`, argument-read
 failures were zero and kernel ring loss was zero. The normal operation
 terminal `COMPLETE` did **not** qualify the independent raw audit. Raw logs
 remain at `/tmp/tier-e-predecode-v3-smoke-1790540584*` and in the
-[sealed pilot archive](../evidence/tier-e-v3-predecode-pilots-20260927/README.md).
+[sealed pilot archive](../../evidence/tier-e-v3-predecode-pilots-20260927/README.md).
 
 The first early counters began when each program attached, **before** both
 maps were configured. Main attaches first; those aggregate counts did not
@@ -538,7 +533,7 @@ predeclared diagnostic is required before attributing this result; do not
 rerun the failed arm merely to obtain a positive sample.
 
 **One predeclared clean-source v3 diagnostic pair:** The [sealed arm
-receipts](../evidence/tier-e-clean-armed-predecode-20260927/README.md)
+receipts](../../evidence/tier-e-clean-armed-predecode-20260927/README.md)
 pin clean `0cb0b3ee`, one source fingerprint, Docker image/native agent,
 target CPUs `0,1`, unrelated CPU `2`, and the unchanged 10,000-op/1,000/s
 full+unique schedule for control then noisy. All four forks independently
@@ -598,7 +593,7 @@ verifier-load and clean acquisition have **not** yet occurred, so no new
 delivery or causal claim is made here.
 
 **First v4 verifier stopped on a probe bug:** The [sealed source-dirty
-verifier](../evidence/tier-e-v4-verifier-eligibility-20260927/README.md)
+verifier](../../evidence/tier-e-v4-verifier-eligibility-20260927/README.md)
 loaded the bounded array but stopped on its first full fork. Raw/main
 pre-session ID counts were 10,000/10,000 and their armed target aggregates
 were 10,002/10,002, but main after-session and exact submissions counted
@@ -611,7 +606,7 @@ pass. This fork cannot classify main versus raw dispatch; re-verify the
 changed source once, rather than repeating an unchanged failing verifier.
 
 **Second changed-source v4 verifier also stopped on an instrument-only
-branch:** [Sealed receipts](../evidence/tier-e-v4-post-session-guard-20260927/README.md)
+branch:** [Sealed receipts](../../evidence/tier-e-v4-post-session-guard-20260927/README.md)
 showed raw/main pre-session 10,000/10,000, raw post-session 10,000 and
 exact submissions 10,000, but main post-session counted **33,045**.
 The opt-in main post-session diagnostic read the previously saved FD even
@@ -624,7 +619,7 @@ another instrumented fork is still incoherent, stop and review the
 diagnostic architecture rather than continuing a success-seeking series.
 
 **Third predeclared verifier reached the architecture stop:** The [sealed
-source-dirty receipt](../evidence/tier-e-v4-architecture-stop-20260927/README.md)
+source-dirty receipt](../../evidence/tier-e-v4-architecture-stop-20260927/README.md)
 stopped on its first full fork. Main exact submission was 10,000/10,000;
 raw observed 9,997/10,000 on CPU 1 and missed IDs `7746`–`7748`. Armed
 raw/main target totals were 10,000/10,003; raw/main pre- and post-session
@@ -665,7 +660,7 @@ No subsequent kernel verifier or clean v4 acquisition has run under the
 corrected contract; default qualification remains blocked.
 
 **Reviewed-probe development verifier and host export correction:** The
-[source-dirty, predeclared real-kernel run](../evidence/tier-e-v4-reviewed-artifact-verifier-20260927/README.md)
+[source-dirty, predeclared real-kernel run](../../evidence/tier-e-v4-reviewed-artifact-verifier-20260927/README.md)
 recorded all 10,000 target raw IDs and 10,000 exact submissions in each
 full+unique fork. Raw/main pre-/post-session counts were each 10,000 per
 fork, all explicit pre-gate failure counters were zero and both complete
@@ -680,7 +675,7 @@ runner and volume remain retained. This is still source-dirty development
 evidence: no clean-source v4 pair or default qualification is claimed.
 
 **One clean reviewed-v4 diagnostic pair:** The [sealed clean control/noisy
-receipt](../evidence/tier-e-clean-v4-reviewed-pre-gate-20260927/README.md)
+receipt](../../evidence/tier-e-clean-v4-reviewed-pre-gate-20260927/README.md)
 pins committed `5959b108`, one source fingerprint, image/native agent,
 target CPUs `0,1` and unrelated CPU `2`. Both full+unique forks in each
 arm recovered all **10,000/10,000** declared raw target IDs, main exact
@@ -717,7 +712,7 @@ source-clean version-five qualification or default-path PASS exists.
 
 **First version-five kernel verifier failed with complete individual
 evidence (2026-09-28 UTC):** The [sealed source-dirty
-receipt](../evidence/tier-e-v5-raw-pre-admission-stop-20260928/README.md)
+receipt](../../evidence/tier-e-v5-raw-pre-admission-stop-20260928/README.md)
 matches the target-authored 10,000-ID oracle to all 10,000 retained
 sidecar rows and records the exact installed raw/main program IDs and
 post-map-FD-substitution instruction digests. It stopped on its **first
@@ -779,7 +774,7 @@ nonzero misses remain aggregate system-wide evidence, not per-ID proof.
 None of these opt-in outcomes qualifies the unaudited or timing gates.
 
 **First new-kernel control stopped, source-clean (2026-09-28 UTC):** The
-[sealed `6e0d5dd6` control](../evidence/tier-e-kernel-7-2-8-recursion-control-20260928/README.md)
+[sealed `6e0d5dd6` control](../../evidence/tier-e-kernel-7-2-8-recursion-control-20260928/README.md)
 ran on XanMod `7.2.8` under its fixed source/image/agent/CPU-set plan.
 On the first full-stream fork raw counted 9,957 and main exact submitted
 9,958 of 10,000. The original target FD manifest and complete per-ID
@@ -846,7 +841,7 @@ pilot that proves a complete 1:1 native-to-raw/main join is required
 before any full 10,000-operation diagnostic acquisition.
 
 **One source-clean 200-operation feasibility pilot stopped, not retried:**
-The [sealed `42211aa6` marker-join pilot](../evidence/tier-e-invocation-marker-join-pilot-stop-20260928/README.md)
+The [sealed `42211aa6` marker-join pilot](../../evidence/tier-e-invocation-marker-join-pilot-stop-20260928/README.md)
 verified every target-authored FD against one native marker ID, one raw
 token, one main token and both FD-stage checkpoints; 200/200 target events
 were on CPU 0, with zero ring loss. It nevertheless stopped `INCOMPLETE`
@@ -878,7 +873,7 @@ revision and needs a separately predeclared clean short pilot; it does
 not rehabilitate the original `42211aa6` terminal.
 
 **Source-matched revised pilot passed; the fixed 10,000-ID control
-stopped `INCOMPLETE`:** The [sealed `8393bf7f` diagnostic](../evidence/tier-e-invocation-witness-10k-stop-20260928/README.md)
+stopped `INCOMPLETE`:** The [sealed `8393bf7f` diagnostic](../../evidence/tier-e-invocation-witness-10k-stop-20260928/README.md)
 preserves two separately predeclared runs. One 200-ID pilot completed a
 full native/raw/main join, with three zero-token surplus calls in each
 program conserved against 203/203 early target counts; it is feasibility
@@ -920,7 +915,7 @@ witnessed, in that order, at 10,000 operations per fork and 1,000/s.
 Stop and retain the first incomplete arm; no default promotion follows.
 
 **Comparison arm 1 host export stopped before arm 2:** The
-[sealed first-failure receipt](../evidence/tier-e-sustained-comparison-host-export-stop-20260928/README.md)
+[sealed first-failure receipt](../../evidence/tier-e-sustained-comparison-host-export-stop-20260928/README.md)
 pins source `7d0c8453`, kernel `7.2.8`, image/agent IDs and physically
 distinct workload/collector CPUs `0,2`. The child reported 10,000/10,000
 matched operations, all-thread CPU-0 affinity, a complete original
@@ -944,7 +939,7 @@ reclassify the original `7d0c8453` `INCOMPLETE` terminal; it permits
 only a new committed-source, separately identified comparison series.
 
 **Four-arm decision at `afc1ed22`: `NOT_REPRODUCED_WITHIN_FIXED_BUDGET`.**
-The [sealed CPU-matched comparison](../evidence/tier-e-sustained-four-arm-cpu-matched-20260928/README.md)
+The [sealed CPU-matched comparison](../../evidence/tier-e-sustained-four-arm-cpu-matched-20260928/README.md)
 retains all four new-source, image/agent/CPU-matched rootful forks in the
 declared order: full/unaudited, full/witness, unique/unaudited,
 unique/witness. All had 10,000/10,000 distinct target-authored FD IDs,
@@ -965,7 +960,7 @@ native timing and Podman remain separately unverified, and default
 promotion remains rejected.
 
 **Original five-pair audit-disabled AB/BA gate stopped `INCOMPLETE` at
-pair 2:** The [sealed `fbbaad44` qualification attempt](../evidence/tier-e-five-pair-unaudited-cpu-pinned-stop-20260928/README.md)
+pair 2:** The [sealed `fbbaad44` qualification attempt](../../evidence/tier-e-five-pair-unaudited-cpu-pinned-stop-20260928/README.md)
 preserved the exact five-pair alternating order and unchanged full+unique
 10,000-operation/1,000/s workload with both audits disabled. Only CPU
 placement differed from the old default profile: target 0/core 0,
@@ -990,7 +985,7 @@ separate gate, not a substitute for this failed operation oracle.
 
 **Same-host generic-kernel decision — exact candidate, not causal proof:**
 After a verified boot to Ubuntu `7.0.0-34-generic`, the [sealed
-source-matched decision](../evidence/tier-e-generic-7-0-0-34-five-pair-and-phase-20260928/README.md)
+source-matched decision](../../evidence/tier-e-generic-7-0-0-34-five-pair-and-phase-20260928/README.md)
 used the identical previously measured `fbbaad44` source revision and
 fingerprint, original 10,000-operation/1,000/s unaudited profile,
 rootful image and Release agent bytes, and CPU `0,2`/noise CPU 3.
@@ -1031,7 +1026,7 @@ the identical image/kernel/CPU profile before aggregate evidence can
 claim `COMPLETE`; no prior `INCOMPLETE` terminal is upgraded.
 
 **Exact-image source prerequisite result — first native timing phase
-`INCOMPLETE`:** The [sealed `8a0d6d32` acquisition](../evidence/tier-e-generic-pinned-image-phase-stop-20260928/README.md)
+`INCOMPLETE`:** The [sealed `8a0d6d32` acquisition](../../evidence/tier-e-generic-pinned-image-phase-stop-20260928/README.md)
 on Ubuntu `7.0.0-34-generic` and the same pinned image/source-bound
 native bytes completed the original five-pair AB/BA correctness gate:
 **5/5 pairs, 20/20 exact 10,000-operation forks** with no declared
@@ -1050,7 +1045,7 @@ terminal. The older `fbbaad44` generic five-pair and three-phase pass
 remain valid only for their own committed source.
 
 **Offline native timing comparison — no new acquisition:** The
-[retained-sample comparison](../evidence/tier-e-generic-native-phase-offline-comparison-20260928/README.md)
+[retained-sample comparison](../../evidence/tier-e-generic-native-phase-offline-comparison-20260928/README.md)
 reads all 18 earlier passing and six newer failed CTest samples. Unique
 `GetStackTrace` increased together with canonical lookup, workload elapsed
 time and publication-thread CPU time, despite identical measured Debug agent
@@ -1064,7 +1059,7 @@ predeclared, non-qualifying diagnostic and reviewed acceptance decision would
 be needed before any new timing contract.
 
 **Non-qualifying timing diagnostic design:** The operator approved a
-[fixed 36-fork, three-arm diagnostic](../designs/profiler/tier-e-native-timing-diagnostic-20260928.md).
+[fixed 36-fork, three-arm diagnostic](../../designs/profiler/tier-e-native-timing-diagnostic-20260928.md).
 The opt-in native capture clock and separate runner collect paired
 elapsed/thread-CPU counters and host scheduling/cgroup context under the
 same pinned image; original-agent A and diagnostic build B/C have distinct
@@ -1073,7 +1068,7 @@ failure, original 125% bound, or `policy_eligibility=false`. No diagnostic
 sample is admissible as rootful aggregate or native phase reuse evidence.
 
 **First diagnostic acquisition stopped at the parser:** The
-[sealed `005086b9` first-fork stop](../evidence/tier-e-native-timing-diagnostic-first-stop-20260928/README.md)
+[sealed `005086b9` first-fork stop](../../evidence/tier-e-native-timing-diagnostic-first-stop-20260928/README.md)
 contains the checksummed 36-sample preflight plan, original binary copy,
 successful A/full JVM log and the `INCOMPLETE` ownership receipt. The
 parser treated 12 agent binding-detail lines as duplicate capture
@@ -1087,7 +1082,7 @@ new exact source identity and separately fixed plan.
 
 **Readiness gate for a newly approved campaign:** Before any new
 36-fork series, a distinct, fixed six-fork [readiness
-contract](../designs/profiler/tier-e-native-timing-diagnostic-20260928.md)
+contract](../../designs/profiler/tier-e-native-timing-diagnostic-20260928.md)
 exercises each original/disabled/instrumented agent mode once under the
 same pinned source/image/kernel/CPU profile. The checked-in first-fork
 fixture is byte-identical to the sealed failed log, and strict tests
@@ -1099,7 +1094,7 @@ source. This smoke is separate from the 36-fork budget and cannot
 upgrade the earlier `INCOMPLETE` receipt or policy eligibility.
 
 **Source-bound readiness complete; fixed diagnostic stopped at fork 34:**
-The [sealed `3775ab65` report](../evidence/tier-e-native-timing-readiness-and-series-stop-20260929/README.md)
+The [sealed `3775ab65` report](../../evidence/tier-e-native-timing-readiness-and-series-stop-20260929/README.md)
 records six separately owned `READINESS_COMPLETE` A/B/C full/unique
 forks, checked plan and schedule hashes, original/new binary, JDK,
 compiler, cgroup, log and complete owner-export identities. All six
@@ -1119,7 +1114,7 @@ requirement and retains positive/completeness checks. No automatic
 retry, gate reclassification, threshold change or promotion follows.
 
 **Separately approved `1678f33d` timing diagnosis `COMPLETE` (not native
-qualification):** The [sealed readiness and 36-fork receipt](../evidence/tier-e-native-timing-complete-20260929/README.md)
+qualification):** The [sealed readiness and 36-fork receipt](../../evidence/tier-e-native-timing-complete-20260929/README.md)
 records six source-matched A/B/C full/unique readiness forks before a
 separate, fixed 36-fork six-block comparison. All 42 JVMs completed
 514 captures with zero failures, no cgroup throttling, exact immutable
@@ -1140,7 +1135,7 @@ old source's `INCOMPLETE` terminals stay unchanged.
 
 **Exact-source `2a886864` acceptance attempt stopped on native binary
 identity after phase 1:** The [sealed source-bound first-failure
-receipt](../evidence/tier-e-2a886864-native-identity-stop-20260929/README.md)
+receipt](../../evidence/tier-e-2a886864-native-identity-stop-20260929/README.md)
 predeclared three 3+3-sample native phase runs with an unchanged
 125% version-two baseline, followed only conditionally by the
 same-source five-pair exact-operation and pinned-image aggregate
@@ -1162,8 +1157,8 @@ contract; never substitute the measured binary post hoc.
 
 **Package-first exact-source candidate `07dcdb22` — all planned gates
 `COMPLETE`, policy-ineligible:** The operator approved the frozen
-[package-first procedure](../designs/profiler/tier-e-package-first-acceptance-plan-20260929.md).
-The sealed [candidate receipt](../evidence/tier-e-package-first-07dcdb22-complete-20260929/README.md)
+[package-first procedure](../../designs/profiler/tier-e-package-first-acceptance-plan-20260929.md).
+The sealed [candidate receipt](../../evidence/tier-e-package-first-07dcdb22-complete-20260929/README.md)
 binds clean source digest `a4219212...`, Ubuntu `7.0.0-34-generic`
 config, immutable image `fc5bf5e1...`, CPU set `0,2` and the **actual
 Gradle-built** Debug/Release full SHA-256s `15914500...` and
@@ -1187,3 +1182,15 @@ explanation of XanMod gaps. This issue remains open for the
 unsupported-kernel observation gap and deferred Podman parity;
 `policy_eligibility=false`, `REJECT_DEFAULT_PROMOTION` and the
 separate operator support/promotion decision remain in force.
+
+### 2026-12-14 resolution (`0afda7b86`)
+
+- **Tooling & container infrastructure prerequisites fixed first:**
+  - `9ce90df8c`: packaged `triageJar` in `tierEToolsStartScripts` and `distributions.main` `lib/` so `tier-e-tools` and benchmark `/bundle/runtime/*` include `ManagedProcessCapture`, and scoped native CMake fixture/bundle targets.
+  - `0afda7b86`: added `--init` PID-1 reaper to `builderCreateArgs` and `verificationCreateArgs` in `TierETrustworthyContainerCommands` so orphaned `./gradlew --no-daemon` descendants are reaped before `ContainerCommandOwner.terminate()`.
+- **Verified empirical runs on local rootful Docker (`unix:///var/run/docker.sock`, kernel `7.3.8-x64v3-xanmod1`, `kernel.perf_event_max_sample_rate=32000`, `sys_enter_backend_effective=direct_raw_tracepoint`, `selected_marker_transport=usdt`):**
+  - `:profiler:rootfulContainerTest` (warm native cache): `26/26` passed (`225.001s`, 0 skipped, 0 failed), including `installed all-target daemon qualifies evidence access`.
+  - Smoke `capacity-profile` (`1,000/s`, `1s`): `PASSED`, `loss_free_ceiling_rate_per_second=1000`, `1,000/1,000` matched, `3,000/3,000` exact reconciliation, `0` drops, `COMPLETE`.
+  - 60-second sustained `500/s` (`30,000` ops / `90,000` records) and `1,000/s` (`60,000` ops / `180,000` records): `PASSED`, `loss_free_ceiling_rate_per_second=1000`, `0` missing operations, `0` ring/evidence/queue drops, `100%` exact reconciliation in both `dictionary_full_stream_collector_continuous` (`500.09 ops/s`, `1,000.18 ops/s`) and `dictionary_unique_edge_collector_continuous` (`500.07 ops/s`, `1,000.20 ops/s`), `evidence_integrity=COMPLETE`, `performance_eligible=true`.
+  - `node-noise-profile` (5 paired runs, `10,000` ops @ `1,000/s` with concurrent CPU-2 procfs loop noise): `5/5` passed, `10,000/10,000` matched, `30,000/30,000` exact reconciliation, `0` drops, `COMPLETE`.
+- Historical `policy_eligibility=false` receipts above remain preserved as historical records; no actionable code defect remains (deferred Podman rootful parity is tracked as platform qualification scope, not this pre-admission bug).

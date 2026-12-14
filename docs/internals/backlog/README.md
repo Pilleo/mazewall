@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 6 | *Total Resolved Issues:* 1255
+*Total Active Issues:* 4 | *Total Resolved Issues:* 1257
 
 Tracks actionable in-repo bugs and technical debt (`status: open` or `status: blocked` with non-empty `blocked_by`). Closed issues (`resolved`, `wont-fix`, `superseded`) move directly to [resolved/](resolved/); speculative enhancements live in [docs/plans/IDEAS.md](../../plans/IDEAS.md); external Kubescape trackers live in [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md); historical review narratives live in [HISTORY.md](HISTORY.md).
 
@@ -9,8 +9,6 @@ After updating issue files, run `./gradlew refreshBacklogTotals validateBacklogI
 <!-- backlog-active-table:start -->
 | Issue | Severity | Status | Summary |
 |---|---|---|---|
-| [issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md](issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md) | HIGH | open | Diagnose intermittent Tier E pre-admission observation gaps under sustained load |
-| [issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md](issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md) | HIGH | open | Eliminate Tier E CPU-global perf tracepoint sampling loss |
 | [issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md](issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md) | HIGH | open | Provide live pre-call stack context before USER_NOTIF authorization |
 | [issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md](issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md) | HIGH | open | Establish safe Java reentry handling for live native open snapshots |
 | [issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | HIGH | open | B5 D4 bind captured-engine confined helper authority |

@@ -261,7 +261,7 @@ Kotlin node-noise controller passed an opt-in-audited one-pair rootful diagnosti
 with exact accounting and an observed attachment identity; the unaudited
 multi-pair qualification remains `INCOMPLETE` because target controls also
 intermittently miss declared operations. See [the sealed diagnostic](../../evidence/tier-e-kotlin-node-noise-diagnostic-20260926/README.md)
-and [the still-open pre-admission issue](../issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md).
+and [the pre-admission issue](issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md).
 Podman runtime parity is operator-deferred and **unverified**. Do not close this
 issue on the Docker-only migration receipts or treat the one-pair diagnostic
 as a decision-quality capacity/noise comparison.

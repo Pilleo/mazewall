@@ -264,7 +264,7 @@ The installed CLI dispatches to the existing substantive Kotlin controllers:
    unrelated opens. A source-dirty, non-noisy rootful smoke verified that the
    kernel loads this layout and both modes submit 10,000/10,000 target opens;
    it cannot upgrade the failed AB/BA or audited series or identify the gap's
-   cause. The [open pre-admission issue](../../backlog/issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md)
+   cause. The [pre-admission issue](../../backlog/resolved/issue-20260920-232238-326-diagnose-intermittent-tier-e-pre-admission-observa.md)
    tracks the next clean-source diagnostic.
    That [clean-source audit-v2 diagnostic](../../evidence/tier-e-clean-low32-ingress-20260927/README.md)
    stopped on its first noisy full-stream fork: raw audit saw all 10,000
