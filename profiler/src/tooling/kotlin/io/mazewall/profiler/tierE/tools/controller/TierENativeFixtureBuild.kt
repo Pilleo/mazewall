@@ -118,7 +118,18 @@ public object TierENativeFixtureBuild {
                         validate(cache)
                         Files.writeString(marker, identity)
                     }
-                    val built = execute(listOf("cmake", "--build", directory.toString(), "-j2"), Duration.ofMinutes(2))
+                    val built = execute(
+                        listOf(
+                            "cmake",
+                            "--build",
+                            directory.toString(),
+                            "--target",
+                            "mazewall_stack_agent",
+                            "agent_workload_test_classes",
+                            "-j2",
+                        ),
+                        Duration.ofMinutes(5),
+                    )
                     check(built.exitCode == 0) { "Native fixture build failed: ${built.output}" }
                     check(Files.isRegularFile(directory.resolve("libmazewall_stack_agent.so"))) {
                         "Native fixture agent missing after build: $directory"

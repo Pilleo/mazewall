@@ -2,6 +2,7 @@ package io.mazewall.profiler.tierE.tools
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -44,6 +45,26 @@ class TierEInstalledLauncherTest {
         val refused = invoke("experiment-config", malformed.toString(), refusedOutput.toString())
         assertTrue(refused.first != 0, refused.second)
         assertFalse(Files.exists(refusedOutput))
+    }
+
+    @Test
+    fun `installed distribution packages triage classes for Tier E tooling and benchmark bundles`() {
+        val libDir = Path.of("build/install/tier-e-daemon/lib").toAbsolutePath()
+        val launcher = Path.of("build/install/tier-e-daemon/bin/tier-e-tools").toAbsolutePath()
+        assertTrue(Files.isDirectory(libDir), "Missing installed lib directory: $libDir")
+        assertTrue(Files.isRegularFile(launcher), "Missing installed launcher script: $launcher")
+        val jarUrls = Files.list(libDir).use { stream ->
+            stream
+                .filter { it.fileName.toString().endsWith(".jar") }
+                .map { it.toUri().toURL() }
+                .toList()
+        }
+        assertTrue(jarUrls.any { it.toString().endsWith("-triage.jar") }, "Missing -triage.jar in $libDir: $jarUrls")
+        URLClassLoader(jarUrls.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
+            Class.forName("io.mazewall.profiler.triage.ManagedProcessCapture", false, loader)
+            Class.forName("io.mazewall.profiler.tierE.stress.TierEKernelSmoke", false, loader)
+        }
+        assertTrue(Files.readString(launcher).contains("-triage.jar"), "Launcher classpath missing -triage.jar: $launcher")
     }
 
     private fun invoke(

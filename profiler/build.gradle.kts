@@ -220,7 +220,7 @@ val tierEToolsStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
         applicationName = "tier-e-tools"
         mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
-        classpath = files(tierEToolingJar, tasks.named("jar"), configurations.runtimeClasspath)
+        classpath = files(tierEToolingJar, triageJar, tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
             layout.buildDirectory
@@ -245,6 +245,7 @@ val tierETargetHelperStartScripts =
 distributions.main {
     contents {
         from(tierEToolingJar) { into("lib") }
+        from(triageJar) { into("lib") }
         from(tierEToolsStartScripts) {
             into("bin")
             filePermissions { unix("rwxr-xr-x") }

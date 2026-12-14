@@ -139,7 +139,11 @@ public object TierEBenchmarkBundleBuilder {
                     )
                     configureMillis = clockMillis() - configureStarted
                     val nativeStarted = clockMillis()
-                    execute(listOf("cmake", "--build", native.toString(), "-j2"), Duration.ofMinutes(5), repository)
+                    execute(
+                        listOf("cmake", "--build", native.toString(), "--target", "mazewall_stack_agent", "-j2"),
+                        Duration.ofMinutes(5),
+                        repository,
+                    )
                     nativeMillis = clockMillis() - nativeStarted
                 }
                 val runtimeCache = cacheRoot.resolve("runtime-$fingerprint")
