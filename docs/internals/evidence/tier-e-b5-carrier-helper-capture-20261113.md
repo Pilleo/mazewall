@@ -20,4 +20,4 @@ Prior failed full, unit, and formatter packets remain failed, including unit004 
 
 LOCALONLY source records: full004 manifest SHA-256 `9ebb763ecf05df7b613149af4ecbdf5bf7d920facc61147f79fcf7c0b93a1cd2`; source manifest SHA-256 `80455b3699e56ad1558afa953125c4c88cc00898505dde55b7bee670da5942aa`. These hashes identify local audit evidence and are not portable proof by themselves.
 
-See the tracked [open issue 842](../backlog/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) and [containment design](../designs/enforcer/containment-design.md) for remaining work.
+See [issue 842](../backlog/resolved/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) and [containment design](../designs/enforcer/containment-design.md).

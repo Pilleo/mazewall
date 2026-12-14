@@ -2,7 +2,7 @@
 
 Root accepted `ACCEPT_BOUNDED_LISTENER_HANDSHAKE_WITH_PRODUCTION_GUARDS_CLOSED`. This accepts only issue 094's first increment: authenticated original-domain/worker connection binding, Live prelude, one-shot listener admission association, and bounded retirement. Both production Live refusal guards remain closed. B6 is not complete or activated.
 
-See the [Pause/resume handoff](tier-e-pause-handoff-20261114.md#b6-listener-handshake) and [Pause/resume handoff](tier-e-pause-handoff-20261114.md#b6-listener-handshake). [Issue 094](../backlog/issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md) remains open for the later task-observation and effects/lifetime gates.
+See the [Pause/resume handoff](tier-e-pause-handoff-20261114.md#b6-listener-handshake) and [Issue 094](../backlog/resolved/issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md).
 
 ## Accepted source and protocol boundary
 

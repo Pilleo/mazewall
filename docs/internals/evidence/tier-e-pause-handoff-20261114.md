@@ -69,10 +69,10 @@ Exact pairing and process/capability checks prevent specific misassociation, not
 - [Canonical live-stack-scoping contract](../designs/enforcer/live-stack-scoping.md)
 - [Containment design](../designs/enforcer/containment-design.md)
 - [Testing strategy](../designs/core/testing-strategy.md)
-- [Issue 338: retain failed prepared-acquisition rollback owners](../backlog/issue-20261106-013649-338-retain-failed-prepared-acquisition-rollback-owners.md)
-- [Issue 752: investigate intermittent profiler interruption](../backlog/issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md)
-- [Issue 660: investigate shared FD generation ambiguity](../backlog/issue-20261105-075010-660-investigate-tier-e-diagnostic-shared-fd-generation.md)
-- [Issue 094: B6 listener authorization](../backlog/issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md)
+- [Issue 338: retain failed prepared-acquisition rollback owners](../backlog/resolved/issue-20261106-013649-338-retain-failed-prepared-acquisition-rollback-owners.md)
+- [Issue 752: investigate intermittent profiler interruption](../backlog/resolved/issue-20261003-131111-752-investigate-intermittent-process-wide-profiler-int.md)
+- [Issue 660: investigate shared FD generation ambiguity](../backlog/resolved/issue-20261105-075010-660-investigate-tier-e-diagnostic-shared-fd-generation.md)
+- [Issue 094: B6 listener authorization](../backlog/resolved/issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md)
 
 ## Reproduction, budgets, and merge
 

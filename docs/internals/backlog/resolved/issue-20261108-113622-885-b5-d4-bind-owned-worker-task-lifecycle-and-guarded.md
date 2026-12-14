@@ -67,4 +67,4 @@ Root accepted `ACCEPT_STRUCTURAL_TASK_LIFECYCLE_WITH_B6_CLOSED`. See the [portab
 
 ## Bounded packaged-helper flow cross-reference — 2026-11-14
 
-The private packaged-helper flow is recorded under primary [issue 842](../issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) with [portable evidence](../../evidence/tier-e-b5-packaged-helper-qualification-20261114.md). This does not expand issue 885's accepted structural task-lifecycle result: B6 remains closed, production Live/helper/native qualification remains unestablished, and issue 885 Needed entries remain unchanged.
+The private packaged-helper flow is recorded under primary [issue 842](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) with [portable evidence](../../evidence/tier-e-b5-packaged-helper-qualification-20261114.md). This does not expand issue 885's accepted structural task-lifecycle result: B6 remains closed, production Live/helper/native qualification remains unestablished, and issue 885 Needed entries remain unchanged.

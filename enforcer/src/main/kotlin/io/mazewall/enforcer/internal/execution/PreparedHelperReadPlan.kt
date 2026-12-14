@@ -36,7 +36,14 @@ internal data class ReviewedHelperSupport(
     val sha256: String,
 )
 
+internal data class LiveReadTarget(
+    val purpose: HelperPurpose,
+    val index: Int,
+    val suffix: String,
+)
+
 private const val MAX_SUPPORT_FILES = 64
+private const val MAX_LIVE_READ_SUFFIX_BYTES = 4095
 private val SUPPORT_DIGEST = Regex("[a-f0-9]{64}")
 
 internal class ReviewedHelperSupportRecipe private constructor(
@@ -120,6 +127,36 @@ internal class PreparedHelperReadPlan private constructor(
             }
             java.util.List.copyOf(owned)
         }, { retire(owned) })
+    }
+
+    @Synchronized
+    fun resolveLiveRead(rawPath: String): LiveReadTarget? {
+        val candidate = parseAbsoluteNoDotPath(rawPath)
+        var target: LiveReadTarget? = null
+        if (!closed && candidate != null) {
+            if (candidate.startsWith(application.resolved) && candidate != application.resolved && resources.allowsExplicitDirectoryRead(candidate)) {
+                val suffix = application.resolved.relativize(candidate).toString()
+                val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
+                if (suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) {
+                    target = LiveReadTarget(HelperPurpose.Application, 0, suffix)
+                }
+            }
+            if (target == null) {
+                val supportIndex = support.indexOfFirst { (pin, _) -> pin.resolved == candidate || pin.requested == candidate }
+                if (supportIndex >= 0) target = LiveReadTarget(HelperPurpose.RuntimeSupport, supportIndex + 1, ".")
+            }
+        }
+        return target
+    }
+
+    private fun parseAbsoluteNoDotPath(rawPath: String): Path? {
+        if (rawPath.isEmpty() || !rawPath.startsWith('/') || rawPath.endsWith('/') || '\u0000' in rawPath) return null
+        if (rawPath.substring(1).split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        return try {
+            Path.of(rawPath)
+        } catch (_: java.nio.file.InvalidPathException) {
+            null
+        }
     }
 
     @Synchronized

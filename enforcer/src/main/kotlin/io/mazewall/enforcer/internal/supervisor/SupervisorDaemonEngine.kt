@@ -58,7 +58,7 @@ internal class SupervisorDaemonEngine(
                     SupervisorExecRewriteExchange(engine, socket),
                     TraceeDescriptorImporter(engine),
                 )
-                LiveListenerHandler(listener, replies, engine, original)
+                LiveListenerHandler(listener, replies, engine, original, authorizeEffects = true)
             },
             afterConnectionClosed = confinedBootstrap?.let { { socket, outcome -> requireNotNull(confinedControl).connectionClosed(socket, outcome) } },
         ),

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 2 | *Total Resolved Issues:* 1259
+*Total Active Issues:* 0 | *Total Resolved Issues:* 1261
 
 Tracks actionable in-repo bugs and technical debt (`status: open` or `status: blocked` with non-empty `blocked_by`). Closed issues (`resolved`, `wont-fix`, `superseded`) move directly to [resolved/](resolved/); speculative enhancements live in [docs/plans/IDEAS.md](../../plans/IDEAS.md); external Kubescape trackers live in [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md); historical review narratives live in [HISTORY.md](HISTORY.md).
 
@@ -9,6 +9,4 @@ After updating issue files, run `./gradlew refreshBacklogTotals validateBacklogI
 <!-- backlog-active-table:start -->
 | Issue | Severity | Status | Summary |
 |---|---|---|---|
-| [issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | HIGH | open | B5 D4 bind captured-engine confined helper authority |
-| [issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md](issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md) | HIGH | open | B6 bind authenticated listener authorization to exact Live worker task |
 <!-- backlog-active-table:end -->

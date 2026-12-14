@@ -294,7 +294,7 @@ internal class OwnedDomain(
                 if (scoping is FrozenStackScoping.Live) RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
                 val validation = if (scoping is FrozenStackScoping.Live) liveWorkerAdmission.reserveLiveValidation(slot) else null
                 requireSupportedScopingStart(scoping)
-                if (confined != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
+                if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
                 receipt = ContainedExecutors.installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
                 receipt.requireInstalled()
             } catch (installationFailure: Throwable) {
@@ -861,12 +861,49 @@ internal class OwnedDomain(
             val claim = claimLiveObservation(endpoint, tid) ?: return false
             val lease = claim.lease
             val first = firstLiveSnapshot(lease) ?: return false
+            return secondLiveSnapshot(lease, first) != null && isCurrentLiveObservation(endpoint, claim)
+        }
+
+        internal fun authorizeLiveTask(
+            endpoint: LiveObservationEndpoint,
+            request: io.mazewall.enforcer.internal.supervisor.LiveObservationRequest,
+        ): io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict {
+            val claimAndPlan = claimLiveAuthorization(endpoint, request.tid)
+                ?: return io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict.Deny
+            val (claim, plan, live) = claimAndPlan
+            return LiveTaskAuthorizer.authorize(
+                request = request,
+                lease = claim.lease,
+                bootstrap = live.bootstrap,
+                plan = plan,
+                native = environment.native,
+                firstSnapshot = ::firstLiveSnapshot,
+                secondSnapshot = ::secondLiveSnapshot,
+                isCurrent = { isCurrentLiveObservation(endpoint, claim) },
+            )
+        }
+
+        private fun secondLiveSnapshot(
+            lease: io.mazewall.platform.native.TaskLease,
+            first: io.mazewall.platform.native.LiveSnapshot,
+        ): io.mazewall.platform.native.LiveSnapshot? {
             val second = (
                 lease.worker.owner.capability
                     .copy(lease, first.invocation) as? io.mazewall.platform.native.LiveRead.Available
             )?.snapshot
-            return second != null && sameLiveSnapshots(lease, first, second) && isCurrentLiveObservation(endpoint, claim)
+            return if (second != null && sameLiveSnapshots(lease, first, second)) second else null
         }
+
+        private fun claimLiveAuthorization(
+            endpoint: LiveObservationEndpoint,
+            tid: Int,
+        ): Triple<LiveTaskPublication, PreparedHelperReadPlan, FrozenStackScoping.Live>? =
+            synchronized(lock) {
+                val claim = claimLiveObservationUnderGate(endpoint, tid)
+                val plan = helperPlan
+                val live = scoping as? FrozenStackScoping.Live
+                if (claim != null && plan != null && live != null) Triple(claim, plan, live) else null
+            }
 
         private fun firstLiveSnapshot(lease: io.mazewall.platform.native.TaskLease): io.mazewall.platform.native.LiveSnapshot? {
             val first = (

@@ -210,8 +210,51 @@ internal class ConfinedHelperJob(
     fun beginRead(
         request: ConfinedReadRequest,
         deadline: ConfinedDeadline,
+    ): ConfinedReadExchange = beginReadWithDelivery(request, deadline, delivery)
+
+    fun beginDirectRead(
+        binding: ConfinedBinding,
+        purpose: HelperPurpose,
+        index: Int,
+        suffix: String,
+        deadline: ConfinedDeadline,
     ): ConfinedReadExchange {
-        val exchange = ConfinedReadExchange(request, deadline)
+        var allocated: ConfinedReadExchange? = null
+        val rejected = synchronized(gate) {
+            when {
+                terminal != null -> terminal
+                state !is ConfinedHelperState.Ready || binding != manifest.binding ->
+                    IllegalStateException("Confined read has no matching ready generation or fresh identity")
+                reads.size + (if (active == null) 0 else 1) >= 2 ->
+                    RejectedExecutionException("Confined read queue is full")
+                lastAdmitted == Long.MAX_VALUE ->
+                    IllegalStateException("Confined read request IDs exhausted")
+                else -> {
+                    val id = ++lastAdmitted
+                    val request = ConfinedReadRequest(binding, id, purpose, index, suffix)
+                    ConfinedReadExchange(request, deadline, ConfinedDelivery.Direct).also { exchange ->
+                        allocated = exchange
+                        reads.addLast(Ticket(Command.BeginRead(request, deadline), exchange))
+                    }
+                    null
+                }
+            }
+        }
+        return if (rejected != null) {
+            ConfinedReadExchange(ConfinedReadRequest(binding, 1L, purpose, index, suffix), deadline, ConfinedDelivery.Direct).also {
+                fail(it, rejected)
+            }
+        } else {
+            requireNotNull(allocated)
+        }
+    }
+
+    private fun beginReadWithDelivery(
+        request: ConfinedReadRequest,
+        deadline: ConfinedDeadline,
+        readDelivery: ConfinedDelivery,
+    ): ConfinedReadExchange {
+        val exchange = ConfinedReadExchange(request, deadline, readDelivery)
         val rejected = synchronized(gate) {
             terminal ?: when {
                 state !is ConfinedHelperState.Ready || request.binding != manifest.binding || request.id <= lastAdmitted ->
@@ -338,8 +381,8 @@ internal class ConfinedHelperJob(
         id: Long,
         deadline: ConfinedDeadline,
     ) = synchronized(gate) {
-        requireRead(id, deadline)
-        when (delivery) {
+        val read = requireRead(id, deadline)
+        when (read.delivery) {
             ConfinedDelivery.Direct -> {
                 checkNotNull(quarantine) { "Check failed." }
             }
@@ -360,7 +403,7 @@ internal class ConfinedHelperJob(
             active = null
             read to owner
         }
-        when (delivery) {
+        when (read.delivery) {
             ConfinedDelivery.Direct -> {
                 val descriptor = requireNotNull(owner)
                 if (!read.result.complete(SupervisorDescriptorResult.Opened(descriptor))) descriptor.close()
@@ -385,7 +428,7 @@ internal class ConfinedHelperJob(
         val denial = ConfinedStage.Denied(manifest.binding, read.request.id, errno)
         read.stage.complete(denial)
         read.completed.complete(denial)
-        if (delivery == ConfinedDelivery.Direct) read.result.complete(SupervisorDescriptorResult.Denied(errno))
+        if (read.delivery == ConfinedDelivery.Direct) read.result.complete(SupervisorDescriptorResult.Denied(errno))
     }
 
     fun cancel(cause: Throwable) =
@@ -431,7 +474,10 @@ internal class ConfinedHelperJob(
 
     fun claimQuarantined(id: Long): SupervisorOwnedFd? =
         synchronized(gate) {
-        if (delivery != ConfinedDelivery.Relay || terminal != null || active?.request?.id != id || relayCommit != RelayCommit.Unclaimed) return@synchronized null
+        val currentRead = active
+        if (currentRead?.delivery != ConfinedDelivery.Relay || terminal != null || currentRead.request.id != id || relayCommit != RelayCommit.Unclaimed) {
+            return@synchronized null
+        }
         val owner = quarantine ?: return@synchronized null
         check(claim?.quiesced?.count != 1L)
         quarantine = null
@@ -493,16 +539,16 @@ internal class ConfinedHelperJob(
                 relayCommit = RelayCommit.Unclaimed
             }
             is Command.ResultForwarded -> {
-                requireRead(command.id, command.deadline)
-                check(delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Claimed)
+                val activeRead = requireRead(command.id, command.deadline)
+                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Claimed)
             }
             is Command.UpstreamReceived -> {
-                requireRead(command.id, command.deadline)
-                check(delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Forwarded)
+                val activeRead = requireRead(command.id, command.deadline)
+                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Forwarded)
             }
             is Command.IntermediateClosed -> {
-                requireRead(command.id, command.deadline)
-                check(delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.UpstreamAccepted && claim?.handle?.isLiveForIo() == false)
+                val activeRead = requireRead(command.id, command.deadline)
+                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.UpstreamAccepted && claim?.handle?.isLiveForIo() == false)
             }
             is Command.Cancel -> error("Cancellation is terminal admission, not queued I/O")
         }
@@ -533,7 +579,7 @@ internal class ConfinedHelperJob(
     ) {
         read.stage.complete(ConfinedStage.Failed(failure))
         read.completed.complete(ConfinedStage.Failed(failure))
-        if (delivery == ConfinedDelivery.Direct) read.result.completeExceptionally(failure)
+        if (read.delivery == ConfinedDelivery.Direct) read.result.completeExceptionally(failure)
     }
 
     private fun Command.deadline(): ConfinedDeadline? =
@@ -552,6 +598,7 @@ internal class ConfinedHelperJob(
 internal class ConfinedReadExchange internal constructor(
     val request: ConfinedReadRequest,
     val deadline: ConfinedDeadline,
+    val delivery: ConfinedDelivery = ConfinedDelivery.Direct,
 ) {
     val stage = CompletableFuture<ConfinedStage>()
     val completed = CompletableFuture<ConfinedStage>()

@@ -620,9 +620,19 @@ private class LiveInstallationLifetime(
                 val prefix = channel.receive(LiveObservationProtocol.PREFIX_BYTES, cap)
                 val deadline = cap.accept(LiveObservationProtocol.deadline(prefix), ConfinedDeadline.now(native))
                 val request = prefix + channel.receive(LiveObservationProtocol.REQUEST_BYTES - prefix.size, deadline)
-                sequence = LiveObservationProtocol.validate(request, sequence)
-                val matched = endpoint?.observe(LiveObservationProtocol.tid(request)) ?: false
-                channel.send(LiveObservationProtocol.response(request, matched), deadline)
+                val parsed = LiveObservationProtocol.parseRequest(request, sequence)
+                sequence = parsed.sequence
+                when (parsed.kind) {
+                    LiveObservationProtocol.REQUEST_OBSERVE -> {
+                        val matched = endpoint?.observe(parsed.tid) ?: false
+                        channel.send(LiveObservationProtocol.response(request, matched), deadline)
+                    }
+                    LiveObservationProtocol.REQUEST_AUTHORIZE -> {
+                        val verdict = endpoint?.authorize(parsed) ?: LiveAuthorizationVerdict.Deny
+                        channel.send(LiveObservationProtocol.authorizationResponse(request, verdict), deadline)
+                    }
+                    else -> throw IllegalArgumentException("Unsupported Live observation kind")
+                }
             }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()

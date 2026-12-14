@@ -392,7 +392,7 @@ internal class ConfinedHelperProcessIo(
         } finally {
             if (!transferred) owner.close()
         }
-        when (exchange.delivery) {
+        when (requireNotNull(ticket.read).delivery) {
             ConfinedDelivery.Direct -> commit(request.id, deadline)
             ConfinedDelivery.Relay -> Unit
         }

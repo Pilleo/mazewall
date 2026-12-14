@@ -20,4 +20,4 @@ Earlier RED mixed-test failure/lint failure and GREEN001 lint failure remain fai
 
 LOCALONLY identifiers: fullsession001 manifest SHA-256 `5a36325f2b05dd574650505b0bee5c9d6d3531888bcc029a48935a5ec55eda03`; source manifest SHA-256 `061a15dfb27f8585021b8d973ded531bb5478537c965af4dcd687bc95e77fe06`. These are local audit identifiers, not portable proof by themselves.
 
-See the tracked [open issue 842](../backlog/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) and [containment design](../designs/enforcer/containment-design.md) for remaining work.
+See [issue 842](../backlog/resolved/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) and [containment design](../designs/enforcer/containment-design.md).

@@ -138,7 +138,26 @@ internal class RecordingCapture(
             return io.mazewall.platform.native.LiveCompletion.Complete
         }
     }
-    val contexts = object : io.mazewall.platform.native.NativeStackContexts by io.mazewall.platform.native.UnsupportedNativeStackContexts {
+
+    @Volatile var matchArgumentsResult: (
+        (
+            io.mazewall.platform.native.TaskLease,
+            io.mazewall.platform.native.LiveSnapshot,
+            io.mazewall.platform.native.LiveMatchArguments,
+        ) -> io.mazewall.platform.native.LiveArgumentMatch
+    )? = null
+
+    val contexts: io.mazewall.platform.native.NativeStackContexts = object :
+        io.mazewall.platform.native.NativeStackContexts by io.mazewall.platform.native.UnsupportedNativeStackContexts,
+        io.mazewall.platform.native.NativeStackArgumentMatcher {
+        override fun matchArguments(
+            task: io.mazewall.platform.native.TaskLease,
+            snapshot: io.mazewall.platform.native.LiveSnapshot,
+            arguments: io.mazewall.platform.native.LiveMatchArguments,
+        ): io.mazewall.platform.native.LiveArgumentMatch =
+            matchArgumentsResult?.invoke(task, snapshot, arguments)
+                ?: io.mazewall.platform.native.LiveArgumentMatch.Unavailable
+
         override fun reserve(capacity: io.mazewall.platform.native.WorkerCapacity): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner> {
             val actualPid = io.mazewall.platform.lifecycle
                 .Pid(Math.toIntExact(ProcessHandle.current().pid()))
@@ -624,4 +643,117 @@ internal fun assertActualCaptureFreezesInputs(
     kotlin.test.assertEquals(setOf(io.mazewall.platform.syscall.Syscall.OPEN), (field("handlers") as Map<*, *>).keys)
     kotlin.test.assertEquals(setOf(io.mazewall.platform.syscall.Syscall.OPEN), field("routes"))
     kotlin.test.assertEquals(1, calls.get())
+}
+
+internal data class Stage2Capture(
+    val frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+    val entry: java.lang.reflect.Method,
+    val boundary: java.lang.reflect.Method,
+)
+
+internal fun captureSyntheticStage2(
+    runtime: ManagedRuntime,
+    reviewed: ReviewedOperationArtifact,
+    resources: PreparedOperationResources,
+    contexts: io.mazewall.platform.native.NativeStackContexts,
+    useOpenatBinding: Boolean,
+    handlers: Map<io.mazewall.platform.syscall.Syscall, io.mazewall.enforcer.api.ScopingHandler>,
+    helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>,
+    helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext,
+): Stage2Capture {
+    val entry = resources.implementationClass.getMethod("call")
+    val dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher")
+    val boundary = if (useOpenatBinding) {
+        dispatcher.getDeclaredMethod("openat0", Int::class.javaPrimitiveType, Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+    } else {
+        dispatcher.getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+    }
+    val identity = LiveStackBootstrap.LiveDeploymentIdentity(
+        LiveStackBootstrap.Profile.CLOSED_V1,
+        LiveStackBootstrap.Variant.ONLY,
+        "not-qualified",
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        "helper",
+        emptyList(),
+        emptyList(),
+        listOf(2, 257),
+        Optional.empty(),
+    )
+    val inputsClass = Class.forName("io.mazewall.ffi.internal.CaptureInputs")
+    val constructor = inputsClass.declaredConstructors.single().apply { isAccessible = true }
+    val inputs = constructor.newInstance(
+        identity,
+        reviewed,
+        DomainLimits(1, 1),
+        resources,
+        listOf(entry.declaringClass, boundary.declaringClass),
+        listOf(entry, boundary),
+        listOf(listOf(boundary, entry)),
+        handlers,
+    )
+    val authority = TrustedHelperSupport.reviewed(
+        helperSupport,
+        io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters,
+    )
+    val pid = io.mazewall.platform.lifecycle
+        .Pid(Math.toIntExact(ProcessHandle.current().pid()))
+    val baseline = HelperSecurityObservation().observeAncestry(
+        pid,
+        io.mazewall.platform.lifecycle
+            .Tid(pid.value),
+        HelperSecurityObservation.Lineage.Bootstrap,
+    )
+    val observations = HelperSecurityObservation(readBounded = { path, limit ->
+        val original = java.nio.file.Files
+            .newInputStream(path)
+            .use { it.readNBytes(limit + 1) }
+        if (path.fileName.toString() != "status" || path.parent.fileName.toString() == pid.value.toString()) {
+            original
+        } else {
+            original
+                .toString(Charsets.UTF_8)
+                .lineSequence()
+                .joinToString("\n") { line ->
+                    when (line.substringBefore(':')) {
+                        "NoNewPrivs" -> "NoNewPrivs:\t1"
+                        "Seccomp" -> "Seccomp:\t2"
+                        "Seccomp_filters" -> "Seccomp_filters:\t${line.substringAfter(':').trim().toLong() + 1}"
+                        else -> line
+                    }
+                }.toByteArray()
+        }
+    })
+    val admission = TrustedHelperAdmission::class.java
+        .getDeclaredConstructor(
+            TrustedHelperSupport::class.java,
+            HelperSecurityObservation.Observation::class.java,
+            HelperSecurityObservation::class.java,
+        ).apply { isAccessible = true }
+        .newInstance(authority, baseline, observations)
+    inputsClass.getDeclaredField("helperAdmission").apply { isAccessible = true }.set(inputs, admission)
+    inputsClass.getDeclaredField("helperContext").apply { isAccessible = true }.set(inputs, helperContext)
+    val admitMethod = ManagedRuntime::class.java.declaredMethods
+        .single { it.name.startsWith("admitScopingPreparation") }
+        .apply { isAccessible = true }
+    val preparation = admitMethod.invoke(runtime) as io.mazewall.enforcer.internal.execution.ScopingPreparation
+    val companion = OwnedStackScopingBootstrap.Companion
+    val method = companion.javaClass
+        .getDeclaredMethod(
+            "captureAdmitted",
+            ManagedRuntime::class.java,
+            io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
+            inputsClass,
+            io.mazewall.platform.native.NativeStackContexts::class.java,
+            kotlin.jvm.functions.Function1::class.java,
+            kotlin.jvm.functions.Function1::class.java,
+        ).apply { isAccessible = true }
+    try {
+        method.invoke(companion, runtime, preparation, inputs, contexts, { _: Any -> }, { _: Any -> })
+    } catch (failure: java.lang.reflect.InvocationTargetException) {
+        throw failure.targetException
+    }
+    val ready = preparation.state as io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready
+    return Stage2Capture(ready.frozen, entry, boundary)
 }

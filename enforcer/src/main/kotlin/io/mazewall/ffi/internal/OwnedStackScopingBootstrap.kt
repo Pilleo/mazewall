@@ -231,6 +231,46 @@ internal class OwnedStackScopingBootstrap private constructor(
     internal val helperAdmission: TrustedHelperAdmission? = inputs.helperAdmission
     internal val helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = inputs.helperContext
     internal val canonicalJson: String get() = inputs.canonicalJson
+    internal val routes: Set<io.mazewall.platform.syscall.Syscall> get() = inputs.routes
+
+    internal fun narrowWithHandler(
+        syscall: io.mazewall.platform.syscall.Syscall,
+        tid: io.mazewall.platform.lifecycle.Tid,
+        rawPath: String,
+        openFlags: Int,
+        snapshot: io.mazewall.platform.native.LiveSnapshot,
+    ): Boolean {
+        val handler = inputs.handlers[syscall] ?: return true
+        val stack = if (snapshot.task.worker.owner === sealed && snapshot.task.worker.enrollment === enrollment) {
+            projectStack(snapshot.frames)
+        } else {
+            null
+        }
+        if (stack == null) return false
+        val args: List<Any> = if (syscall == io.mazewall.platform.syscall.Syscall.OPEN) {
+            listOf(rawPath, openFlags)
+        } else {
+            listOf(io.mazewall.ffi.NativeConstants.AT_FDCWD, rawPath, openFlags)
+        }
+        return try {
+            handler(tid, args, stack)
+        } catch (_: IllegalStateException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun projectStack(frames: List<io.mazewall.platform.native.LiveFrame>): List<StackTraceElement>? {
+        val stack = ArrayList<StackTraceElement>(frames.size)
+        for (frame in frames) {
+            val enrolled = enrollment.methods.singleOrNull { it.token == frame.method } ?: return null
+            stack.add(StackTraceElement(enrolled.identity.declaringClass.name, enrolled.name, null, -1))
+        }
+        return java.util.List.copyOf(stack)
+    }
 
     internal fun matchesObservation(snapshot: io.mazewall.platform.native.LiveSnapshot): Boolean {
         if (snapshot.task.worker.owner !== sealed || snapshot.task.worker.enrollment !== enrollment) return false

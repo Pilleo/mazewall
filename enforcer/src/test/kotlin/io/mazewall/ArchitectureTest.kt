@@ -1265,6 +1265,10 @@ class ArchitectureTest {
                 "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Opened",
                 "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Denied",
             ),
+            "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict" to setOf(
+                "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict\$Deny",
+                "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict\$AuthorizeRead",
+            ),
             "io.mazewall.enforcer.internal.supervisor.FdInjectionResult" to setOf(
                 "io.mazewall.enforcer.internal.supervisor.FdInjectionResult\$Injected",
                 "io.mazewall.enforcer.internal.supervisor.FdInjectionResult\$Failed",

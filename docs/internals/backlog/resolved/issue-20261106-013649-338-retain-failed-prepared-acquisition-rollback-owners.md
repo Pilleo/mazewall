@@ -72,4 +72,4 @@ This bounded domain route preattaches genuine typed support slots, counts alread
 
 ### Subsequent B5 carrier handoff checkpoint — 2026-11-13
 
-The [portable B5 evidence](../../evidence/tier-e-b5-carrier-helper-capture-20261113.md) and [issue 842 checkpoint](../issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) record the later bounded carrier capture/handoff acceptance; this does not requalify earlier B4 runs. Raw/token, arena, VM, and bare-component frontiers remain open.
+The [portable B5 evidence](../../evidence/tier-e-b5-carrier-helper-capture-20261113.md) and [issue 842 checkpoint](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) record the later bounded carrier capture/handoff acceptance; this does not requalify earlier B4 runs. Raw/token, arena, VM, and bare-component frontiers remain open.

@@ -1,6 +1,6 @@
 # B5 D4 worker/task lifecycle — 2026-11-14
 
-**Accepted scope:** `ACCEPT_STRUCTURAL_TASK_LIFECYCLE_WITH_B6_CLOSED`. This records a bounded structural D4 delivery under [issue 885](../backlog/issue-20261108-113622-885-b5-d4-bind-owned-worker-task-lifecycle-and-guarded.md); [issue 842](../backlog/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) remains the separate helper-authority dependency. D3 was already accepted under 075/080; see the [Pause/resume handoff](tier-e-pause-handoff-20261114.md#b5-d4-worker-task-lifecycle). This does not complete B5 or enable B6.
+**Accepted scope:** `ACCEPT_STRUCTURAL_TASK_LIFECYCLE_WITH_B6_CLOSED`. This records a bounded structural D4 delivery under [issue 885](../backlog/resolved/issue-20261108-113622-885-b5-d4-bind-owned-worker-task-lifecycle-and-guarded.md); [issue 842](../backlog/resolved/issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) tracked the separate helper-authority work. D3 was already accepted under 075/080; see the [Pause/resume handoff](tier-e-pause-handoff-20261114.md#b5-d4-worker-task-lifecycle). This does not complete B5 or enable B6.
 
 ## Lifecycle and recovery ownership
 

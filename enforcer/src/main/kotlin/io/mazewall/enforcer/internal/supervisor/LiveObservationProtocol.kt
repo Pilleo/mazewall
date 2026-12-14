@@ -1,21 +1,104 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.syscall.Arch
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 
-/** Fixed Live-only correlation frame. Session authority is the authenticated socket owner. */
+internal class LiveObservationRequest(
+    val kind: Int,
+    val sequence: Long,
+    val notificationId: Long,
+    val deadline: ConfinedDeadline,
+    val tid: Int,
+    val nr: Int,
+    val arch: Int,
+    args: LongArray,
+) {
+    private val capturedArgs: LongArray = args.copyOf()
+
+    val args: LongArray get() = capturedArgs.copyOf()
+}
+
+internal sealed interface LiveAuthorizationVerdict {
+    data object Deny : LiveAuthorizationVerdict
+
+    data class AuthorizeRead(
+        val purpose: HelperPurpose,
+        val index: Int,
+        val suffix: String,
+        val openFlags: Int,
+    ) : LiveAuthorizationVerdict {
+        init {
+            require((openFlags and LiveObservationProtocol.LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0) { "Invalid Live open flags" }
+            val encoded = try {
+                suffix.encodeToByteArray(throwOnInvalidSequence = true)
+            } catch (_: CharacterCodingException) {
+                throw IllegalArgumentException("Invalid UTF-8 Live read suffix")
+            }
+            require(encoded.size in 1..LiveObservationProtocol.MAX_LIVE_SUFFIX_BYTES) { "Invalid Live read suffix length" }
+            when (purpose) {
+                HelperPurpose.Application ->
+                    require(index == 0 && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) {
+                        "Invalid Live application suffix"
+                    }
+                HelperPurpose.RuntimeSupport ->
+                    require(index in 1..LiveObservationProtocol.MAX_LIVE_RUNTIME_CAPABILITIES && suffix == ".") {
+                        "Invalid Live support index or suffix"
+                    }
+            }
+        }
+    }
+}
+
+internal data class LiveAuthorizationHeader(
+    val authorized: Boolean,
+    val purpose: HelperPurpose?,
+    val index: Int,
+    val openFlags: Int,
+    val suffixLength: Int,
+)
+
+/** Fixed Live-only correlation & authorization frame. Session authority is the authenticated socket owner. */
 internal object LiveObservationProtocol {
     const val PREFIX_BYTES = 40
     const val REQUEST_BYTES = 104
     const val RESPONSE_BYTES = REQUEST_BYTES + Int.SIZE_BYTES
+    const val REQUEST_OBSERVE = 1
+    const val REQUEST_AUTHORIZE = 2
+    const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5
+    const val MAX_LIVE_SUFFIX_BYTES = 4095
+    const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
+    private const val O_LARGEFILE_X64 = 0x8000
+    const val LIVE_ALLOWED_OPEN_FLAGS = NativeConstants.O_CLOEXEC or O_LARGEFILE_X64
+
     private const val MAGIC = 0x4d574f42
     private const val VERSION = 1
-    private const val REQUEST = 1
     private const val DEADLINE_OFFSET = 32
     private const val TID_OFFSET = 40
+    private const val ARG_COUNT = 6
+    private const val SYSCALL_ARG_INDEX_2 = 2
+    private const val SYSCALL_ARG_INDEX_3 = 3
+    private const val HIGH_UINT_SHIFT = 32
+    private const val OUTCOME_DENY = 0
+    private const val OUTCOME_ALLOW = 1
 
     fun request(
+        notification: SeccompNotification,
+        sequence: Long,
+        deadline: ConfinedDeadline,
+    ): ByteArray = encodeRequest(REQUEST_OBSERVE, notification, sequence, deadline)
+
+    fun authorizationRequest(
+        notification: SeccompNotification,
+        sequence: Long,
+        deadline: ConfinedDeadline,
+    ): ByteArray = encodeRequest(REQUEST_AUTHORIZE, notification, sequence, deadline)
+
+    private fun encodeRequest(
+        kind: Int,
         notification: SeccompNotification,
         sequence: Long,
         deadline: ConfinedDeadline,
@@ -25,7 +108,7 @@ internal object LiveObservationProtocol {
             .apply {
                 putInt(MAGIC)
                 putInt(VERSION)
-                putInt(REQUEST)
+                putInt(kind)
                 putInt(REQUEST_BYTES)
                 putLong(sequence)
                 putLong(notification.id)
@@ -43,8 +126,8 @@ internal object LiveObservationProtocol {
     ): Boolean {
         require(response.size == RESPONSE_BYTES && response.copyOfRange(0, REQUEST_BYTES).contentEquals(request))
         return when (ByteBuffer.wrap(response).getInt(REQUEST_BYTES)) {
-            0 -> false
-            1 -> true
+            OUTCOME_DENY -> false
+            OUTCOME_ALLOW -> true
             else -> throw IllegalArgumentException("Unknown Live observation outcome")
         }
     }
@@ -58,17 +141,33 @@ internal object LiveObservationProtocol {
         request: ByteArray,
         previous: Long,
     ): Long {
+        val parsed = parseRequest(request, previous)
+        require(parsed.kind == REQUEST_OBSERVE) { "Invalid Live observation kind" }
+        return parsed.sequence
+    }
+
+    fun parseRequest(
+        request: ByteArray,
+        previous: Long,
+    ): LiveObservationRequest {
         require(request.size == REQUEST_BYTES)
         val bytes = ByteBuffer.wrap(request)
-        require(bytes.int == MAGIC && bytes.int == VERSION && bytes.int == REQUEST && bytes.int == REQUEST_BYTES)
+        require(bytes.int == MAGIC && bytes.int == VERSION) { "Invalid Live observation header" }
+        val kind = bytes.int
+        require((kind == REQUEST_OBSERVE || kind == REQUEST_AUTHORIZE) && bytes.int == REQUEST_BYTES) {
+            "Invalid Live observation kind or length"
+        }
         val sequence = bytes.long
         require(sequence > 0 && sequence > previous) { "Invalid Live observation sequence" }
-        bytes.long // Notification identity is correlation only.
-        require(bytes.long > 0 && bytes.int > 0) { "Invalid Live observation deadline or TID" }
-        bytes.int // Raw syscall number is correlation only.
-        bytes.int // Raw audit architecture is correlation only.
+        val notificationId = bytes.long
+        val deadlineNanos = bytes.long
+        val tid = bytes.int
+        require(deadlineNanos > 0 && tid > 0) { "Invalid Live observation deadline or TID" }
+        val nr = bytes.int
+        val arch = bytes.int
         require(bytes.int == 0) { "Invalid Live observation reserved field" }
-        return sequence
+        val args = LongArray(ARG_COUNT) { bytes.long }
+        return LiveObservationRequest(kind, sequence, notificationId, ConfinedDeadline(deadlineNanos), tid, nr, arch, args)
     }
 
     fun tid(request: ByteArray): Int = ByteBuffer.wrap(request).getInt(TID_OFFSET)
@@ -80,6 +179,116 @@ internal object LiveObservationProtocol {
         ByteBuffer
             .allocate(RESPONSE_BYTES)
             .put(request)
-            .putInt(if (matched) 1 else 0)
+            .putInt(if (matched) OUTCOME_ALLOW else OUTCOME_DENY)
             .array()
+
+    fun expectedOpenFlags(notification: SeccompNotification): Int? {
+        if (notification.arch != Arch.AUDIT_ARCH_X86_64 || notification.args.size != ARG_COUNT) return null
+        val atFdcwdUnsigned = NativeConstants.AT_FDCWD.toLong() and 0xffff_ffffL
+        val validRoute: Boolean
+        val pathAddr: Long
+        val rawFlags: Long
+        val rawMode: Long
+        when (notification.nr) {
+            Arch.AMD64.open -> {
+                validRoute = true
+                pathAddr = notification.args[0]
+                rawFlags = notification.args[1]
+                rawMode = notification.args[SYSCALL_ARG_INDEX_2]
+            }
+            Arch.AMD64.openat -> {
+                val dirfd = notification.args[0]
+                validRoute = dirfd == NativeConstants.AT_FDCWD.toLong() || dirfd == atFdcwdUnsigned
+                pathAddr = notification.args[1]
+                rawFlags = notification.args[SYSCALL_ARG_INDEX_2]
+                rawMode = notification.args[SYSCALL_ARG_INDEX_3]
+            }
+            else -> return null
+        }
+        val validScalars = validRoute &&
+            pathAddr != 0L &&
+            rawMode == 0L &&
+            (rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
+            (rawFlags.toInt() and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0
+        return if (validScalars) rawFlags.toInt() else null
+    }
+
+    fun authorizationResponse(
+        request: ByteArray,
+        verdict: LiveAuthorizationVerdict,
+    ): ByteArray =
+        when (verdict) {
+            LiveAuthorizationVerdict.Deny ->
+                ByteBuffer
+                    .allocate(AUTHORIZATION_HEADER_BYTES)
+                    .put(request)
+                    .putInt(OUTCOME_DENY)
+                    .putInt(0)
+                    .putInt(0)
+                    .putInt(0)
+                    .putInt(0)
+                    .array()
+            is LiveAuthorizationVerdict.AuthorizeRead -> {
+                val suffixBytes = verdict.suffix.encodeToByteArray(throwOnInvalidSequence = true)
+                ByteBuffer
+                    .allocate(AUTHORIZATION_HEADER_BYTES + suffixBytes.size)
+                    .put(request)
+                    .putInt(OUTCOME_ALLOW)
+                    .putInt(verdict.purpose.wire)
+                    .putInt(verdict.index)
+                    .putInt(verdict.openFlags)
+                    .putInt(suffixBytes.size)
+                    .put(suffixBytes)
+                    .array()
+            }
+        }
+
+    fun parseAuthorizationHeader(
+        request: ByteArray,
+        header: ByteArray,
+        expectedOpenFlags: Int,
+    ): LiveAuthorizationHeader {
+        require(request.size == REQUEST_BYTES && header.size == AUTHORIZATION_HEADER_BYTES)
+        require(header.copyOfRange(0, REQUEST_BYTES).contentEquals(request)) { "Mismatched Live authorization request" }
+        val buffer = ByteBuffer.wrap(header, REQUEST_BYTES, AUTHORIZATION_HEADER_BYTES - REQUEST_BYTES)
+        val outcome = buffer.int
+        val purposeWire = buffer.int
+        val index = buffer.int
+        val openFlags = buffer.int
+        val suffixLength = buffer.int
+        return when (outcome) {
+            OUTCOME_DENY -> {
+                require(purposeWire == 0 && index == 0 && openFlags == 0 && suffixLength == 0) { "Malformed Live denial header" }
+                LiveAuthorizationHeader(authorized = false, purpose = null, index = 0, openFlags = 0, suffixLength = 0)
+            }
+            OUTCOME_ALLOW -> {
+                val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
+                require(
+                    openFlags == expectedOpenFlags &&
+                        (openFlags and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0 &&
+                        suffixLength in 1..MAX_LIVE_SUFFIX_BYTES,
+                ) { "Invalid Live authorization header" }
+                val validIndex = when (purpose) {
+                    HelperPurpose.Application -> index == 0
+                    HelperPurpose.RuntimeSupport -> index in 1..MAX_LIVE_RUNTIME_CAPABILITIES
+                }
+                require(validIndex) { "Invalid Live authorization resource index" }
+                LiveAuthorizationHeader(authorized = true, purpose = purpose, index = index, openFlags = openFlags, suffixLength = suffixLength)
+            }
+            else -> throw IllegalArgumentException("Unknown Live authorization outcome")
+        }
+    }
+
+    fun parseAuthorizationVerdict(
+        header: LiveAuthorizationHeader,
+        suffixBytes: ByteArray,
+    ): LiveAuthorizationVerdict.AuthorizeRead {
+        require(header.authorized && suffixBytes.size == header.suffixLength)
+        val suffix = try {
+            suffixBytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            throw IllegalArgumentException("Malformed UTF-8 Live authorization suffix")
+        }
+        return LiveAuthorizationVerdict.AuthorizeRead(requireNotNull(header.purpose), header.index, suffix, header.openFlags)
+    }
 }

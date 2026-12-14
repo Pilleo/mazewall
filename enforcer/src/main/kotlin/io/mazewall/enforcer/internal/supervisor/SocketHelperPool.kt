@@ -253,6 +253,14 @@ internal class SocketHelperPool(
             deadline: ConfinedDeadline,
         ): ConfinedReadExchange = exchange().beginRead(request, deadline)
 
+        fun beginDirectRead(
+            binding: ConfinedBinding,
+            purpose: HelperPurpose,
+            index: Int,
+            suffix: String,
+            deadline: ConfinedDeadline,
+        ): ConfinedReadExchange = exchange().beginDirectRead(binding, purpose, index, suffix, deadline)
+
         fun claimQuarantined(id: Long): SupervisorOwnedFd? = exchange().claimQuarantined(id)
 
         fun resultForwarded(
