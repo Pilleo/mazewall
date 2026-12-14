@@ -955,8 +955,8 @@ public class ProcessBroker internal constructor(
         attempt: StartupAttempt,
         deadline: Deadline? = null,
     ): Boolean =
-        attempt.retirementLock.withRetirementDeadline(deadline) {
-            if (attempt.transferred) return@withRetirementDeadline true
+        attempt.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+            if (attempt.transferred) return@withRetirementDeadlineOrInterrupted true
             attempt.retirementRequested = true
             val cleanup = CleanupCollector()
             startupRetirement.retireChannel(attempt, cleanup, deadline)
@@ -1131,11 +1131,11 @@ public class ProcessBroker internal constructor(
         slot: WorkerSlot,
         deadline: Deadline? = null,
     ): Boolean =
-        slot.retirementLock.withRetirementDeadline(deadline) {
-            if (slot.fullyRetired) return@withRetirementDeadline true
+        slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+            if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
             val cleanup = CleanupCollector()
             if (!slot.channelRetired) {
-                cleanup.attempt("worker RPC channel") {
+                attemptInterruptibleRetirement(cleanup, "worker RPC channel") {
                     terminalClose({ slot.channel.retire(deadline) }) { slot.channelRetired = true }
                 }
             }
@@ -1150,17 +1150,15 @@ public class ProcessBroker internal constructor(
                 }
             }
             if (!slot.processDestroyed) {
-                cleanup.attempt("worker process") {
+                attemptInterruptibleRetirement(cleanup, "worker process") {
                     slot.process.terminate(deadline)
                     slot.processDestroyed = true
                 }
             }
             if (!slot.processReaped) {
-                cleanup.attempt("worker process reap") {
-                    check(slot.process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
-                        "portal worker did not exit after forced termination"
-                    }
-                    slot.processReaped = true
+                attemptInterruptibleRetirement(cleanup, "worker process reap") {
+                    val exited = slot.process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+                    slot.processReaped = checkRetiredOrInterrupted(exited) { "portal worker did not exit after forced termination" }
                 }
             }
             if (!slot.cgroupRetired) {
@@ -1171,9 +1169,9 @@ public class ProcessBroker internal constructor(
             }
             if (!slot.pumpRetired) {
                 cleanup.attempt("worker output stream") { slot.process.output.close() }
-                cleanup.attempt("worker output pump") {
-                    check(awaitOutputPump(slot.pump.thread, deadline)) { "portal worker output pump did not exit" }
-                    slot.pumpRetired = true
+                attemptInterruptibleRetirement(cleanup, "worker output pump") {
+                    val stopped = awaitOutputPump(slot.pump.thread, deadline)
+                    slot.pumpRetired = checkRetiredOrInterrupted(stopped) { "portal worker output pump did not exit" }
                 }
             }
             if (!slot.endpointRetired) {
@@ -1268,7 +1266,7 @@ public class ProcessBroker internal constructor(
                 return
             }
             if (action == null) return
-            cleanup.attempt("provisional worker channel") {
+            attemptInterruptibleRetirement(cleanup, "provisional worker channel") {
                 terminalClose({ action() }) { attempt.channelRetired = true }
             }
         }
@@ -1284,18 +1282,16 @@ public class ProcessBroker internal constructor(
                     attempt.processDestroyed = true
                     attempt.processReaped = true
                 } else if (process != null) {
-                    cleanup.attempt("provisional worker process") {
+                    attemptInterruptibleRetirement(cleanup, "provisional worker process") {
                         process.terminate(deadline)
                         attempt.processDestroyed = true
                     }
                 }
             }
             if (!attempt.processReaped && process != null) {
-                cleanup.attempt("provisional worker process reap") {
-                    check(process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
-                        "provisional portal worker did not exit"
-                    }
-                    attempt.processReaped = true
+                attemptInterruptibleRetirement(cleanup, "provisional worker process reap") {
+                    val exited = process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+                    attempt.processReaped = checkRetiredOrInterrupted(exited) { "provisional portal worker did not exit" }
                 }
             }
         }
@@ -1332,9 +1328,9 @@ public class ProcessBroker internal constructor(
             attempt.process?.let { process ->
                 cleanup.attempt("provisional worker output stream") { process.output.close() }
             }
-            cleanup.attempt("provisional worker output pump") {
-                check(awaitOutputPump(pump.thread, deadline)) { "provisional portal worker output pump did not exit" }
-                attempt.pumpRetired = true
+            attemptInterruptibleRetirement(cleanup, "provisional worker output pump") {
+                val stopped = awaitOutputPump(pump.thread, deadline)
+                attempt.pumpRetired = checkRetiredOrInterrupted(stopped) { "provisional portal worker output pump did not exit" }
             }
         }
 
@@ -1456,6 +1452,40 @@ private fun awaitOutputPump(
     val wait = deadline.retirementWaitMillis(OUTPUT_PUMP_JOIN_TIMEOUT_MS)
     if (wait > 0) pump.join(wait)
     return !pump.isAlive
+}
+
+private inline fun <T : Any> ReentrantLock.withRetirementDeadlineOrInterrupted(
+    deadline: Deadline?,
+    action: () -> T,
+): T? =
+    try {
+        withRetirementDeadline(deadline, action)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        null
+    }
+
+private inline fun attemptInterruptibleRetirement(
+    cleanup: CleanupCollector,
+    resource: String,
+    crossinline action: () -> Unit,
+) {
+    cleanup.attempt(resource) {
+        try {
+            action()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+}
+
+private inline fun checkRetiredOrInterrupted(
+    retired: Boolean,
+    message: () -> String,
+): Boolean {
+    if (retired) return true
+    if (Thread.currentThread().isInterrupted) return false
+    error(message())
 }
 
 private inline fun terminalClose(

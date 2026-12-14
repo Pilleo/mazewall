@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 181 | *Total Resolved Issues:* 1079
+*Total Active Issues:* 180 | *Total Resolved Issues:* 1080
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -631,7 +631,7 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | Archived [issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-](resolved/issue-20261008-111819-937-prove-clean-executable-boot-singleton-report-with-.md) (resolved 2026-12-13) | Prove clean executable Boot singleton report with reviewed typed resources | high | spring-integration |
 | Archived [issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s](resolved/issue-20261008-142748-453-restrict-gradle-resolution-discovery-to-checkout-s.md) (resolved 2026-12-04) | Restrict Gradle resolution discovery to checkout source inventory | high | core |
 | Archived [issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-](resolved/issue-20261009-002130-433-diagnose-eperm-executable-mmap-crashing-iterative-.md) (resolved 2026-12-13) | Diagnose EPERM executable mmap crashing iterative profiler task JVM | high | profiler |
-| [issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-](issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-.md) | Investigate intermittent interrupted broker close cleanup classification | medium | portal-runtime |
+| Archived [issue-20261009-000016-699](resolved/issue-20261009-000016-699-investigate-intermittent-interrupted-broker-close-.md) (resolved 2026-12-14) | Investigate intermittent interrupted broker close cleanup classification | medium | portal-runtime |
 | Archived [issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver](resolved/issue-20261008-232414-071-investigate-ao-sigquit-during-monitored-native-ver.md) (resolved 2026-12-13) | Investigate AO SIGQUIT during monitored native verification and preserve no-replay recovery | high | profiler |
 | Archived [issue-20261008-192836-364-require-durable-restart-and-blocked-tool-recovery-](resolved/issue-20261008-192836-364-require-durable-restart-and-blocked-tool-recovery-.md) (resolved 2026-12-13) | Require durable restart and blocked-tool recovery before fleet supervisor adoption | high | orchestrator |
 | Archived [issue-20261008-034925-367-implement-bounded-upstream-koog-portal-tool-and-ge](resolved/issue-20261008-034925-367-implement-bounded-upstream-koog-portal-tool-and-ge.md) (resolved 2026-12-13) | Implement bounded upstream Koog Portal tool and generated packaged consumer | high | integrations |

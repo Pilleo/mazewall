@@ -227,9 +227,9 @@ internal class PortalOperationOwner(
             true
         } catch (_: TimeoutException) {
             false
-        } catch (interrupted: InterruptedException) {
+        } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw interrupted
+            false
         }
     }
 }
