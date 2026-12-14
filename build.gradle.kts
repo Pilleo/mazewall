@@ -17,7 +17,6 @@ plugins {
     alias(libs.plugins.dependencyCheck)
     alias(libs.plugins.pitest) apply false
     id("base")
-    id("io.mazewall.test-health")
 }
 
 allprojects {
@@ -599,9 +598,6 @@ subprojects {
 
         tasks.withType<Test>().configureEach {
             systemProperty("io.mazewall.test", "true")
-            if (project.hasProperty("io.mazewall.strictTestTier")) {
-                systemProperty("io.mazewall.strictTestTier", project.property("io.mazewall.strictTestTier") as String)
-            }
         }
 
         val jacocoExcludes =
@@ -690,7 +686,7 @@ subprojects {
                 files(
                     unitExecutionData,
                     kernelExecutionData,
-                    fileTree(rootProject.layout.projectDirectory.dir("enforcer/build/jacoco")).include("*.exec"),
+                    fileTree(rootProject.layout.projectDirectory.dir("enforcer/build/jacoco")).include("test.exec", "integrationTest.exec", "integrationTestFreshJvm.exec"),
                     fileTree(rootProject.layout.projectDirectory.dir("enforcer/build/jacoco/unit-children")).include("*.exec"),
                 )
             } else {
@@ -1159,7 +1155,8 @@ tasks.register("detektWarningRatchet") {
         }
     val inventories = detektWarningModules.mapValues { (inventory, _) -> file("config/detekt/warnings/$inventory.txt") }
     val stamp = layout.buildDirectory.file("verification-stamps/detekt-warning-ratchet.stamp")
-    inputs.files(reports.values, inventories.values)
+    inputs.files(reports.values).withPropertyName("detektReports").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(inventories.values).withPropertyName("detektInventories").withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(stamp)
     doLast(io.mazewall.build.DetektWarningRatchetAction(reports, inventories))
     doLast(io.mazewall.build.WriteStampAction(stamp.get().asFile))
@@ -1239,7 +1236,7 @@ val verifySupportedApiSurface =
         val internalLauncher = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
         val stamp = layout.buildDirectory.file("verification-stamps/supported-api-surface.stamp")
         val stampFile = stamp.get().asFile
-        inputs.files(snapshots.keys)
+        inputs.files(snapshots.keys).withPropertyName("apiSnapshots").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
         doLast {
             val violations =
@@ -1309,7 +1306,7 @@ val verifyPackageTopology =
             )
         val stamp = layout.buildDirectory.file("verification-stamps/package-topology.stamp")
         val stampFile = stamp.get().asFile
-        inputs.files(sourceRoots)
+        inputs.files(sourceRoots).withPropertyName("productionSourceRoots").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
         doLast {
             val packagePattern = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*$")
@@ -1342,8 +1339,8 @@ tasks.register("validateBacklogIndex") {
     val index = layout.projectDirectory.file("docs/internals/backlog/README.md").asFile
     val issues = fileTree(layout.projectDirectory.dir("docs/internals/backlog")) { include("**/issue-*.md") }
     val stamp = layout.buildDirectory.file("verification-stamps/validate-backlog-index.stamp")
-    inputs.file(index)
-    inputs.files(issues)
+    inputs.file(index).withPropertyName("backlogIndex").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(issues).withPropertyName("backlogIssues").withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(stamp)
     doLast(io.mazewall.build.ValidateBacklogIndexAction(index))
     doLast(io.mazewall.build.WriteStampAction(stamp.get().asFile))

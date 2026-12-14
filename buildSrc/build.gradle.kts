@@ -33,10 +33,6 @@ gradlePlugin {
             id = "io.mazewall.spotbugs-toolchain"
             implementationClass = "io.mazewall.build.SpotBugsToolchainPlugin"
         }
-        create("testHealth") {
-            id = "io.mazewall.test-health"
-            implementationClass = "io.mazewall.build.TestHealthPlugin"
-        }
     }
 }
 

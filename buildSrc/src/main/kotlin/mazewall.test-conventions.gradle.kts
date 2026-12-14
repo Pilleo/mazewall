@@ -23,6 +23,13 @@ val unitTestForks =
                 ).toString(),
         ).get()
         .toInt()
+val forceFreshKernel =
+    providers
+        .gradleProperty("mazewall.freshKernelEvidence")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get() || isCi
+val kernelEnvironment = providers.of(io.mazewall.build.KernelEnvironmentFingerprint::class.java) {}
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
@@ -36,4 +43,15 @@ tasks.withType<Test>().configureEach {
         "-Dfile.encoding=UTF-8",
         "-Dsun.jnu.encoding=UTF-8",
     )
+    if (name.startsWith("integrationTest") ||
+        name == "freshJvmTest" ||
+        name == "confinedIntegrationTest" ||
+        name == "rootfulContainerTest"
+    ) {
+        inputs.property("kernelEnvironment", kernelEnvironment)
+        outputs.doNotCacheIf("Kernel integration evidence must reflect the live kernel or explicit local skip") { true }
+        if (forceFreshKernel) {
+            outputs.upToDateWhen { false }
+        }
+    }
 }

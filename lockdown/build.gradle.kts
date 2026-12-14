@@ -620,6 +620,7 @@ val verifyLockdownPublication =
         sourcesJarFile.set(sourcesJarTask.flatMap { it.archiveFile })
         javadocJarFile.set(javadocJarTask.flatMap { it.archiveFile })
         pomFile.fileProvider(generatePomTask.map { it.destination })
+        outputs.upToDateWhen { true }
     }
 
 tasks.named("check") {

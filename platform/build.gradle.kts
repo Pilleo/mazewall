@@ -76,11 +76,18 @@ val compileCAbiOracle =
     tasks.register<Exec>("compileCAbiOracle") {
         group = "verification"
         description = "Compiles the host C-header ABI oracle used by Layouts tests."
-        inputs.file(layout.projectDirectory.file("src/test/resources/abi/layout_oracle.c"))
-        inputs.file(rootProject.layout.projectDirectory.file("profiler/native/include/live_stack_context_abi.h"))
+        val sourceFile = layout.projectDirectory.file("src/test/resources/abi/layout_oracle.c")
+        val includeDir = rootProject.layout.projectDirectory.dir("profiler/native/include")
+        inputs.file(sourceFile)
+        inputs.file(includeDir.file("live_stack_context_abi.h"))
+        inputs.property(
+            "preprocessedHostAbiFingerprint",
+            providers.of(io.mazewall.build.CAbiOracleFingerprint::class.java) {
+                parameters.sourceFile.set(sourceFile)
+                parameters.includeDirectory.set(includeDir)
+            },
+        )
         outputs.file(cAbiOracle)
-        // The host compiler and headers can change outside Gradle's declared inputs.
-        outputs.upToDateWhen { false }
         outputs.doNotCacheIf("The oracle must use the current host compiler and headers") { true }
         commandLine(
             "/bin/sh",
