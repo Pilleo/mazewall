@@ -9,7 +9,7 @@ The existing Go import namespace is retained for internal-package compatibility.
 Snapshot updates are explicit source changes with a recorded source revision;
 later canonical edits do not silently change this experiment.
 The current source-preparation fingerprint is
-`7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`.
+`061353364e66efd8be5596a776eb2ea2e361cfd33ff71f8e78895328146b8415`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
 is pending. The committed snapshot and earlier `c39ce3f7…` receipts remain
 historical provenance, not qualification for these uncommitted changes.

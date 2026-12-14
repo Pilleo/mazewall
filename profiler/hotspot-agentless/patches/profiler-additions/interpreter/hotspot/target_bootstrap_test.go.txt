@@ -441,3 +441,38 @@ func TestBootstrapHeapReadPreservesCause(t *testing.T) {
 		}
 	}
 }
+
+type shortWordReader struct {
+	*bytes.Reader
+	shortAddr int64
+}
+
+func (r shortWordReader) ReadAt(p []byte, off int64) (int, error) {
+	if off == r.shortAddr {
+		if len(p) > 4 {
+			return r.Reader.ReadAt(p[:4], off)
+		}
+	}
+	return r.Reader.ReadAt(p, off)
+}
+
+func TestParseIntrospectionRejectsShortWordRead(t *testing.T) {
+	mem := make([]byte, 0x200)
+	// Non-zero partial low bytes at stride offset 0x40 would mask short ReadAt if accepted.
+	binary.LittleEndian.PutUint64(mem[0x40:], 0x20)
+	var vm hotspotVMData
+	it := hotspotIntrospectionTable{
+		stride:       0x40,
+		typeOffset:   0x48,
+		valueOffset:  0x50,
+		base:         0x100,
+		skipBaseDref: true,
+	}
+	err := vm.parseIntrospection(&it, remotememory.RemoteMemory{ReaderAt: shortWordReader{
+		Reader:    bytes.NewReader(mem),
+		shortAddr: 0x40,
+	}}, 0)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected io.ErrUnexpectedEOF on short stride ReadAt, got %v", err)
+	}
+}

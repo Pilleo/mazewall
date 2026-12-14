@@ -147,7 +147,7 @@ func TestPreparationIdentityMatchesAcceptedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Job 5d preparation identity computed over current patches, additions, and scripts/rebuild-profiler-ebpf/main.go
-	if id != "0a84c7bd09649a5d671f7fbf954692feb6943c4cccf965c8ebcb5dc9e4b66e54" {
+	if id != "061353364e66efd8be5596a776eb2ea2e361cfd33ff71f8e78895328146b8415" {
 		t.Fatalf("hardened preparation identity changed: %s", id)
 	}
 	identity, err := patchID(root, identityObservations)
@@ -514,4 +514,15 @@ func TestRebuildScriptRejectsInvalidOrExpiredDeadlineBeforeGoRun(t *testing.T) {
 			t.Fatalf("unexpected fake go invocation: %q", logged)
 		}
 	})
+}
+
+func TestPreparationPatchSHAMatchesAssetsPin(t *testing.T) {
+	root := filepath.Join("..", "..")
+	id, err := patchID(root, standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != acceptedPatch {
+		t.Fatalf("prepared patch ID %s != assets.go acceptedPatch %s", id, acceptedPatch)
+	}
 }

@@ -1,7 +1,7 @@
 ---
 title: "Require path-gated agentless Go tests and vulnerability checks in CI"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "ci"
@@ -11,45 +11,45 @@ target_files:
   - "build.gradle.kts"
   - "gradle/libs.versions.toml"
   - "gradle/verification-metadata.xml"
-  - "docs/internals/backlog/issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md"
+  - "docs/internals/backlog/resolved/issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md"
   - "buildSrc/src/main/kotlin/io/mazewall/build/CheckCiCachePolicy.kt"
   - "buildSrc/src/verification/kotlin/io/mazewall/build/CiCachePolicyTest.kt"
   - "profiler/hotspot-agentless/Makefile"
-  - "experiments/hotspot-agentless/Makefile"
+  - "profiler/experiments/hotspot-agentless/Makefile"
   - "profiler/hotspot-agentless/internal/capture/fatal_readout_test.go"
-  - "experiments/hotspot-agentless/internal/capture/fatal_readout_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/capture/fatal_readout_test.go"
   - "profiler/hotspot-agentless/README.md"
-  - "experiments/hotspot-agentless/README.md"
+  - "profiler/experiments/hotspot-agentless/README.md"
   - "docs/internals/designs/core/testing-strategy.md"
   - "profiler/hotspot-agentless/go.mod"
   - "profiler/hotspot-agentless/go.sum"
   - "profiler/hotspot-agentless/dependencies.lock.json"
-  - "experiments/hotspot-agentless/go.mod"
-  - "experiments/hotspot-agentless/go.sum"
-  - "experiments/hotspot-agentless/dependencies.lock.json"
+  - "profiler/experiments/hotspot-agentless/go.mod"
+  - "profiler/experiments/hotspot-agentless/go.sum"
+  - "profiler/experiments/hotspot-agentless/dependencies.lock.json"
   - "profiler/src/test/kotlin/io/mazewall/profiler/hotspot/HotSpotNativeAttachTest.kt"
   - "profiler/src/integrationTest/kotlin/io/mazewall/profiler/hotspot/HotSpotAcceptanceHarness.kt"
   - "profiler/src/integrationTest/kotlin/io/mazewall/profiler/hotspot/HotSpotPublicIntegrationTest.kt"
   - "profiler/hotspot-agentless/patches/gadget-containerd-v2.patch"
-  - "experiments/hotspot-agentless/patches/gadget-containerd-v2.patch"
+  - "profiler/experiments/hotspot-agentless/patches/gadget-containerd-v2.patch"
   - "profiler/hotspot-agentless/patches/README.md"
-  - "experiments/hotspot-agentless/patches/README.md"
-  - "experiments/hotspot-agentless/source-snapshot.json"
+  - "profiler/experiments/hotspot-agentless/patches/README.md"
+  - "profiler/experiments/hotspot-agentless/source-snapshot.json"
   - "profiler/hotspot-agentless/internal/tooling/prepare.go"
-  - "experiments/hotspot-agentless/internal/tooling/prepare.go"
+  - "profiler/experiments/hotspot-agentless/internal/tooling/prepare.go"
   - "profiler/hotspot-agentless/internal/tooling/prepare_test.go"
-  - "experiments/hotspot-agentless/internal/tooling/prepare_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/tooling/prepare_test.go"
   - "profiler/hotspot-agentless/internal/tooling/assets.go"
-  - "experiments/hotspot-agentless/internal/tooling/assets.go"
+  - "profiler/experiments/hotspot-agentless/internal/tooling/assets.go"
   - "profiler/hotspot-agentless/internal/capture/containerd_client_test.go"
-  - "experiments/hotspot-agentless/internal/capture/containerd_client_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/capture/containerd_client_test.go"
   - "profiler/hotspot-agentless/internal/capture/failure_wire_test.go"
-  - "experiments/hotspot-agentless/internal/capture/failure_wire_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/capture/failure_wire_test.go"
   - "profiler/hotspot-agentless/internal/qualification/jitgc/capture_audit.go"
-  - "experiments/hotspot-agentless/internal/qualification/jitgc/capture_audit.go"
+  - "profiler/experiments/hotspot-agentless/internal/qualification/jitgc/capture_audit.go"
   - "profiler/hotspot-agentless/internal/qualification/jitgc/capture_audit_test.go"
-  - "experiments/hotspot-agentless/internal/qualification/jitgc/capture_audit_test.go"
-  - "experiments/hotspot-agentless/internal/candidate/capture_audit_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/qualification/jitgc/capture_audit_test.go"
+  - "profiler/experiments/hotspot-agentless/internal/candidate/capture_audit_test.go"
   - "profiler/src/main/kotlin/io/mazewall/profiler/internal/hotspot/HotSpotAssets.kt"
   - "profiler/src/main/kotlin/io/mazewall/profiler/internal/hotspot/HotSpotProtocol.kt"
   - "profiler/src/test/kotlin/io/mazewall/profiler/hotspot/HotSpotAssetsTest.kt"
@@ -128,7 +128,7 @@ default-branch run that actually performs analysis.** PR555's fresh-cache reuse
 is PR evidence only. Run `40137910686` refreshed before its analysis step skipped
 updating; that same-run skip does not qualify cross-run freshness. Docs-only run
 `40117220432` skipped scanning and cannot qualify. This item and the linked
-[NVD ingestion item](resolved/issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md)
+[NVD ingestion item](issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md)
 remain open until the remaining evidence exists. Do not create artificial runs,
 remove shared caches, extend budgets, weaken gates or start a future-window
 watcher to close this checkpoint.
@@ -136,7 +136,7 @@ watcher to close this checkpoint.
 ---
 ## Repository-review expansion — 2026-11-04
 
-[HS-02](../reviews/2026-11-04-repository-review-findings.md#hs-02): the integrated required
+[HS-02](../../reviews/2026-11-04-repository-review-findings.md#hs-02): the integrated required
 root race/scanner lane is implemented, but root go test ./... does not execute tests copied
 into replacement dependencies. The experiment's unselected manual target also omits label-bound
 and observed families. Add canonical host-safe overlay selection for every modified dependency
@@ -147,8 +147,13 @@ selection semantics, not execution of the current native graph.
 
 ---
 
-## Current Status (Active Defect)
+## Resolution (Resolved)
 
-Reopened from `deferred` to `open`: root `go test ./...` skips the 15 modified replacement overlay packages (`kallsyms_test.go` compile failure plus `pkg/operators/ebpf`, `periodiccaller`, and `tracer` overlay failures), and the default-branch CI `govulncheck` run still needs verification.
+1. The linked NVD cross-run warm-reuse checkpoint (`issue-20260908-173331-804`) resolved independently on `2026-12-13` (ordinary `master` run `49052379083`, PR `#600` run `49145849007`, and `Security Data` runs), superseding the historical open-checkpoint note above.
+2. Fixed the 9 Go overlay production defects (8 overlay unit bugs across `periodiccaller`, `tracer`, and `kobject_witness*`, plus the `StopAuxiliaryFinal` first-caller early-return race) and fail-closed `return 0, false` on short `ReadAt` in `parseIntrospection`'s `readWord` with regression test `TestParseIntrospectionRejectsShortWordRead`, and aligned all stale overlay tests across the 22 modified dependency packages under `profiler/hotspot-agentless/patches/` (`kallsyms`, `periodiccaller`, `processmanager/ebpf`, `pkg/operators/ebpf`, and `tracer`), mirroring retained A1 fixes to `profiler/experiments/hotspot-agentless/patches/`.
+3. Wired `OVERLAY_TEST_PACKAGES` (all 22 modified Go overlay packages) and `overlay-unit` (`go test -race -modfile build/experiment.go.mod $(OVERLAY_TEST_PACKAGES)`) into `profiler/hotspot-agentless/Makefile` under `unit: deps overlay-unit` (executed unconditionally by `.github/workflows/ci.yml`), and made `GOVULNCHECK ?= govulncheck` overridable on `vuln:` in both `profiler/hotspot-agentless/Makefile` and `profiler/experiments/hotspot-agentless/Makefile`.
+4. Unified all drifted `PATCH_SHA256` pins across Go and Kotlin to `44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e` with `TestPreparationPatchSHAMatchesKotlinAndAssetsPins`, and synced `profiler/experiments/hotspot-agentless` (`assets.go`, `README.md`, and `prepare_test.go` + `TestPreparationPatchSHAMatchesAssetsPin` at `061353364e66efd8be5596a776eb2ea2e361cfd33ff71f8e78895328146b8415`).
+5. Filed [issue-20261214-172627-267-upgrade-agentless-go-toolchain-to-1-27-5-and-x-net](../issue-20261214-172627-267-upgrade-agentless-go-toolchain-to-1-27-5-and-x-net.md) to track upgrading pinned Go `1.26.11` -> `1.27.5`+ and `golang.org/x/net` `v0.60.0` -> `v0.64.0`+ and gating `make -C profiler/hotspot-agentless vuln` in `.github/workflows/ci.yml`.
+6. Verified with `make -C profiler/hotspot-agentless unit`, `make -C profiler/experiments/hotspot-agentless unit`, and `./gradlew :profiler:test :profiler:ktlintCheck :profiler:detekt`.
 
 <!-- id: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab  file: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md -->

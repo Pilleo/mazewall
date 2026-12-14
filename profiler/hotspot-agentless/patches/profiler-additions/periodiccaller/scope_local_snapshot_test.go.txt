@@ -179,19 +179,26 @@ func TestCachedScopeLocalExpiredStopAndUnlockedGetter(t *testing.T) {
 	}
 }
 
+type scopeLocalRetainedLifetime struct {
+	session string
+	tgid    uint32
+	birth   uint64
+}
+
+func (l *scopeLocalRetainedLifetime) Session() string  { return l.session }
+func (l *scopeLocalRetainedLifetime) HostTGID() uint32 { return l.tgid }
+func (l *scopeLocalRetainedLifetime) Birth() uint64    { return l.birth }
+func (l *scopeLocalRetainedLifetime) Validate() error  { return nil }
+func (l *scopeLocalRetainedLifetime) RetainDefinitionLifetime() (libpf.TraceDefinitionLifetime, func() error, error) {
+	return l, func() error { return nil }, nil
+}
+
 func TestCachedScopeLocalConcurrentPublication(t *testing.T) {
 	s := NewOwnedScope(context.Background(), nil)
-	lt := &testLifetime{session: "concurrent", tgid: 42, birth: 43}
-	s.mu.Lock()
-	s.lifetime = lt
-	s.expectedBinding = libpf.AuxiliaryBinding{
-		Source:     libpf.AuxiliarySourcePeriodicCaller,
-		Session:    lt.session,
-		HostTGID:   lt.tgid,
-		Birth:      lt.birth,
-		Generation: s.generation,
+	lt := &scopeLocalRetainedLifetime{session: "concurrent", tgid: 42, birth: 43}
+	if err := s.BindLifetime(lt); err != nil {
+		t.Fatal(err)
 	}
-	s.mu.Unlock()
 	start, done := make(chan struct{}), make(chan struct{})
 	bad := make(chan ScopeLocalSnapshot, 16)
 	var wg sync.WaitGroup
@@ -219,7 +226,9 @@ func TestCachedScopeLocalConcurrentPublication(t *testing.T) {
 		}()
 	}
 	close(start)
-	s.freezeSnapshot()
+	if err := s.Stop(context.Background()); err != nil {
+		t.Fatalf("unexpected stop error: %v", err)
+	}
 	close(done)
 	wg.Wait()
 	select {
@@ -230,7 +239,6 @@ func TestCachedScopeLocalConcurrentPublication(t *testing.T) {
 	if _, ok := s.CachedScopeLocal(); !ok {
 		t.Fatal("freeze did not publish")
 	}
-	_ = s.Stop(context.Background())
 }
 
 type testCountingLifetime struct {
@@ -279,8 +287,8 @@ func TestAuxiliaryBindingAndBindLifetimeRejectedAfterStop(t *testing.T) {
 	}
 
 	stopErr := s.Stop(context.Background())
-	if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary readout unavailable") {
-		t.Fatalf("expected auxiliary readout unavailable on Stop, got: %v", stopErr)
+	if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary stop readout unavailable") {
+		t.Fatalf("expected auxiliary stop readout unavailable on Stop, got: %v", stopErr)
 	}
 
 	// 1. Calling BindLifetime after Stop returns must return error with ZERO calls to new lifetime

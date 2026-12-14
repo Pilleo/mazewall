@@ -840,12 +840,12 @@ func (s *OwnedScope) readoutBudgetErrorLocked(firstErr, parentErr error) error {
 }
 
 func (s *OwnedScope) stopStepErrorLocked(firstErr, parentErr error) error {
-	if err := s.readoutBudgetErrorLocked(firstErr, parentErr); err != nil { return err }
 	if s.stopReadout != stopReadoutEntered || !s.stopStepHeld || s.lifetime == nil ||
 		s.firstStopReadoutCtx == nil || s.parentSignal == nil || s.deadlineExpired ||
 		s.snapshotted || s.retired || s.bindingErr != nil || s.err != nil {
 		return errors.Join(errors.New("auxiliary stop readout unavailable"), s.bindingErr, s.err)
 	}
+	if err := s.readoutBudgetErrorLocked(firstErr, parentErr); err != nil { return err }
 	return nil
 }
 
@@ -947,6 +947,55 @@ func (s *OwnedScope) readoutBudgetEndedLocked(now time.Time) bool {
 	return readoutDone(s.firstStopReadoutDone) || readoutDone(s.originalParentDone) ||
 		(s.hasFirstStopReadoutDeadline && !now.Before(s.firstStopReadoutDeadline)) ||
 		(s.hasOriginalParentDeadline && !now.Before(s.originalParentDeadline))
+}
+
+// ParentBudgetError returns the terminal cause if the captured parent deadline or cancellation
+// has fired without re-querying a mutable parent Context.Deadline().
+func (s *OwnedScope) ParentBudgetError() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	var err error
+	switch {
+	case s.parentErr != nil:
+		err = s.parentErr
+	case s.originalParentInitialErr != nil:
+		err = s.originalParentInitialErr
+	case s.hasOriginalParentDeadline && !time.Now().Before(s.originalParentDeadline):
+		err = context.DeadlineExceeded
+	case s.deadlineExpired:
+		if s.deadlineErr != nil {
+			err = s.deadlineErr
+		} else {
+			err = context.DeadlineExceeded
+		}
+	case readoutDone(s.originalParentDone):
+		if pErr := s.parentCtx.Err(); pErr != nil {
+			err = pErr
+		} else {
+			err = context.Canceled
+		}
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	select {
+	case <-s.ctx.Done():
+		if cErr := s.ctx.Err(); cErr != nil {
+			return cErr
+		}
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+// ParentBudgetEnded reports whether the captured parent deadline or cancellation has fired
+// without re-querying a mutable parent Context.Deadline().
+func (s *OwnedScope) ParentBudgetEnded() bool {
+	return s.ParentBudgetError() != nil
 }
 
 func (s *OwnedScope) readStopBinding() error {
@@ -1106,11 +1155,13 @@ func (s *OwnedScope) Stop(ctx context.Context) error {
 			s.deadlineErr = cErr
 			s.err = errors.Join(s.err, cErr)
 			s.deadlineExpired = true
-			if !s.snapshotted {
-				s.bindingErr = fmt.Errorf("auxiliary deadline expired before freeze: %w", cErr)
-				s.freezeSnapshotLocked(true, libpf.AuxiliaryBinding{}, s.deadlineErr)
-				s.publishScopeLocalLocked()
+		}
+		if !s.snapshotted {
+			if s.bindingErr == nil {
+				s.bindingErr = fmt.Errorf("auxiliary deadline expired before freeze: %w", s.deadlineErr)
 			}
+			s.freezeSnapshotLocked(true, libpf.AuxiliaryBinding{}, s.deadlineErr)
+			s.publishScopeLocalLocked()
 		}
 		resErr := s.err
 		s.mu.Unlock()

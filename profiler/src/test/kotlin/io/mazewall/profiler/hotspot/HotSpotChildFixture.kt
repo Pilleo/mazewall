@@ -33,7 +33,7 @@ internal object HotSpotChildFixture {
             objectValue(
                 text.replace(
                 "e908bb2689936481f8a696dd2347457cc44b6344c1fa78ca65b37772032703eb",
-                "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035",
+                "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e",
             ),
             ).toMutableMap().apply {
             put("schema_version", JsonPrimitive(2))

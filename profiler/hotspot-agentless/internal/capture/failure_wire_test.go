@@ -20,7 +20,7 @@ import (
 
 func TestObservedFailureProducerRoundTripRetainsCompoundCauses(t *testing.T) {
 	previousPatch := GadgetPatchSHA
-	GadgetPatchSHA = "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035"
+	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
 	t.Cleanup(func() { GadgetPatchSHA = previousPatch })
 	for _, tc := range []struct {
 		name    string
@@ -162,7 +162,7 @@ func TestSummaryPreservesWriterAndSessionFailures(t *testing.T) {
 
 func TestProductionFailureRetainsFailedDefinitionReceipt(t *testing.T) {
 	previousPatch := GadgetPatchSHA
-	GadgetPatchSHA = "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035"
+	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
 	t.Cleanup(func() { GadgetPatchSHA = previousPatch })
 
 	expectedBinding := validBindingFixture()
@@ -453,7 +453,7 @@ func TestProductionFailureRetainsFailedDefinitionReceipt(t *testing.T) {
 
 func TestNotExercisedWithoutCombinedReceiptFailsClosed(t *testing.T) {
 	previousPatch := GadgetPatchSHA
-	GadgetPatchSHA = "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035"
+	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
 	t.Cleanup(func() { GadgetPatchSHA = previousPatch })
 	expectedBinding := validBindingFixture()
 	unexercisedObs := libpf.TraceDefinitionObservation{

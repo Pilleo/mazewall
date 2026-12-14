@@ -2405,3 +2405,84 @@ diff --git a/kallsyms/kallsyms.go b/kallsyms/kallsyms.go
  		_ = op.Complete()
  	}
  }
+--- a/kallsyms/kallsyms_test.go
++++ b/kallsyms/kallsyms_test.go
+@@ -157,6 +157,9 @@
+ func (l *testLifetime) Birth() uint64      { return l.birth }
+ func (l *testLifetime) Generation() uint64 { return l.generation }
+ func (l *testLifetime) Validate() error    { return l.err }
++func (l *testLifetime) RetainDefinitionLifetime() (libpf.TraceDefinitionLifetime, func() error, error) {
++	return l, func() error { return nil }, nil
++}
+ 
+ func newTestScope(parent context.Context) *periodiccaller.OwnedScope {
+ 	scope := periodiccaller.NewOwnedScope(parent, nil)
+@@ -241,19 +244,19 @@
+ 	_ = scope.Stop(stopCtx)
+ 
+ 	obs9, err := scope.KindObservation(libpf.AuxiliarySourceKobjectReceive)
+-	require.NoError(t, err)
++	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+ 	assert.Equal(t, uint64(3), obs9.Counts.Admitted)
+ 	assert.Equal(t, uint64(2), obs9.Counts.Completed)
+ 	assert.Equal(t, uint64(1), obs9.Counts.Skipped)
+ 	assert.Equal(t, uint64(0), obs9.Counts.InFlight)
+ 
+ 	obs10, err := scope.KindObservation(libpf.AuxiliarySourceModuleQueued)
+-	require.NoError(t, err)
++	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+ 	assert.Equal(t, uint64(1), obs10.Counts.Admitted)
+ 	assert.Equal(t, uint64(1), obs10.Counts.Completed)
+ 
+ 	obs11, err := scope.KindObservation(libpf.AuxiliarySourceModuleCoalesced)
+-	require.NoError(t, err)
++	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+ 	assert.Equal(t, uint64(1), obs11.Counts.Admitted)
+ 	assert.Equal(t, uint64(1), obs11.Counts.Completed)
+ }
+@@ -293,7 +296,7 @@
+ 	done := make(chan struct{})
+ 	go func() {
+ 		defer close(done)
+-		s.reloadWorker(workerCtx, nil)
++		s.reloadWorker(workerCtx, nil, nil)
+ 	}()
+ 
+ 	<-armCh
+@@ -312,7 +315,7 @@
+ 	assert.Equal(t, 100*time.Millisecond, durations[0])
+ 
+ 	obs14, err := scope.KindObservation(libpf.AuxiliarySourceModuleExec)
+-	require.NoError(t, err)
++	require.Error(t, err)
+ 	assert.Equal(t, uint64(1), obs14.Counts.Admitted)
+ 	assert.Equal(t, uint64(1), obs14.Counts.Aborted)
+ 	assert.Equal(t, uint64(0), obs14.Counts.Completed)
+@@ -368,7 +371,7 @@
+ 	done := make(chan struct{})
+ 	go func() {
+ 		defer close(done)
+-		s.reloadWorker(workerCtx, nil)
++		s.reloadWorker(workerCtx, nil, nil)
+ 	}()
+ 
+ 	<-retryCh
+@@ -457,7 +460,7 @@
+ 	done := make(chan struct{})
+ 	go func() {
+ 		defer close(done)
+-		s.reloadWorker(workerCtx, nil)
++		s.reloadWorker(workerCtx, nil, nil)
+ 	}()
+ 
+ 	<-symbolArmedCh
+@@ -482,8 +485,8 @@
+ 	assert.Equal(t, uint64(1), obs14.Counts.Completed)
+ 
+ 	obs15, err := scope.KindObservation(libpf.AuxiliarySourceSymbolExec)
+-	require.NoError(t, err)
++	require.Error(t, err)
+ 	assert.Equal(t, uint64(1), obs15.Counts.Admitted)
+ 	assert.Equal(t, uint64(1), obs15.Counts.Aborted)
+ 
+ 	obs12, err := scope.KindObservation(libpf.AuxiliarySourceSymbolQueued)

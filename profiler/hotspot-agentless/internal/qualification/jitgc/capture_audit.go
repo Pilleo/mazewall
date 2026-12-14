@@ -16,7 +16,7 @@ type CaptureAudit struct {
 
 func AuditCapture(abi uint32, profilerRevision string, patchSHA256 string) (CaptureAudit, error) {
 	if abi != 2 || profilerRevision != "ef6cf29492c8a980f889052903fa2dd0c0765cc0" ||
-		patchSHA256 != "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035" {
+		patchSHA256 != "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e" {
 		return CaptureAudit{}, fmt.Errorf("unreviewed capture ABI/profiler source")
 	}
 	return CaptureAudit{

@@ -23,8 +23,8 @@ targets or the Go/Docker toolchains.
 
 The Gradle Go asset tasks are opt-in and only registered when
 `-PincludeHotSpotGoBuild=true` (or `INCLUDE_HOTSPOT_GO_BUILD=true`) is set.
-CI Go validation (`go-validation`) is likewise opt-in via repository variable
-`ENABLE_GO_VALIDATION=true` or manual `workflow_dispatch` (`enable_go_validation=true`).
+In `.github/workflows/ci.yml`, `make -C profiler/hotspot-agentless unit` runs
+unconditionally in `core-quality` on Linux hosts.
 
 ```bash
 # Go 1.26.11 and an explicitly configured rootful Docker builder are needed at build time.
@@ -78,7 +78,7 @@ go run ./cmd/mw-collector-tools build-receipt \
 ```
 
 The current source-preparation fingerprint is
-`7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`.
+`44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
 remains pending. Earlier receipts, including `c39ce3f7…`, do not qualify this revision.
 
@@ -256,11 +256,14 @@ USER_NOTIF and recorded-EBPF behavior remain unchanged.
 
 ## Verification
 
-`make unit` runs canonical race tests and local graph packaging/install controls.
-`make vuln` scans the prepared module graph with `govulncheck`; install the pinned
-tool with `go install golang.org/x/vuln/cmd/govulncheck@v1.9.0`. Findings or scanner
-errors fail the command. CI runs both commands when either Go module changes.
-The [experiment harness](../../experiments/hotspot-agentless/README.md) runs the
-upstream race/native finalization/live attribution controls against this engine.
+`make unit` runs `deps` (`prepare`), `overlay-unit` (all 22 modified dependency
+overlay packages under `-race`), and module unit tests. In `.github/workflows/ci.yml`,
+`core-quality` runs `make -C profiler/hotspot-agentless unit` unconditionally.
+`make vuln` scans the prepared module graph with `govulncheck`; install a
+Go 1.27-compatible scanner with `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`.
+Findings or scanner errors fail `make vuln`; gating `make vuln` alongside upgrading the
+pinned Go toolchain (`1.26.11` in `go.mod` -> `1.27.5`+) and `golang.org/x/net` is
+tracked in `issue-20261214-172627-267`. The [experiment harness](../../experiments/hotspot-agentless/README.md)
+remains a local verification harness (`make -C profiler/experiments/hotspot-agentless unit`).
 Promotion does not broaden runtime, syscall, virtual-thread or loss guarantees.
 Release licensing/distribution and public API acceptance remain integration gates.

@@ -148,6 +148,9 @@ func TestKindBook_KB04_UnknownKindAfterFreezeErrors(t *testing.T) {
 		}
 	}
 	scope := NewOwnedScope(context.Background(), nil)
+	if err := scope.BindLifetime(&countedStopLifetime{session: "kb04"}); err != nil {
+		t.Fatal(err)
+	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := scope.Stop(stopCtx); err != nil {
@@ -422,7 +425,12 @@ func TestKindBook_KB12_AdapterKindBorrowBlocksFinalizer(t *testing.T) {
 
 func TestKindBook_KB13_StickyDeadlinePreserved(t *testing.T) {
 	scope := NewOwnedScope(context.Background(), nil)
-	if err := scope.BindLifetime(&testLifetime{session: "deadline-kind", tgid: 11, birth: 22}); err != nil {
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Second)
+		_ = scope.Stop(cleanupCtx)
+		cleanupCancel()
+	}()
+	if err := scope.BindLifetime(&countedStopLifetime{session: "deadline-kind"}); err != nil {
 		t.Fatal(err)
 	}
 	op, err := scope.AdmitKind(libpf.AuxiliarySourcePeriodicMetrics)
@@ -464,7 +472,7 @@ func TestKindBook_KB13_StickyDeadlinePreserved(t *testing.T) {
 
 func TestKindBook_KB14_StartDoesNotAutoAdmitAllowedKinds(t *testing.T) {
 	scope := NewOwnedScope(context.Background(), nil)
-	if err := scope.BindLifetime(&testLifetime{session: "sess-1", tgid: 100, birth: 12345}); err != nil {
+	if err := scope.BindLifetime(&countedStopLifetime{session: "sess-1"}); err != nil {
 		t.Fatal(err)
 	}
 	stopFunc := Start(scope.Context(), 10*time.Millisecond, func() {})

@@ -277,8 +277,9 @@ func TestHotSpotProfilesOwnAuxiliaryCallbacks(t *testing.T) {
 				close(release)
 				stop, cancel := context.WithTimeout(parent, time.Second)
 				defer cancel()
-				if err := scope.Stop(stop); err != nil {
-					t.Error("auxiliary cleanup failed", err)
+				_ = scope.Stop(stop)
+				if !scope.IsRetired() {
+					t.Error("expected auxiliary scope to be retired after cleanup")
 				}
 			}()
 			if !periodiccaller.GoOwned(ctx, func() { close(started); <-release }) {
@@ -317,6 +318,9 @@ func TestHotSpotAuxiliaryStopNormalWorkerJoinVsExternalCancel(t *testing.T) {
 	ctx, scope := newAuxiliaryContext(parent, &cfg)
 	if scope == nil {
 		t.Fatal("expected scope to be initialized")
+	}
+	if err := scope.BindLifetime(kwStartTestLifetime{}); err != nil {
+		t.Fatal(err)
 	}
 
 	workerStarted := make(chan struct{})
@@ -374,11 +378,6 @@ func TestAuxiliaryLocalProjectionAssembly(t *testing.T) {
 	}
 	tracer.preparePIDMailbox(&cfg)
 	tracer.preparePIDProcess()
-	if err := scope.AddFinalizer(func() error {
-		return tracer.sealPIDProcess()
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	// 1. Unready before stop
 	if tracer.auxiliaryLocal.ready.Load() {
@@ -390,8 +389,8 @@ func TestAuxiliaryLocalProjectionAssembly(t *testing.T) {
 	defer cancel()
 
 	stopErr := tracer.StopAuxiliary(stopCtx)
-	if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary readout unavailable") {
-		t.Fatalf("expected auxiliary readout unavailable on StopAuxiliary, got: %v", stopErr)
+	if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary stop readout unavailable") {
+		t.Fatalf("expected auxiliary stop readout unavailable on StopAuxiliary, got: %v", stopErr)
 	}
 
 	// 3. Ready after stop

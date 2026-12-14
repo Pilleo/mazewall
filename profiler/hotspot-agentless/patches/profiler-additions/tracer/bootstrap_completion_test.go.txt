@@ -51,6 +51,9 @@ func TestPartialMapAcquisitionDisposal(t *testing.T) {
 
 func TestReportScopeCoordinatedFailure(t *testing.T) {
 	scope := periodiccaller.NewOwnedScope(context.Background(), nil)
+	if err := scope.BindLifetime(kwStartTestLifetime{}); err != nil {
+		t.Fatal(err)
+	}
 	keeper, err := registerReportPreparationKeeper(scope.AddFinalizer)
 	if err != nil { t.Fatal(err) }
 	stages := make(chan reportAwaitAction, 3)
@@ -108,6 +111,9 @@ func TestReportScopeTransferAndClosedEnrollment(t *testing.T) {
 	_ = closed.Stop(context.Background())
 	if keeper, err := registerReportPreparationKeeper(closed.AddFinalizer); err == nil || keeper != nil { t.Fatal("closed scope admitted keeper") }
 	scope := periodiccaller.NewOwnedScope(context.Background(), nil)
+	if err := scope.BindLifetime(kwStartTestLifetime{}); err != nil {
+		t.Fatal(err)
+	}
 	keeper, err := registerReportPreparationKeeper(scope.AddFinalizer)
 	if err != nil { t.Fatal(err) }
 	owner := &cebpf.Map{}

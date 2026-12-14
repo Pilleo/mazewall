@@ -69,7 +69,11 @@ func TestObservedFullActualJoinInvokesDefinitionHandoffAndPreservesCause(t *test
 	close(r.done)
 	called := false
 	i := &ebpfInstance{tracers: map[string]*Tracer{"openat": {eventDrain: r}}, eventStopOptions: &operators.EventFinalizationOptions{ObservedFull: true, AfterReadout: func(context.Context) error { called = true; return unix.EACCES }}}
-	err := (nativeEventStopBackend{instance: i}).Join(context.Background())
+	h := newEventReadoutHold()
+	b := nativeEventStopBackend{instance: i, hold: h}
+	i.eventFinalizer = newEventStopOwner(b)
+	i.publishOwnedEventInitialization(nil)
+	err := b.Join(context.Background())
 	if !called || !errors.Is(err, unix.EACCES) {
 		t.Fatal("observed drain skipped handoff/native cause", called, err)
 	}

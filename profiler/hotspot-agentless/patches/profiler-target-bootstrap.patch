@@ -9,7 +9,7 @@
  
  	// version is the JDK numeric version. Used in some places to make version specific
  	// adjustments to the unwinding process.
-@@ -234,19 +236,39 @@
+@@ -234,19 +236,40 @@
  func (vmd *hotspotVMData) parseIntrospection(it *hotspotIntrospectionTable,
  	rm remotememory.RemoteMemory, loadBias libpf.Address,
  ) error {
@@ -26,6 +26,7 @@
 +		n, err := rm.ReadAt(buf[:], int64(addr))
 +		if err == nil && n != len(buf) {
 +			vmd.initReadErr = errors.Join(vmd.initReadErr, fmt.Errorf("introspection read at %#x: %w", addr, io.ErrUnexpectedEOF))
++			return 0, false
 +		} else if err != nil {
 +			vmd.initReadErr = errors.Join(vmd.initReadErr, fmt.Errorf("introspection read at %#x: %w", addr, err))
 +			return 0, false

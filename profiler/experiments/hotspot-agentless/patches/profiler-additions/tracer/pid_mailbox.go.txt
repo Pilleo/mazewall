@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	cebpf "github.com/cilium/ebpf"
@@ -882,24 +881,12 @@ func pidBatchKnownFakeError(err error) bool {
 
 // lockPIDPoll captures worker signals before waiting and rechecks them inside the effect gate.
 func (t *Tracer) lockPIDPoll() error {
-	var done <-chan struct{}
-	var deadline time.Time
-	var hasDeadline bool
-	if scope := t.auxiliaryScope; scope != nil {
-		ctx := scope.Context()
-		done = ctx.Done()
-		deadline, hasDeadline = ctx.Deadline()
-	}
 	t.pidPollMu.Lock()
-	if hasDeadline && !time.Now().Before(deadline) {
-		t.pidPollMu.Unlock()
-		return pidPollClosed{cause: context.DeadlineExceeded}
-	}
-	select {
-	case <-done:
-		t.pidPollMu.Unlock()
-		return pidPollClosed{cause: context.Canceled}
-	default:
+	if scope := t.auxiliaryScope; scope != nil {
+		if err := scope.ParentBudgetError(); err != nil {
+			t.pidPollMu.Unlock()
+			return pidPollClosed{cause: err}
+		}
 	}
 	if mailbox := t.pidMailbox; mailbox != nil {
 		mailbox.mu.Lock()
@@ -1077,12 +1064,8 @@ func (t *Tracer) pollAndEnqueuePIDEvents(ctx context.Context, keys *[]libpf.PIDT
 }
 
 func (t *Tracer) pidNormalWorkClosed() bool {
-	if scope := t.auxiliaryScope; scope != nil {
-		ctx := scope.Context()
-		done := ctx.Done()
-		deadline, hasDeadline := ctx.Deadline()
-		if hasDeadline && !time.Now().Before(deadline) { return true }
-		select { case <-done: return true; default: }
+	if scope := t.auxiliaryScope; scope != nil && scope.ParentBudgetEnded() {
+		return true
 	}
 	if mailbox := t.pidMailbox; mailbox != nil {
 		mailbox.mu.Lock()

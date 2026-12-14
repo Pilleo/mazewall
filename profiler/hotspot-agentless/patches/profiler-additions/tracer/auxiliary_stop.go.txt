@@ -378,9 +378,13 @@ func (t *Tracer) finishNativeClaimWithProvider(firstCtx, parentCtx context.Conte
 			if cause == nil { cause = context.Canceled }
 			err = errors.Join(err, cause)
 		}
+		if t.auxiliaryScope != nil && t.kobjectWitness == nil && firstClosed && firstCtx != nil && firstCtx.Err() != nil {
+			err = errors.Join(err, t.definitionOwner.closeAfterScope(firstCtx, t.auxiliaryScope))
+		}
 		if t.definitionOwner != nil && err != nil {
 			err = &traceDefinitionOwnerError{cause: err, owner: t.definitionOwner}
 		}
+		t.publishAuxiliaryLocal(err)
 		o = t.freezeDefinitionAuxiliary(err)
 	}
 	c := &t.auxiliaryLocal; claim := c.reserveTracerDiagnostic(); c.nativeMu.Lock(); firstDone, parentDone := c.nativeFirstDone, c.nativeParentDone; c.nativeMu.Unlock()
@@ -432,6 +436,10 @@ func (t *Tracer) StopAuxiliaryFinal(ctx context.Context) (DefinitionAuxiliaryObs
 			}
 		}()
 	}
+	waitCallerDone := callerDone
+	if first {
+		waitCallerDone = nil
+	}
 	for {
 		select { case <-done: return c.nativeResult(); default: }
 		if claimed, firstClosed, parentClosed := c.claimNativeResult(false); claimed {
@@ -444,7 +452,7 @@ func (t *Tracer) StopAuxiliaryFinal(ctx context.Context) (DefinitionAuxiliaryObs
 		if pending {
 			select {
 			case <-done: return c.nativeResult()
-			case <-callerDone:
+			case <-waitCallerDone:
 				select { case <-done: return c.nativeResult(); default: }
 				return DefinitionAuxiliaryObservation{}, nativeWaitError(ctx)
 			}
@@ -453,7 +461,7 @@ func (t *Tracer) StopAuxiliaryFinal(ctx context.Context) (DefinitionAuxiliaryObs
 		case <-done: return c.nativeResult()
 		case <-firstDone:
 		case <-parentDone:
-		case <-callerDone:
+		case <-waitCallerDone:
 			select { case <-done: return c.nativeResult(); default: }
 			if claimed, firstClosed, parentClosed := c.claimNativeResult(false); claimed {
 				t.finishNativeClaim(firstCtx, parentCtx, firstClosed, parentClosed, DefinitionAuxiliaryObservation{}, nil)

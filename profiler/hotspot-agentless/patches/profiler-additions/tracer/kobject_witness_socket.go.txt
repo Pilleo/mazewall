@@ -67,6 +67,15 @@ const (
 	kwSocketRetired
 )
 
+type kwSocketCallState uint8
+
+const (
+	kwSocketCallIdle kwSocketCallState = iota
+	kwSocketCallPending
+	kwSocketCallSucceeded
+	kwSocketCallFailed
+)
+
 type kwUnjoinedSocket struct {
 	mu sync.Mutex
 	fd int
@@ -76,8 +85,8 @@ type kwUnjoinedSocket struct {
 	recvmsg func(int, []byte, []byte, int) (int, int, int, unix.Sockaddr, error)
 	poll func([]unix.PollFd, int) (int, error)
 	phase kwSocketPhase
-	joinReturn kwActualReturn
-	cutReturn kwActualReturn
+	joinReturn kwSocketCallState
+	cutReturn kwSocketCallState
 	closed bool
 	closeErr error
 	readErr error
@@ -177,7 +186,7 @@ func (s *kwUnjoinedSocket) cut(ctx context.Context) error {
 	return s.membership(ctx, kwSocketJoined, kwSocketCut, unix.NETLINK_DROP_MEMBERSHIP, &s.cutReturn)
 }
 
-func (s *kwUnjoinedSocket) membership(ctx context.Context, from, to kwSocketPhase, option int, result *kwActualReturn) error {
+func (s *kwUnjoinedSocket) membership(ctx context.Context, from, to kwSocketPhase, option int, result *kwSocketCallState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.readErr != nil { return s.readErr }
@@ -190,13 +199,13 @@ func (s *kwUnjoinedSocket) membership(ctx context.Context, from, to kwSocketPhas
 	if err := kwSocketContextError(ctx); err != nil { return err }
 	if err := s.readerClockError(false); err != nil { return err }
 	if err := kwSocketContextError(ctx); err != nil { return err }
-	*result = kwReturnPending
+	*result = kwSocketCallPending
 	err := s.setsockoptInt(s.fd, unix.SOL_NETLINK, option, 1)
 	if err != nil {
-		*result = kwReturnFailed
+		*result = kwSocketCallFailed
 		return errors.Join(fmt.Errorf("socket membership: %w", err), kwSocketContextError(ctx), s.readerClockError(false))
 	}
-	*result = kwReturnSucceeded
+	*result = kwSocketCallSucceeded
 	if err := errors.Join(kwSocketContextError(ctx), s.readerClockError(false)); err != nil { return err }
 	s.phase = to
 	return nil
