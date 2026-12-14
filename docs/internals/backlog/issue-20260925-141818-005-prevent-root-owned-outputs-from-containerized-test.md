@@ -2,6 +2,7 @@
 title: "Prevent root-owned outputs from containerized tests and Tier E gates"
 severity: "MEDIUM"
 status: "deferred"
+updated: "2026-12-14"
 priority: high
 dependencies: []
 component: "testing"
@@ -172,6 +173,20 @@ The runner also validates its checkout, cache, ownership-probe temporary base,
 and optional CI runner directory before building or launching. The Docker and
 Podman fixture rejects ambiguous bind paths before any build, run, or cache
 creation. Paths containing spaces travel as a single bind argument.
+
+## Checkpoint — Post-run runner ownership verification (2026-12-14)
+Hardened `scripts/run_containerized_tests.sh` so caller-ownership enforcement covers both preflight and post-run outcomes across every repository build directory (`OUTPUT_DIRS`, including `profiler/native/build`, legacy `profiler-native/build`, `demos/*`, `test-support/*`, `detekt-rules/build`, and `integrations/spring/*`) as well as both `CACHE_HOME` and `NVD_CACHE`:
+- `verify_caller_owned_outputs` and `verify_caller_owned_caches` check every existing output/cache tree before launch and again unconditionally after the container exits (on both exit `0` and non-zero exits) without ever invoking `chown`.
+- When the container exits non-zero and leaves non-caller-owned output or cache entries, the script emits the post-run ownership failure diagnostics to `stderr` while preserving the original container exit code.
+
+Verification (executed after final edit):
+- `bash -n scripts/run_containerized_tests.sh` and `bash -n scripts/tests/containerized_runner_context_test.sh` passed.
+- `bash scripts/tests/containerized_runner_context_test.sh` passed (validates expanded `profiler-native` / `demos/agent-sandbox-demo` preflight blocks plus post-run contamination detection on exit `0`, exit `17` preservation, and `NVD_CACHE` contamination).
+- `./gradlew :test :ktlintCheck --console=plain` passed (`ContainerizedTestRunnerOwnershipTest`: 6 tests, 0 skipped, 0 failures).
+
+## Deferral Reason & Unblock Path
+- **Why deferred:** Remaining producer and verification scope in items 1, 2, 4, and 5 spans active Tier-E native/benchmark files (`profiler/native/`, `TierEToolsMain.kt`, `TierERootfulGateRunner`, `TierETrustworthyRunner`) while `.worktrees/tier-e-agent-operator` (`feat/tier-e-agent-operator`) is actively modifying `profiler/native/` and `TierEToolsMain.kt`, and item 5 requires a local rootful Docker before/after owner census across every producer (including `TierETrustworthyRunner` `$runId-chown` artifact volume setup).
+- **How to unblock:** Once `feat/tier-e-agent-operator` merges, audit `TierETrustworthyRunner` and sibling Tier-E native/benchmark producers for full read-only source / engine-volume isolation, execute the local rootful Docker before/after owner census across all producers and outcomes, record receipts here, and archive under `resolved/`.
 
 ---
 <!-- id: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test  file: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md -->

@@ -63,6 +63,17 @@ class ContainerizedTestRunnerOwnershipTest {
         assertTrue(run.commands.any { it.contains("--user ${run.uid}:${run.gid}") }, run.commands.toString())
     }
 
+    @Test
+    fun `Docker launcher fails post-run when foreign output appears and preserves primary failure exit`() {
+        val runOnSuccess = launchWithPostRunForeignOutput("docker", containerExit = 0)
+        assertEquals(1, runOnSuccess.exit, runOnSuccess.output)
+        assertTrue("Post-run ownership verification failed: non-caller-owned generated build output" in runOnSuccess.output, runOnSuccess.output)
+
+        val runOnFailure = launchWithPostRunForeignOutput("docker", containerExit = 23)
+        assertEquals(23, runOnFailure.exit, runOnFailure.output)
+        assertTrue("Post-run ownership verification failed: non-caller-owned generated build output" in runOnFailure.output, runOnFailure.output)
+    }
+
     private data class LaunchResult(
         val exit: Int,
         val output: String,
@@ -81,6 +92,19 @@ class ContainerizedTestRunnerOwnershipTest {
         engine: String,
         relativeCacheHome: Boolean,
         vararg arguments: String,
+    ): LaunchResult = launchInternal(engine, relativeCacheHome, postRunContaminate = false, containerExit = 0, *arguments)
+
+    private fun launchWithPostRunForeignOutput(
+        engine: String,
+        containerExit: Int,
+    ): LaunchResult = launchInternal(engine, relativeCacheHome = false, postRunContaminate = true, containerExit = containerExit, ":profiler:test")
+
+    private fun launchInternal(
+        engine: String,
+        relativeCacheHome: Boolean,
+        postRunContaminate: Boolean,
+        containerExit: Int,
+        vararg arguments: String,
     ): LaunchResult {
         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.exists(it.resolve("scripts/run_containerized_tests.sh")) }
@@ -90,10 +114,27 @@ class ContainerizedTestRunnerOwnershipTest {
             Files.createDirectories(project.resolve("scripts"))
             Files.createDirectories(project.resolve("gradle/wrapper"))
             Files.createDirectories(project.resolve("infra/dev"))
+            Files.createDirectories(project.resolve("enforcer/build"))
             Files.copy(root.resolve("scripts/run_containerized_tests.sh"), project.resolve("scripts/run_containerized_tests.sh"))
             Files.copy(root.resolve("scripts/confined_build_lane.sh"), project.resolve("scripts/confined_build_lane.sh"))
             Files.copy(root.resolve("gradle/wrapper/gradle-wrapper.properties"), project.resolve("gradle/wrapper/gradle-wrapper.properties"))
             Files.copy(root.resolve("infra/dev/Containerfile"), project.resolve("infra/dev/Containerfile"))
+            val marker = project.resolve("enforcer/build/contaminated.marker")
+            val enforcerBuild = project.resolve("enforcer/build")
+            if (postRunContaminate) {
+                val findStub = scratch.resolve("find")
+                Files.writeString(
+                    findStub,
+                    """#!/bin/bash
+if [ "${'$'}1" = "$enforcerBuild" ] && [ -f "$marker" ]; then
+  printf '%s\n' "$enforcerBuild/root-owned-file"
+  exit 0
+fi
+exec /usr/bin/find "${'$'}@"
+""",
+                )
+                findStub.toFile().setExecutable(true)
+            }
             val fake = scratch.resolve(engine)
             Files.writeString(
                 fake,
@@ -112,6 +153,14 @@ case "${'$'}*" in
           ;;
       esac
     done
+    case " ${'$'}* " in
+      *' ./gradlew '* )
+        if [ -n "${'$'}{MAZEWALL_CONTAMINATE_MARKER:-}" ]; then
+          printf 'root\n' > "${'$'}MAZEWALL_CONTAMINATE_MARKER"
+          exit "${'$'}{MAZEWALL_CONTAINER_EXIT:-0}"
+        fi
+        ;;
+    esac
     ;;
 esac
 """,
@@ -126,6 +175,10 @@ esac
                     environment()["MAZEWALL_CONTAINER_ENGINE"] = engine
                     environment()["XDG_CACHE_HOME"] = if (relativeCacheHome) "relative-cache" else scratch.resolve("container-cache").toString()
                     environment()["MAZEWALL_FAKE_LOG"] = log.toString()
+                    if (postRunContaminate) {
+                        environment()["MAZEWALL_CONTAMINATE_MARKER"] = marker.toString()
+                        environment()["MAZEWALL_CONTAINER_EXIT"] = containerExit.toString()
+                    }
                     environment().remove("MAZEWALL_DOCKER_HOST")
                     environment().remove("DOCKER_CONTEXT")
                     environment().remove("DOCKER_HOST")
