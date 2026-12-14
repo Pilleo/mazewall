@@ -3,7 +3,7 @@
 | Owner | Entry points |
 |---|---|
 | Build and CI | [Containerized tests](run_containerized_tests.sh), [confined tests](run_confined_helper_tests.sh), [CI cache identity](ci_cache_key.sh), and [CI resource receipts](ci_resource_probe.py) |
-| Release and security data | [Preview publication](preview-publication.init.gradle) and [snapshot validation](security_snapshot.py) |
+| Release | [Preview publication](preview-publication.init.gradle) |
 | Backlog and checkout maintenance | [ADK](adkw), [structural search](sg.sh), [Git hooks](hooks/), and [script regression tests](tests/) |
 
 The [retired orchestrator](run_orchestrator.sh) and [Paperclip loop](run_paperclip_loop.sh)

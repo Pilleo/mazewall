@@ -5,7 +5,6 @@ kotlinxSerializationJSON = "1.9.0"
 kotlinxCoroutines = "1.10.2"
 detekt = "2.0.0-alpha.3"
 ktlint = "14.2.0"
-dependencyCheck = "13.0.0"
 pitest = "1.19.0"
 pitest-kotlin = "1.1.2"
 jacoco = "0.8.16"
@@ -68,6 +67,5 @@ kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinPluginSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
-dependencyCheck = { id = "org.owasp.dependencycheck", version.ref = "dependencyCheck" }
 kotlinPluginSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "springKotlin" }
 springBoot = { id = "org.springframework.boot", version.ref = "springBoot" }

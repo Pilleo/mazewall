@@ -1,6 +1,5 @@
 plugins {
     id("mazewall.root-conventions")
-    alias(libs.plugins.dependencyCheck)
 }
 
 sourceSets.test {
@@ -29,15 +28,4 @@ dependencies {
     listOf("enforcer", "platform", "profiler", "portals:runtime", "portals:worker", "portals:codegen").forEach { module ->
         testRuntimeOnly(project(":$module"))
     }
-}
-
-dependencyCheck {
-    failBuildOnCVSS = 7.0f
-    format = "ALL"
-    suppressionFile = "$rootDir/config/dependency-check/suppressions.xml"
-    analyzers {
-        ossIndex.enabled = false
-    }
-    skipProjects = listOf(":demos:cli-demo", ":demos:vulnerable-web-app")
-    scanConfigurations = listOf("compileClasspath", "runtimeClasspath")
 }

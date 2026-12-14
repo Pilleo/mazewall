@@ -48,8 +48,8 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 # Focused iteration: host-safe unit tests and unit-only coverage
 ./gradlew unitCheck
 
-# Focused complete build-tool regressions with strict configuration-cache checks
-./gradlew buildLogicCheck --configuration-cache --configuration-cache-problems=fail --max-workers=1
+# Focused complete build-tool regressions
+./gradlew -p build-logic check
 
 # Focused kernel iteration on a suitable host
 ./gradlew kernelCheck
@@ -58,21 +58,15 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 ./scripts/run_containerized_tests.sh kernelCheck
 
 # Completion gate: formatting, lint, tests, and configured coverage thresholds
-./scripts/run_local_build.sh
+./gradlew build
 ```
 
 See the [test ownership map](tests/README.md), [script index](scripts/README.md), and
 [maintainer documentation](docs/internals/README.md) for where to make changes.
 
-The full build already selects kernel and fresh-JVM suites for included modules; equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
+The full build already selects kernel and fresh-JVM suites for included modules (defaulting to the `BASELINE` lane automatically when `CAP_CHECKPOINT_RESTORE` is absent on the host); equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
 
-Complete root `check`, `mergeCheck` and `build` also require `buildLogicCheck`
-before other selected project work. BuildSrc compilation still occurs as needed,
-but its JAR bootstrap, `help`, compilation and `assemble` no longer implicitly run
-the regression suite. BuildSrc's own `test`/`check` retain it. Focused/module checks
-are not substitutes for the complete root gate. CI runs the same suite in an
-independent required, memory-qualified lane; security remains a separate required
-prerequisite. Run the full gate before local publication.
+Convention plugins live in the standalone included build `build-logic` (`./gradlew -p build-logic check`), while shared test utilities live in `:test-support:*`. Focused/module checks are not substitutes for the complete root gate. GitHub CI runs four required verification lanes (`core-quality`, `confined-helper-kernel`, `mutation-tests`, `security-check`) joined by `build-test-publish`. Run the full gate before local publication.
 
 ### Commit verification
 
@@ -86,8 +80,7 @@ container are reused locally when code and the kernel environment are unchanged;
 `MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or `-Pmazewall.freshKernelEvidence=true` (Gradle)
 to force fresh kernel evidence.
 
-Run `./scripts/run_local_build.sh` to invoke the same host and confined lanes
-standalone without committing. The full GitHub CI gate is required before merging.
+Run `./gradlew build` directly for host verification (using `BASELINE` automatically when `CAP_CHECKPOINT_RESTORE` is absent) or `./scripts/run_confined_helper_tests.sh` to run the confined container lane explicitly. The full GitHub CI gate is required before merging.
 
 The hook regression can be run independently:
 

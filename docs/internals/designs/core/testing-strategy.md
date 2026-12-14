@@ -5,113 +5,6 @@ is meaningful only when its tier is named.
 
 ## Host-safe unit quality
 
-### Gradle resolution scanner
-
-`./gradlew checkGradleLazyResolution` scans Kotlin and Groovy Gradle
-scripts in the caller's checkout. The Kotlin/JDK lexer recognizes
-the bodies of `doFirst`/`doLast`, `providers.provider`, `@TaskAction` methods,
-and declared `asArguments` methods. Nested bodies retain their enclosing action
-context; action/provider call arguments remain configuration-time expressions.
-Immediately invoked closure arguments and immediately consumed provider bodies
-are not deferred, including provider expressions inside matched grouping
-parentheses. Enclosing helper calls are not treated as grouping. Comments and
-literal strings cannot change brace context;
-`${...}` expressions and Groovy shorthand GString interpolation remain code.
-
-Outside those bodies, `.asPath` and `.singleFile` consumption fails with a file
-and line diagnostic. Configuration-origin `.files`/`.getFiles()` consumption
-also fails, including indexed `configurations["name"]` receivers;
-`inputs.files(configuration)` remains lazy input registration.
-The mandatory buildSrc Kotlin suite executes production
-decisions against 96 retained positive and negative language fixtures, including the
-multiline Spring action regression and the now-deferred actual Java consumer.
-Selected eager regressions assert the complete file/line/text diagnostic inventory,
-including an independent copy of the original eager consumer's line17.
-Run `./gradlew -p buildSrc verificationActionsTest` when changing
-the scanner; it is independent of native/kernel verification.
-
-Source discovery is a separate contract. The scanner first enumerates CWD files
-with explicit pruning for `.git`, `.gradle`, generated `build` directories and
-`.worktrees`, then selects `.gradle`/`.gradle.kts` suffixes. Filename inclusion
-globs must not force traversal of private/generated state. Checkout-local VCS
-ignore rules exclude untracked scratch; ripgrep config, `.ignore`, global and
-parent ignore rules cannot hide normal source. There are no integration, test or
-source-folder exclusions for removed modules.
-
-In a Git checkout root, its default read-only Git index augments discovery so
-tracked source is checked even when ignore rules match (including a tracked
-`src/.../build` source package). Read-only inventory Git children clear only the
-repository-local environment names reported by Git; inherited `GIT_INDEX_FILE`
-and foreign repository context cannot replace the checkout's default index.
-The parent environment and all non-Git-local variables remain unchanged. Git
-top-level must still match CWD, including linked worktrees with a regular `.git`
-pointer file. Git optional locks are disabled. VCS/cache/worktree state is never source. Non-Git source
-snapshots use the same explicit filesystem discovery. Directory enumeration
-errors and source read/permission failures remain nonzero scan failures; no
-cache ownership, permissions or content are repaired by the scanner.
-
-The mandatory `GradleSourceInventoryTest` Kotlin suite exercises the production
-entrypoint with real temporary Git/source files, unreadable generated directories,
-unreadable real source, tracked ignored scripts under inherited alternate indexes,
-linked-worktree default indexes, untracked modules and source symlinks.
-Permission fixtures require an unprivileged UID and refuse
-false root-user permission proof; they never change user cache directories.
-
-Source aliases follow the coordinator's bounded-within-checkout policy. Resolution
-checks link components before target access; targets and remaining path suffixes
-must stay inside physical CWD and outside `.git`, `.gradle`, `.worktrees` and
-conventional `build` namespaces. External, dangling, unsupported-type, unreadable
-and cyclic targets fail with concrete errors. Resolution is bounded to40 distinct
-link identities. Valid file aliases retain the link's Gradle language/diagnostic
-path while reading its verified physical target.
-
-Resolution consumes components in filesystem order: a reached symlink's raw
-target is expanded before any later `..`, rather than lexically collapsing the
-whole target lexically. Absolute targets must begin with the physical
-checkout's exact component prefix; no external prefix is traversed to admit an
-equivalent spelling. Dot components within that anchor are supported. A parent
-component cannot erase a private/root boundary crossing, an unreadable intermediate
-directory, or a non-directory traversal. The 52 real-filesystem cases include
-the symlink-before-parent eager-source regression with a clean lexical decoy,
-relative/dot/absolute variants and explicit boundary/permission failures.
-
-Directory aliases visit physical `(device,inode)` identities. Repeated aliases do
-not suppress real Gradle source: an active alias forces coverage of its target even
-when normal local VCS ignores hide that physical directory. Supplementary alias
-discovery also ignores ambient Git `core.excludesFile` rules: the child
-`check-ignore` command overrides that file with `/dev/null`, retaining checkout
-`.gitignore` and repository-local scratch exclusions without mutating parent
-configuration or environment. Actual-entrypoint eager and unreadable-target
-fixtures use owned temporary global Git configuration to protect this contract.
-Normal and forced
-coverage each expand a physical directory at most once; a directory-edge graph
-rejects cycles even across already-visited sibling aliases. Indexed source and
-links remain authoritative under the actual default Git index. Legitimate contained
-aliases with only non-Gradle files pass; no project/source-folder exception is used.
-
-Read targets are re-resolved before source IO. This is a readonly verification of
-a stable checkout, not FD-relative race-proof containment against concurrent
-filesystem mutation; complete parser/interprocedural and native claims remain out
-of scope. Existing user links/cache ownership/content are never repaired or removed.
-
-Inventory bounds are explicit: untracked paths named `build` are conventionally
-pruned, not proven to be generated. An untracked legitimate module/source package
-with that name is outside this walk; tracked source remains indexed. Local VCS
-ignore rules are trusted declarations for untracked scratch, not ownership proof.
-These bounds do not certify every possible untracked module layout.
-
-This is a bounded lexical guard, not a compiler or Gradle type resolver. It does
-not follow helper calls, dynamic DSL dispatch, reassignment, provider aliases
-consumed later, or arbitrary configuration aliases across statements. `.files`
-tracking recognizes direct `configurations` receiver chains and simple same-line
-`val`/`var`/`def` bindings, not every FileCollection. Other resolution APIs are
-outside this guard. Shadowed action/provider/method names require manual review.
-Groovy slashy-literal admission uses the previous significant token across
-newlines; division/slashy ambiguity in other contexts is not fully parsed.
-Unterminated comments/strings/interpolations and unbalanced delimiters fail the
-scan rather than granting an exemption. A passing scan establishes only these
-source-level contracts.
-
 `./gradlew unitCheck` runs the ordinary `test` source set, selected host lint/static
 analysis, the warning ratchet and CI cache-policy checks, and verifies
 `build/jacoco/test.exec` plus owned unit-child files in
@@ -146,7 +39,7 @@ PIT workers and one ordinary test fork:
   -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
 ```
 
-`gradle/pitest-limits.gradle` supplies the shared default of two PIT workers.
+`mazewall.pitest-conventions` in `build-logic` supplies the shared default of two PIT workers.
 `-Pmazewall.pitest.threads` takes precedence over compatible `-Dpitest.threads`;
 selected values must be positive integers. Each PIT parent uses
 `-Xms128m -Xmx512m -XX:MaxMetaspaceSize=256m`, and each minion uses
@@ -154,47 +47,11 @@ selected values must be positive integers. Each PIT parent uses
 `--enable-native-access=ALL-UNNAMED`. These limits do not change Gradle's JVM
 budget or the native suites' fresh-process requirements.
 
-CI runs that command through the host wrapper (not the container runner):
-
-```bash
-python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/mutation.json -- \
-  ./gradlew :enforcer:pitest :platform:pitest :profiler:pitest \
-  --no-daemon --max-workers=1 --no-parallel \
-  -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
-```
-
-The schema-1 receipt records `command_exit_code`, `oom_kill_delta` and
-`qualification` (`pass`, `unsafe` or `unknown`), with raw memory observations.
-A qualified pass requires at least 2147483648 bytes of observed headroom and zero
-additional OOM kills; unknown evidence is not a pass. The wrapper preserves a
-failing command's exit status and rejects unsafe or unknown memory evidence even
-when PIT succeeds. CI always uploads the receipt and all three PIT report paths,
-including after failure or cancellation when artifact upload can still execute.
-On Linux, the wrapper acquires a child-subreaper lifetime before launch and uses
-pidfds to retire its descendants, including detached single-use Gradle daemons
-and workers. Retirement also drains descendants after a normal launcher exit,
-before final observations/publication; cancellation preserves the actual launcher
-status separately from the wrapper's signal status. Cleanup allows three seconds
-before SIGKILL and one further second to reap; a cleanup failure is not success.
-Unavailable ownership primitives prevent launch. This is a single-threaded CLI,
-not a general-purpose in-process supervisor: it refuses pre-existing children or
-custom SIGCHLD handling and restores the prior subreaper setting afterward.
-Run the wrapper regression separately with
-`python3 -m unittest discover -s scripts/tests -p 'test_ci_resource_probe.py' -v`.
-
-`./gradlew -p buildSrc pitestLimitsTest --console=plain --max-workers=1` resolves
-the actual shared script, root properties, and PIT plugin in an independent
-three-project fixture. It checks precedence, invalid values, JVM budgets,
-unrelated extension settings, and changed properties with configuration-cache
-reuse. The regression also runs in mandatory `verificationActionsTest`; both
-tasks declare the shared script and root properties as inputs.
-
 PIT runs only named host unit tests and enforces line reach, mutation score, and
 test strength independently. Before mutation analysis, `verifyPitestTargetInventory`
 checks each production and test selector against its compiled class inventory
 after the applicable exclusions. A stale selector fails the task even when
-other selectors still match. Run `./gradlew -p buildSrc pitestTargetInventoryTest`
-to check the inventory gate in isolation. The current floors are:
+other selectors still match. The current floors are:
 
 | Module | Line reach | Mutation score | Test strength |
 | --- | ---: | ---: | ---: |
@@ -214,22 +71,13 @@ distinct exhaustion result; do not add a test-only production bypass.
 
 ## Fast iteration and cache reuse
 
-Root `buildLogicCheck` is the explicit complete build-tool regression gate. It uses
-public GradleBuild APIs, a distinct nested build name `build-logic-verification`,
-one nested worker, and no project parallelism. The bridge selects buildSrc `test`,
-which depends on `verificationActionsTest`. This runs the Kotlin convention and
-lifecycle tests and the Java regression driver in one nested invocation. Root
-`check` requires the bridge, as do `build` and `mergeCheck` through `check`.
-The nested tasks determine cache reuse and invalidate the verifier's success
-marker when its inputs change.
-
-JAR bootstrap/help/compile/assemble do not implicitly select the verifier, though
-ordinary buildSrc compilation can still run. Lazy `mustRunAfter` edges put other
-root/child tasks after the gate only when it is selected, without adding it to fast
-paths. Workflow and buildSrc settings remain declared verifier inputs.
+Convention plugins and build tasks live in the standalone included build `build-logic`.
+Run `./gradlew -p build-logic check` when editing convention plugins or task actions.
+Help, compile, assemble, and ordinary product verification runs do not implicitly
+re-run `build-logic` TestKit suites.
 
 Build-tool regression fixtures use `$GRADLE_USER_HOME/caches/mazewall-test-kit`
-as their TestKit home rather than `buildSrc/build/test-kit`. The current Gradle
+as their TestKit home rather than `build-logic/build/test-kit`. The current Gradle
 User Home owns this path, including explicit `-g` overrides; the existing host and
 dedicated container homes remain separate. Its location under `caches` lets the
 existing Gradle cache archives retain nested-build dependencies, compiled scripts
@@ -240,9 +88,6 @@ absolute Gradle home as internal transport. This prevents host/container cache-h
 switches from invalidating the same verification task and rerunning its suite
 inside the demo's bounded startup. Verification sources and classpaths remain
 declared inputs; only cache-location plumbing is excluded.
-The real two-checkout TestKit regression asserts the configured nested home and
-requires the second independent Java compilation to be `FROM-CACHE` with a real
-class output. Run it directly with `./gradlew -p buildSrc testKitCacheTest`.
 
 Portal codegen's test JVM uses the same cache-owned TestKit layout through an
 argument provider: the relative layout is input, the absolute Gradle home is
@@ -372,57 +217,19 @@ Contained readable regular-file aliases are supported; external, dangling, cycli
 special, unreadable or missing inputs and Git/hash errors fail without publishing
 a digest. Computation assumes an immutable checkout, not race-proof containment.
 
-`./gradlew -p buildSrc ciCachePolicyTest --console=plain --max-workers=1` runs real
-owned-Git fixtures and workflow-policy mutations. These checks also run in mandatory
-`verificationActionsTest`, whose inputs include the helper. The policy fixtures
-retain cache-identity/save/host-container regressions and reject serialized,
-skipped, unbounded or allowed-to-fail mutation lanes, missing diagnostics and
-unsafe required-check joins. The typed evaluator in `scripts/ci_required_gate.py`
-receives the complete Actions `needs` object over the environment. It reports
-every required lane and accepts skipped Go only when both opt-in flags are
-disabled. Missing, failed, cancelled and unexpected results fail closed.
-Build Logic parses workflow and composite action YAML before running Gradle.
-Native freshness and cache ownership have separate verification.
+The `core-quality`, `confined-helper-kernel`, `mutation-tests`, and `security-check`
+jobs run independently on `ubuntu-26.04` runners and join into `build-test-publish`.
+The typed evaluator in `scripts/ci_required_gate.py` receives the complete Actions
+`needs` object over `CI_NEEDS`, requires every lane to report `success`, and fails
+closed on any missing, skipped, failed, cancelled, or unexpected job. Validate
+workflow YAML and the required-gate matrix locally with `ruby scripts/check_ci_workflows.rb`
+and `python3 scripts/test_ci_required_gate.py`.
 
-The marker-producing build-tool verifier declares the actual CI workflow as a
-named relative-path-sensitive input, alongside `.github/ci-code-paths.yml`,
-the required-gate evaluator and its diagnostic tests. An applied-registration
-fixture checks that edits to each input rerun executable policy checks and an invalid edit removes
-the old success marker. Ownership fixtures verify a different numeric UID rather
-than assuming a system file is foreign; production ownership checks are unchanged.
-
-The `optional-integrations`, `core-quality`, `mutation-tests`, `security-check`,
-`build-logic-validation` and `go-validation` jobs run
-independently on separate `ubuntu-26.04` runners. JVM checks use JDK 25, and heavy
-commands run in separate checkouts. Core retains host quality,
-kernel/fresh-JVM and exploitation gates; independent security retains the real
-vulnerability scan. Mutation uses host Gradle without Podman
-or another container-cache archive. Core, mutation and security independently filter code
-changes through the same external `.github/ci-code-paths.yml` filter. It covers
-source, scripts, CI workflows, Gradle declarations and properties, root/nested
-`gradle.lockfile` and `settings-gradle.lockfile`, dependency verification metadata,
-`gradlew`/`gradlew.bat`, wrapper JAR/properties, container definitions, and
-Dependency-Check, Detekt, and SpotBugs configuration. Changes to the shared filter
-also trigger these gates. Docs-only steps may skip while their jobs succeed.
-The required join always runs.
-
-Build Logic owns workflow policy validation. Its verifier and mutation fixtures
-compile in the `buildSrc` verification source set, outside the classpath used
-by product tasks. Policy-only edits can therefore rerun the verification
-without invalidating cached product compilation. Run `./gradlew checkCiCachePolicy`
-for the policy check alone or `./gradlew -p buildSrc ciCachePolicyTest` for its
-regression suite.
-
-Core invokes the root `:unitCheck` explicitly, avoiding Gradle's recursive bare
-task-name selection of demo gates. Slow Gradle-backed consumer regressions are
-tagged `build-logic`: `consumerHarnessTest` excludes them and
-`consumerBuildLogicTest` selects them in the existing Build Logic lane. Root
-`check` also requires the latter; no acceptance assertion is removed.
-The consumer source set uses shared process-fixture support and the existing
-locked JUnit artifacts, not the architecture suite's aggregate SDK runtime.
-Its compile/test graph must not build unrelated profiler/Portal producers;
-ordinary architecture tests retain their full module runtime. This avoids moving
-unnecessary SDK compilation into the Build Logic lane without adding dependencies.
+Shared test fixtures and mock runtimes live in dedicated subprojects
+(`:test-support:containers`, `:test-support:shared`, `:test-support:native-fixtures`,
+`:test-support:enforcer-fixtures`), while `consumerVerification` consumes only
+`:test-support:shared` and the locked JUnit artifacts without pulling unrelated
+profiler or Portal runtime classpaths.
 
 The Security lane owns `:demos:vulnerable-web-app:unitCheck`. It runs unless
 cancelled, including after a scanner failure, and retains demo JUnit, HTML and
@@ -483,37 +290,13 @@ it neither substitutes container termination for a collector join nor extends an
 native or JVM deadline. The standalone comparison retains `docker run --rm` and
 signals its container by identity; it does not signal a saved numeric host PID.
 
-### Security snapshot trust and dependency analysis
+### Stateless dependency and CI security verification
 
-The security workflow separates NVD updates from mandatory analysis. The default-branch-only `security-data.yml` updater runs on a schedule, by manual dispatch, or in response to a CI run entering progress. Automatic recovery checks the metadata for a compatible, trusted snapshot before setting up Gradle. It starts an update if there is no qualifying artifact uploaded within the last three and a half hours. The workflow serializes refreshes and their eligibility checks, so a queued recovery can reuse a snapshot published by the preceding run. The trigger checks the repository and CI workflow path. Both jobs check out the default-branch revision of the updater itself.
-
-The updater seeds from a matching security-data cache entry. On a cache miss, it uses the same retained-artifact selection and integrity checks as the scanner. It starts a cold refresh if no eligible artifact exists. A selected artifact that fails integrity checks fails the job. A database older than four hours can still seed a live update, and the refreshed database must pass the four-hour gate before publication. With no fresh qualifying artifact, the scanner gives automatic recovery up to one minute to appear and waits up to five minutes total for a compatible trusted update. If a previously observed updater stops being active, the scanner checks once more for a qualifying artifact when time remains. If recovery does not supply a fresh artifact, the scanner fails and reports the latest updater run and a maintainer recovery command.
-
-The updater forces a live NVD check with Dependency-Check 13.0.0's `validForHours=0` and 500 results per page. It rejects logs containing `Failed to process CVE-`, verifies caller ownership and the actual database, then prepares and uploads the immutable 14-day snapshot. Every refresh requires a retained artifact ID. Scheduled and manual runs also save and prove an exact cache entry. Automatic runs use GitHub's read-only cache scope and finish after verifying artifact publication. The artifact carries its compatibility key and file inventory, and publication retains the existing size, SHA-256, bounded ZIP, ownership, path, and no-overwrite protections. A completed producing attempt may remain eligible when a later unrelated job fails because its artifact was already guarded by successful update and verification.
-
-Consumers accept only artifacts from the same repository and default branch, produced by the explicitly identified updater on `schedule`, `workflow_dispatch`, or `workflow_run`, or by legacy CI on `push`. Selection checks workflow ID, event, branch, repository/head repository, commit, completed producing attempt, artifact/run/attempt identity, scanner/OS/architecture compatibility, expiry, size, and GitHub's archive digest. PR and fork artifacts are rejected. The scanner establishes NVD freshness by restoring a trusted artifact and checking the database timestamp.
-
-Before analysis, `verifySecuritySnapshot` opens the configured Dependency-Check 13.0.0 H2 database using the scanner's existing driver, on the same configured data directory the plugin tasks use. The verifier uses an existing-file/read-only H2 connection; it does not create or modify the database. It rejects a noncanonical connection configuration, unsafe or symlinked paths, missing/empty database, foreign ownership, incompatible schema, absent or ambiguous metadata, or zero actual CVE rows. It requires schema 5.6 and parseable `nvd.api.last.checked` and `nvd.api.last.modified` timestamps, with `lastModified <= lastChecked <= now` and `now - lastChecked <= 4 hours`. Freshness comes from the database check timestamp, not archive age or file modification time. The timestamp and database checks do not replace the updater's successful forced refresh and CVE-omission guard.
-
-The November 15 CI consumer verified the trusted snapshot and successfully ran the then-configured root-only `dependencyCheckAnalyze`; it did not cover the SDK modules. Scan mode now configures Dependency-Check 13.0.0 `dependencyCheckAnalyze` separately for seven owners: the root project, `:platform`, `:enforcer`, `:profiler`, `:portals:runtime`, `:portals:worker`, and `:portals:codegen`. The `:portals` base project has no scan of its own. A root `dependencyCheckSdk` join requires all seven owner scan tasks; CI separately requires their report files. Each report uses production `compileClasspath` and `runtimeClasspath` inputs; demos, `:integrations`, and `:tools` are excluded even when optional integrations are enabled.
-
-Apply Dependency-Check to child owners only in security scan mode so normal local plugin application and `dependencyCheckAnalyze` behavior remain unchanged. Run the seven scans serially with `--no-parallel --max-workers=1` and explicit task ordering. All use the same verified snapshot data directory; scan mode remains keyless and disables updates. Preserve the four-hour trusted-snapshot gate, scanner version, CVSS 7 threshold, `failOnError`, suppressions, required result, and failure/cancellation behavior. CI must separately require all seven report files in addition to the root join; the `dependencyCheckSdk` task does not itself guard report-file presence. The prior Dependency-Check Aggregate approach hit a Gradle 9.8.2 lock failure and is not the approved design.
-
-Focused local evidence: the Python snapshot/selector suite passed seven tests in GREEN001, including malformed and out-of-range producer-attempt metadata, pre-attempt trust bounds, and fail-closed handling of genuine GitHub API errors. The real Dependency-Check/H2 verifier and keyless task-wiring contract passed in GREEN003. Policy GREEN004 passed its 625-result projection, workflow-input invalidation, and required seven-report inventory; graph-init-free GREEN004 passed. The actual security functional fixture passed in GREEN005 in 1m58s, and independent Option A review 001 found no blocker. The Aggregate candidate hit a Gradle 9.8.2 lock failure, so the accepted design changed to per-owner Analyze reports plus a root join. Root ktlint passed in lint006 after a format-only correction. At this historical checkpoint, Full002 had been intentionally stopped and Full003 and successful required CI remained pending. No actual per-owner report contents were yet qualified. The earlier `nvd-decoupling001/full001` run was interrupted at exit 137; it is distinct from the successful `nvd-recovery002/full001` local gate recorded below.
-
-Trusted default-branch producer attempt 4 (run `41157097057`) published artifact `14176351241` with SHA-256 `48c7062ee51bdcf9304bdf03d27f0220804566ad227c175b2b0553a696acb0a0`; the database check time was `2026-11-15T19:06:34Z`. PR consumer run `43745079030`, Security Validation job `132924944835`, verified that snapshot and successfully ran the then-configured root-only `dependencyCheckAnalyze`. Its report contained only two root-project jars, so it is a successful root scan and not evidence of default SDK module coverage. Keep issue 021 open and track the module-coverage gap in issue 602. Earlier bootstrap attempts 2 and 3 failed with NVD HTTP 503; those failures had no scan result and do not negate the later successful attempt 4.
-
-In CI run `43757655617`, artifact `14176351241` passed snapshot verification at `2026-11-15T20:23:41Z`; root and `:platform` reports passed. The job then stopped before Enforcer analysis because strict verification lacked checksums for three POMs. This is missing metadata, not a checksum mismatch or CVE verdict; Enforcer and the remaining owners did not run. Offline owner diagnostics and online manifest review found six additional missing codegen POM entries (nine total, not 26); 20 existing POM hashes remain unchanged. The approved `gradle/verification-metadata.xml` update adds SHA-256 entries for nine existing components; canonical HTTPS POM bytes match the cache. Five have published SHA-256 sidecars; four Kotlin POMs lack them, and PGP signatures were not verified. No dependencies, versions, trust flags, thresholds, or suppressions changed. Full002 was intentionally stopped with its owner retired (PID 0, exit 1, logger 0) and source/index/HEAD unchanged at `3393ff684cc9b5319a3c0d82d880c2b49721f0b1`; it is not a full-gate pass. The offline POM-resolution preflight then passed all seven owner tasks with zero failures across 31 distinct module versions. This verifies dependency metadata, not vulnerability analysis. Full003 and successful required CI remain pending; no SDK-wide result is claimed.
-
-The `nvd-recovery002/full001` offline incremental Gradle build completed successfully in 1h 03m 02s at HEAD `7e66773e2f10131a533369009358c2ce318582cf`: 248 actionable tasks, 184 executed, 7 from cache, and 57 up-to-date. The runner retired with exit 0 and source/index/HEAD unchanged. This full local gate did not execute `dependencyCheckAnalyze`, `dependencyCheckAggregate`, or `verifySecuritySnapshot`; it is neither a live scan nor aggregate coverage qualification. It is distinct from the earlier `nvd-decoupling001/full001` run interrupted at exit 137.
-
-The run retained three profiler socket `Function not implemented` shutdown exceptions and three suppressed directory exceptions; issue 752 and individual profiler-child retirement remain unknown. A post-build user-preferences-directory IOException was recorded without inferring an additional consequence. At the time of Full003, fresh remote CI remained pending; the later root-only consumer scan succeeded as recorded above, while the seven per-owner reports and their CI file guard remain pending. Full003 report: `.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/ci-pr567-20261115-001/nvd-decoupling001/full-proposal003/report.md` (SHA-256 `bc075a2cb59de2a26593b353b9e3bef99ab8bdb1d8f05da7e4dd90b5636e40d5`).
-
-Current checkpoint (2026-11-16): Full003 passed on the earlier `b356c8e301da43e0114b0019f0233b767b7bfc2a` baseline; Full004 passed incrementally at `cd8a7fc2d149608bc509317be668f5a5a8a009b7`. CI run `43771830610`, Security job `132989220151`, had six owner analyses succeed before Codegen Yarn Audit failed with `YARN_PACKAGE_JSON_MISSING` and a `NoSuchFileException` naming only basename `package.json` in Yarn context. The later final-source consumer verified artifact `14184992294` against the archive digest and passed snapshot schema, positive-CVE-count, ordering, and four-hour predicates at `23:35:25Z`; exact H2 values were not emitted. Six owner analyses completed, then Codegen Yarn Audit failed at `23:36:23Z`; the Codegen report and seven-report guard were absent, so the mandatory SDK scan did not succeed. The one-run observer is removed, and its synthetic controls do not establish the full missing path or root cause.
-
-The user explicitly approved disabling Yarn Audit for `:portals:codegen` only. This disables Yarn Audit checks for all current and future Codegen Yarn inputs; other checks remain. JVM/dependency checks and analyzers for the other owners remain required. A Codegen Dependency-Check report without Yarn Audit does not establish complete Codegen dependencies or SDK-wide coverage; do not claim a complete SDK scan while this gap remains. Keep the existing four-hour trusted-snapshot limit, thresholds, failure propagation, and all other checks unchanged. Issue 225 remains OPEN to restore maintained Codegen Yarn coverage.
-
-Codegen scan follow-up (2026-11-16): a Dependency-Check report identifies `kotlin-reflect:2.1.21`, brought in through KotlinPoet 2.2.0, and maps it to CVE-2026-53914 using a broad CPE/CVSS match. Applicability to `kotlin-reflect` is unconfirmed; the related GHSA describes KGP versions below 2.4.20-Beta1 and a KAPT fix, not this artifact. The preferred scoped remediation is to align Codegen runtime reflection with the project Kotlin version; do not suppress the finding or claim the reflect artifact is confirmed vulnerable. See [issue 322](../../backlog/issue-20261116-002649-322-align-codegen-kotlin-reflection-runtime-with-proje.md). This does not establish complete SDK scan coverage.
+The `security-check` CI lane runs statelessly without a mutable H2/NVD snapshot:
+on pull requests `actions/dependency-review-action@v4` fails on high-severity
+advisories, while every run validates workflow YAML (`scripts/check_ci_workflows.rb`),
+required-gate enforcement (`scripts/test_ci_required_gate.py`), and locked
+dependency/checksum metadata (`./gradlew :verifyGradleReproducibility`).
 
 ### Optional integration feedback and diagnostics
 
@@ -610,50 +393,7 @@ retain tests, SpotBugs and coverage gates; Kotlin JVM modules additionally retai
 Conventional source modules retain early Java task providers because core build
 scripts query sibling providers before evaluation. Plugin callbacks also admit
 source-free Java starters and modules that declare custom source roots.
-Root `unitCheck` and `kernelCheck` select only child gates that actually exist.
-
-`./gradlew -p buildSrc verificationActionsTest` executes the production root
-convention in a real TestKit fixture with implicit/explicit grouping projects,
-Java and Kotlin leaves. It checks child gate selection and executes real Java
-tests, SpotBugs and typed Detekt; injected test and analyzer failures must fail.
-The existing aggregate fixture separately proves configuration-cache reuse,
-and native freshness fixtures remain mandatory in the same executable harness.
-
-Automatic `runTriage` observes failed subproject **Test tasks in the current build**,
-including assertion failures, worker crashes and failures before XML is written.
-Its per-invocation build service receives task-completion events rather than cached
-Boolean providers or old XML. The `testFailureEventsReady` ordering barrier follows
-all selected Tests; the finalizer waits for that barrier's completion event before
-reading the failure flag. Gradle delivers these events asynchronously, serially in
-completion order. The wait is bounded to 60 seconds and interruption/timeout is a
-visible error. Test exceptions and the failed build exit are preserved. Successful,
-up-to-date and no-source Tests do not start the collector, even with stale failure
-XML. An existing report is not automatically removed; its presence alone is not
-evidence that triage ran in this invocation.
-
-`./gradlew -p buildSrc failureTriageTest` runs just the covering executable regression
-without replaying unrelated native fixtures. The mandatory `verificationActionsTest`
-also runs it. It consumes the production root registration, service and collector
-sources in real Gradle/TestKit builds: configuration-cache first/reused failures,
-success/staleness/up-to-date controls, pre-XML and predicate failures, worker crash,
-parallel successful siblings, non-Test failure, and deliberately delayed completion
-delivery. Failed cases must produce actual `DiagnosticTriageRunner` JSON while
-retaining the original failed Test/build. The collector's JVM snapshot remains
-[self-only](../profiler/profiler-design.md#self-only-diagnostic-report-scope).
-
-Run the dependency provisioning check on JDK 25 with:
-
-```bash
-./gradlew -p buildSrc verificationActionsTest -Pmazewall.coldFixtureDependencies=true
-```
-
-The root verification and failure-triage fixtures each start with an empty
-TestKit home in their temporary project. Preparation resolves their declared
-classpath and analysis inputs against the configured repositories using the
-copied dependency verification metadata. The fixture controls then run with
-`--offline` in those same homes. The cold mode ignores any ambient read-only
-dependency cache. The standalone `failureTriageTest` supports the same option.
-Ordinary runs continue to use the persistent TestKit cache.
+Convention plugins in `build-logic` (`mazewall.quality-conventions`, `mazewall.java-quality-conventions`, `mazewall.test-support-conventions`, `mazewall.pitest-conventions`, `mazewall.root-conventions`) wire each subproject explicitly without root `allprojects`/`subprojects` mutation blocks. `./gradlew -p build-logic check` exercises those conventions against Gradle TestKit fixtures.
 
 Use the owning module's named host tests while changing a contract:
 
@@ -737,46 +477,26 @@ workflow file is a declared `consumerHarnessTest` input so edits rerun these tes
 
 ## Privileged kernel quality
 
-`./gradlew kernelCheck` runs `integrationTest` and `integrationTestFreshJvm`.
-The latter is isolated because filter installation is process-wide. It emits
-coverage from only the integration execution files and verifies the combined
-native-contract thresholds. These checks require the documented Linux kernel,
-capabilities, and container profile.
-
-Fresh-JVM selection is annotation-driven before Gradle forks. This prevents a
-tag filter from launching a separate empty JVM for every ordinary integration
-class, while retaining a process boundary for every test that needs one.
-Selection includes inherited ordinary, parameterized, repeated, template and
-factory methods, and nested test containers through each concrete discovery root.
-Declared fresh markers without an executable selection fail with a diagnostic;
-an unmatched explicit filter is not treated as successful execution.
-
-The shared isolated-process harness cleans up after successful parent exits as
-well as timeout, interruption and failure. It retains observed descendant handles,
-terminates descendants before the parent and reaps with bounded waits, preserving
-interruption and suppressed cleanup errors. Signals use the acquired process handle
-without closing its output pipes; consumer stream owners drain and close those
-pipes separately, including after timeout or interruption. A delayed-reader timeout
-regression verifies retained stdout/stderr and unrelated-process survival after
-physical retirement. Its process-tree observations cannot prove discovery of a
-child that forks and reparents entirely between observations;
-this is a cooperative test harness, not an arbitrary-process containment boundary.
+`./gradlew kernelCheck` runs `integrationTest`, `freshJvmTest`, and (when the
+process or CI lane has `CAP_CHECKPOINT_RESTORE`) `confinedIntegrationTest`.
+Physical source sets (`src/integrationTest`, `src/freshJvmTest`,
+`src/confinedIntegrationTest`, `src/rootfulContainerTest`) isolate tests that
+install seccomp filters or require container/capability isolation from ordinary
+integration tests, without bytecode scanning. `./gradlew -p ...` or `:module:check`
+runs the same physical suites with `forkEvery = 1` where process isolation is
+required. For single-class iteration with `--tests`, use `:enforcer:integrationTestFocused --tests <Class>`
+or `:enforcer:freshJvmTestFocused --tests <Class>` (same for `:profiler`).
 
 ## Build and evidence gates
 
-`unitCheck` is the fast host-safe development gate. `./gradlew build` is the full
+`unitCheck` is the fast host-safe development gate. Stock `./gradlew build` is the full
 completion gate for included modules: formatting, lint/static analysis, tests,
-and configured coverage thresholds. Its task graph already selects kernel and
-fresh-JVM integration suites. Use `./scripts/run_local_build.sh` from the checkout
-root. Standalone `--help` and `--version` requests and `--dry-run` (`-m`) at the
-start of the command or immediately after `build` go directly to Gradle without
-checking Docker. On a Linux host without `CAP_CHECKPOINT_RESTORE`, an executing
-build runs the baseline on the host and the confined tests through the project's
-rootful Docker runner. The driver validates fresh host baseline XML before starting
-Docker. Both lanes must pass. An explicit Gradle `-PmazewallKernelLane` selects just that
-Gradle lane. An unset lane is `ALL`; if this host cannot open `/proc/self/map_files`,
-that lane fails before the confined-helper classes run. Select
-owning-module integration tasks for focused iteration, or use
+and configured coverage thresholds. `CapCheckpointRestoreValueSource` selects the
+`BASELINE` lane automatically on unprivileged hosts lacking `CAP_CHECKPOINT_RESTORE`,
+and `scripts/hooks/pre-commit` runs host `BASELINE` plus the rootful Docker
+`CONFINED` lane when needed. Both lanes must pass before commit. An explicit
+Gradle `-PmazewallKernelLane` (`ALL`, `BASELINE`, or `CONFINED`) overrides the host
+probe. Select owning-module integration tasks for focused iteration, or use
 `./scripts/run_containerized_tests.sh kernelCheck` as the containerized test runner;
 equivalent test commands are alternatives, not additional gates after a successful
 full build. The container runner requires a usable configured Podman or Docker
@@ -785,11 +505,11 @@ gate, never as passing coverage. Documentation-only changes require reference/li
 `git diff --check`, and backlog validation; executable or build-wiring changes
 require their focused tests and final build.
 
-After a split build, find Enforcer's baseline XML and binary results in
+Find Enforcer's baseline XML and binary results in
 `enforcer/build/test-results/integrationTest` and its HTML report in
 `enforcer/build/reports/tests/integrationTest`. The confined lane uses
-`integrationTestConfined` under the same two parent directories. The confined
-runner also retains the validated XML in its receipt.
+`enforcer/build/test-results/confinedIntegrationTest` and retains validated XML
+in its runner receipt.
 
 The runner requests an init/reaper
 so observed orphan descendants are actually reaped. Without it, fresh supervised tests
