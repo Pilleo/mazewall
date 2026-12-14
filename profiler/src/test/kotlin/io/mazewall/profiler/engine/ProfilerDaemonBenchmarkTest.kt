@@ -95,17 +95,20 @@ class ProfilerDaemonBenchmarkTest {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
         }
 
-        context(arena: Arena) override fun sendTraceEvent(
+        context(arena: Arena)
+        override fun sendTraceEvent(
             socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
             event: SyscallEvent<SyscallEventState.Resolved>,
         ) {}
 
-        context(arena: Arena) override fun sendSeccompContinue(
+        context(arena: Arena)
+        override fun sendSeccompContinue(
             session: HandshakeSession.Success,
             resp: MemorySegment,
         ): io.mazewall.profiler.ffi.SeccompReplyResult = io.mazewall.profiler.ffi.SeccompReplyResult.SENT
 
-        context(arena: Arena) override fun sendSeccompError(
+        context(arena: Arena)
+        override fun sendSeccompError(
             session: HandshakeSession.Failed,
             resp: MemorySegment,
             errorNr: Int,
@@ -174,13 +177,15 @@ class ProfilerDaemonBenchmarkTest {
     }
 
     private class BenchmarkReader : ProfilerMemoryReader {
-        context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+        context(arena: io.mazewall.ffi.memory.NativeArena)
+        override fun readStringFromProcess(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
         ): String? = "/tmp/test.txt"
 
-        context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+        context(arena: io.mazewall.ffi.memory.NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? = "/proc/1/cwd"

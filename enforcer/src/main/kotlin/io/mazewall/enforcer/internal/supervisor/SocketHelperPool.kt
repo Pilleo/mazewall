@@ -502,7 +502,7 @@ internal class SocketHelperPool(
             val selected = work as? Work.Confined ?: error("Not a confined slot")
             val attempt = synchronized(gate) {
                 val current = reaping
-                if (finished.count == 0L || current != null && (!retry || current.count != 0L)) return
+                if (finished.count == 0L || (current != null && (!retry || current.count != 0L))) return
                 CountDownLatch(1).also {
                     reaping = it
                     retirementFailure = null

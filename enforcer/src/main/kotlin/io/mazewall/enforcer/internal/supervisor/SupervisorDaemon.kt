@@ -40,7 +40,7 @@ internal object SupervisorDaemon {
     }
 
     internal fun provisioning(args: Array<String>): PoolProvisioning {
-        require(args.size == 1 || args.size == 2 && args[1] == "--confined-read-v1") { "Usage: SupervisorDaemon <socket_path> [--confined-read-v1]" }
+        require(args.size == 1 || (args.size == 2 && args[1] == "--confined-read-v1")) { "Usage: SupervisorDaemon <socket_path> [--confined-read-v1]" }
         require(args[0].isNotEmpty()) { "Supervisor socket path is empty" }
         return if (args.size == 1) PoolProvisioning.Legacy else PoolProvisioning.PrestartedConfined
     }

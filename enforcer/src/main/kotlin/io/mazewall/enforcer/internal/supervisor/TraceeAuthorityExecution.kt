@@ -29,7 +29,8 @@ internal class TraceeAuthorityExecution(
     private var execPreparationErrno: Int? = null
     private val arguments: SyscallArguments get() = checkNotNull(capturedArguments)
 
-    context(arena: NativeArena) fun prepare(): TraceeAuthoritySnapshot {
+    context(arena: NativeArena)
+    fun prepare(): TraceeAuthoritySnapshot {
         capturedArguments = SupervisorArgumentExtractor.extract(
             notification.nr,
             Tid(notification.pid),
@@ -55,7 +56,8 @@ internal class TraceeAuthorityExecution(
     }
 
     /** Parent-stack authorization is independent of pathname readability; execution is not. */
-    context(arena: NativeArena) private fun readPath(address: Long): String? =
+    context(arena: NativeArena)
+    private fun readPath(address: Long): String? =
         try {
             authority.readPath(address)
         } catch (failure: TraceeAuthorityFailure) {
@@ -64,7 +66,8 @@ internal class TraceeAuthorityExecution(
             null
         }
 
-    context(arena: NativeArena) private fun resolve(path: String): Path? {
+    context(arena: NativeArena)
+    private fun resolve(path: String): Path? {
         val directory = authority.directory(arguments.dirfd, path.startsWith('/'))
         val base = Path.of("/proc/self/fd/${directory.handle.value}").toRealPath()
         val candidate = base.resolve(if (path.startsWith('/')) path.trimStart('/') else path)
@@ -77,7 +80,8 @@ internal class TraceeAuthorityExecution(
         }
     }
 
-    context(arena: NativeArena) fun execute(decision: TraceeAuthorityDecision): SupervisorReplyEffect =
+    context(arena: NativeArena)
+    fun execute(decision: TraceeAuthorityDecision): SupervisorReplyEffect =
         when (val route = decision.route) {
         is SupervisorRoute.Abort -> SupervisorReplyEffect.Error(route.errno)
         SupervisorRoute.Continue ->
@@ -93,7 +97,8 @@ internal class TraceeAuthorityExecution(
         SupervisorRoute.SecureExec -> if (kind is SupervisedKind.Exec) secureExec(decision.path) else SupervisorReplyEffect.Error()
     }
 
-    context(arena: NativeArena) private fun inject(): SupervisorReplyEffect =
+    context(arena: NativeArena)
+    private fun inject(): SupervisorReplyEffect =
         when (val plan = SupervisorInjectionPlan.create(notification.nr, arch, notification.args, arguments)) {
         is SupervisorInjectionPlan.Deny -> SupervisorReplyEffect.Error(plan.errno)
         is SupervisorInjectionPlan.Open -> {
@@ -113,7 +118,8 @@ internal class TraceeAuthorityExecution(
         SupervisorInjectionPlan.Accept -> accept()
     }
 
-    context(arena: NativeArena) private fun accept(): SupervisorReplyEffect {
+    context(arena: NativeArena)
+    private fun accept(): SupervisorReplyEffect {
         // process_vm_writev has no pidfd variant. /proc/mem instead forces writes through
         // read-only mappings, changing accept's EFAULT semantics. Do neither implicitly.
         if (notification.args[1] != 0L) {
@@ -132,7 +138,8 @@ internal class TraceeAuthorityExecution(
         }
     }
 
-    context(arena: NativeArena) private fun secureExec(jvmPath: String?): SupervisorReplyEffect {
+    context(arena: NativeArena)
+    private fun secureExec(jvmPath: String?): SupervisorReplyEffect {
         val args = notification.args
         val request = SecureExecRequest(Tid(notification.pid), args[if (notification.nr == arch.execve) 1 else 2], args[if (notification.nr == arch.execve) 2 else 3], arch.execveat.toLong())
         execPreparationErrno?.let { errno ->
@@ -141,7 +148,8 @@ internal class TraceeAuthorityExecution(
         return captureExecutable(request, jvmPath)
     }
 
-    context(arena: NativeArena) private fun captureExecutable(
+    context(arena: NativeArena)
+    private fun captureExecutable(
         request: SecureExecRequest,
         jvmPath: String?,
     ): SupervisorReplyEffect {
@@ -162,7 +170,8 @@ internal class TraceeAuthorityExecution(
         return SupervisorReplyEffect.SecureExecAndReply(request, target, nul)
     }
 
-    context(arena: NativeArena) private fun openAt(
+    context(arena: NativeArena)
+    private fun openAt(
         path: String,
         flags: Long,
         mode: Long,

@@ -17,7 +17,7 @@ configure<KtlintExtension> {
     }
 }
 
-/**
+/*
  * Non-published aggregate for the broker runtime, code generator, and isolated
  * worker. Child project dependencies retain the broker/worker classpath boundary.
  */

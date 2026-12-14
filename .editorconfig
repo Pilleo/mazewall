@@ -20,6 +20,9 @@ ktlint_standard_string-template-indent = disabled
 ktlint_standard_function-expression-body = disabled
 ktlint_standard_multiline-expression-wrapping = disabled
 ktlint_standard_context-receiver-list-wrapping = disabled
+ktlint_standard_context-parameter-list-wrapping = disabled
+ktlint_standard_when-entry-bracing = disabled
+ktlint_standard_blank-line-between-when-conditions = disabled
 ktlint_standard_backing-property-naming = disabled
 ktlint_standard_class-naming = disabled
 

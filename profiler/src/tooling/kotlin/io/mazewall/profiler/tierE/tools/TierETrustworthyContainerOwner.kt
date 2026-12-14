@@ -115,7 +115,7 @@ public class TierETrustworthyContainerOwner(
                 put("volume", volume)
                 put("runner_retained", runnerCreated && !runnerRemoved)
                 put("volume_retained", volumeCreated)
-                put("resource_state", if (volumeCreated || runnerCreated && !runnerRemoved) "RETAINED_FOR_RECOVERY" else "NO_LIVE_RESOURCE")
+                put("resource_state", if (volumeCreated || (runnerCreated && !runnerRemoved)) "RETAINED_FOR_RECOVERY" else "NO_LIVE_RESOURCE")
                 put("reason", reason)
                 put("policy_eligibility", false)
             }.toString() +

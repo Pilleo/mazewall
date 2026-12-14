@@ -20,7 +20,8 @@ internal class SupervisorRoutePreparation(
     private val memory: TraceeMemoryReader = SupervisorProcessMemoryReader,
     private val parentPid: (Int) -> Int = ProcFsInspector::getPpid,
 ) {
-    context(arena: NativeArena) fun prepare(
+    context(arena: NativeArena)
+    fun prepare(
         notification: SeccompNotification,
         response: ManagedSegment,
     ): PreparedSupervisorRoute {
@@ -44,7 +45,8 @@ internal class SupervisorRoutePreparation(
         )
     }
 
-    context(arena: NativeArena) private fun readPath(
+    context(arena: NativeArena)
+    private fun readPath(
         tid: Tid,
         address: Long,
     ): String? =

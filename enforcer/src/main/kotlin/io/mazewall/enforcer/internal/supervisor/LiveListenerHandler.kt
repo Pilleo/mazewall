@@ -24,7 +24,8 @@ internal class LiveListenerHandler(
     private val native: NativeEngine? = null,
     private val admission: ConfinedHelperControl.LiveAdmission? = null,
 ) : SeccompNotifHandler {
-    context(arena: NativeArena) override fun beginNotification(
+    context(arena: NativeArena)
+    override fun beginNotification(
         notif: ManagedSegment,
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -40,7 +41,8 @@ internal class LiveListenerHandler(
         }
         val id = notification.id
         return object : NotificationWork {
-            context(arena: NativeArena) override fun poll(): NotificationProgress =
+            context(arena: NativeArena)
+            override fun poll(): NotificationProgress =
                 NotificationProgress.Ready(
                     {
                         when (val result = replies.execute(SupervisorReplyEffect.Error(), SupervisorReplyContext(id, resp))) {
@@ -74,7 +76,8 @@ private class LiveNotificationWork(
     private var failure: Throwable? = null
     private var observation: LiveObservation? = null
 
-    context(arena: NativeArena) override fun poll(): NotificationProgress {
+    context(arena: NativeArena)
+    override fun poll(): NotificationProgress {
         check(!finished)
         val cleanup = SocketCleanup()
         var progress: NotificationProgress? = null
@@ -90,7 +93,8 @@ private class LiveNotificationWork(
         return checkNotNull(progress)
     }
 
-    context(arena: NativeArena) private fun advance(): NotificationProgress {
+    context(arena: NativeArena)
+    private fun advance(): NotificationProgress {
         val current = exchange
         if (current == null) {
             val bytes = LiveObservationProtocol.request(notification, serial, ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) })
@@ -111,7 +115,8 @@ private class LiveNotificationWork(
         }
     }
 
-    context(arena: NativeArena) private fun terminal(result: NotifResult): NotificationProgress =
+    context(arena: NativeArena)
+    private fun terminal(result: NotifResult): NotificationProgress =
         NotificationProgress.Ready(
             {
                 when (val outcome = replies.execute(SupervisorReplyEffect.Error(), SupervisorReplyContext(notification.id, response))) {

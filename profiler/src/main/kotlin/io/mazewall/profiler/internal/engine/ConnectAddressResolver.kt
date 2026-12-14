@@ -9,7 +9,8 @@ import io.mazewall.profiler.internal.SockaddrDecoder
 internal class ConnectAddressResolver(
     private val memory: ProfilerMemoryReader,
 ) {
-    context(arena: NativeArena) fun resolve(
+    context(arena: NativeArena)
+    fun resolve(
         tid: Tid,
         name: String,
         args: List<Long>,
@@ -24,7 +25,8 @@ internal class ConnectAddressResolver(
         return inspect(tid, address, length)
     }
 
-    context(arena: NativeArena) private fun inspect(
+    context(arena: NativeArena)
+    private fun inspect(
         tid: Tid,
         address: Long,
         length: Int,

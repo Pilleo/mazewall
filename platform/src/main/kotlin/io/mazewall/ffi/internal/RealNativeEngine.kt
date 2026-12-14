@@ -898,7 +898,8 @@ internal object RealNativeMemory : NativeMemory {
         return SyscallInvoker.write(WRITE, fd.value, buf.native, count)
     }
 
-    context(arena: NativeArena) override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
+    context(arena: NativeArena)
+    override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
 }
 
 internal object RealNativeHelper {

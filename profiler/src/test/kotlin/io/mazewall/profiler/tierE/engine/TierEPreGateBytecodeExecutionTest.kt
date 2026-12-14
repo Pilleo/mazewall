@@ -556,7 +556,7 @@ class TierEPreGateBytecodeExecutionTest {
                         2 -> {
                             val map = (registers[1] as Value.Map).index
                             val key = stack[(registers[2] as Value.Address).offset]?.toInt()
-                            check(key == 42 && (map == 11 || rawProgram && map == 7))
+                            check(key == 42 && (map == 11 || (rawProgram && map == 7)))
                             if (!witnessInsertFails) witnessInserted = true
                             Value.Number(if (witnessInsertFails) -12 else 0)
                         }
@@ -610,17 +610,19 @@ class TierEPreGateBytecodeExecutionTest {
                                 11 -> witness
                                 else -> null
                             }
-                            val actual = if (map == 11 || rawProgram && map == 7 && key == 42) {
+                            val actual = if (map == 11 || (rawProgram && map == 7 && key == 42)) {
                                 witness.takeIf { witnessInserted }
                             } else {
                                 cell
                             }
                              if (actual == null ||
                                  boundaryMissingMap == (map to key) ||
-                                 boundarySecondLookupMissing &&
+                                 (
+                                     boundarySecondLookupMissing &&
                                      boundaryMarker &&
                                      map == 2 &&
-                                 sessionLookups == 2
+                                     sessionLookups == 2
+                                 )
                              ) {
                                      Value.Number(0)
                                  } else {
@@ -649,7 +651,7 @@ class TierEPreGateBytecodeExecutionTest {
                             else -> error("unsupported atomic at $pc")
                         }
                         if (boundaryMode && !boundaryMarker && entry.map == 5) {
-                            check(boundaryControl[5] != 0L || boundaryRows.single()[0].toInt() == 3 && boundaryRows.single()[12].toInt() == 29) { "active metric preceded diagnostic checkpoint" }
+                            check(boundaryControl[5] != 0L || (boundaryRows.single()[0].toInt() == 3 && boundaryRows.single()[12].toInt() == 29)) { "active metric preceded diagnostic checkpoint" }
                             return
                         }
                     }

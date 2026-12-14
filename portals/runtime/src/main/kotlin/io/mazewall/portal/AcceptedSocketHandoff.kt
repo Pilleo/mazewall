@@ -48,7 +48,7 @@ internal class AcceptedSocketHandoff(
     }
 
     val fullyRetired: Boolean
-        get() = synchronized(this) { state == State.Claimed || state == State.Cancelled && producerDone && descriptor == null }
+        get() = synchronized(this) { state == State.Claimed || (state == State.Cancelled && producerDone && descriptor == null) }
 
     private fun retirePending(): Boolean {
         val pending = synchronized(this) {

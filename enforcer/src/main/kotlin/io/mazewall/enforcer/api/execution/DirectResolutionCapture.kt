@@ -243,7 +243,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     fun validate(result: PreparedOperationResources) {
         val data = synchronized(gate) {
-            check((phase == Phase.RETAINED && !retirementRequested || phase == Phase.CLAIMED && !runtimeRetirementReserved) && associated === result)
+            check(((phase == Phase.RETAINED && !retirementRequested) || (phase == Phase.CLAIMED && !runtimeRetirementReserved)) && associated === result)
             validators++
             checkNotNull(captured)
         }
@@ -578,7 +578,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         failure: Throwable,
     ): Error? {
         val fatal = failure as? Error
-        val primary = if (previous == null || fatal != null && previous !is Error) failure else previous
+        val primary = if (previous == null || (fatal != null && previous !is Error)) failure else previous
         var deliverFatal: Error? = null
         synchronized(gate) {
             history = primary

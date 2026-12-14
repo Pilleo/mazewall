@@ -25,7 +25,8 @@ internal enum class SeccompStreamEnd { PRODUCER_EXIT, PASS_THROUGH }
 internal interface SeccompNotifHandler {
     public fun endStream(reason: SeccompStreamEnd) = Unit
 
-    context(arena: NativeArena) public fun beginNotification(
+    context(arena: NativeArena)
+    public fun beginNotification(
         notif: ManagedSegment,
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

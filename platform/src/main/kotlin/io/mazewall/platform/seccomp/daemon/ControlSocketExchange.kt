@@ -63,7 +63,8 @@ internal class ControlSocketExchange(
     }
 
     /** SUPPRESSION-RATIONALE: Null means Await; each partial transfer yields immediately to preserve one I/O attempt per poll. */
-    context(arena: NativeArena) public fun poll(): ByteArray? {
+    context(arena: NativeArena)
+    public fun poll(): ByteArray? {
         if (deadline.isExpired(nanoTime())) throw ControlSocketFailure(NativeConstants.ETIMEDOUT)
         val event = if (sent < request.size) NativeConstants.POLLOUT else NativeConstants.POLLIN
         if (!ready(event)) return null
@@ -83,7 +84,8 @@ internal class ControlSocketExchange(
         return if (received >= minimumResponseSize) response.copyOf(received) else null
     }
 
-    context(arena: NativeArena) private fun ready(event: Short): Boolean {
+    context(arena: NativeArena)
+    private fun ready(event: Short): Boolean {
         val pollFd = PollFdSegment.of(arena.allocate(io.mazewall.ffi.Layouts.POLLFD))
         pollFd.setFd(socket.value)
         pollFd.setEvents(event)

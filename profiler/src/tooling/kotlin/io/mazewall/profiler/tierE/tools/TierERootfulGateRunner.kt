@@ -112,7 +112,7 @@ public object TierERootfulGateRunner {
         expectedImageId: String? = null,
     ) {
         require(endpoint.resolvedUri?.startsWith("unix://") == true) { "Tier E rootful gate requires a local engine" }
-        require(cpuSet == null || cpuSet.matches(Regex("[0-9]+,[0-9]+")) && cpuSet.split(',').distinct().size == 2) {
+        require(cpuSet == null || (cpuSet.matches(Regex("[0-9]+,[0-9]+")) && cpuSet.split(',').distinct().size == 2)) {
             "Rootful gate requires distinct CPU IDs"
         }
         cpuSet?.let { TierEAllowedCpuVerifier.requireAvailable(it) }

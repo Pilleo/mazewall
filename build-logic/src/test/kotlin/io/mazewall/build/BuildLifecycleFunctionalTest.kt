@@ -22,7 +22,7 @@ class BuildLifecycleFunctionalTest {
                 versionCatalogs {
                     create("libs") {
                         version("jacoco", "0.8.16")
-                        version("ktlintEngine", "1.7.0")
+                        version("ktlintEngine", "2.0.0")
                     }
                 }
             }

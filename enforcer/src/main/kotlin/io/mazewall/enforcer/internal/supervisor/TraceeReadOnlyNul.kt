@@ -12,7 +12,8 @@ import java.io.File
 internal object TraceeReadOnlyNul {
     private val MAP_LINE = Regex("""^([0-9a-fA-F]+)-([0-9a-fA-F]+)\s+(r[w-][x-])p\s+""")
 
-    context(arena: NativeArena) fun find(tid: Tid): Long? =
+    context(arena: NativeArena)
+    fun find(tid: Tid): Long? =
         readMaps(tid)?.firstNotNullOfOrNull { line ->
             readOnlyExecutableMapping(line)?.let { mapping -> firstNulAddress(tid, mapping) }
         }
@@ -36,7 +37,8 @@ internal object TraceeReadOnlyNul {
         return TraceeMapping(start, end).takeIf { it.end > it.start }
     }
 
-    context(arena: NativeArena) private fun firstNulAddress(
+    context(arena: NativeArena)
+    private fun firstNulAddress(
         tid: Tid,
         mapping: TraceeMapping,
     ): Long? {

@@ -320,7 +320,7 @@ internal fun decodeBoundaryDiagnostics(bytes: ByteArray): BoundaryDiagnosticSnap
 
 private fun decodeBoundaryRecord(b: ByteBuffer): BoundaryDiagnosticRecord {
         val commit = b.int.also { value -> require(value in listOf(0, 1, BoundaryLayout.TERMINAL_COMMIT)) { "invalid MZBD commit" } }
-        val plane = b.int.also { value -> require(value in 1..2 || commit == 0 && value == 0) { "invalid MZBD plane" } }
+        val plane = b.int.also { value -> require(value in 1..2 || (commit == 0 && value == 0)) { "invalid MZBD plane" } }
         val ktime = b.long.toULong()
         val pidTgid = b.long.toULong()
         val raw = b.long.toULong()

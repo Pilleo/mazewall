@@ -7,10 +7,6 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.fill
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.native.NativeEngine
@@ -73,7 +69,8 @@ internal class SupervisorSessionHandler internal constructor(
     private val terminated = AtomicBoolean(false)
     private val replyGate = Any()
 
-    context(arena: NativeArena) override fun beginNotification(
+    context(arena: NativeArena)
+    override fun beginNotification(
         notif: ManagedSegment,
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -107,7 +104,8 @@ internal class SupervisorSessionHandler internal constructor(
             }
         }
 
-    context(arena: NativeArena) private fun interpret(
+    context(arena: NativeArena)
+    private fun interpret(
         transition: SupervisorSessionTransition,
         context: SupervisorRouteContext,
     ): Boolean =
@@ -130,7 +128,8 @@ internal class SupervisorSessionHandler internal constructor(
             SupervisorSessionEffect.ResolvePath, null -> false
         }
 
-    context(arena: NativeArena) internal fun readAndHandleJvmResponse(
+    context(arena: NativeArena)
+    internal fun readAndHandleJvmResponse(
         context: SupervisorRouteContext,
         state: SupervisorSessionState = SupervisorSessionState.AwaitingJvmVerdict,
     ): Boolean =
@@ -155,7 +154,8 @@ internal class SupervisorSessionHandler internal constructor(
             }
         }
 
-    context(arena: NativeArena) private fun failClosed(
+    context(arena: NativeArena)
+    private fun failClosed(
         context: SupervisorRouteContext,
         state: SupervisorSessionState,
         event: SupervisorSessionEvent,
@@ -172,7 +172,8 @@ internal class SupervisorSessionHandler internal constructor(
         return false
     }
 
-    context(arena: NativeArena) private fun completeRoute(
+    context(arena: NativeArena)
+    private fun completeRoute(
         result: CompletableFuture<SupervisorReplyEffect>,
         context: SupervisorRouteContext,
     ): Boolean {
@@ -215,7 +216,8 @@ internal class SupervisorSessionHandler internal constructor(
         return completion.getNow(true)
     }
 
-    context(arena: NativeArena) private fun finish(
+    context(arena: NativeArena)
+    private fun finish(
         effect: SupervisorReplyEffect,
         context: SupervisorReplyContext,
     ): Boolean =
@@ -282,7 +284,8 @@ internal class SupervisorSessionHandler internal constructor(
 
     override fun close() = recycle()
 
-    context(arena: NativeArena) fun handleActiveListener(
+    context(arena: NativeArena)
+    fun handleActiveListener(
         pollFds: ManagedSegment,
         notif: ManagedSegment,
         resp: ManagedSegment,

@@ -392,7 +392,8 @@ class TraceeAuthorityReactorTest {
         }
     }
 
-    context(arena: NativeArena) private fun pollUntilReady(work: io.mazewall.platform.seccomp.daemon.NotificationWork): NotificationProgress.Ready {
+    context(arena: NativeArena)
+    private fun pollUntilReady(work: io.mazewall.platform.seccomp.daemon.NotificationWork): NotificationProgress.Ready {
         var ready: NotificationProgress.Ready? = null
         awaitCondition(
             description = "NotificationWork reaches Ready",

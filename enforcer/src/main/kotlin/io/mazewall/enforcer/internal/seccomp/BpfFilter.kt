@@ -156,7 +156,7 @@ internal object BpfFilter {
                     SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, is SeccompAction.ACT_ERRNO -> true
                     SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY, SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE -> false
                 }
-                if (existing == SeccompAction.ACT_ALLOW || existing == null && (profilingMode || !inheritedDenial)) {
+                if (existing == SeccompAction.ACT_ALLOW || (existing == null && (profilingMode || !inheritedDenial))) {
                     effectiveSyscallActions[nr] = SeccompAction.ACT_NOTIFY
                 }
             }

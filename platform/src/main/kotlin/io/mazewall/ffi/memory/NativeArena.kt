@@ -41,7 +41,8 @@ internal class NativeArena internal constructor(
     }
 }
 
-context(arena: NativeArena) internal fun openPath(
+context(arena: NativeArena)
+internal fun openPath(
     path: String,
     flags: io.mazewall.platform.lifecycle.OpenFlags,
     native: io.mazewall.platform.native.NativeEngine = io.mazewall.platform.native.LinuxNative
@@ -52,7 +53,8 @@ context(arena: NativeArena) internal fun openPath(
         .open(segment, flags)
 }
 
-context(arena: NativeArena) internal fun allocateBpfProgram(filters: List<io.mazewall.seccomp.BpfInstruction>): ManagedSegment {
+context(arena: NativeArena)
+internal fun allocateBpfProgram(filters: List<io.mazewall.seccomp.BpfInstruction>): ManagedSegment {
     return io.mazewall.platform.native.LinuxNative.memory
         .newSockFProg(filters)
 }

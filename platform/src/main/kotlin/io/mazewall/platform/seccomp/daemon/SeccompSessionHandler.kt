@@ -169,7 +169,8 @@ internal class SeccompSessionHandler(
     }
 
     @Suppress("UseCheckOrError")
-    context(arena: NativeArena) public fun handleActiveListener(pollFds: ManagedSegment): LoopAction {
+    context(arena: NativeArena)
+    public fun handleActiveListener(pollFds: ManagedSegment): LoopAction {
         NotificationLivenessMetrics.counters.reactorPoll()
         if (isTerminated) {
             return LoopAction.Break
@@ -228,7 +229,8 @@ internal class SeccompSessionHandler(
             try {
                 if (isPassThrough) {
                     current.work = object : NotificationWork {
-                        context(arena: NativeArena) override fun poll(): NotificationProgress =
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress =
                             NotificationProgress.Ready({
                             UserNotifReply.encodeContinue(resp, current.id)
                             UserNotifReply.send(engine.raw, listenerFd, resp)
@@ -277,7 +279,8 @@ internal class SeccompSessionHandler(
     }
 
     // SUPPRESSION-RATIONALE: Terminal claim, timeout and Await paths must return independently so a notification cannot reach a second reply branch.
-    context(arena: NativeArena) private fun advancePending(pollFds: ManagedSegment): LoopAction {
+    context(arena: NativeArena)
+    private fun advancePending(pollFds: ManagedSegment): LoopAction {
         val current = checkNotNull(pending)
         observePending(current)
         if (current.deadline.isExpired(nanoTime())) return denyAndTerminate(current, expired = true)

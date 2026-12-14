@@ -10,7 +10,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
     /** Resolve the native adapters at operation start so engine replacement cannot leave a stale delegate. */
     private fun reader(): TraceeMemoryReader = TraceeMemoryReader.real()
 
-    context(arena: NativeArena) public override fun readString(
+    context(arena: NativeArena)
+    public override fun readString(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int,
@@ -24,7 +25,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
         }
     }
 
-    context(arena: NativeArena) public override fun readBytes(
+    context(arena: NativeArena)
+    public override fun readBytes(
         tid: Tid,
         remoteAddr: Long,
         len: Int,
@@ -35,7 +37,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
             throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
         }
 
-    context(arena: NativeArena) public override fun resolveLink(
+    context(arena: NativeArena)
+    public override fun resolveLink(
         tid: Tid,
         link: String,
     ): String? =

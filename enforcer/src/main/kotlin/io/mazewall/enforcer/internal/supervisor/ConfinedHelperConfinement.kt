@@ -92,7 +92,8 @@ internal class ConfinedHelperConfinement(
         sealed = true
     }
 
-    context(arena: NativeArena) private fun addRules(
+    context(arena: NativeArena)
+    private fun addRules(
         rules: LandlockRuleset<RulesetState.Building>,
         manifest: ConfinedManifest,
     ) {

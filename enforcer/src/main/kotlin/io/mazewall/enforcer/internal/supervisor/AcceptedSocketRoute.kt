@@ -19,7 +19,8 @@ internal data class AcceptRequest(
 
 /** Copies only bounded peer bytes and reports failed tracee writes to the reply interpreter. */
 internal class SupervisorPeerAddress {
-    context(arena: NativeArena) fun copy(
+    context(arena: NativeArena)
+    fun copy(
         request: AcceptRequest,
         address: ManagedSegment,
         actualLength: Int,
@@ -33,7 +34,8 @@ internal class SupervisorPeerAddress {
         return copyLength >= 0 && copyBytes(request, address, actualLength, copyLength)
     }
 
-    context(arena: NativeArena) private fun copyBytes(
+    context(arena: NativeArena)
+    private fun copyBytes(
         request: AcceptRequest,
         address: ManagedSegment,
         actualLength: Int,

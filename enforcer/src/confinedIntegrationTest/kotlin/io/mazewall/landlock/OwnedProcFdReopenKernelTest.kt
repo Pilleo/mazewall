@@ -557,7 +557,8 @@ class OwnedProcFdReopenKernelTest {
         return failure
     }
 
-    context(arena: NativeArena) private fun addRule(
+    context(arena: NativeArena)
+    private fun addRule(
         rules: LandlockRuleset<RulesetState.Building>,
         path: PreparedPath,
         mask: Long,

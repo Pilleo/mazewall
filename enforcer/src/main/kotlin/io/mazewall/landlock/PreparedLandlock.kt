@@ -152,7 +152,8 @@ internal class PreparedLandlock private constructor(
         resources.validate()
     }
 
-    context(arena: NativeArena) private fun addDirectGrants() {
+    context(arena: NativeArena)
+    private fun addDirectGrants() {
         val runtime = checkNotNull(directRuntime)
         val permit = checkNotNull(directPermit)
         val operation = checkNotNull(claimedOperation)
@@ -337,7 +338,8 @@ internal class PreparedLandlock private constructor(
             return retained
         }
 
-        context(arena: NativeArena) private fun addGrants(
+        context(arena: NativeArena)
+        private fun addGrants(
             ruleset: LandlockRuleset<RulesetState.Building>,
             resources: PreparedResourceSet,
             abi: Int,

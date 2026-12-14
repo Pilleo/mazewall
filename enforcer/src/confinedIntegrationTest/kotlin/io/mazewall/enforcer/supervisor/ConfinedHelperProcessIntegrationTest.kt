@@ -190,7 +190,7 @@ class ConfinedHelperProcessIntegrationTest {
             require(inode != null) { "Invalid child maps row" }
             val path = fields.getOrNull(5)?.takeUnless { it.isEmpty() || it.all { char -> char == ' ' } }
             require(path != null || inode == 0uL) { "Unidentified child mapping" }
-            require(path == null || path.startsWith('/') || path.startsWith('[') && path.endsWith(']')) { "Invalid child mapping" }
+            require(path == null || path.startsWith('/') || (path.startsWith('[') && path.endsWith(']'))) { "Invalid child mapping" }
             require(path == null || !path.endsWith(" (deleted)")) { "Deleted child mapping" }
             require(path == null || '\\' !in path) { "Ambiguous child mapping" }
             path?.takeIf { it.startsWith('/') }
@@ -323,7 +323,7 @@ class ConfinedHelperProcessIntegrationTest {
             val fields = row.split(Regex(" +"), limit = 6)
             fields
                 .getOrNull(5)
-                ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || fields[1][1] != 'w' && fields[1].endsWith('s')) }
+                ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || (fields[1][1] != 'w' && fields[1].endsWith('s'))) }
                 ?.let(Path::of)
                 ?.takeIf(Files::isRegularFile)
         }
@@ -697,7 +697,7 @@ class ConfinedHelperProcessIntegrationTest {
                             iov.setIovLen(size)
                         }
                     }
-                    if (case == Case.MissingComplete && tag == 0x43 || case == Case.MissingExpected && tag == 0x57 || case == Case.MissingReceived && tag == 0x58) {
+                    if ((case == Case.MissingComplete && tag == 0x43) || (case == Case.MissingExpected && tag == 0x57) || (case == Case.MissingReceived && tag == 0x58)) {
                         injected = true
                         return LinuxNative.SyscallResult.Success(size)
                     }

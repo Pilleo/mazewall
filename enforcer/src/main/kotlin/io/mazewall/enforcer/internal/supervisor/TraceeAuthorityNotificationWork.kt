@@ -56,7 +56,8 @@ internal class TraceeAuthorityNotificationWork(
     private var phase: Phase = Phase.AwaitingSnapshot(session.submitAuthority(job))
 
     // SUPPRESSION-RATIONALE: This bounded interpreter explicitly yields at helper, verdict and exec stages; each terminal branch transfers exactly one owned effect.
-    context(arena: NativeArena) override fun poll(): NotificationProgress =
+    context(arena: NativeArena)
+    override fun poll(): NotificationProgress =
         when (val current = phase) {
             is Phase.AwaitingSnapshot -> pollSnapshot(current)
             is Phase.AwaitingVerdict -> pollVerdict(current)
@@ -66,7 +67,8 @@ internal class TraceeAuthorityNotificationWork(
                 error("TraceeAuthorityNotificationWork polled in ${current::class.simpleName} phase")
         }
 
-    context(arena: NativeArena) private fun pollSnapshot(current: Phase.AwaitingSnapshot): NotificationProgress {
+    context(arena: NativeArena)
+    private fun pollSnapshot(current: Phase.AwaitingSnapshot): NotificationProgress {
         if (!job.prepared.isDone) return NotificationProgress.Await
         val snapshot = job.prepared.join()
         if (!valid()) {
@@ -85,7 +87,8 @@ internal class TraceeAuthorityNotificationWork(
         return NotificationProgress.Await
     }
 
-    context(arena: NativeArena) private fun pollVerdict(current: Phase.AwaitingVerdict): NotificationProgress {
+    context(arena: NativeArena)
+    private fun pollVerdict(current: Phase.AwaitingVerdict): NotificationProgress {
         val bytes = current.transport.poll() ?: return NotificationProgress.Await
         if (!valid()) {
             disposeWhenDone(current.pending)
@@ -104,7 +107,8 @@ internal class TraceeAuthorityNotificationWork(
         }
     }
 
-    context(arena: NativeArena) private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
+    context(arena: NativeArena)
+    private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
         if (!current.pending.isDone) return NotificationProgress.Await
         val result = current.pending.join()
         if (!valid()) {
@@ -129,7 +133,8 @@ internal class TraceeAuthorityNotificationWork(
         }
     }
 
-    context(arena: NativeArena) private fun terminal(
+    context(arena: NativeArena)
+    private fun terminal(
         effect: SupervisorReplyEffect,
         result: NotifResult = NotifResult.HANDLED,
     ): NotificationProgress {

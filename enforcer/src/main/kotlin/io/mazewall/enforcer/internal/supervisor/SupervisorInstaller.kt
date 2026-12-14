@@ -449,7 +449,7 @@ internal class ConfinedHelperSession(
         val acquired = result.getFdOrThrow("acquire parent helper control socket", FileDescriptorRole.UnixSocket)
         socket = acquired
         val connected = ConfinedHelperChannel(native, acquired, {
-            Thread.currentThread().isInterrupted || !cleanup && phase != Phase.Stopped && (stopping.get() || cancelled())
+            Thread.currentThread().isInterrupted || (!cleanup && phase != Phase.Stopped && (stopping.get() || cancelled()))
         }, context.daemonProcess::isAlive)
         channel = connected
         connected.connect(context.socketPath, deadline)

@@ -306,7 +306,7 @@ internal class ConfinedHelperChannel(
             if (count == null || count == 0L) return@use false
             val returned = poll.getRevents().toInt()
             val readableHangup = events == NativeConstants.POLLIN && returned and NativeConstants.POLLIN.toInt() != 0
-            if (count != 1L || returned and (POLL_ERROR or POLL_INVALID) != 0 || returned and POLL_HANGUP != 0 && !readableHangup) throw IOException("Helper channel poll failed")
+            if (count != 1L || returned and (POLL_ERROR or POLL_INVALID) != 0 || (returned and POLL_HANGUP != 0 && !readableHangup)) throw IOException("Helper channel poll failed")
             true
         }
 

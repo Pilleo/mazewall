@@ -3014,7 +3014,7 @@ internal fun matchesManagedPath(
 ): Boolean =
     record is LegacyAcquisition &&
         record.matchesCapture(runtime, key, capture, native, cleanup) &&
-        (slot == null || capture is io.mazewall.enforcer.internal.execution.PreparedResourceSet.ManagedCapture && capture.permitsSlot(slot, cleanup))
+        (slot == null || (capture is io.mazewall.enforcer.internal.execution.PreparedResourceSet.ManagedCapture && capture.permitsSlot(slot, cleanup)))
 
 private class LegacyAcquisition(
     private val runtime: ManagedRuntime,
@@ -3287,7 +3287,7 @@ private class LegacyAcquisition(
         when {
             !control.canReserve(this, key, epoch, permit) -> null
             existing != null && !existing.isDone -> existing to false
-            (rulesetStep == Step.NOT_ATTEMPTED || rulesetStep == Step.COMPLETE && resourcesStep == Step.NOT_ATTEMPTED) &&
+            (rulesetStep == Step.NOT_ATTEMPTED || (rulesetStep == Step.COMPLETE && resourcesStep == Step.NOT_ATTEMPTED)) &&
                 !manager.isShutdown &&
                 sweepEpoch != epoch -> {
                 val task = FutureTask { cleanup() }
@@ -3331,7 +3331,7 @@ private class LegacyAcquisition(
         control.isCurrent(this, key) &&
             rulesetStep != Step.NOT_ATTEMPTED &&
             rulesetStep != Step.IN_FLIGHT &&
-            (rulesetStep == Step.UNKNOWN || resourcesStep != Step.NOT_ATTEMPTED && resourcesStep != Step.IN_FLIGHT)
+            (rulesetStep == Step.UNKNOWN || (resourcesStep != Step.NOT_ATTEMPTED && resourcesStep != Step.IN_FLIGHT))
     }
 
     private fun reserveCleanup(ruleset: Boolean): Boolean =

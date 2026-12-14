@@ -298,7 +298,7 @@ internal class HelperSecurityObservation(
             when (fd) {
                 0, 1 -> check(Files.isSameFile(path, Path.of("/dev/null")) && flags and ACCESS_MODE_MASK == fd.toLong()) { "Unexpected helper standard stream" }
                 STDERR_FD -> check(flags and ACCESS_MODE_MASK == 1L) { "Helper stderr is not write-only" }
-                else -> check(attributes.isRegularFile && attributes.fileKey().toString() in runtime && flags and ACCESS_MODE_MASK == 0L || isRuntimeEntropy(path, flags)) {
+                else -> check((attributes.isRegularFile && attributes.fileKey().toString() in runtime && flags and ACCESS_MODE_MASK == 0L) || isRuntimeEntropy(path, flags)) {
                     "Unaccounted helper descriptor fd=$fd target=${Files.readSymbolicLink(path)}"
                 }
             }
@@ -530,7 +530,7 @@ internal class HelperSecurityObservation(
                 require(device.size == 2)
                 device.forEach(::unsigned)
                 // Bind-mounted namespace roots use nsfs names, not filesystem paths.
-                val root = fields[3].startsWith('/') || fields[separator + 1] == "nsfs" && NAMESPACE_MOUNT_ROOT.matches(fields[3])
+                val root = fields[3].startsWith('/') || (fields[separator + 1] == "nsfs" && NAMESPACE_MOUNT_ROOT.matches(fields[3]))
                 require(root && fields[MOUNT_POINT_INDEX].startsWith('/') && fields.none { it.isEmpty() })
             }
         }

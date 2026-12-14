@@ -18,7 +18,8 @@ internal object JvmVerdictRequestEncoder {
         val size: Long,
     )
 
-    context(arena: NativeArena) fun encode(
+    context(arena: NativeArena)
+    fun encode(
         id: Long,
         tid: Int,
         audit: Int,

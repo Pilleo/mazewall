@@ -204,7 +204,7 @@ class ConfinedHelperReadinessIntegrationTest {
                 val fields = row.split(Regex(" +"), limit = 6)
                 fields
                     .getOrNull(5)
-                    ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || fields[1][1] != 'w' && fields[1].endsWith('s')) }
+                    ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || (fields[1][1] != 'w' && fields[1].endsWith('s'))) }
                     ?.let(Path::of)
                     ?.takeIf(Files::isRegularFile)
             }

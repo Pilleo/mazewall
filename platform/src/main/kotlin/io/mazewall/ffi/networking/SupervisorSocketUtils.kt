@@ -57,8 +57,8 @@ internal object SupervisorSocketUtils {
         return sockaddrUn
     }
 
-    @Deprecated("Use connectDescriptorWithRetry to preserve descriptor ownership")
     // SUPPRESSION-RATIONALE: Binary migration parameters remain callable, but this raw-ownership entry always rejects before native acquisition.
+    @Deprecated("Use connectDescriptorWithRetry to preserve descriptor ownership")
     @Suppress("UnusedParameter")
     public fun connectWithRetry(
         socketPath: String,

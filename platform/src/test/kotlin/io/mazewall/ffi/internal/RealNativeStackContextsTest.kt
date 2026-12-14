@@ -1281,7 +1281,7 @@ class RealNativeStackContextsTest {
                 }
             }
             receiptMutation?.let { offset ->
-                if (op == 1 && offset == 32L || op == 3 && offset == 40L || op == 4 && offset == 48L) {
+                if ((op == 1 && offset == 32L) || (op == 3 && offset == 40L) || (op == 4 && offset == 48L)) {
                     out.set(JAVA_LONG, offset, 0)
                 } else {
                     out.set(JAVA_INT, offset, out.get(JAVA_INT, offset) xor 1)

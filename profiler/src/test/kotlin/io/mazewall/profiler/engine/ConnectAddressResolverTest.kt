@@ -49,7 +49,8 @@ class ConnectAddressResolverTest {
     @Test
     fun `missing invalid and oversized registers never cause a remote read`() {
         val reader = object : ProfilerMemoryReader {
-            context(arena: NativeArena) override fun readBytes(
+            context(arena: NativeArena)
+            override fun readBytes(
                 tid: Tid,
                 remoteAddr: Long,
                 len: Int,
@@ -72,7 +73,8 @@ class ConnectAddressResolverTest {
             with(arena) {
                 for (errno in listOf(1, 13)) {
                     val reader = object : ProfilerMemoryReader {
-                        context(arena: NativeArena) override fun readBytes(
+                        context(arena: NativeArena)
+                        override fun readBytes(
                             tid: Tid,
                             remoteAddr: Long,
                             len: Int,
@@ -83,7 +85,8 @@ class ConnectAddressResolverTest {
                     assertTrue(failed.detail.contains("errno=$errno"))
                 }
                 val partial = object : ProfilerMemoryReader {
-                    context(arena: NativeArena) override fun readBytes(
+                    context(arena: NativeArena)
+                    override fun readBytes(
                         tid: Tid,
                         remoteAddr: Long,
                         len: Int,
@@ -92,7 +95,8 @@ class ConnectAddressResolverTest {
                 assertEquals(ConnectResolution.Reason.TRUNCATED, assertIs<ConnectResolution.Failed>(ConnectAddressResolver(partial).resolve(Tid(7), "CONNECT", listOf(3, 4096, 16))).reason)
                 val cancellation = CancellationException("read cancelled")
                 val cancelled = object : ProfilerMemoryReader {
-                    context(arena: NativeArena) override fun readBytes(
+                    context(arena: NativeArena)
+                    override fun readBytes(
                         tid: Tid,
                         remoteAddr: Long,
                         len: Int,

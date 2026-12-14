@@ -181,13 +181,15 @@ internal class SupervisorBoundaryFixture {
     }
 
     private val memory = object : TraceeMemoryReader {
-        context(arena: NativeArena) override fun readString(
+        context(arena: NativeArena)
+        override fun readString(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
         ): String? = if (remoteAddr == 4096L) "/tmp/task8-target" else null
 
-        context(arena: NativeArena) override fun readBytes(
+        context(arena: NativeArena)
+        override fun readBytes(
             tid: Tid,
             remoteAddr: Long,
             len: Int,
@@ -198,7 +200,8 @@ internal class SupervisorBoundaryFixture {
                 else -> null
             }
 
-        context(arena: NativeArena) override fun resolveLink(
+        context(arena: NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? = null

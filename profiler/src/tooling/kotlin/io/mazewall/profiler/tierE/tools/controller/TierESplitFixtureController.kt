@@ -93,7 +93,8 @@ public object TierESplitFixtureController {
             }
         }
         require(
-            when (configuration.scenario.identityCase) {
+            (
+                when (configuration.scenario.identityCase) {
                 null -> true
                 "stale" -> configuration.fixture.coverage
                 "simulated-reuse" -> !configuration.fixture.coverage
@@ -103,7 +104,8 @@ public object TierESplitFixtureController {
                 !configuration.scenario.baseline &&
                 !configuration.scenario.benchmark &&
                 configuration.scenario.faultSyscall == null &&
-                configuration.scenario.negativeArtifact == null ||
+                configuration.scenario.negativeArtifact == null
+            ) ||
                 configuration.scenario.identityCase == null,
         ) {
             "Stale identity requires coverage; simulated reuse requires the registered workflow"
@@ -138,8 +140,10 @@ public object TierESplitFixtureController {
                 !Files.isSymbolicLink(lock) &&
                 (
                     !Files.exists(lock, NOFOLLOW_LINKS) ||
-                    Files.isRegularFile(lock, NOFOLLOW_LINKS) &&
+                    (
+                        Files.isRegularFile(lock, NOFOLLOW_LINKS) &&
                 Files.getAttribute(lock, "unix:uid") == Files.getAttribute(artifacts, "unix:uid")
+                    )
                 ),
             ) {
                 "External creation lock must belong to this run"
@@ -506,7 +510,7 @@ public object TierESplitFixtureController {
                 "TIER_E_COVERAGE_SYSCALL_NUMBER=257",
             )
         }.orEmpty()
-        val retentionArguments = if (config.scenario.benchmark || config.fixture.coverage && config.fixture.operations > 72) listOf("-e", "TIER_E_BENCHMARK_RECORD_LIMIT=250000") else emptyList()
+        val retentionArguments = if (config.scenario.benchmark || (config.fixture.coverage && config.fixture.operations > 72)) listOf("-e", "TIER_E_BENCHMARK_RECORD_LIMIT=250000") else emptyList()
         val collector = engine(
             "run",
             "-d",
@@ -685,7 +689,7 @@ public object TierESplitFixtureController {
                     TierERealPidReuseProbe.run(hostPid, start, 8192, Duration.ofSeconds(75), Duration.ofSeconds(30), probeOutput)
                 }
                 await(Duration.ofSeconds(80), "held real PID replacement") {
-                    Files.isRegularFile(probeOutput) && Files.size(probeOutput) > 0 || probe?.isDone == true
+                    (Files.isRegularFile(probeOutput) && Files.size(probeOutput) > 0) || probe?.isDone == true
                 }
                 val evidence = Json.parseToJsonElement(Files.readString(probeOutput)).jsonObject
                 if (evidence["host_pid_reuse_verdict"] != JsonPrimitive("OBSERVED")) {

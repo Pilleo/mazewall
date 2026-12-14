@@ -184,8 +184,10 @@ internal class PreparedHelperReadPlan private constructor(
                         grant.write &&
                             (
                                 grant.path.resolved == pin.resolved ||
-                                grant.path.directory &&
-                                pin.resolved.startsWith(grant.path.resolved) ||
+                                (
+                                    grant.path.directory &&
+                                pin.resolved.startsWith(grant.path.resolved)
+                                ) ||
                                 Files.isSameFile(grant.path.descriptorPath(), pin.descriptorPath())
                             )
                     },

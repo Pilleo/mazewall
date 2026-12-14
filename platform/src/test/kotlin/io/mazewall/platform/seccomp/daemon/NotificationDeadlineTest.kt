@@ -315,7 +315,8 @@ class NotificationDeadlineTest {
             TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
             TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
             object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -323,7 +324,8 @@ class NotificationDeadlineTest {
                     deadline: Deadline,
                 ): NotificationWork =
                     object : NotificationWork {
-                    context(arena: NativeArena) override fun poll(): NotificationProgress {
+                    context(arena: NativeArena)
+                    override fun poll(): NotificationProgress {
                         duringPoll()
                         return if (ready) {
                             NotificationProgress.Ready(

@@ -98,7 +98,8 @@ class SeccompSessionHandlerTest {
             TestFileDescriptors.replace(10),
             TestFileDescriptors.replace(11),
             object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -132,7 +133,8 @@ class SeccompSessionHandlerTest {
             TestFileDescriptors.replace(10),
             TestFileDescriptors.replace(11),
             object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -165,7 +167,8 @@ class SeccompSessionHandlerTest {
                         ended += reason
                     }
 
-                    context(arena: NativeArena) override fun beginNotification(
+                    context(arena: NativeArena)
+                    override fun beginNotification(
                         notif: ManagedSegment,
                         resp: ManagedSegment,
                         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -223,7 +226,8 @@ class SeccompSessionHandlerTest {
             socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
             listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
             notifHandler = object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -237,7 +241,8 @@ class SeccompSessionHandlerTest {
                         completionWakeup = wakeup
                     }
 
-                    context(arena: NativeArena) override fun poll(): NotificationProgress =
+                    context(arena: NativeArena)
+                    override fun poll(): NotificationProgress =
                         if (++polls == 1) {
                             NotificationProgress.Await
                         } else {
@@ -313,7 +318,8 @@ class SeccompSessionHandlerTest {
             socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
             listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
             notifHandler = object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -321,7 +327,8 @@ class SeccompSessionHandlerTest {
                     deadline: Deadline,
                 ): NotificationWork =
                     object : NotificationWork {
-                        context(arena: NativeArena) override fun poll(): NotificationProgress =
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress =
                             NotificationProgress.Ready({
                                 UserNotifReply.encodeError(resp, notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET), NativeConstants.EPERM)
                                 UserNotifReply.send(engine.raw, listenerFd, resp)
@@ -382,7 +389,8 @@ class SeccompSessionHandlerTest {
             listenerFd = TestFileDescriptors
                 .replace<FileDescriptorRole.SeccompNotif>(11),
             notifHandler = object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -391,7 +399,8 @@ class SeccompSessionHandlerTest {
                 ): NotificationWork {
                     notificationHandlerCalls += 1
                     return object : NotificationWork {
-                        context(arena: NativeArena) override fun poll(): NotificationProgress =
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress =
                             NotificationProgress.Ready(
                             { io.mazewall.platform.seccomp.UserNotifReplyResult.Sent },
                             NotifResult.PASS_THROUGH,

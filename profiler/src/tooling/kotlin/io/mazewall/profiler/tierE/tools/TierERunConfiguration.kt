@@ -183,13 +183,13 @@ public data class TierERunConfiguration(
                 require(obj.keys == required) { "Unexpected or missing Tier E $name fields: ${obj.keys - required}, ${required - obj.keys}" }
                 for ((key, entry) in obj) {
                     if (name == "container" && key == "uri") {
-                        require(entry == JsonNull || entry is JsonPrimitive && entry.isString) { "Invalid Tier E container URI type" }
+                        require(entry == JsonNull || (entry is JsonPrimitive && entry.isString)) { "Invalid Tier E container URI type" }
                         continue
                     }
                     val primitive = entry as? JsonPrimitive ?: throw IllegalArgumentException("Invalid Tier E $name.$key type")
                     val valid = when {
                         name == "fixture" && key == "coverage" -> !primitive.isString && primitive.booleanOrNull != null
-                        name == "fixture" && key == "operations" || name == "measurement" -> !primitive.isString && primitive.intOrNull != null
+                        (name == "fixture" && key == "operations") || name == "measurement" -> !primitive.isString && primitive.intOrNull != null
                         else -> primitive.isString
                     }
                     require(valid) { "Invalid Tier E $name.$key JSON type" }

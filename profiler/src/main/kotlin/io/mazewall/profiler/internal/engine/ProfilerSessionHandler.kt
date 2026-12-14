@@ -87,7 +87,8 @@ internal class ProfilerSessionHandler(
     }
 
     @Suppress("TooGenericExceptionCaught") // Accepted notifications must be settled even when an injected parser or reader fails.
-    context(arena: NativeArena) override fun beginNotification(
+    context(arena: NativeArena)
+    override fun beginNotification(
         notif: ManagedSegment,
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -100,7 +101,8 @@ internal class ProfilerSessionHandler(
             logSessionFailure("Malformed notification", failure)
             terminateSession()
             return object : NotificationWork {
-                context(arena: NativeArena) override fun poll(): NotificationProgress =
+                context(arena: NativeArena)
+                override fun poll(): NotificationProgress =
                     NotificationProgress.Ready(
                         reply = {
                             UserNotifReply.encodeError(resp, notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET), NativeConstants.EPERM)
@@ -122,7 +124,8 @@ internal class ProfilerSessionHandler(
                 completionWakeup = wakeup
             }
 
-            context(arena: NativeArena) override fun poll(): NotificationProgress {
+            context(arena: NativeArena)
+            override fun poll(): NotificationProgress {
                 check(!completed) { "Notification work is already terminal" }
                 return try {
                     advance()
@@ -140,7 +143,8 @@ internal class ProfilerSessionHandler(
             }
 
             // SUPPRESSION-RATIONALE: Preparation, publication and ACK each yield to the reactor; terminal outcomes return immediately to exclude another reply attempt.
-            context(arena: NativeArena) private fun advance(): NotificationProgress {
+            context(arena: NativeArena)
+            private fun advance(): NotificationProgress {
                 val exchange = control
                 if (exchange == null) {
                     val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
@@ -263,7 +267,8 @@ internal class ProfilerSessionHandler(
      * Each early result below is a terminal exactly-one-reply classification. Keeping that classification
      * explicit prevents ACK, notification-gone, interruption, and transport paths from replying twice.
      */
-    context(arena: NativeArena) fun processNotification(
+    context(arena: NativeArena)
+    fun processNotification(
         notif: ManagedSegment,
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -310,7 +315,8 @@ internal class ProfilerSessionHandler(
         }
     }
 
-    context(arena: NativeArena) private fun handleActiveNotification(
+    context(arena: NativeArena)
+    private fun handleActiveNotification(
         currentState: ProfilerState.ActiveSession,
         notification: SeccompNotification,
         handshake: HandshakeSession.Active,
@@ -332,7 +338,8 @@ internal class ProfilerSessionHandler(
         return handleHandshakeResult(result, waitingState, response, notification.pid, reply)
     }
 
-    context(arena: NativeArena) private fun handleHandshakeResult(
+    context(arena: NativeArena)
+    private fun handleHandshakeResult(
         result: HandshakeSession,
         waitingState: ProfilerState,
         response: ManagedSegment,
@@ -349,7 +356,8 @@ internal class ProfilerSessionHandler(
             }
         }
 
-    context(arena: NativeArena) private fun handleSuccessfulHandshake(
+    context(arena: NativeArena)
+    private fun handleSuccessfulHandshake(
         result: HandshakeSession.Success,
         waitingState: ProfilerState,
         response: ManagedSegment,
@@ -366,7 +374,8 @@ internal class ProfilerSessionHandler(
         return NotifResult.HANDLED
     }
 
-    context(arena: NativeArena) private fun handleFailedHandshake(
+    context(arena: NativeArena)
+    private fun handleFailedHandshake(
         result: HandshakeSession.Failed,
         waitingState: ProfilerState,
         response: ManagedSegment,
@@ -381,7 +390,8 @@ internal class ProfilerSessionHandler(
         return NotifResult.TERMINATE
     }
 
-    context(arena: NativeArena) private fun handlePassedThrough(
+    context(arena: NativeArena)
+    private fun handlePassedThrough(
         result: HandshakeSession.PassedThrough,
         waitingState: ProfilerState,
         response: ManagedSegment,
@@ -399,7 +409,8 @@ internal class ProfilerSessionHandler(
         return NotifResult.PASS_THROUGH
     }
 
-    context(arena: NativeArena) private fun failTransport(
+    context(arena: NativeArena)
+    private fun failTransport(
         handshake: HandshakeSession.Active,
         response: ManagedSegment,
         pid: Int,
@@ -438,7 +449,8 @@ internal class ProfilerSessionHandler(
     }
 
     /** Materializes native notification fields into a heap-only event before publication. */
-    context(arena: NativeArena) private fun resolveNotificationEvent(
+    context(arena: NativeArena)
+    private fun resolveNotificationEvent(
         pid: Int,
         syscallNr: Int,
         args: LongArray,
@@ -467,7 +479,8 @@ internal class ProfilerSessionHandler(
      * Publishes a heap event and waits for its required listener acknowledgement before the
      * tracee may receive a kernel response. This boundary must never send a seccomp reply.
      */
-    context(arena: NativeArena) private fun deliverAndAwaitAck(
+    context(arena: NativeArena)
+    private fun deliverAndAwaitAck(
         pid: Int,
         event: SyscallEvent<SyscallEventState.Resolved>,
         handshake: HandshakeSession.Active,

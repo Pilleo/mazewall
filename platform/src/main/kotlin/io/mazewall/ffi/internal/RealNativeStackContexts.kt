@@ -373,7 +373,7 @@ internal class RealNativeStackContexts private constructor(
                 owner.capability === adapter &&
                 owner.process == process &&
                 (owner.state as? InstallationState.Sealed)?.enrollment === enrollment &&
-                (worker == null || worker.owner === owner && worker.enrollment === enrollment)
+                (worker == null || (worker.owner === owner && worker.enrollment === enrollment))
 
         fun matches(
             expectedAdapter: RealNativeStackContexts,
@@ -447,7 +447,7 @@ internal class RealNativeStackContexts private constructor(
 
         @Synchronized
         fun recoverWorker(): LiveSetup<WorkerOwner> {
-            require(worker == null && validAdapter() && (Thread.currentThread() === thread || thread.state == Thread.State.TERMINATED && !thread.isAlive))
+            require(worker == null && validAdapter() && (Thread.currentThread() === thread || (thread.state == Thread.State.TERMINATED && !thread.isAlive)))
             require(phase == ReceiptPhase.VALIDATED || phase == ReceiptPhase.ATTACHED)
             workerResult?.let { return it }
             val value = attachedWorker ?: WorkerOwner(owner, WorkerId(id), checkNotNull(tid)).also { attachedWorker = it }

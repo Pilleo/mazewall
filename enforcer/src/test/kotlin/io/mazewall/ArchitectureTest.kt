@@ -878,7 +878,8 @@ class ArchitectureTest {
             .and(object : DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("are not part of core orchestration classes") {
                 override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean {
                     val name = input.name
-                    return "SandboxDispatcher" !in name &&
+                    return (
+                        "SandboxDispatcher" !in name &&
                         "SupervisorDaemon" !in name &&
                         "JvmChildProcess" !in name &&
                         "SeccompDaemonEngine" !in name &&
@@ -892,8 +893,9 @@ class ArchitectureTest {
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
-                        name == "io.mazewall.enforcer.api.Mazewall" ||
-                            name.startsWith("io.mazewall.enforcer.api.Mazewall$")
+                        name == "io.mazewall.enforcer.api.Mazewall"
+                    ) ||
+                        name.startsWith("io.mazewall.enforcer.api.Mazewall$")
                 }
             })
             .should()

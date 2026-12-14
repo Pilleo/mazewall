@@ -21,7 +21,8 @@ class SupervisorExecPathInspectionTest {
     @Test
     fun `inspectable exec path remains subject to the session JVM verdict`() {
         val memory = object : TraceeMemoryReader {
-            context(arena: NativeArena) override fun readString(
+            context(arena: NativeArena)
+            override fun readString(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -32,13 +33,15 @@ class SupervisorExecPathInspectionTest {
                 return "/bin/true"
             }
 
-            context(arena: NativeArena) override fun readBytes(
+            context(arena: NativeArena)
+            override fun readBytes(
                 tid: Tid,
                 remoteAddr: Long,
                 len: Int,
             ): ByteArray? = error("exec only reads a pathname")
 
-            context(arena: NativeArena) override fun resolveLink(
+            context(arena: NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = error("exec must not acquire path authority")

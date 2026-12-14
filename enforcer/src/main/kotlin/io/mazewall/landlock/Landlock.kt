@@ -361,7 +361,8 @@ internal object Landlock {
         return with(arena) { createRuleset(mask, abi) }
     }
 
-    context(arena: NativeArena) internal fun addJvmClasspathRules(
+    context(arena: NativeArena)
+    internal fun addJvmClasspathRules(
         ruleset: LandlockRuleset<RulesetState.Building>,
         accessFlags: Long,
     ) {
@@ -381,7 +382,8 @@ internal object Landlock {
         }
     }
 
-    context(arena: NativeArena) private fun addRuleFollowSymlinks(
+    context(arena: NativeArena)
+    private fun addRuleFollowSymlinks(
         ruleset: LandlockRuleset<RulesetState.Building>,
         path: String,
         allowedAccess: Long,
@@ -421,7 +423,8 @@ internal object Landlock {
      * rights (such as `LANDLOCK_ACCESS_FS_MAKE_REG` or `LANDLOCK_ACCESS_FS_MAKE_DIR`). Read-only
      * non-existent paths skip this fallback completely.
      */
-    context(arena: NativeArena) private fun addRule(
+    context(arena: NativeArena)
+    private fun addRule(
         ruleset: LandlockRuleset<RulesetState.Building>,
         path: SandboxedPath,
         allowedAccess: Long,
@@ -449,7 +452,8 @@ internal object Landlock {
         }
     }
 
-    context(arena: NativeArena) private fun handleInitialOpenFailure(
+    context(arena: NativeArena)
+    private fun handleInitialOpenFailure(
         res: LinuxNative.SyscallResult<Long, *>,
         resolvedPath: String,
         flags: io.mazewall.platform.lifecycle.OpenFlags,
@@ -504,7 +508,8 @@ internal object Landlock {
         return allowedAccess
     }
 
-    context(arena: NativeArena) private fun addRuleToRulesetAndVerify(
+    context(arena: NativeArena)
+    private fun addRuleToRulesetAndVerify(
         ruleset: LandlockRuleset<RulesetState.Building>,
         pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
         access: Long,
@@ -580,7 +585,8 @@ internal object Landlock {
             .throwErrno("landlock_restrict_self")
     }
 
-    context(arena: NativeArena) internal fun applyUserRules(
+    context(arena: NativeArena)
+    internal fun applyUserRules(
         ruleset: LandlockRuleset<RulesetState.Building>,
         policy: PolicyDefinition<*>,
         abi: Int,
@@ -647,12 +653,14 @@ internal object Landlock {
         }
     }
 
-    context(arena: NativeArena) internal fun createRuleset(
+    context(arena: NativeArena)
+    internal fun createRuleset(
         accessMaskFs: Long,
         abi: Int,
     ): FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned> = createRuleset(accessMaskFs, 0L, abi)
 
-    context(arena: NativeArena) internal fun createRuleset(
+    context(arena: NativeArena)
+    internal fun createRuleset(
         accessMaskFs: Long,
         accessMaskNet: Long,
         abi: Int,
@@ -678,12 +686,14 @@ internal object Landlock {
         }
     }
 
-    context(arena: NativeArena) internal fun tryCreateRuleset(
+    context(arena: NativeArena)
+    internal fun tryCreateRuleset(
         accessMaskFs: Long,
         abi: Int,
     ): LandlockFdOutcome = tryCreateRuleset(accessMaskFs, 0L, abi)
 
-    context(arena: NativeArena) internal fun tryCreateRuleset(
+    context(arena: NativeArena)
+    internal fun tryCreateRuleset(
         accessMaskFs: Long,
         accessMaskNet: Long,
         abi: Int,
@@ -710,14 +720,16 @@ internal object Landlock {
 
     private val noAfterTypedStore: () -> Unit = {}
 
-    context(arena: NativeArena) internal fun tryCreateRulesetRetained(
+    context(arena: NativeArena)
+    internal fun tryCreateRulesetRetained(
         accessMaskFs: Long,
         accessMaskNet: Long,
         abi: Int,
         retained: PreparedLandlock,
     ): LandlockFdOutcome = tryCreateRulesetRetainedWithPostStore(accessMaskFs, accessMaskNet, abi, retained, noAfterTypedStore)
 
-    context(arena: NativeArena) internal fun tryCreateRulesetRetainedWithPostStore(
+    context(arena: NativeArena)
+    internal fun tryCreateRulesetRetainedWithPostStore(
         accessMaskFs: Long,
         accessMaskNet: Long,
         abi: Int,
@@ -742,7 +754,8 @@ internal object Landlock {
         return retained.mapRetainedAcquisition(res, afterTypedStore)
     }
 
-    context(arena: NativeArena) internal fun addRuleToRuleset(
+    context(arena: NativeArena)
+    internal fun addRuleToRuleset(
         ruleset: LandlockRuleset<RulesetState.Building>,
         pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
         accessMask: Long,

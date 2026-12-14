@@ -14,7 +14,8 @@ import io.mazewall.profiler.api.combinePathResolution
  */
 internal interface ProfilerMemoryReader : TraceeMemoryReader {
     /** Adds typed evidence while honoring existing custom string-reader implementations. */
-    context(arena: NativeArena) public fun readPathString(
+    context(arena: NativeArena)
+    public fun readPathString(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int = 4096,
@@ -30,7 +31,8 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
             }
         }
 
-    context(arena: NativeArena) public fun readStringFromProcess(
+    context(arena: NativeArena)
+    public fun readStringFromProcess(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int = 4096,
@@ -44,19 +46,22 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
             .ContainmentViolationException(e.message ?: "Unknown containment violation", e)
     }
 
-    context(arena: NativeArena) override fun readString(
+    context(arena: NativeArena)
+    override fun readString(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int,
     ): String? = with(TraceeMemoryReader.real()) { readString(tid, remoteAddr, maxLen) }
 
-    context(arena: NativeArena) override fun readBytes(
+    context(arena: NativeArena)
+    override fun readBytes(
         tid: Tid,
         remoteAddr: Long,
         len: Int,
     ): ByteArray? = with(TraceeMemoryReader.real()) { readBytes(tid, remoteAddr, len) }
 
-    context(arena: NativeArena) override fun resolveLink(
+    context(arena: NativeArena)
+    override fun resolveLink(
         tid: Tid,
         link: String,
     ): String? = with(TraceeMemoryReader.real()) { resolveLink(tid, link) }

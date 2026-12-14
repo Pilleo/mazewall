@@ -26,7 +26,8 @@ class MemoryReaderTest {
     @Test
     fun `legacy reader cancellation is not classified as denied memory`() {
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readString(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readString(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,

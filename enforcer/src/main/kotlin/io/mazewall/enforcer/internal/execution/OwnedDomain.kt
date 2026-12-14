@@ -114,10 +114,14 @@ internal class HelperSupportCapture private constructor(
         is Owner.Carrier ->
             current.carrier.helperCapture === this &&
             if (cleanup) {
-                current.phase == CarrierPhase.Cleaning &&
-                    current.cleanupActor === Thread.currentThread() ||
-                    current.phase == CarrierPhase.Prepared &&
+                (
+                    current.phase == CarrierPhase.Cleaning &&
+                    current.cleanupActor === Thread.currentThread()
+                ) ||
+                    (
+                        current.phase == CarrierPhase.Prepared &&
                     preparedDomain?.permitsHelperCapture(this, native, true) == true
+                    )
             } else {
                 current.phase == CarrierPhase.Capturing && current.actor === Thread.currentThread()
             }

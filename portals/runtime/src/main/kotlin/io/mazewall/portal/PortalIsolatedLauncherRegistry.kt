@@ -331,7 +331,7 @@ internal class PortalIsolatedLauncherRegistry private constructor(
             field: String,
         ): Long {
             val value = requireNotNull(raw.toLongOrNull()) { "invalid isolated launcher $field" }
-            require(value.toString() == raw && (value > 0 || allowZero && value == 0L)) {
+            require(value.toString() == raw && (value > 0 || (allowZero && value == 0L))) {
                 "noncanonical isolated launcher $field"
             }
             return value

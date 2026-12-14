@@ -49,7 +49,8 @@ class SeccompSessionHandlerTest {
         }
         val engine = MockNativeEngine(memory = memory)
         val notifHandler = object : SeccompNotifHandler {
-            context(arena: NativeArena) override fun beginNotification(
+            context(arena: NativeArena)
+            override fun beginNotification(
                 notif: ManagedSegment,
                 resp: ManagedSegment,
                 listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

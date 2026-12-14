@@ -9,7 +9,8 @@ internal class SupervisorReplyHandoff(
     private var pending: SupervisorReplyEffect? = effect
 
     /** The interpreter consumes the effect's descriptors even when execution or cleanup throws. */
-    context(arena: NativeArena) fun transferTo(
+    context(arena: NativeArena)
+    fun transferTo(
         interpreter: SupervisorReplyInterpreter,
         context: SupervisorReplyContext,
     ): ReplyExecutionResult {

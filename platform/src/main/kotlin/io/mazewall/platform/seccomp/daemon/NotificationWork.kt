@@ -19,7 +19,8 @@ internal interface NotificationWork : AutoCloseable {
      */
     fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {}
 
-    context(arena: NativeArena) public fun poll(): NotificationProgress
+    context(arena: NativeArena)
+    public fun poll(): NotificationProgress
 
     override fun close() {}
 }

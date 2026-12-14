@@ -192,7 +192,7 @@ public object TierERootfulPhaseProbe {
                     .substringBefore(' ')
                 val workloadClass = docker("exec", owner.runner, "sha256sum", "$build/agent-test-classes/AgentWorkload.class")
                     .substringBefore(' ')
-                require(verifiedPackage == null || identity == verifiedPackage.agentSha256 && workloadClass == verifiedPackage.workloadClassSha256) {
+                require(verifiedPackage == null || (identity == verifiedPackage.agentSha256 && workloadClass == verifiedPackage.workloadClassSha256)) {
                     "Native cached bytes changed during phase staging"
                 }
                 Files.writeString(

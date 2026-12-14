@@ -70,6 +70,6 @@ public object TierELongMatchedArmStatus {
             terminal["evidence_integrity"] == JsonPrimitive("COMPLETE")
         val bounded = coverage["coverage_verdict"] == JsonPrimitive("INCOMPLETE") &&
             terminal["evidence_integrity"] == JsonPrimitive("INCOMPLETE")
-        return (complete || allowIncomplete && bounded) && terminal["policy_eligibility"] == JsonPrimitive(false)
+        return (complete || (allowIncomplete && bounded)) && terminal["policy_eligibility"] == JsonPrimitive(false)
     }
 }
