@@ -6,6 +6,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -13,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarFile;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Minimal class-file metadata reader used to select annotated tests without class loading. */
 final class FreshJvmClassSelector {
@@ -27,10 +31,19 @@ final class FreshJvmClassSelector {
         "Lorg/junit/jupiter/params/ParameterizedTest;"
     );
     private static final String NESTED_DESCRIPTOR = "Lorg/junit/jupiter/api/Nested;";
+    private static final Pattern DESCRIPTOR_TYPE_PATTERN = Pattern.compile("L([A-Za-z0-9_$-]+(?:/[A-Za-z0-9_$-]+)+)[;<]");
+    private static final Pattern DOTTED_TYPE_PATTERN = Pattern.compile("\\b([A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+)\\b");
     private static final int ACC_PRIVATE = 0x0002;
     private static final int ACC_STATIC = 0x0008;
     private static final int ACC_ABSTRACT = 0x0400;
     private static final int ACC_INTERFACE = 0x0200;
+
+    record LaneClassification(
+        Set<String> allIntegrationTestRoots,
+        Set<String> anyFreshJvmRoots,
+        Set<String> allFreshJvmRoots,
+        Set<String> unitTestRoots
+    ) {}
 
     private FreshJvmClassSelector() {}
 
@@ -42,7 +55,114 @@ final class FreshJvmClassSelector {
         return select(roots, Discovery.ALL_JUNIT, classpath);
     }
 
-    private static List<String> select(Iterable<File> roots, Discovery discovery, Iterable<File> classpath) {
+    static LaneClassification classify(Iterable<File> integrationDirs, Iterable<File> supportDirs) {
+        Map<String, ClassMetadata> integrationClasses = scanClasses(integrationDirs);
+        Map<String, ClassMetadata> supportClasses = scanClasses(supportDirs);
+        Map<String, ClassMetadata> allClasses = new HashMap<>(supportClasses);
+        allClasses.putAll(integrationClasses);
+
+        Set<String> allIntegrationTestRoots = new LinkedHashSet<>();
+        Set<String> anyFreshJvmRoots = new LinkedHashSet<>();
+        Set<String> allFreshJvmRoots = new LinkedHashSet<>();
+
+        integrationClasses.values().stream()
+            .sorted(Comparator.comparing(ClassMetadata::className))
+            .filter(FreshJvmClassSelector::concrete)
+            .filter(metadata -> !metadata.nested())
+            .filter(metadata -> hasKnownJunitTestTree(metadata, allClasses, new LinkedHashSet<>()))
+            .forEach(metadata -> {
+                String className = metadata.className();
+                allIntegrationTestRoots.add(className);
+                boolean hasFresh = hasFreshTestTree(metadata, allClasses, false, new LinkedHashSet<>(), Discovery.FRESH_JVM, List.of());
+                if (hasFresh) {
+                    anyFreshJvmRoots.add(className);
+                    boolean allTagged = !hasUntaggedKnownTestTree(metadata, allClasses, false, new LinkedHashSet<>())
+                        && (classTagged(metadata, allClasses, new LinkedHashSet<>())
+                            || !hasUnknownUntaggedTestRisk(metadata, allClasses, new LinkedHashSet<>()));
+                    if (allTagged) {
+                        allFreshJvmRoots.add(className);
+                    }
+                }
+            });
+
+        Set<String> unitTestRoots = new LinkedHashSet<>();
+        supportClasses.values().stream()
+            .sorted(Comparator.comparing(ClassMetadata::className))
+            .filter(FreshJvmClassSelector::concrete)
+            .filter(metadata -> !metadata.nested())
+            .filter(metadata -> hasKnownJunitTestTree(metadata, allClasses, new LinkedHashSet<>()))
+            .map(ClassMetadata::className)
+            .forEach(unitTestRoots::add);
+
+        return new LaneClassification(
+            Collections.unmodifiableSet(allIntegrationTestRoots),
+            Collections.unmodifiableSet(anyFreshJvmRoots),
+            Collections.unmodifiableSet(allFreshJvmRoots),
+            Collections.unmodifiableSet(unitTestRoots)
+        );
+    }
+
+    static Set<String> referencedInternalNames(Path classFile) throws IOException {
+        try (DataInputStream input = new DataInputStream(Files.newInputStream(classFile))) {
+            if (input.readInt() != 0xCAFEBABE) throw new IOException("Invalid class-file magic: " + classFile);
+            input.skipNBytes(4);
+            Object[] pool = constantPool(input);
+            Set<String> refs = new LinkedHashSet<>();
+            for (int index = 1; index < pool.length; index++) {
+                Object entry = pool[index];
+                if (entry instanceof Integer nameIndex && nameIndex > 0 && nameIndex < pool.length
+                    && pool[nameIndex] instanceof String raw) {
+                    addInternalType(refs, raw);
+                } else if (entry instanceof String utf8) {
+                    extractUtf8InternalNames(refs, utf8);
+                }
+            }
+            return refs;
+        }
+    }
+
+    private static void addInternalType(Set<String> refs, String raw) {
+        String s = raw;
+        while (s.startsWith("[")) {
+            s = s.substring(1);
+        }
+        if (s.startsWith("L") && s.endsWith(";") && s.length() > 2) {
+            s = s.substring(1, s.length() - 1);
+        }
+        if (!s.isEmpty() && s.indexOf('/') >= 0) {
+            refs.add(s);
+        }
+    }
+
+    private static void extractUtf8InternalNames(Set<String> refs, String utf8) {
+        int hash = utf8.indexOf('#');
+        String head = hash >= 0 ? utf8.substring(0, hash) : utf8;
+        if (head != utf8) {
+            addStringCandidate(refs, head);
+        }
+        addStringCandidate(refs, utf8);
+        Matcher descMatcher = DESCRIPTOR_TYPE_PATTERN.matcher(utf8);
+        while (descMatcher.find()) {
+            refs.add(descMatcher.group(1));
+        }
+        if (utf8.indexOf('.') >= 0) {
+            Matcher dottedMatcher = DOTTED_TYPE_PATTERN.matcher(utf8);
+            while (dottedMatcher.find()) {
+                refs.add(dottedMatcher.group(1).replace('.', '/'));
+            }
+        }
+    }
+
+    private static void addStringCandidate(Set<String> refs, String text) {
+        if (text.indexOf('/') >= 0 && text.indexOf(';') < 0 && text.indexOf(' ') < 0) {
+            refs.add(text);
+        }
+        if (text.indexOf('.') >= 0 && text.indexOf('/') < 0 && text.indexOf(' ') < 0 && text.indexOf(';') < 0) {
+            refs.add(text.replace('.', '/'));
+        }
+    }
+
+    private static Map<String, ClassMetadata> scanClasses(Iterable<File> roots) {
         Map<String, ClassMetadata> classes = new HashMap<>();
         for (File root : roots) {
             if (!root.isDirectory()) continue;
@@ -59,6 +179,11 @@ final class FreshJvmClassSelector {
                 throw new IllegalStateException("Cannot scan fresh-JVM test classes in " + root, failure);
             }
         }
+        return classes;
+    }
+
+    private static List<String> select(Iterable<File> roots, Discovery discovery, Iterable<File> classpath) {
+        Map<String, ClassMetadata> classes = scanClasses(roots);
         Set<String> selected = new LinkedHashSet<>();
         classes.values().stream().sorted(Comparator.comparing(ClassMetadata::className))
             .filter(FreshJvmClassSelector::concrete)
@@ -75,6 +200,82 @@ final class FreshJvmClassSelector {
             }
         }
         return selected.stream().sorted().toList();
+    }
+
+    private static boolean hasKnownJunitTestTree(
+        ClassMetadata metadata,
+        Map<String, ClassMetadata> classes,
+        Set<String> visiting
+    ) {
+        if (!visiting.add(metadata.className())) return false;
+        Map<String, MethodMetadata> methods = new java.util.LinkedHashMap<>();
+        collectMethods(metadata, classes, new LinkedHashSet<>(), methods);
+        if (methods.values().stream().anyMatch(method -> method.junitTestAnnotated() && method.canOverride())) {
+            return true;
+        }
+        Set<String> containers = containersOf(metadata, classes);
+        return classes.values().stream()
+            .filter(ClassMetadata::nested)
+            .filter(FreshJvmClassSelector::concrete)
+            .filter(nested -> containers.contains(enclosingName(nested)))
+            .anyMatch(nested -> hasKnownJunitTestTree(nested, classes, new LinkedHashSet<>(visiting)));
+    }
+
+    private static boolean hasUntaggedKnownTestTree(
+        ClassMetadata metadata,
+        Map<String, ClassMetadata> classes,
+        boolean enclosingTagged,
+        Set<String> visiting
+    ) {
+        if (!visiting.add(metadata.className())) return false;
+        boolean tagged = enclosingTagged || classTagged(metadata, classes, new LinkedHashSet<>());
+        Map<String, MethodMetadata> methods = new java.util.LinkedHashMap<>();
+        collectMethods(metadata, classes, new LinkedHashSet<>(), methods);
+        if (methods.values().stream().anyMatch(method ->
+            method.junitTestAnnotated() && method.canOverride() && !tagged && !method.freshJvmAnnotated())) {
+            return true;
+        }
+        Set<String> containers = containersOf(metadata, classes);
+        return classes.values().stream()
+            .filter(ClassMetadata::nested)
+            .filter(FreshJvmClassSelector::concrete)
+            .filter(nested -> containers.contains(enclosingName(nested)))
+            .anyMatch(nested -> hasUntaggedKnownTestTree(nested, classes, tagged, new LinkedHashSet<>(visiting)));
+    }
+
+    private static boolean hasUnknownUntaggedTestRisk(
+        ClassMetadata metadata,
+        Map<String, ClassMetadata> classes,
+        Set<String> visiting
+    ) {
+        if (!visiting.add(metadata.className())) return false;
+        if (metadata.superName() != null && !metadata.superName().equals("java.lang.Object")) {
+            ClassMetadata parent = classes.get(metadata.superName());
+            if (parent == null || hasUnknownUntaggedTestRisk(parent, classes, visiting)) return true;
+        }
+        for (String name : metadata.interfaces()) {
+            ClassMetadata parent = classes.get(name);
+            if (parent != null && hasUnknownUntaggedTestRisk(parent, classes, visiting)) return true;
+        }
+        if (metadata.methods().stream().anyMatch(method ->
+            method.canOverride() && !method.junitTestAnnotated() && !method.freshJvmAnnotated() && method.unknownRuntimeAnnotated())) {
+            return true;
+        }
+        Set<String> containers = containersOf(metadata, classes);
+        return classes.values().stream()
+            .filter(ClassMetadata::nested)
+            .filter(FreshJvmClassSelector::concrete)
+            .filter(nested -> containers.contains(enclosingName(nested)))
+            .anyMatch(nested -> hasUnknownUntaggedTestRisk(nested, classes, new LinkedHashSet<>(visiting)));
+    }
+
+    private static Set<String> containersOf(ClassMetadata metadata, Map<String, ClassMetadata> classes) {
+        Set<String> containers = new LinkedHashSet<>();
+        ClassMetadata container = metadata;
+        while (container != null && containers.add(container.className())) {
+            container = classes.get(container.superName());
+        }
+        return containers;
     }
 
     private static boolean concrete(ClassMetadata metadata) {
@@ -256,6 +457,7 @@ final class FreshJvmClassSelector {
             boolean freshJvm = false;
             boolean junitTest = false;
             boolean runtimeAnnotated = false;
+            boolean unknownRuntimeAnnotated = false;
             int count = input.readUnsignedShort();
             for (int index = 0; index < count; index++) {
                 String attribute = (String) pool[input.readUnsignedShort()];
@@ -265,13 +467,15 @@ final class FreshJvmClassSelector {
                 if (annotationAttribute(attribute)) {
                     if (attribute.equals("RuntimeVisibleAnnotations")) {
                         // Kotlin companion bridges are not composed test annotations.
-                        runtimeAnnotated |= annotationTypes(bytes, pool).stream().anyMatch(type -> !type.equals("Lkotlin/jvm/JvmStatic;"));
+                        Set<String> visible = annotationTypes(bytes, pool);
+                        runtimeAnnotated |= visible.stream().anyMatch(type -> !type.equals("Lkotlin/jvm/JvmStatic;"));
+                        unknownRuntimeAnnotated |= visible.stream().anyMatch(FreshJvmClassSelector::unknownTestAnnotation);
                     }
                     freshJvm |= hasAnyAnnotation(bytes, pool, FRESH_JVM_DESCRIPTORS);
                     for (String descriptorName : JUNIT_TEST_DESCRIPTORS) junitTest |= hasAnnotation(bytes, pool, descriptorName);
                 }
             }
-            methods.add(new MethodMetadata(name + descriptor, freshJvm, junitTest, (access & (ACC_PRIVATE | ACC_STATIC)) == 0, runtimeAnnotated));
+            methods.add(new MethodMetadata(name + descriptor, freshJvm, junitTest, (access & (ACC_PRIVATE | ACC_STATIC)) == 0, runtimeAnnotated, unknownRuntimeAnnotated));
         }
         return methods;
     }
@@ -349,6 +553,14 @@ final class FreshJvmClassSelector {
         }
     }
 
+    private static boolean unknownTestAnnotation(String type) {
+        return !FRESH_JVM_DESCRIPTORS.contains(type)
+            && !type.startsWith("Lorg/junit/")
+            && !type.startsWith("Lkotlin/")
+            && !type.startsWith("Lorg/jetbrains/")
+            && !type.startsWith("Ljava/lang/");
+    }
+
     private record ClassMetadata(
         String className,
         String superName,
@@ -360,5 +572,12 @@ final class FreshJvmClassSelector {
         boolean runtimeAnnotated
     ) {}
 
-    private record MethodMetadata(String signature, boolean freshJvmAnnotated, boolean junitTestAnnotated, boolean canOverride, boolean runtimeAnnotated) {}
+    private record MethodMetadata(
+        String signature,
+        boolean freshJvmAnnotated,
+        boolean junitTestAnnotated,
+        boolean canOverride,
+        boolean runtimeAnnotated,
+        boolean unknownRuntimeAnnotated
+    ) {}
 }

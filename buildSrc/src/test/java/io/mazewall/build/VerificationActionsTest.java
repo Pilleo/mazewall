@@ -59,6 +59,11 @@ public final class VerificationActionsTest {
         }
         equal(true, malformedRejected);
         verifiesFreshJvmClassMetadata();
+        try {
+            IntegrationLaneClassesTest.verify();
+        } catch (Exception failure) {
+            throw new AssertionError("Integration lane class slicing contract failed", failure);
+        }
         CiCachePolicyTest.run();
         try {
             SecuritySnapshotVerificationFunctionalTest.verify();

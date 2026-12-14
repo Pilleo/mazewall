@@ -207,10 +207,59 @@ fun Test.rejectUnopenableAllLane() {
 }
 // END confined helper CI routing
 
+val integrationRuntimeNonTestClasses =
+    sourceSets["integrationTest"].runtimeClasspath -
+        sourceSets["integrationTest"].output.classesDirs -
+        sourceSets["test"].output.classesDirs
+
+val baselineLaneClasses =
+    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("baselineLaneClasses") {
+        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
+        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
+        lane.set(if (mazewallKernelLane == "BASELINE") "BASELINE" else "ALL")
+        confinedClasses.set(confinedHelperClasses)
+        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/baseline/lane"))
+        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/baseline/support"))
+    }
+
+val freshJvmLaneClasses =
+    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("freshJvmLaneClasses") {
+        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
+        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
+        lane.set("FRESH_JVM")
+        confinedClasses.set(confinedHelperClasses)
+        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/fresh-jvm/lane"))
+        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/fresh-jvm/support"))
+    }
+
+val confinedLaneClasses =
+    tasks.register<io.mazewall.build.IntegrationLaneClassesTask>("confinedLaneClasses") {
+        integrationClassesDirs.from(sourceSets["integrationTest"].output.classesDirs)
+        supportClassesDirs.from(sourceSets["test"].output.classesDirs)
+        lane.set("CONFINED")
+        confinedClasses.set(confinedHelperClasses)
+        laneClassesDir.set(layout.buildDirectory.dir("sliced-test-classes/confined/lane"))
+        supportDir.set(layout.buildDirectory.dir("sliced-test-classes/confined/support"))
+    }
+
+fun Test.useLaneClasses(slice: TaskProvider<io.mazewall.build.IntegrationLaneClassesTask>) {
+    testClassesDirs = files(slice.flatMap { it.laneClassesDir })
+    classpath =
+        files(
+            slice.flatMap { it.laneClassesDir },
+            slice.flatMap { it.supportDir },
+        ) +
+        integrationRuntimeNonTestClasses
+}
+
 tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
     description = "Writes a SHA-256 fingerprint of CONFINED kernel lane inputs for local hook reuse."
     group = "verification"
-    testRuntimeClasspath.from(sourceSets["integrationTest"].runtimeClasspath)
+    testRuntimeClasspath.from(
+        confinedLaneClasses.flatMap { it.laneClassesDir },
+        confinedLaneClasses.flatMap { it.supportDir },
+        integrationRuntimeNonTestClasses,
+    )
     rootDirectory.set(rootProject.layout.projectDirectory)
     laneInputs.from(
         rootProject.file("scripts/run_confined_helper_tests.sh"),
@@ -229,6 +278,7 @@ tasks.register<io.mazewall.build.ConfinedLaneFingerprintTask>("confinedLaneFinge
 fun Test.configureBaselineLane() {
     val confined = mazewallKernelLane == "CONFINED"
     configureEnforcerIntegrationPrerequisites()
+    useLaneClasses(if (confined) confinedLaneClasses else baselineLaneClasses)
     configureConfinedHelperLane()
     if (confined) outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
     rejectUnopenableAllLane()
@@ -242,6 +292,7 @@ fun Test.configureBaselineLane() {
 
 fun Test.configureFreshJvmLane() {
     configureEnforcerIntegrationPrerequisites()
+    useLaneClasses(freshJvmLaneClasses)
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     useJUnitPlatform {
         includeTags("needs-fresh-jvm")
@@ -258,6 +309,7 @@ val integrationTest =
 if (mazewallKernelLane == "CONFINED") {
     tasks.register<Test>("integrationTestConfined") {
         configureEnforcerIntegrationPrerequisites()
+        useLaneClasses(confinedLaneClasses)
         description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
         filter { confinedHelperClasses.forEach { includeTestsMatching(it) } }
         val confinedResults = layout.buildDirectory.dir("test-results/integrationTestConfined")

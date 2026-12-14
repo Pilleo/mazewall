@@ -211,7 +211,7 @@ done
         run = self.run_build(docker_available=True)
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(
-            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>", "confined"],
+            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>", "<:enforcer:integrationTest>", "<--rerun>", "confined"],
             self.calls.read_text().splitlines(),
         )
 
@@ -225,7 +225,7 @@ done
         self.assertNotEqual(0, run.returncode)
         self.assertIn("no executed baseline testcase", run.stderr)
         self.assertEqual(
-            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>"],
+            ["preflight", "<build>", "<-PmazewallKernelLane=BASELINE>", "<--no-parallel>", "<:enforcer:integrationTest>", "<--rerun>"],
             self.calls.read_text().splitlines(),
         )
 
