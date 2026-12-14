@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 9 | *Total Resolved Issues:* 1251
+*Total Active Issues:* 8 | *Total Resolved Issues:* 1252
 
 Tracks actionable in-repo bugs and technical debt (`status: open` or `status: blocked` with non-empty `blocked_by`). Closed issues (`resolved`, `wont-fix`, `superseded`) move directly to [resolved/](resolved/); speculative enhancements live in [docs/plans/IDEAS.md](../../plans/IDEAS.md); external Kubescape trackers live in [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md); historical review narratives live in [HISTORY.md](HISTORY.md).
 
@@ -17,5 +17,4 @@ After updating issue files, run `./gradlew refreshBacklogTotals validateBacklogI
 | [issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md](issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md) | HIGH | open | Establish safe Java reentry handling for live native open snapshots |
 | [issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | HIGH | open | B5 D4 bind captured-engine confined helper authority |
 | [issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md](issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md) | HIGH | open | B6 bind authenticated listener authorization to exact Live worker task |
-| [issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md](issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) | MEDIUM | open | Define independent profiler outcomes and upstream maintenance budget |
 <!-- backlog-active-table:end -->

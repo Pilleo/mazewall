@@ -159,6 +159,42 @@ before considering upstream submission or broader runtime support.
 Build inputs retain Gadget base `7097db144ccd8dab15373f27ec98d2c3d22e4588` and
 the profiler replacement base `ef6cf29492c8a980f889052903fa2dd0c0765cc0`.
 
+## Complete 25-Patch Overlay Inventory, Ownership, and Maintenance Budget (ARCH-06)
+
+- **Owner:** Mazewall Profiler Maintainers (single canonical collector under `profiler/hotspot-agentless/`).
+- **Upstream disposition summary:** All overlays are currently `local-only (no pending upstream PR)`. Both external submissions tracked for this workstream are closed (`kubescape/storage#455` closed `not planned`; `golang/vulndb#6827` closed as superseded; see [kubescape-external-handoff.md](../../../docs/internals/designs/profiler/kubescape-external-handoff.md)).
+- **Maintenance & freeze budget:** At most 1 upstream pin bump per minor cycle; stop and freeze/re-evaluate rather than patching if a rebase breaks more than 3 overlay families or requires more than 2 engineering days. Every new or modified overlay patch requires a companion regression test executed by `make unit` or `make upstream-test`. Open technical fixes for bounded line-table allocation (`HS-01` / `509`) and overlay test gating (`HS-02` / `293`) remain tracked independently.
+
+| # | Patch file | Target upstream base | Review family | Owner | Upstream disposition & retirement trigger |
+|---|---|---|---|---|---|
+| 1 | `gadget-structured.patch` | `inspektor-gadget` (`7097db14`) | Typed structured result & identity | Mazewall Profiler Maintainers | `local-only`; keep until upstream exposes structured frame API |
+| 2 | `gadget-health.patch` | `inspektor-gadget` (`7097db14`) | Loss payload & datasource health | Mazewall Profiler Maintainers | `local-only`; keep for forwarded loss counters |
+| 3 | `gadget-epoch.patch` | `inspektor-gadget` (`7097db14`) | Strict epoch identity / ABI | Mazewall Profiler Maintainers | `local-only`; coupled to Mazewall pinned-tuple contract |
+| 4 | `gadget-shutdown.patch` | `inspektor-gadget` (`7097db14`) | Definition/event shutdown join | Mazewall Profiler Maintainers | `local-only`; keep for `StopDefinitions(ctx)` join barrier |
+| 5 | `gadget-event-loss.patch` | `inspektor-gadget` (`7097db14`) | Loss payload dispatch | Mazewall Profiler Maintainers | `local-only`; upstream bugfix candidate (`continue` drop) |
+| 6 | `gadget-finalization.patch` | `inspektor-gadget` (`7097db14`) | Optional event-only finalization | Mazewall Profiler Maintainers | `local-only`; opt-in collector readiness/drain contract |
+| 7 | `gadget-definition-drain.patch` | `inspektor-gadget` (`7097db14`) | Definition/event drain | Mazewall Profiler Maintainers | `local-only`; coupled to `--drain-full` accounting |
+| 8 | `gadget-auxiliary-ownership.patch` | `inspektor-gadget` (`7097db14`) | Auxiliary/prune worker ownership | Mazewall Profiler Maintainers | `local-only`; coupled to worker join/close ordering |
+| 9 | `gadget-containerd-v2.patch` | `inspektor-gadget` (`7097db14`) | Containerd v2 client | Mazewall Profiler Maintainers | `local-only`; **droppable** once upstream Gadget adopts containerd v2 |
+| 10 | `gadget-prune-accounting.patch` | `inspektor-gadget` (`7097db14`) | Auxiliary/prune accounting | Mazewall Profiler Maintainers | `local-only`; coupled to pinned-tuple prune counters |
+| 11 | `profiler-health.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Trace perf reader health | Mazewall Profiler Maintainers | `local-only`; keep for non-consuming cumulative counters |
+| 12 | `profiler-quality.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Observable walk/scope/BCI quality | Mazewall Profiler Maintainers | `local-only`; keep while upstream `libpf.Frame` omits scope metadata |
+| 13 | `profiler-identity.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Interpreted `ConstMethod` identity | Mazewall Profiler Maintainers | `local-only`; keep for before/after interpreter pointer checks |
+| 14 | `profiler-epoch-capture.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Strict epoch capture / BPF allocator | Mazewall Profiler Maintainers | `local-only`; coupled to Mazewall ABI v2 capture |
+| 15 | `profiler-epoch-memory.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Remote-memory epoch helper | Mazewall Profiler Maintainers | `local-only`; coupled to strict epoch capture (`HS-01` bound in `509`) |
+| 16 | `profiler-epoch-handler.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Frame cache & epoch validation handler | Mazewall Profiler Maintainers | `local-only`; coupled to fatal error delivery & frame bounds |
+| 17 | `profiler-shutdown.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Trace & barrier shutdown | Mazewall Profiler Maintainers | `local-only`; keep for cancellation-safe perf reader close |
+| 18 | `profiler-definition-drain.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Definition/event drain | Mazewall Profiler Maintainers | `local-only`; coupled to `--drain-full` enrichment wait |
+| 19 | `profiler-metadata-retirement.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Checked metadata retirement | Mazewall Profiler Maintainers | `local-only`; keep for fatal errno/reader-join preservation |
+| 20 | `profiler-auxiliary-ownership.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Auxiliary/prune worker ownership | Mazewall Profiler Maintainers | `local-only`; keep for owned enricher/prune lifecycle |
+| 21 | `profiler-target-bootstrap.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Pinned-tuple target bootstrap | Mazewall Profiler Maintainers | `local-only`; coupled to Mazewall target-identity gating |
+| 22 | `profiler-pid-process.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Process-scoped PID/mailbox handling | Mazewall Profiler Maintainers | `local-only`; coupled to pinned-target admission |
+| 23 | `profiler-periodic-accounting.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Periodic accounting ticks | Mazewall Profiler Maintainers | `local-only`; coupled to selected-event accounting |
+| 24 | `profiler-reload-accounting.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Interpreter/method reload accounting | Mazewall Profiler Maintainers | `local-only`; coupled to `selected_event_accounting` counters |
+| 25 | `profiler-kobject-witness.patch` | `opentelemetry-ebpf-profiler` (`ef6cf294`) | Host kernel/object witness | Mazewall Profiler Maintainers | `local-only`; coupled to pinned host-object validation |
+
+Isolated non-release patches (`faults/drop-first-definition.patch`, `faults/drop-marked-event.patch`, and `diagnostics/identity-observations.patch`) remain test/diagnostic-only, excluded from standard `build`/`bundle` preparation (`internal/tooling/prepare.go`).
+
 ## Structured-result patch (local, not submitted upstream)
 
 `gadget-structured.patch` changes two existing production files and adapts their

@@ -20,6 +20,16 @@ interpreter (`-Xint`), SerialGC and process-wide synchronous openat handler entr
 Attaching cannot change JVM startup settings. A normal running JIT JVM may be
 refused before any workload code runs. AUTO continues selecting USER_NOTIF.
 
+## Independent Outcomes, Stop Criteria, and Maintenance Scope
+
+- **Decoupled from `:enforcer` delivery (ARCH-06):** `HOTSPOT_AGENTLESS` and `MazewallProfiler.observeHotSpot` deliver bounded observational attribution only. Collection completeness (`coverage.complete`) and enforcement eligibility (`policyEligibility`) remain `false`; `toPolicy` and `toDedicatedWorkerPolicies` fail closed on these profiles. Enforcement adoption does not depend on universal agentless attribution.
+- **Verified observational baseline:** Pinned Temurin `25.0.4.1+1-LTS` Linux-amd64 ordinary-JVM fixture: `400/400` marked operations, `380/400` useful correct routes, and `176` marked compiled application events (`0` skips/failures). Strict interpreter/SerialGC bundle checksum median is `44.97s` (`68.23 MB` stripped collector). Dense `600/1ms` bursts remain explicitly rejected and unsupported by the current Go collector.
+- **Explicit stop criteria (`NO-GO` boundaries):**
+  1. Never promote agentless observations to `policyEligibility = true` without complete loss, metadata-lifetime, and generation denominators.
+  2. Never widen general JIT/GC/Loom production support beyond the pinned tuple without first passing `issue-042`'s original-attachment definition-accounting gate.
+  3. Freeze or re-evaluate instead of absorbing unbounded rebase churn if an upstream `inspektor-gadget` or `opentelemetry-ebpf-profiler` pin bump breaks more than three overlay families or exceeds the per-upgrade maintenance budget in [patches/README.md](hotspot-agentless/patches/README.md).
+- **Canonical collector ownership & upstream status:** One canonical collector under `profiler/hotspot-agentless/` (Track 4.1, distinct from `BobYamlExporter`). Both external upstream submissions opened during profiler work are closed (`kubescape/storage#455` closed `not planned`; `golang/vulndb#6827` closed as superseded — see [kubescape-external-handoff.md](../docs/internals/designs/profiler/kubescape-external-handoff.md)).
+
 For ordinary tiered/G1 JVMs, use the separate explicit
 `MazewallProfiler.observeHotSpot(target, options)` entry point below. It does not
 change the strict strategy or silently fall back between profiles.
