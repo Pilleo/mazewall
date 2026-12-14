@@ -591,7 +591,7 @@ set_tests_properties(agent_alloc_failure_contained PROPERTIES
     PASS_REGULAR_EXPRESSION "stack-captures=[0-9]+ stack-failures=[1-9]"
     FAIL_REGULAR_EXPRESSION "std::bad_alloc|terminate called")
 
-foreach(site frame-reserve execution-insert invocation-publish canonical-insert)
+foreach(site frame-reserve execution-insert invocation-publish canonical-insert metadata-insert)
     add_test(
         NAME agent_alloc_failure_${site}
         COMMAND "${Java_JAVA_EXECUTABLE}"
