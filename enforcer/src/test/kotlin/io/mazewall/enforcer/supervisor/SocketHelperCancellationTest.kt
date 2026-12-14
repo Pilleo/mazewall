@@ -13,21 +13,20 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class SocketHelperCancellationTest {
     @Test
     fun `session cancellation kills a helper blocked in native accept and allows replacement`() {
-        val childrenBefore = ProcessHandle
-            .current()
-            .children()
-            .map { it.pid() }
-            .toList()
-            .toSet()
+        val helpers = CopyOnWriteArrayList<ProcessHandle>()
         val started = CountDownLatch(1)
         SocketHelperPool(1, 1) {
-            SocketHelperProcess.start().also { started.countDown() }
+            SocketHelperProcess.start().also {
+                helpers += it.processHandle
+                started.countDown()
+            }
         }.use { pool ->
             val session = pool.session()
             val listening = (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, 1 or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
@@ -50,12 +49,8 @@ class SocketHelperCancellationTest {
                 assertEquals(SocketHelperResult.Connected, replacement.submit(SocketOperation.Connect(target), udp).get(10, TimeUnit.SECONDS))
             }
         }
-        val remaining = ProcessHandle
-            .current()
-            .children()
-            .filter { it.isAlive && it.pid() !in childrenBefore }
-            .toList()
-        assertTrue(remaining.isEmpty(), "cancelled helper must be reaped")
+        assertEquals(2, helpers.size)
+        assertTrue(helpers.none { it.isAlive }, "cancelled helper must be reaped")
     }
 
     @Test

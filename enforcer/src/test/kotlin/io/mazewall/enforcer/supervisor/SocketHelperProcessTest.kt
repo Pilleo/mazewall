@@ -436,13 +436,8 @@ class SocketHelperProcessTest {
     @Test
     fun `every concurrent close waits until its child is reaped`() {
         repeat(8) {
-            val before = ProcessHandle
-                .current()
-                .children()
-                .map { it.pid() }
-                .toList()
-                .toSet()
             val helper = SocketHelperProcess.start()
+            val handle = helper.processHandle
             val ready = java.util.concurrent.CyclicBarrier(3)
             val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
             val threads = (1..2).map {
@@ -450,7 +445,7 @@ class SocketHelperProcessTest {
                     try {
                         ready.await()
                         helper.close()
-                        assertTrue(ProcessHandle.current().children().noneMatch { it.pid() !in before && it.isAlive }, "close returned before child exit")
+                        assertFalse(handle.isAlive, "close returned before child exit")
                     } catch (failure: Throwable) {
                         errors.add(failure)
                     }
