@@ -6,7 +6,10 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,6 +22,7 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertIs
 
 @NeedsFreshJvm
 @EnabledIfLinuxAndSupported
@@ -42,6 +46,14 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
     @Test
     fun `virtual thread refuses ProcessLockdown install without mutating process seccomp state`() {
         IsolatedProcessTester.runIsolatedTest(VirtualThreadRefusalMain::class.java.name)
+    }
+
+    @Test
+    fun `NATIVE_IMAGE ProcessLockdown denies PROT_EXEC mmap and mprotect plus execve while rejecting HOTSPOT_JIT relaxation`() {
+        IsolatedProcessTester.runIsolatedTestWithJvmArgs(
+            NativeImageProbeMain::class.java.name,
+            listOf("-Xint"),
+        )
     }
 
     object SubprocessMain {
@@ -152,9 +164,103 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
         }
     }
 
+    object NativeImageProbeMain {
+        private const val PAGE_BYTES = 4096L
+        private const val PROT_READ = 1L
+        private const val PROT_WRITE = 2L
+        private const val PROT_EXEC = 4L
+        private const val MAP_PRIVATE = 2L
+        private const val MAP_ANONYMOUS = 0x20L
+
+        @JvmStatic
+        fun main(args: Array<String>) {
+            val arch = Arch.current()
+            val rwResult =
+                LinuxNative.raw.syscall(
+                    arch.mmap.toLong(),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(PAGE_BYTES),
+                    NativeArg.LongArg(PROT_READ or PROT_WRITE),
+                    NativeArg.LongArg(MAP_PRIVATE or MAP_ANONYMOUS),
+                    NativeArg.LongArg(-1L),
+                    NativeArg.LongArg(0L),
+                )
+            val rwPage = assertIs<LinuxNative.SyscallResult.Success<Long, *>>(rwResult, "Pre-install RW mmap must succeed").value
+            assertTrue(rwPage != 0L)
+
+            val echo = ProcessBuilder("/bin/echo", "pre-native-image").start()
+            assertEquals(0, echo.waitFor())
+            assertThrows(IOException::class.java) {
+                ProcessBuilder("/nonexistent-mazewall-prewarm").start()
+            }
+
+            try {
+                val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.NATIVE_IMAGE)
+                assertEquals(1, installation.filterDepth)
+
+                val execMmap =
+                    LinuxNative.raw.syscall(
+                        arch.mmap.toLong(),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(PAGE_BYTES),
+                        NativeArg.LongArg(PROT_READ or PROT_EXEC),
+                        NativeArg.LongArg(MAP_PRIVATE or MAP_ANONYMOUS),
+                        NativeArg.LongArg(-1L),
+                        NativeArg.LongArg(0L),
+                    )
+                val execMmapErr = assertIs<LinuxNative.SyscallResult.Error<*>>(execMmap, "mmap(PROT_EXEC) must fail")
+                assertEquals(NativeConstants.EPERM, execMmapErr.errno)
+
+                val execMprotect =
+                    LinuxNative.raw.syscall(
+                        arch.mprotect.toLong(),
+                        NativeArg.LongArg(rwPage),
+                        NativeArg.LongArg(PAGE_BYTES),
+                        NativeArg.LongArg(PROT_READ or PROT_EXEC),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                    )
+                val execMprotectErr = assertIs<LinuxNative.SyscallResult.Error<*>>(execMprotect, "mprotect(PROT_EXEC) must fail")
+                assertEquals(NativeConstants.EPERM, execMprotectErr.errno)
+
+                val execFailure =
+                    assertThrows(IOException::class.java) {
+                        ProcessBuilder("/bin/true").start()
+                    }
+                val messages =
+                    generateSequence<Throwable>(execFailure) { it.cause }
+                        .mapNotNull { it.message }
+                        .toList()
+                assertTrue(
+                    messages.any { msg ->
+                        msg.contains("Operation not permitted", ignoreCase = true) ||
+                            ERRNO_EPERM_PATTERN.containsMatchIn(msg)
+                    },
+                    "Expected EPERM in cause chain: $messages",
+                )
+
+                assertThrows(IllegalStateException::class.java) {
+                    ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.HOTSPOT_JIT)
+                }
+            } finally {
+                LinuxNative.raw.syscall(
+                    arch.munmap.toLong(),
+                    NativeArg.LongArg(rwPage),
+                    NativeArg.LongArg(PAGE_BYTES),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                )
+            }
+        }
+    }
+
     private companion object {
         const val WAIT_SECONDS = 5L
         const val JIT_WARMUP_ITERATIONS = 20_000
+        val ERRNO_EPERM_PATTERN = Regex("""\b(?:error|errno)[=:]\s*1\b""")
 
         fun readSeccompMode(tid: Int): Int {
             val line = Files

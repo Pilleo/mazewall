@@ -27,5 +27,6 @@ fi
 
 # Compile the vulnerable C library
 echo "Compiling vulnerable C library without stack canary..."
-gcc -shared -fPIC -fno-stack-protector -o libvulnerable_rop.so "$C_SRC"
-echo "libvulnerable_rop.so compiled successfully."
+mkdir -p enforcer/build/native
+gcc -shared -fPIC -fno-stack-protector -o enforcer/build/native/libvulnerable_rop.so "$C_SRC"
+echo "enforcer/build/native/libvulnerable_rop.so compiled successfully."

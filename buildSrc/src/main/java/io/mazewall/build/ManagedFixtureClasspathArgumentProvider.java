@@ -12,6 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Isolates the packaged fixture's ordered classpath from Gradle project state. */
 public abstract class ManagedFixtureClasspathArgumentProvider implements CommandLineArgumentProvider {
@@ -34,10 +35,10 @@ public abstract class ManagedFixtureClasspathArgumentProvider implements Command
             var paths = List.of(
                 getPlatformJar().get().getAsFile().getCanonicalPath(),
                 getEnforcerJar().get().getAsFile().getCanonicalPath(),
-                dependency("kotlin-stdlib-2.4.21.jar"),
-                dependency("kotlinx-serialization-core-jvm-1.9.0.jar"),
-                dependency("kotlinx-serialization-json-jvm-1.9.0.jar"),
-                dependency("annotations-13.0.jar"),
+                dependency(Pattern.compile("^kotlin-stdlib-[0-9].*\\.jar$")),
+                dependency(Pattern.compile("^kotlinx-serialization-core-jvm-[0-9].*\\.jar$")),
+                dependency(Pattern.compile("^kotlinx-serialization-json-jvm-[0-9].*\\.jar$")),
+                dependency(Pattern.compile("^annotations-[0-9].*\\.jar$")),
                 getFixtureJar().get().getAsFile().getCanonicalPath()
             );
             return List.of("-Dmazewall.managed.fixture.classpath=" + String.join(File.pathSeparator, paths));
@@ -46,10 +47,12 @@ public abstract class ManagedFixtureClasspathArgumentProvider implements Command
         }
     }
 
-    private String dependency(String name) throws IOException {
-        var matches = getRuntimeFiles().getFiles().stream().filter(file -> file.getName().equals(name)).toList();
+    private String dependency(Pattern pattern) throws IOException {
+        var matches = getRuntimeFiles().getFiles().stream()
+            .filter(file -> pattern.matcher(file.getName()).matches())
+            .toList();
         if (matches.size() != 1) {
-            throw new IllegalStateException("Expected exactly one runtime dependency named " + name);
+            throw new IllegalStateException("Expected exactly one runtime dependency matching " + pattern.pattern() + ", found " + matches);
         }
         return matches.getFirst().getCanonicalPath();
     }

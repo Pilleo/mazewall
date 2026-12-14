@@ -70,7 +70,7 @@ val compileVulnerableRop =
                 }.standardOutput.asText
                 .map { it.trim() }
         inputs.property("localCompilerFingerprint", compilerFingerprint)
-        outputs.file(rootProject.file("libvulnerable_rop.so"))
+        outputs.file(layout.buildDirectory.file("native/libvulnerable_rop.so"))
         // Local up-to-date reuse only; a native library is not portable cached test evidence.
         outputs.cacheIf { false }
         commandLine("bash", "$rootDir/scripts/run_cet_demo.sh")
@@ -348,9 +348,6 @@ if (focusedKernelRequested && mazewallKernelLane != "CONFINED") {
     }
 }
 
-tasks.test {
-}
-
 dependencies {
     api(project(":platform"))
     compileOnly(libs.kotlinxCoroutines)
@@ -373,21 +370,6 @@ publishing {
             from(components["java"])
         }
     }
-}
-
-tasks.register<JavaExec>("runScratch") {
-    group = "application"
-    classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("io.mazewall.Scratch")
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
-}
-
-tasks.register<JavaExec>("runJvmFloor") {
-    group = "verification"
-    description = "Runs the synthetic JVM floor workload to exercise JIT, GC, Loom, and NIO subsystems."
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("io.mazewall.enforcer.engine.JvmFloorWorkload")
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 pitest {
@@ -529,7 +511,9 @@ if (managedT4FixtureEnabled) {
             val vmArguments = providers.gradleProperty("mazewallT4VmArguments").orNull ?: error("fixture VM argument manifest required")
             val runtime = configurations.runtimeClasspath.get().files
 
-            fun dependency(name: String) = runtime.single { it.name == name }.canonicalPath
+            fun dependency(pattern: Regex) =
+                runtime.singleOrNull { pattern.matches(it.name) }?.canonicalPath
+                    ?: error("Expected exactly one runtime dependency matching ${pattern.pattern}")
             val ordered =
                 listOf(
                     managedT4PlatformFixtureJar.get().canonicalPath,
@@ -539,10 +523,10 @@ if (managedT4FixtureEnabled) {
                         .archiveFile
                         .get()
                         .asFile.canonicalPath,
-                    dependency("kotlin-stdlib-2.4.21.jar"),
-                    dependency("kotlinx-serialization-core-jvm-1.9.0.jar"),
-                    dependency("kotlinx-serialization-json-jvm-1.9.0.jar"),
-                    dependency("annotations-13.0.jar"),
+                    dependency(Regex("""^kotlin-stdlib-[0-9].*\.jar$""")),
+                    dependency(Regex("""^kotlinx-serialization-core-jvm-[0-9].*\.jar$""")),
+                    dependency(Regex("""^kotlinx-serialization-json-jvm-[0-9].*\.jar$""")),
+                    dependency(Regex("""^annotations-[0-9].*\.jar$""")),
                     managedLayoutFixtureJar
                         .get()
                         .archiveFile
@@ -560,39 +544,5 @@ if (managedT4FixtureEnabled) {
                 systemProperty("mazewall.managed.t4.fixture.applicationRoot", file(it).canonicalPath)
             }
         }
-    }
-}
-
-// Records the isolated seven-JAR order before any child VM is started.
-tasks.register("managedT4FixtureClasspath") {
-    dependsOn(tasks.named("jar"), managedLayoutFixtureJar, ":platform:managedT4PlatformFixtureJar")
-    val result = layout.buildDirectory.file("managed-t4-fixture/classpath.txt")
-    outputs.file(result)
-    doLast {
-        val runtime = configurations.runtimeClasspath.get().files
-
-        fun dependency(name: String) = runtime.single { it.name == name }.canonicalPath
-        val ordered =
-            listOf(
-                managedT4PlatformFixtureJar.get().canonicalPath,
-                tasks
-                    .named<Jar>("jar")
-                    .get()
-                    .archiveFile
-                    .get()
-                    .asFile.canonicalPath,
-                dependency("kotlin-stdlib-2.4.21.jar"),
-                dependency("kotlinx-serialization-core-jvm-1.9.0.jar"),
-                dependency("kotlinx-serialization-json-jvm-1.9.0.jar"),
-                dependency("annotations-13.0.jar"),
-                managedLayoutFixtureJar
-                    .get()
-                    .archiveFile
-                    .get()
-                    .asFile.canonicalPath,
-            )
-        val file = result.get().asFile
-        file.parentFile.mkdirs()
-        file.writeText(ordered.joinToString("\n", postfix = "\n"))
     }
 }

@@ -21,13 +21,7 @@ allprojects {
 }
 
 configurations {
-    koogBaseline {
-        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
-    }
     springBaseline {
-        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
-    }
-    koogCandidate {
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
     }
     springCandidate {
@@ -36,12 +30,9 @@ configurations {
 }
 
 dependencies {
-    koogBaseline 'ai.koog:agents-tools:1.3.0'
     springBaseline platform('org.springframework.boot:spring-boot-dependencies:4.1.1')
     springBaseline 'org.springframework:spring-aop'
     springBaseline 'org.springframework:spring-jdbc'
-    koogCandidate 'ai.koog:agents-tools:1.3.0'
-    koogCandidate "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
     springCandidate platform('org.springframework.boot:spring-boot-dependencies:4.1.1')
     springCandidate 'org.springframework:spring-aop'
     springCandidate 'org.springframework:spring-jdbc'
@@ -50,7 +41,7 @@ dependencies {
 
 tasks.register('resolveIntegrationBaselines') {
     doLast {
-        [configurations.koogBaseline, configurations.springBaseline, configurations.koogCandidate, configurations.springCandidate].each { configuration ->
+        [configurations.springBaseline, configurations.springCandidate].each { configuration ->
             configuration.resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
                 logger.lifecycle("${configuration.name}: ${it.moduleVersion.id}")
             }

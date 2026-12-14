@@ -38,7 +38,7 @@ class ConsumerFixtureTest {
     @Test fun `producer retention collects other modules while preserving all retention failures`() {
         val checkout = Files.createDirectory(root.resolve("checkout"))
         val outside = Files.createDirectory(root.resolve("outside"))
-        for (name in listOf("integrations/koog", "demos/koog-contained-tool")) {
+        for (name in listOf("integrations/spring/mazewall-spring-boot", "tests/consumers/spring-jdbc")) {
             val alias = checkout.resolve("$name/build/test-results")
             Files.createDirectories(alias.parent)
             Files.createSymbolicLink(alias, outside)

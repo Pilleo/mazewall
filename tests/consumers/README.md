@@ -71,7 +71,7 @@ Set `-PverificationLock=/absolute/path` for an existing shared fleet; staging an
 acceptance must use the same override. Do not externally wrap `consumerCheck`
 in that same lock because it owns the matrix lease internally.
 
-The version probes resolve upstream Koog **1.3.0** and Boot **4.1.1**, both alone
+The version probes resolve upstream Boot **4.1.1**, both alone
 and with the staged candidate. They log selected versions, including serialization
 and compiler-library differences. Graph resolution is not adapter compilation or
 framework runtime evidence.
@@ -170,19 +170,3 @@ The fixture checks that Enforcer keeps Profiler off its application runtime
 classpath and that Profiler exposes Enforcer and Platform on its own compile
 classpath. It also verifies live process lockdown and a file observation in
 the synchronous profiler.
-
-## Standalone `:lockdown` packaged consumer (`tests/consumers/lockdown/`)
-
-`tests/consumers/lockdown/` is an isolated external Gradle build with zero
-project dependencies, verifying staged `io.mazewall:mazewall-lockdown` across
-pure Java classpath, pure Java JPMS `--module-path`, and stable Kotlin:
-
-```bash
-./gradlew :lockdownConsumerCheck
-```
-
-It stages only `:lockdown` into a temporary file Maven repository, rejects any
-transitive dependencies outside `io.mazewall:mazewall-lockdown` and Kotlin
-stdlib, and executes live EPERM enforcement, non-Linux zero-warning failure,
-`--illegal-native-access=deny` failure (JDK 24+), and internal/JPMS encapsulation
-checks across JDK 22 and JDK 25.

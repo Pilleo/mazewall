@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
     optional-integrations:
-        name: Koog and Spring Integration Acceptance
+        name: Spring Integration Acceptance
         runs-on: ubuntu-26.04
         timeout-minutes: 90
         permissions:
@@ -45,23 +45,23 @@ jobs:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
             - name: Build Optional Adapters With Strict Dependency and Configuration Cache Checks
               run: >-
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true
-                  :integrations:koog:build :integrations:spring:mazewall-spring-boot:build
+                  ./gradlew -PincludeSpringIntegration=true
+                  :integrations:spring:mazewall-spring-boot:build
                   :integrations:spring:mazewall-spring-boot-starter:build
                   --configuration-cache-problems=fail --no-daemon --max-workers=1
             - name: Prime Optional Adapter Post-Build Configuration Cache
               run: |
                   mkdir -p build/reports/ci-resources
                   : > build/reports/ci-resources/optional-adapters-cache.log
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true \
-                      :integrations:koog:build :integrations:spring:mazewall-spring-boot:build \
+                  ./gradlew -PincludeSpringIntegration=true \
+                      :integrations:spring:mazewall-spring-boot:build \
                       :integrations:spring:mazewall-spring-boot-starter:build \
                       --configuration-cache-problems=fail --no-daemon --max-workers=1 --dry-run
             - name: Prove Optional Adapter Configuration Cache Reuse
               run: |
                   set -o pipefail
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true \
-                      :integrations:koog:build :integrations:spring:mazewall-spring-boot:build \
+                  ./gradlew -PincludeSpringIntegration=true \
+                      :integrations:spring:mazewall-spring-boot:build \
                       :integrations:spring:mazewall-spring-boot-starter:build \
                       --configuration-cache-problems=fail --no-daemon --max-workers=1 --dry-run \
                       2>&1 | tee build/reports/ci-resources/optional-adapters-cache.log
@@ -443,7 +443,6 @@ jobs:
                       build/reports/dependency-check-report.json \
                       platform/build/reports/dependency-check-report.json \
                       enforcer/build/reports/dependency-check-report.json \
-                      lockdown/build/reports/dependency-check-report.json \
                       profiler/build/reports/dependency-check-report.json \
                       portals/runtime/build/reports/dependency-check-report.json \
                       portals/worker/build/reports/dependency-check-report.json \
@@ -697,8 +696,6 @@ jobs:
               uses: gradle/actions/setup-gradle@v6
               with:
                   cache-read-only: true
-            - name: Require packaged lockdown consumers
-              run: ./gradlew :lockdownConsumerCheck --no-daemon
             - name: Restore Container Gradle Cache
               uses: actions/cache/restore@v4
               with:
@@ -723,8 +720,9 @@ jobs:
             - name: Publish to GitHub Packages
               run: >-
                   ./scripts/run_containerized_tests.sh
-                  :lockdown:verifyLockdownPublication
-                  :lockdown:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :platform:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GITHUB_ACTOR: ${{ github.actor }}

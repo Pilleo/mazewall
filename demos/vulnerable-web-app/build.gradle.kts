@@ -109,22 +109,13 @@ tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
     )
 }
 
-spotbugs {
-    ignoreFailures.set(false)
-    onlyAnalyze.set(listOf("demo.vulnapp.config.*", "demo.vulnapp.VulnAppApplication*"))
-    excludeFilter.set(file("$rootDir/config/spotbugs/exclude.xml"))
-}
-
 tasks.configureEach {
     if (name.contains("detekt", ignoreCase = true) ||
-        name.contains("spotbugs", ignoreCase = true) ||
         name.contains("ktlint", ignoreCase = true)
     ) {
         enabled = true
     }
 }
-
-tasks.matching { it.name.startsWith("spotbugsTest") }.configureEach { enabled = false }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     mainClass.set("demo.vulnapp.VulnAppApplicationKt")

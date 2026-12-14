@@ -26,11 +26,6 @@ val consumerVerification =
         runtimeClasspath += output + compileClasspath
     }
 
-tasks.named<com.github.spotbugs.snom.SpotBugsTask>("spotbugsConsumerVerification") {
-    // JUnit's compile-only API annotations are absent from the consumer harness's runtime-derived classpath.
-    auxClassPaths.from(configurations.testCompileClasspath)
-}
-
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 dependencies {
     add(consumerVerification.implementationConfigurationName, libs.findLibrary("kotlinxSerialization").get())
@@ -41,7 +36,7 @@ tasks.register<Test>("consumerHarnessTest") {
     description = "Checks portable consumer harness ownership without requiring published applications."
     testClassesDirs = consumerVerification.output.classesDirs
     classpath = consumerVerification.runtimeClasspath
-    useJUnitPlatform { excludeTags("packaged-consumer", "consumer-bootstrap", "consumer-native", "boundary-evidence", "optional-integration", "lockdown-consumer", "build-logic") }
+    useJUnitPlatform { excludeTags("packaged-consumer", "consumer-bootstrap", "consumer-native", "boundary-evidence", "optional-integration") }
 }
 
 tasks.named("check") { dependsOn("consumerHarnessTest") }
@@ -96,7 +91,7 @@ tasks.register<Test>("consumerNativeCheck") {
     useJUnitPlatform { includeTags("consumer-native") }
     maxParallelForks = 1
     systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
-    for (name in listOf("verificationLock", "consumerRepository", "consumerVersion", "consumerRevision", "consumerKoogJar", "consumerBootJar", "consumerEvidence")) {
+    for (name in listOf("verificationLock", "consumerRepository", "consumerVersion", "consumerRevision", "consumerBootJar", "consumerEvidence")) {
         providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
     }
     outputs.upToDateWhen { false }
@@ -105,29 +100,13 @@ tasks.register<Test>("consumerNativeCheck") {
 
 tasks.register<Test>("optionalIntegrationCheck") {
     group = "verification"
-    description = "Stages exact optional publications and verifies real Koog, JDBC/Security and finished Boot consumers."
+    description = "Stages exact optional publications and verifies real JDBC/Security and finished Boot consumers."
     testClassesDirs = consumerVerification.output.classesDirs
     classpath = consumerVerification.runtimeClasspath
     useJUnitPlatform { includeTags("optional-integration") }
     maxParallelForks = 1
     systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
     providers.gradleProperty("verificationLock").orNull?.let { systemProperty("verificationLock", it) }
-    testLogging.showStandardStreams = true
-    outputs.upToDateWhen { false }
-    outputs.cacheIf { false }
-}
-
-tasks.register<Test>("lockdownConsumerCheck") {
-    group = "verification"
-    description = "Stages only :lockdown and verifies JDK 22/25 external classpath, JPMS, and Kotlin packaged consumers."
-    testClassesDirs = consumerVerification.output.classesDirs
-    classpath = consumerVerification.runtimeClasspath
-    useJUnitPlatform { includeTags("lockdown-consumer") }
-    maxParallelForks = 1
-    systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
-    for (name in listOf("consumerKotlinVersion", "consumerJdks")) {
-        providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
-    }
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }

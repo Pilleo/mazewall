@@ -13,7 +13,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | What the operation needs | Use |
 |---|---|
 | A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare a domain with the required policy and limits, then invoke it through `Mazewall.callContained`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
-| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [process-backed document example](demos/koog-document-agent/README.md) and [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
+| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
@@ -113,18 +113,14 @@ private synthetic files and launches a fresh JVM for the permanent process basel
 Setup/containment failures fail the command rather than falling back unprotected.
 
 - [Core walkthrough](demos/cli-demo/README.md#start-here-an-owned-workspace-read): copy the explicit owner/domain/call pattern.
-- [Koog document agent](demos/koog-document-agent/README.md): an actual offline scripted AIAgent reads documents or calls a generated process-backed Markdown outline service; no Spring or model account required.
 - [Spring report HTTP API](demos/spring-report-api/README.md): normal report code, real URL/method Security, request-specific JDBC commit/rollback and readiness; no agent framework required.
-- [Koog thread and process tools](demos/koog-contained-tool/README.md): run actual upstream Tools without Spring or a model account.
 - [Spring report application](demos/spring-boot-sandbox/README.md#start-here-ordinary-report-generation): normal Java service code, real JDBC and separately approved finished-JAR binding, without an agent or web server.
 
 The new applications are standalone published-artifact consumers with their own
 wrappers, locks/checksums and ordinary distributions. Artifact access and exact
 version selection remain explicit; a local stage is not a verified remote release.
 Their guides distinguish ordinary business code from trusted bootstrap/review and
-test-only fault controls. The [optional global benchmark job](benchmarks/integration-boundaries/README.md#optional-global-benchmark-job)
-runs the existing boundary harness manually, separately from required PR checks;
-its observations are not a negligible-overhead claim.
+test-only fault controls.
 
 The [full feature tour](demos/README.md) retains the deeper profiling, lifecycle,
 supervision and negative controls. The public synchronous core entry accepts
@@ -378,14 +374,10 @@ without excluding `check`; any failed verification blocks the commit. See
 
 | Module | Purpose | Status |
 |---|---|---|
-| `:lockdown` | Standalone process-wide Seccomp-BPF lockdown (`io.mazewall:mazewall-lockdown`) — zero project dependencies beyond `kotlin-stdlib` | Legacy standalone snapshot |
-| `:platform` | Internal FFM layouts, native syscall wrappers, and Linux architecture metadata | Internal implementation detail |
 | `:enforcer` | Process lockdown, worker containment, Landlock, and `USER_NOTIF` supervision | Process lockdown is in preview. Worker features are experimental. |
 | `:profiler` | Developer tool — profiles a workload and generates a minimal policy | Synchronous profiling is in preview. Generated policies require validation. |
-| `:integrations:koog` | [Explicit owned thread and process-Portal Koog tools](integrations/koog/README.md) | Optional adapter; trusted synchronous thread bodies or bounded process services |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |
-| `:demos:koog-contained-tool` | Generated bounded process-Portal tool | Optional Koog demo |
 | `demos/spring-boot-sandbox` | Finished-JAR singleton, JDBC and owned execution | Standalone published consumer |
 | `:demos:vulnerable-web-app` | Spring Boot CVE demo (Log4Shell, SSRF, XXE…) | 🚫 Demo only |
 

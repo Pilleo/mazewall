@@ -7,7 +7,6 @@ plugins {
     id("mazewall.test-conventions")
     id("dev.detekt")
     id("org.jlleitschuh.gradle.ktlint")
-    id("com.github.spotbugs")
     jacoco
 }
 
@@ -36,45 +35,6 @@ tasks.withType<Detekt>().configureEach {
         markdown.required.set(false)
     }
 }
-
-spotbugs {
-    ignoreFailures.set(false)
-    showStackTraces.set(true)
-    showProgress.set(false)
-    effort.set(com.github.spotbugs.snom.Effort.DEFAULT)
-    reportLevel.set(com.github.spotbugs.snom.Confidence.HIGH)
-}
-
-val spotbugsHeap =
-    providers
-        .gradleProperty("mazewall.spotbugs.heap")
-        .orElse(
-            BuildPolicy.adaptiveSpotBugsHeap(
-                providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-                    providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true),
-                BuildPolicy.hostMemoryGiB(),
-            ),
-        )
-
-tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
-    maxHeapSize.set(spotbugsHeap)
-}
-
-val disabledSpotbugsTasks =
-    setOf(
-        "spotbugsTooling",
-        "spotbugsTriage",
-        "spotbugsManagedT4Fixture",
-        "spotbugsProfileDiagnostics",
-    )
-tasks
-    .matching {
-        it.name.startsWith("spotbugsTest") ||
-            it.name.startsWith("spotbugsIntegrationTest") ||
-            it.name in disabledSpotbugsTasks
-    }.configureEach {
-        enabled = false
-    }
 
 if (project != rootProject) {
     val unitTest = tasks.named<Test>("test")

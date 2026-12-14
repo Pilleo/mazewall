@@ -49,7 +49,6 @@ class BuildConventionsFunctionalTest {
                     check(project.version == "0.1.0-SNAPSHOT") { "unexpected version: ${'$'}{project.version}" }
                     check(tasks.findByName("test") != null) { "test task missing" }
                     check(tasks.findByName("ktlintCheck") != null) { "ktlintCheck task missing" }
-                    check(tasks.findByName("spotbugsMain") != null) { "spotbugsMain task missing" }
                     check(pluginManager.hasPlugin("maven-publish")) { "maven-publish plugin missing" }
                     check(project.extensions.findByName("publishing") != null) { "publishing extension missing despite applied plugin" }
                 }

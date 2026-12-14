@@ -112,11 +112,7 @@ internal object PitchExamplesAcceptance {
             "cache-prime" to listOf("--configuration-cache", "--configuration-cache-problems=fail", "--dry-run"),
             "cache-reuse" to listOf("--configuration-cache", "--configuration-cache-problems=fail", "--dry-run"),
         )) {
-            val selected = if (label == "locks") {
-                if (name == "koog-document-agent") listOf(":dependencies", ":boundary-fixture:dependencies") else listOf(":dependencies")
-            } else {
-                tasks
-            }
+            val selected = if (label == "locks") listOf(":dependencies") else tasks
             println("PITCH_CONSUMER_PHASE name=$name phase=$label evidence=$evidence")
             val result = ConsumerFixture.command(command + "--build-cache" + selected + flags, copy, evidence, "$name-$label", Duration.ofMinutes(8))
             check(result.exitCode == 0) { "Copied $name $label failed: ${result.stdout.takeLast(6000)}${result.stderr.takeLast(6000)}; evidence=$evidence" }
@@ -197,7 +193,7 @@ internal object PitchExamplesAcceptance {
         evidence: Path,
     ) {
         val copies = Files.createTempDirectory("mazewall-pitch-consumers-")
-        for (name in listOf("koog-document-agent", "spring-report-api")) {
+        for (name in listOf("spring-report-api")) {
             val source = root.resolve("demos/$name")
             val copy = Files.createDirectory(copies.resolve(name))
             Files.walk(source).use { paths ->
@@ -209,19 +205,8 @@ internal object PitchExamplesAcceptance {
             }
             AutoCloseable { ConsumerFixture.retainTestReports(copy, evidence.resolve("$name-reports")) }.use {
             val metadata = copy.resolve("gradle/verification-metadata.xml")
-            val modules = if (name == "koog-document-agent") {
-                listOf("platform", "enforcer", "runtime", "koog", "worker", "codegen", "profiler")
-            } else {
-                listOf("platform", "enforcer", "mazewall-spring-boot", "mazewall-spring-boot-starter")
-            }
-            var pinned = withOptionalPublicationChecksums(Files.readString(metadata), repository, version, modules)
-            if (name == "koog-document-agent") {
-                val artifact = "io.mazewall.portal.codegen.gradle.plugin-$version.pom"
-                val marker = repository.resolve("io/mazewall/portal/codegen/io.mazewall.portal.codegen.gradle.plugin/$version/$artifact")
-                val component = "<component group=\"io.mazewall.portal.codegen\" name=\"io.mazewall.portal.codegen.gradle.plugin\" version=\"$version\">" +
-                    "<artifact name=\"$artifact\"><sha256 value=\"${BootFixture.hash(marker)}\" origin=\"Exact committed producer plugin marker\"/></artifact></component>"
-                pinned = pinned.replace("</components>", "$component</components>")
-            }
+            val modules = listOf("platform", "enforcer", "mazewall-spring-boot", "mazewall-spring-boot-starter")
+            val pinned = withOptionalPublicationChecksums(Files.readString(metadata), repository, version, modules)
             Files.writeString(metadata, pinned)
             val command = listOf(
                 copy.resolve("gradlew").toString(),
@@ -232,80 +217,22 @@ internal object PitchExamplesAcceptance {
                 "-PconsumerVersion=$version",
                 "-PconsumerRepository=$repository",
             )
-            val tasks = if (name == "koog-document-agent") {
-                listOf("test", "nativeTest", "installDist", "distZip", "sourceZip")
-            } else {
-                listOf("test", "nativeTest", "presentationTest", "bootJar", "evaluationZip", "sourceZip")
-            }
+            val tasks = listOf("test", "nativeTest", "presentationTest", "bootJar", "evaluationZip", "sourceZip")
             buildConsumer(command, copy, evidence, tasks)
             val audit = ConsumerFixture.command(command + listOf("verifyPublishedClosure", "--no-configuration-cache"), copy, evidence, "$name-closure", Duration.ofMinutes(8))
             check(audit.exitCode == 0 && "PUBLISHED io.mazewall:" in audit.stdout) { "Copied consumer closure audit failed: ${audit.stdout}${audit.stderr}" }
-            if (name == "koog-document-agent") {
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.DocumentAgentTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.ScriptedModelTest.xml"), 5)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.PortalDocumentAgentTest.xml"), 4)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.IncidentReportTest.xml"), 7)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.IncidentInvocationTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.ObservedAgentTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.koog.LiveClientClasspathTest.xml"), 2)
-                requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.koog.DocumentAgentNativeTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.koog.IncidentAgentTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.koog.IncidentBoundaryTest.xml"), 1)
-                requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.koog.OutlineFileNativeTest.xml"), 4)
-                val inputs = listOf("README.md") +
-                    listOf("pool-exhaustion", "wrong-endpoint").flatMap { bundle ->
-                    listOf("application.log", "deployment.md", "pool-settings.txt").map { "fixtures/incidents/$bundle/$it" }
-                }
-                requireArchiveFiles(copy.resolve("build/distributions/koog-document-agent-sources.zip"), inputs.associateWith(copy::resolve))
-                requireArchiveFiles(copy.resolve("build/distributions/koog-document-agent.zip"), inputs.associate { "koog-document-agent/$it" to copy.resolve(it) })
-                val launcher = copy.resolve("build/install/koog-document-agent/bin/koog-document-agent").toString()
-                val outline = ConsumerFixture.command(
-                    listOf(launcher, "outline", copy.resolve("build/install/koog-document-agent/fixtures/incidents/pool-exhaustion/deployment.md").toString()),
-                    copy,
-                    evidence,
-                    "koog-installed-file-outline",
-                    Duration.ofMinutes(1),
-                )
-                check(outline.exitCode == 0 && "# Document outline\nDeployment" in outline.stdout && outline.stdout.lineSequence().count { it.startsWith("OUTLINE_FILE_RETIRED ") } == 1) {
-                    "Installed actual-file command failed: ${outline.stdout}${outline.stderr}"
-                }
-                val noFallback = ConsumerFixture.command(
-                    listOf(launcher, "triage", "fixtures/incidents/pool-exhaustion", "fixture", "not-a-live-model"),
-                    copy,
-                    evidence,
-                    "koog-installed-no-fixture-fallback",
-                    Duration.ofMinutes(1),
-                )
-                check(noFallback.exitCode != 0 && "INCIDENT_FAILED INVALID_INPUT" in noFallback.stderr && "MODEL: live" !in noFallback.stdout) {
-                    "Installed incident command accepted an implicit fixture provider"
-                }
-                val lib = copy.resolve("build/install/koog-document-agent/lib")
-                for (module in listOf("platform", "enforcer", "runtime", "koog")) {
-                    check(Files.readAllBytes(lib.resolve("$module-$version.jar")).contentEquals(Files.readAllBytes(repository.resolve("io/mazewall/$module/$version/$module-$version.jar")))) {
-                        "Substituted Koog publication: $module"
-                    }
-                }
-                Files.list(lib).use { files -> check(files.noneMatch { "boundary" in it.fileName.toString() || "profiler" in it.fileName.toString() || "native-probe" in it.fileName.toString() }) }
-                JarFile(lib.resolve("koog-document-agent.jar").toFile()).use { host ->
-                    check(host.getInputStream(host.getJarEntry("META-INF/mazewall/portal/services.index")).bufferedReader().use { it.readText() } == "document-outline\n")
-                    check(host.entries().asSequence().none { it.name.startsWith("demo/boundary/") || it.name == "demo/documents/MarkdownOutline.class" })
-                    check(listOf("IncidentApplication", "OutlineFileApplication").all { host.getJarEntry("demo/koog/$it.class") != null })
-                    check(listOf("IncidentFixtureExecutor", "IncidentFixtureProbe", "IncidentBoundaryProbe").none { host.getJarEntry("demo/koog/$it.class") != null })
-                }
-            } else {
-                inspectSpring(copy.resolve("build/libs/application.jar"), repository, version)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportServiceTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportContextTest.xml"), 3)
-                requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportListenerTest.xml"), 5)
-                requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.report.ReportHttpTest.xml"), 11)
-                requireTestReport(copy.resolve("build/test-results/presentationTest/TEST-demo.report.ReportHttpTest.xml"), 1)
-                val inputs = listOf("README.md", "fixtures/templates/approved.txt", "fixtures/templates/forbidden.txt")
-                requireArchiveFiles(copy.resolve("build/distributions/spring-report-api-sources.zip"), inputs.associateWith(copy::resolve))
-                requireArchiveFiles(
-                    copy.resolve("build/distributions/spring-report-api.zip"),
-                    inputs.associate { it.removePrefix("fixtures/") to copy.resolve(it) } + ("application.jar" to copy.resolve("build/libs/application.jar")),
-                )
-            }
+            inspectSpring(copy.resolve("build/libs/application.jar"), repository, version)
+            requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportServiceTest.xml"), 3)
+            requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportContextTest.xml"), 3)
+            requireTestReport(copy.resolve("build/test-results/test/TEST-demo.report.ReportListenerTest.xml"), 5)
+            requireTestReport(copy.resolve("build/test-results/nativeTest/TEST-demo.report.ReportHttpTest.xml"), 11)
+            requireTestReport(copy.resolve("build/test-results/presentationTest/TEST-demo.report.ReportHttpTest.xml"), 1)
+            val inputs = listOf("README.md", "fixtures/templates/approved.txt", "fixtures/templates/forbidden.txt")
+            requireArchiveFiles(copy.resolve("build/distributions/spring-report-api-sources.zip"), inputs.associateWith(copy::resolve))
+            requireArchiveFiles(
+                copy.resolve("build/distributions/spring-report-api.zip"),
+                inputs.associate { it.removePrefix("fixtures/") to copy.resolve(it) } + ("application.jar" to copy.resolve("build/libs/application.jar")),
+            )
             println("PITCH_COPIED_CONSUMER_OK name=$name version=$version native=executed packaging=published-only cache=reused-without-execution")
             }
         }

@@ -121,8 +121,7 @@ var installation = ProcessLockdown.install(
 System.out.println(installation.getFilterDepth());
 ```
 
-The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and
-`MAZEWALL_STRICT`. They match the [standalone Lockdown presets](../lockdown/README.md).
+The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and `MAZEWALL_STRICT`.
 The `MAZEWALL` preset denies execution of external programs, so finish any
 required child-process startup before installing it. Installation is irreversible,
 requires kernel thread synchronization, and throws on refusal or failure.

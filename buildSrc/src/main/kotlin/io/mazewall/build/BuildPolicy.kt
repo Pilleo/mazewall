@@ -40,11 +40,6 @@ object BuildPolicy {
             else -> "768m"
         }
 
-    fun adaptiveSpotBugsHeap(
-        isCi: Boolean,
-        totalMemGiB: Long,
-    ): String = if (isCi || totalMemGiB < 24L) "1g" else "2g"
-
     fun adaptiveProbeParallelism(
         isCi: Boolean,
         cpus: Int,

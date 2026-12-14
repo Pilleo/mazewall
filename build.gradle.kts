@@ -12,7 +12,6 @@ fun Project.skipsKotlinStyleTools(): Boolean = path.startsWith(":demos") || path
 
 plugins {
     id("mazewall.quality-conventions")
-    id("io.mazewall.spotbugs-toolchain")
     id("mazewall.publishing-conventions")
     alias(libs.plugins.dependencyCheck)
     alias(libs.plugins.pitest) apply false
@@ -77,7 +76,7 @@ allprojects {
     val isVerbose = gradle.startParameter.logLevel in listOf(LogLevel.INFO, LogLevel.DEBUG)
 
     tasks.withType<Test>().configureEach {
-        if (project.path in setOf(":enforcer", ":platform", ":profiler", ":lockdown")) {
+        if (project.path in setOf(":enforcer", ":platform", ":profiler")) {
             useJUnitPlatform()
             jvmArgs(
                 "--enable-native-access=ALL-UNNAMED",
@@ -258,13 +257,6 @@ tasks.named<ProcessResources>("processSharedTestResources") {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 }
 
-tasks
-    .matching {
-        listOf("spotbugsTest", "spotbugsIntegrationTest", "spotbugsSharedTest", "spotbugsNativeTestFixtures", "spotbugsEnforcerTestFixtures", "spotbugsContainerTestSupport")
-            .any(it.name::startsWith)
-    }.configureEach {
-        enabled = false
-    }
 dependencies {
     "sharedTestImplementation"(project(":platform"))
     "containerTestSupportImplementation"(project(":platform"))
@@ -370,7 +362,7 @@ val verifySecuritySnapshot =
     }
 
 if (securitySnapshotScan) {
-    val ownerPaths = listOf(":", ":platform", ":enforcer", ":lockdown", ":profiler", ":portals:runtime", ":portals:worker", ":portals:codegen")
+    val ownerPaths = listOf(":", ":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:codegen")
     val excludedRoots = setOf(":demos", ":detekt-rules", ":integrations", ":tools")
     val actualSdk =
         allprojects
@@ -439,7 +431,7 @@ detekt {
 
 subprojects {
     plugins.withId("java") {
-        if (path in setOf(":demos:cli-demo", ":demos:agent-sandbox-demo", ":demos:vulnerable-web-app", ":demos:koog-contained-tool")) {
+        if (path in setOf(":demos:cli-demo", ":demos:agent-sandbox-demo", ":demos:vulnerable-web-app")) {
             val demoTests = extensions.getByType<SourceSetContainer>()["test"]
             tasks.named<Test>("test") { useJUnitPlatform { excludeTags("presentation") } }
             tasks.register<Test>("presentationTest") {
@@ -493,7 +485,6 @@ subprojects {
     plugins.withId("java") {
         apply(plugin = "maven-publish")
         apply(plugin = "jacoco")
-        apply(plugin = "com.github.spotbugs")
         if (!path.startsWith(":tools")) {
             plugins.withId("org.jetbrains.kotlin.jvm") {
                 apply(plugin = "dev.detekt")
@@ -541,59 +532,6 @@ subprojects {
                     }
                 }
             }
-        }
-
-        spotbugs {
-            ignoreFailures.set(false)
-            showStackTraces.set(true)
-            showProgress.set(false)
-            effort.set(com.github.spotbugs.snom.Effort.DEFAULT)
-            reportLevel.set(com.github.spotbugs.snom.Confidence.HIGH)
-            // SpotBugs uses .- for recursive package prefixes; .* stops at one package.
-            onlyAnalyze.set(listOf("io.mazewall.-", "demo.vulnapp.-"))
-            excludeFilter.set(file("$rootDir/config/spotbugs/exclude.xml"))
-        }
-
-        val spotbugsHeap =
-            providers
-                .gradleProperty("mazewall.spotbugs.heap")
-                .orElse(
-                    io.mazewall.build.BuildPolicy.adaptiveSpotBugsHeap(
-                        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-                            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true),
-                        io.mazewall.build.BuildPolicy
-                            .hostMemoryGiB(),
-                    ),
-                )
-
-        tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
-            maxHeapSize.set(spotbugsHeap)
-        }
-
-        val disabledSpotbugsTasks =
-            setOf(
-                "spotbugsTooling",
-                "spotbugsTriage",
-                "spotbugsManagedT4Fixture",
-                "spotbugsProfileDiagnostics",
-            )
-        tasks
-            .matching {
-                it.name.startsWith("spotbugsTest") ||
-                    it.name.startsWith("spotbugsIntegrationTest") ||
-                    it.name.startsWith("spotbugsSharedTest") ||
-                    it.name in disabledSpotbugsTasks
-            }.configureEach {
-                enabled = false
-            }
-        dependencies {
-            "spotbugsPlugins"(
-                rootProject.extensions
-                    .getByType<VersionCatalogsExtension>()
-                    .named("libs")
-                    .findLibrary("findsecbugs")
-                    .get(),
-            )
         }
 
         tasks.withType<Test>().configureEach {
@@ -699,11 +637,6 @@ subprojects {
                 main.output.classesDirs.asFileTree
                     .matching {
                         exclude(jacocoExcludes)
-                        if (project.name == "lockdown") {
-                            exclude(
-                                "io/mazewall/lockdown/internal/**",
-                            )
-                        }
                     }
             }
 
@@ -1014,7 +947,6 @@ tasks.register("unitCheck") {
                             "test",
                             "ktlintCheck",
                             "detektMain",
-                            "spotbugsMain",
                             "detektWarningRatchet",
                             "validateBacklogIndex",
                             "verifySupportedApiSurface",
@@ -1031,7 +963,7 @@ tasks.register("unitCheck") {
             ) +
                 subprojects.filterNot { it.path == ":demos" || it.path.startsWith(":demos:") || it.path == ":detekt-rules" }.flatMap { child ->
                     child.tasks.names
-                        .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "spotbugsMain", "checkKotlinAbi") }
+                        .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "checkKotlinAbi") }
                         .map { child.tasks.named(it) }
                 }
         },
@@ -1069,7 +1001,6 @@ tasks.register<VerifyDependencyState>("verifyGradleReproducibility") {
             "buildSrc/gradle.lockfile",
             "platform/gradle.lockfile",
             "enforcer/gradle.lockfile",
-            "lockdown/gradle.lockfile",
             "profiler/gradle.lockfile",
             "portals/runtime/gradle.lockfile",
             "portals/codegen/gradle.lockfile",
@@ -1133,7 +1064,6 @@ tasks.register<Copy>("installGitHooks") {
 val detektWarningModules =
     mapOf(
         "enforcer" to ":enforcer",
-        "lockdown" to ":lockdown",
         "platform" to ":platform",
         "portals-codegen" to ":portals:codegen",
         "portals-worker" to ":portals:worker",
@@ -1175,10 +1105,9 @@ val verifySupportedApiSurface =
     tasks.register("verifySupportedApiSurface") {
         group = "verification"
         description = "Rejects implementation packages and types from published Kotlin ABI snapshots"
-        dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":lockdown:checkKotlinAbi", ":profiler:checkKotlinAbi")
+        dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":profiler:checkKotlinAbi")
         val portalArtifacts = listOf("runtime", "codegen", "worker")
         dependsOn(portalArtifacts.map { ":portals:$it:checkKotlinAbi" })
-        val lockdownSnapshot = file("lockdown/api/lockdown.api")
         val portalImplementationPackages =
             listOf(
                 "io/mazewall/ffi/",
@@ -1206,15 +1135,6 @@ val verifySupportedApiSurface =
                         "io/mazewall/landlock/",
                         "io/mazewall/seccomp/",
                         "io/mazewall/enforcer/engine/",
-                    ),
-                lockdownSnapshot to
-                    listOf(
-                        "io/mazewall/lockdown/internal/",
-                        "io/mazewall/platform/",
-                        "io/mazewall/enforcer/",
-                        "io/mazewall/ffi/",
-                        "io/mazewall/seccomp/",
-                        "io/mazewall/landlock/",
                     ),
                 file("profiler/api/profiler.api") to
                     listOf(
@@ -1246,7 +1166,7 @@ val verifySupportedApiSurface =
                         forbiddenSymbols.filter(content::contains).map { "$snapshot exposes $it" }
                     }.toMutableList()
             val platformTypePattern = Regex("""io/mazewall/platform/[\w/$]+""")
-            snapshots.keys.filterNot { it == lockdownSnapshot }.forEach { snapshot ->
+            snapshots.keys.forEach { snapshot ->
                 val allowed = if (snapshot == portalRuntimeSnapshot) supportedPlatformTypes + portalLaunchPreparation else supportedPlatformTypes
                 platformTypePattern
                     .findAll(snapshot.readText())
@@ -1254,13 +1174,6 @@ val verifySupportedApiSurface =
                     .distinct()
                     .filterNot { it in allowed }
                     .forEach { violations.add("$snapshot exposes unsupported platform type $it") }
-            }
-            val classDeclPattern = Regex("""^public\s+(?:final\s+|abstract\s+|open\s+)?(?:class|interface)\s+(\S+)""")
-            lockdownSnapshot.readLines().forEach { line ->
-                val className = classDeclPattern.find(line)?.groupValues?.get(1)
-                if (className != null && !className.startsWith("io/mazewall/lockdown/")) {
-                    violations.add("$lockdownSnapshot exposes non-lockdown API type $className")
-                }
             }
             check(violations.isEmpty()) {
                 "Published API contains implementation declarations:\n${violations.joinToString("\n")}"
@@ -1272,7 +1185,7 @@ val verifySupportedApiSurface =
 
 tasks.named("check") {
     dependsOn(verifySupportedApiSurface)
-    dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":lockdown:checkKotlinAbi", ":profiler:checkKotlinAbi")
+    dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":profiler:checkKotlinAbi")
 }
 
 /**
@@ -1288,7 +1201,6 @@ val verifyPackageTopology =
             listOf(
                 "platform/src/main/kotlin",
                 "enforcer/src/main/kotlin",
-                "lockdown/src/main/kotlin",
                 "profiler/src/main/kotlin",
                 "portals/runtime/src/main/kotlin",
                 "portals/codegen/src/main/kotlin",
@@ -1358,7 +1270,6 @@ val refactorFirstSourceRoots =
     listOf(
         "platform/src/main",
         "enforcer/src/main",
-        "lockdown/src/main",
         "profiler/src/main",
         "portals/runtime/src/main",
         "portals/codegen/src/main",
@@ -1398,9 +1309,7 @@ tasks.register<Exec>("refactorFirstReport") {
     )
 }
 
-val presentationStages =
-    listOf(":demos:cli-demo", ":demos:agent-sandbox-demo") +
-        listOfNotNull(findProject(":demos:koog-contained-tool")?.path)
+val presentationStages = listOf(":demos:cli-demo", ":demos:agent-sandbox-demo")
 
 tasks.register("presentationTest") {
     group = "verification"

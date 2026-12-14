@@ -29,10 +29,6 @@ tasks.withType<JavaCompile>().configureEach {
 
 gradlePlugin {
     plugins {
-        create("spotbugsToolchain") {
-            id = "io.mazewall.spotbugs-toolchain"
-            implementationClass = "io.mazewall.build.SpotBugsToolchainPlugin"
-        }
     }
 }
 
@@ -49,7 +45,6 @@ dependencies {
     implementation(libs.kotlinGradlePlugin)
     implementation(libs.detekt.gradle.plugin)
     implementation(libs.ktlint.gradle.plugin)
-    implementation(libs.spotbugs.gradle.plugin)
 
     testImplementation(gradleTestKit())
     testImplementation(platform(libs.junit.bom))
