@@ -4,6 +4,7 @@ import io.mazewall.testing.containers.ContainerCommandResult
 import io.mazewall.testing.containers.runContainerCommand
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 
 /** Kernel-global libc probe lease; failed creation never grants deletion authority. */
 public class TierEAllocationProbe(
@@ -52,7 +53,7 @@ public class TierEAllocationProbe(
                 .getInstance("SHA-256")
                 .digest(runId.toByteArray())
                 .take(8)
-                .joinToString("") { "%02x".format(it) }
+                .joinToString("") { "%02x".format(Locale.ROOT, it) }
             return "probe_libc:mazewall_malloc_$prefix"
         }
     }

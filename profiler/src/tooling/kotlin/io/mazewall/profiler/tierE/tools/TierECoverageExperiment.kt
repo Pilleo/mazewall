@@ -1,8 +1,10 @@
 package io.mazewall.profiler.tierE.tools
 
 import io.mazewall.testing.containers.ContainerEndpoint
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.NoSuchAlgorithmException
 
 /** Coverage-discovery presets over the same trustworthy host controller and Kotlin summary. */
 public object TierECoverageExperiment {
@@ -45,17 +47,46 @@ public object TierECoverageExperiment {
                 image,
                 System.getenv("MAZEWALL_TIER_E_BENCHMARK_CPUS"),
             )
-        } catch (error: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            error: Throwable,
+        ) {
+            // Retain any runner Throwable across partial coverage report write.
             failure = error
         } finally {
             if (Files.exists(output.resolve("results.jsonl"))) {
-                try {
-                    TierECoverageReport.write(output)
-                } catch (summary: Throwable) {
-                    if (failure == null) failure = summary else failure.addSuppressed(summary)
-                }
+                failure = writePartialReport(output, failure)
             }
         }
         if (failure != null) throw failure
+    }
+
+    private fun writePartialReport(
+        output: Path,
+        primary: Throwable?,
+    ): Throwable? {
+        val summaryFailure = try {
+            TierECoverageReport.write(output)
+            null
+        } catch (summary: IOException) {
+            summary
+        } catch (summary: IllegalArgumentException) {
+            summary
+        } catch (summary: IllegalStateException) {
+            summary
+        } catch (summary: NoSuchElementException) {
+            summary
+        } catch (summary: NoSuchAlgorithmException) {
+            summary
+        } catch (summary: SecurityException) {
+            summary
+        }
+        if (summaryFailure == null) return primary
+        return if (primary == null) {
+            summaryFailure
+        } else {
+            primary.addSuppressed(summaryFailure)
+            primary
+        }
     }
 }

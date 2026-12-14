@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Current byte/permission identity; historical v2 identities remain bound to pinned replay. */
@@ -71,6 +72,6 @@ public object TierEBenchmarkBundleFingerprint {
         return MessageDigest
             .getInstance("SHA-256")
             .digest(input.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
     }
 }

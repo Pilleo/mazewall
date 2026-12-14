@@ -790,11 +790,12 @@ public fun main(args: Array<String>) {
             System.err.println(result.reason)
             exitProcess(1)
         }
+        val sample = checkNotNull(result.sample) { "Missing target CPU sample despite valid result" }
         println(
             buildJsonObject {
             put("reason", result.reason)
             for (field in listOf("pid", "host_pid", "starttime", "sample_boundary", "unit", "target_cpu_ns")) {
-                put(field, result.sample!!.getValue(field))
+                put(field, sample.getValue(field))
             }
         },
         )
@@ -917,11 +918,12 @@ private fun writeAgentDocument(
     require(!Files.exists(output)) { "report output already exists" }
     require(output.parent != null && Files.isDirectory(output.parent)) { "report output directory must exist" }
     val temporary = Files.createTempFile(output.parent, ".tier-e-agent-", ".json")
+    var moved = false
     try {
         Files.writeString(temporary, document)
         Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE)
-    } catch (failure: Throwable) {
-        Files.deleteIfExists(temporary)
-        throw failure
+        moved = true
+    } finally {
+        if (!moved) Files.deleteIfExists(temporary)
     }
 }

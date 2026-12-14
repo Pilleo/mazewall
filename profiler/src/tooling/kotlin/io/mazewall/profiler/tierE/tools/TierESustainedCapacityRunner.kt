@@ -2,10 +2,12 @@ package io.mazewall.profiler.tierE.tools
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
+import java.security.NoSuchAlgorithmException
 import java.time.Instant
 
 /** Pilot search, optional failure shadow, and paired decision stages over fresh trustworthy runs. */
@@ -51,35 +53,23 @@ public object TierESustainedCapacityRunner {
             event("runner", "STARTED", "rates=${config.pilotRates.joinToString(" ")}; load=${config.load}")
             var ceiling = 0
 
-            fun shadow(stage: TierESustainedCapacitySettings.Stage) {
-                if (!config.shadowOnFailure) return
-                val shadow = stage.copy(forks = 1, label = "${stage.label}-shadow")
-                val path = output.resolve("${shadow.label}-rate-${shadow.rate}")
-                try {
-                    event(shadow.label, "STARTED", "diagnostic_replay=true")
-                    execute(shadow, path, true)
-                    event(shadow.label, "COMPLETED", "diagnostic_replay=true")
-                } catch (failure: Exception) {
-                    event(shadow.label, "INCOMPLETE", "diagnostic_replay=true")
-                }
-            }
             for (rate in config.pilotRates) {
                 val stage = config.plan(rate, config.stageSeconds, 1, "pilot")
                 val label = "${stage.label}-rate-${stage.rate}"
                 val path = output.resolve(label)
                 event(label, "STARTED", "forks=1 batches=${stage.batches} max_retained_records=${stage.maxRetainedRecords}")
-                val passed = try {
-                    execute(stage, path, false)
-                    TierESustainedCapacityStage.eligible(path.resolve("results.jsonl"), config.retainedBudgetBytes)
-                } catch (failure: Exception) {
-                    false
-                }
+                val (passed, failureReason) = runPilotStage(stage, path, config.retainedBudgetBytes, execute)
                 if (passed) {
                     ceiling = rate
                     event(label, "COMPLETED", "eligible=true")
                 } else {
-                    shadow(stage)
-                    event(label, "INCOMPLETE", "eligible=false; ceiling_rate=$ceiling")
+                    if (config.shadowOnFailure) runShadowStage(stage, output, ::event, execute)
+                    val detail = listOfNotNull(
+                        "eligible=false",
+                        "ceiling_rate=$ceiling",
+                        failureReason?.let { "error=$it" },
+                    ).joinToString("; ")
+                    event(label, "INCOMPLETE", detail)
                     break
                 }
             }
@@ -123,4 +113,64 @@ public object TierESustainedCapacityRunner {
             event("runner", "PASSED", "loss_free_ceiling_rate=$ceiling")
         }
     }
+
+    private fun runShadowStage(
+        stage: TierESustainedCapacitySettings.Stage,
+        output: Path,
+        event: (String, String, String) -> Unit,
+        execute: (TierESustainedCapacitySettings.Stage, Path, Boolean) -> Unit,
+    ) {
+        val shadow = stage.copy(forks = 1, label = "${stage.label}-shadow")
+        val path = output.resolve("${shadow.label}-rate-${shadow.rate}")
+        try {
+            event(shadow.label, "STARTED", "diagnostic_replay=true")
+            execute(shadow, path, true)
+            event(shadow.label, "COMPLETED", "diagnostic_replay=true")
+        } catch (failure: IOException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: IllegalStateException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: IllegalArgumentException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: NoSuchElementException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: NoSuchAlgorithmException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        } catch (failure: SecurityException) {
+            event(shadow.label, "INCOMPLETE", "diagnostic_replay=true; error=${failureMessage(failure)}")
+        }
+    }
+
+    private fun runPilotStage(
+        stage: TierESustainedCapacitySettings.Stage,
+        path: Path,
+        retainedBudgetBytes: Long,
+        execute: (TierESustainedCapacitySettings.Stage, Path, Boolean) -> Unit,
+    ): Pair<Boolean, String?> =
+        try {
+            execute(stage, path, false)
+            TierESustainedCapacityStage.eligible(path.resolve("results.jsonl"), retainedBudgetBytes) to null
+        } catch (failure: IOException) {
+            false to failureMessage(failure)
+        } catch (failure: IllegalStateException) {
+            false to failureMessage(failure)
+        } catch (failure: IllegalArgumentException) {
+            false to failureMessage(failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false to failureMessage(failure)
+        } catch (failure: NoSuchElementException) {
+            false to failureMessage(failure)
+        } catch (failure: NoSuchAlgorithmException) {
+            false to failureMessage(failure)
+        } catch (failure: ArithmeticException) {
+            false to failureMessage(failure)
+        } catch (failure: SecurityException) {
+            false to failureMessage(failure)
+        }
+
+    private fun failureMessage(failure: Exception): String = failure.message ?: failure.javaClass.simpleName
 }

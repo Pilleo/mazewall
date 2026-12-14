@@ -96,7 +96,11 @@ public class TierETrustworthyContainerOwner(
             } else {
                 null
             }
-        } catch (failure: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            // Write recovery receipt and restore interrupt even if container stop throws Error.
             stopFailure = failure
             null
         } finally {
@@ -131,11 +135,19 @@ public class TierETrustworthyContainerOwner(
                 retainForRecovery("Benchmark did not complete all required stages")
                 error("Tier E benchmark resources retained: incomplete run")
             }
-        } catch (primary: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            primary: Throwable,
+        ) {
+            // Retain owned container/volume for recovery on any export or retire Throwable.
             if (!retired && !retained) {
                 try {
                     retainForRecovery(primary.message.orEmpty())
-                } catch (cleanup: Throwable) {
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    cleanup: Throwable,
+                ) {
+                    // Attach any recovery Throwable as suppressed without masking primary Throwable.
                     primary.addSuppressed(cleanup)
                 }
             }

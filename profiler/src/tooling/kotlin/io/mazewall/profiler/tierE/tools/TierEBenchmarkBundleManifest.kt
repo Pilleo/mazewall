@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Immutable benchmark bundle identity; no manifest may bless a partial native/runtime staging tree. */
 public object TierEBenchmarkBundleManifest {
@@ -21,7 +22,7 @@ public object TierEBenchmarkBundleManifest {
         MessageDigest
             .getInstance("SHA-256")
             .digest(bytes)
-        .joinToString("") { "%02x".format(it) }
+        .joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     private fun artifacts(bundle: Path): List<Path> {
         val native = bundle.resolve("libmazewall_stack_agent.so")

@@ -14,20 +14,32 @@ public object TierETrustworthySettlement {
                 verify()
                 owner.retire()
                 return
-            } catch (error: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                error: Throwable,
+            ) {
+                // Settlement boundary must retain container/volume on any verification or retire Throwable.
                 failure = error
             }
         } else if (!owner.exportAttempted) {
             try {
                 owner.export()
-            } catch (export: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                export: Throwable,
+            ) {
+                // Attach any export Throwable as suppressed without dropping primary execution failure.
                 failure.addSuppressed(export)
             }
         }
         val primary = requireNotNull(failure)
         try {
             owner.retainForRecovery(primary.message.orEmpty())
-        } catch (cleanup: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            cleanup: Throwable,
+        ) {
+            // Attach any recovery Throwable as suppressed without dropping primary settlement failure.
             primary.addSuppressed(cleanup)
         }
         throw primary

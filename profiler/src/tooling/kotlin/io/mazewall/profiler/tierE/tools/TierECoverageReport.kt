@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Active coverage report and integrity receipts; historical Node replay remains available. */
 public object TierECoverageReport {
@@ -62,7 +63,7 @@ public object TierECoverageReport {
         val checksums = listOf("results.jsonl", "manifest.json", "coverage-summary.json").mapNotNull { filename ->
             val file = directory.resolve(filename)
             if (!Files.exists(file)) return@mapNotNull null
-            val hex = digest.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+            val hex = digest.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(Locale.ROOT, it) }
             "$hex  $filename"
         }
         Files.writeString(directory.resolve("coverage-checksums.sha256"), checksums.joinToString("\n", postfix = "\n"))

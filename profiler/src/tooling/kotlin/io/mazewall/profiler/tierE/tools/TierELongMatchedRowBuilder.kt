@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -26,7 +28,16 @@ public object TierELongMatchedRowBuilder {
             if (!Files.exists(path)) return null
             return try {
                 json.parseToJsonElement(Files.readString(path)) as? JsonObject ?: error("expected JSON object")
-            } catch (failure: Exception) {
+            } catch (failure: IOException) {
+                errors += "$name: ${failure.message}"
+                null
+            } catch (failure: SerializationException) {
+                errors += "$name: ${failure.message}"
+                null
+            } catch (failure: IllegalStateException) {
+                errors += "$name: ${failure.message}"
+                null
+            } catch (failure: SecurityException) {
                 errors += "$name: ${failure.message}"
                 null
             }

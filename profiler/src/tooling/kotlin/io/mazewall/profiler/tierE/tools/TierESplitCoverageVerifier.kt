@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -8,9 +9,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Exact coverage/operation oracle; separate from long-control acceptance. */
 public object TierESplitCoverageVerifier {
@@ -32,12 +35,18 @@ public object TierESplitCoverageVerifier {
 
         fun read(file: Path): Pair<JsonObject?, ByteArray?> =
             try {
-            val bytes = Files.readAllBytes(file)
-            (json.parseToJsonElement(String(bytes, Charsets.UTF_8)) as? JsonObject) to bytes
-        } catch (failure: Exception) {
-            admission += "${file.fileName}: ${failure.message}"
-            null to null
-        }
+                val bytes = Files.readAllBytes(file)
+                (json.parseToJsonElement(String(bytes, Charsets.UTF_8)) as? JsonObject) to bytes
+            } catch (failure: IOException) {
+                admission += "${file.fileName}: ${failure.message}"
+                null to null
+            } catch (failure: SerializationException) {
+                admission += "${file.fileName}: ${failure.message}"
+                null to null
+            } catch (failure: SecurityException) {
+                admission += "${file.fileName}: ${failure.message}"
+                null to null
+            }
         val (oracle, oracleBytes) = read(oracleFile)
         val (coverage, _) = read(coverageFile)
         val (terminal, terminalBytes) = read(terminalFile)
@@ -163,7 +172,7 @@ public object TierESplitCoverageVerifier {
         MessageDigest
             .getInstance("SHA-256")
         .digest(this)
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
 

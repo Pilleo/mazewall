@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Read-only admission of a separately owned six-fork readiness receipt; it never qualifies native timing. */
 internal object TierENativeTimingReadiness {
@@ -27,7 +28,7 @@ internal object TierENativeTimingReadiness {
             document[name]?.jsonPrimitive?.content
             ?: throw IllegalArgumentException("Missing readiness field $name")
 
-        fun sha(path: Path): String = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)).joinToString("") { "%02x".format(it) }
+        fun sha(path: Path): String = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)).joinToString("") { "%02x".format(Locale.ROOT, it) }
 
         val terminal = json("diagnostic-terminal.json")
         require(field(terminal, "status") == "READINESS_COMPLETE" && field(terminal, "policy_eligibility") == "false") {

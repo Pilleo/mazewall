@@ -109,7 +109,11 @@ internal object HotSpotObservedExample {
         ) {
             try {
                 action()
-            } catch (caught: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                caught: Throwable,
+            ) {
+                // Session rollback helper records every Throwable (including Error) via CleanupFailures.merge.
                 record(stage, caught)
             }
         }
@@ -133,7 +137,11 @@ internal object HotSpotObservedExample {
             Thread.sleep(window)
             result = acquired.finish()
             writeEvidence()
-        } catch (caught: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            caught: Throwable,
+        ) {
+            // Session rollback boundary must close owned session and retain diagnostics on any Throwable.
             record("primary", caught)
             originalOwnership = session?.pendingOwnership ?: (caught as? HotSpotProfilingException)?.pendingOwnership
             if (result == null) {

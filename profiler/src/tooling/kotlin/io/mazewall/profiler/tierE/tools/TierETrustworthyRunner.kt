@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 
 /** Local-rootful benchmark controller; native build and measured execution use separate containers. */
@@ -233,7 +234,7 @@ public object TierETrustworthyRunner {
             require(sourceFingerprint.matches(Regex("[a-f0-9]{64}"))) { "Bundle lacks a valid input fingerprint" }
             val sha = MessageDigest.getInstance("SHA-256")
 
-            fun hash(file: Path) = sha.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+            fun hash(file: Path) = sha.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(Locale.ROOT, it) }
             val revisionResult = runContainerCommand(listOf("git", "-C", repository.toString(), "rev-parse", "HEAD"))
             check(revisionResult.exitCode == 0) { "Tier E source revision unavailable" }
             val revision = revisionResult.output.trim()
@@ -358,7 +359,11 @@ public object TierETrustworthyRunner {
                         if (created) check(removed.exitCode == 0) { "Tier E analysis container retained: $analysis" }
                     }
                 }
-            } catch (error: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                error: Throwable,
+            ) {
+                // Pass any execution Throwable to TierETrustworthySettlement for export and recovery.
                 failure = error
             }
             TierETrustworthySettlement.settle(owner, failure) {

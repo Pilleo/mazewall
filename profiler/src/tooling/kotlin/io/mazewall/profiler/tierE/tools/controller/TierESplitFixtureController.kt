@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools.controller
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.profiler.tierE.tools.TierEBenchmarkOperationAcceptance
 import io.mazewall.profiler.tierE.tools.TierECollectorCpuSample
 import io.mazewall.profiler.tierE.tools.TierEFixtureEnvelope
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -26,7 +28,9 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -159,11 +163,29 @@ public object TierESplitFixtureController {
             } else {
                 TierEFixtureLifecycle(owner, lock, retainOnFailure = configuration.artifacts.retainOnFailure).run(body)
             }
-        } catch (failure: Throwable) {
-            try {
-                Files.writeString(
-                    artifacts.resolve("recovery.json"),
-                    buildJsonObject {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            // Write recovery receipt on any fixture Throwable before rethrowing.
+            recordRecoveryReceipt(artifacts, runId, shared, lock, external, configuration.artifacts.retainOnFailure, failure)
+            throw failure
+        }
+    }
+
+    private fun recordRecoveryReceipt(
+        artifacts: Path,
+        runId: String,
+        shared: Path,
+        lock: Path,
+        external: Boolean,
+        retainOnFailure: Boolean,
+        failure: Throwable,
+    ) {
+        try {
+            Files.writeString(
+                artifacts.resolve("recovery.json"),
+                buildJsonObject {
                     put("schema_version", 1)
                     put("run_id", runId)
                     put("target_name", "$runId-target")
@@ -173,22 +195,24 @@ public object TierESplitFixtureController {
                     put(
                         "resource_state",
                         when {
-                        external -> "EXTERNALLY_OWNED"
-                        configuration.artifacts.retainOnFailure -> "RETAINED_FOR_RECOVERY"
-                        else -> "CLEANUP_ATTEMPTED"
-                    },
+                            external -> "EXTERNALLY_OWNED"
+                            retainOnFailure -> "RETAINED_FOR_RECOVERY"
+                            else -> "CLEANUP_ATTEMPTED"
+                        },
                     )
                     put("policy_eligibility", false)
                 }.toString() +
                     "\n",
-                )
-                if (!external && configuration.artifacts.retainOnFailure) {
-                    failure.addSuppressed(IllegalStateException("Tier E resources retained: $runId-target, $runId-collector, $shared"))
-                }
-            } catch (recordFailure: Exception) {
-                failure.addSuppressed(recordFailure)
+            )
+            if (!external && retainOnFailure) {
+                failure.addSuppressed(IllegalStateException("Tier E resources retained: $runId-target, $runId-collector, $shared"))
             }
-            throw failure
+        } catch (recordFailure: IOException) {
+            failure.addSuppressed(recordFailure)
+        } catch (recordFailure: SecurityException) {
+            failure.addSuppressed(recordFailure)
+        } catch (recordFailure: UnsupportedOperationException) {
+            failure.addSuppressed(recordFailure)
         }
     }
 
@@ -444,7 +468,7 @@ public object TierESplitFixtureController {
             MessageDigest
                 .getInstance("SHA-256")
                 .digest(Files.readAllBytes(shared.resolve("coverage-oracle.json")))
-                .joinToString("") { "%02x".format(it) }
+                .joinToString("") { "%02x".format(Locale.ROOT, it) }
         } else {
             null
         }
@@ -734,25 +758,22 @@ public object TierESplitFixtureController {
                 command(engine("logs", targetName), Duration.ofSeconds(10), artifacts.resolve("target.log"))
                 command(engine("logs", collectorName), Duration.ofSeconds(10), artifacts.resolve("collector.log"))
                 Files.copy(shared.resolve("definitions/orders.marker-proof"), artifacts.resolve("marker-version-proof.txt"))
-                return
-            } catch (failure: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                failure: Throwable,
+            ) {
+                // Must unpause collector and shut down probe executor on any Throwable.
                 primary = failure
-                throw failure
             } finally {
                 if (paused) {
-                    val unpaused = runContainerCommand(engine("unpause", collectorName), Duration.ofSeconds(10))
-                    if (unpaused.exitCode != 0) {
-                        val cleanup = IllegalStateException("Paused Tier E collector could not be released: ${unpaused.output}")
-                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-                    }
+                    primary = unpauseCollector(engine("unpause", collectorName), primary)
                 }
                 probe?.cancel(true)
                 executor.shutdownNow()
-                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    val cleanup = IllegalStateException("Real PID probe did not terminate")
-                    if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-                }
+                primary = awaitExecutorTermination(executor, primary)
             }
+            primary?.let { throw it }
+            return
         }
         Files.createFile(shared.resolve("start"))
         command(engine("wait", targetName), timeout)
@@ -883,6 +904,47 @@ public object TierESplitFixtureController {
             if (Thread.interrupted()) throw InterruptedException("Interrupted waiting for $description")
             check(System.nanoTime() < deadline) { "Timed out waiting for $description" }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10))
+        }
+    }
+
+    private fun unpauseCollector(
+        command: List<String>,
+        primary: Throwable?,
+    ): Throwable? =
+        try {
+            val unpaused = runContainerCommand(command, Duration.ofSeconds(10))
+            if (unpaused.exitCode != 0) {
+                CleanupFailures.merge(primary, IllegalStateException("Paused Tier E collector could not be released: ${unpaused.output}"))
+            } else {
+                primary
+            }
+        } catch (cleanup: IOException) {
+            CleanupFailures.merge(primary, cleanup)
+        } catch (cleanup: InterruptedException) {
+            Thread.currentThread().interrupt()
+            CleanupFailures.merge(primary, cleanup)
+        } catch (cleanup: IllegalStateException) {
+            CleanupFailures.merge(primary, cleanup)
+        } catch (cleanup: IllegalArgumentException) {
+            CleanupFailures.merge(primary, cleanup)
+        } catch (cleanup: SecurityException) {
+            CleanupFailures.merge(primary, cleanup)
+        }
+
+    private fun awaitExecutorTermination(
+        executor: ExecutorService,
+        primary: Throwable?,
+    ): Throwable? {
+        val timeoutSeconds = 5L
+        return try {
+            if (!executor.awaitTermination(timeoutSeconds, TimeUnit.SECONDS)) {
+                CleanupFailures.merge(primary, IllegalStateException("Real PID probe did not terminate"))
+            } else {
+                primary
+            }
+        } catch (cleanup: InterruptedException) {
+            Thread.currentThread().interrupt()
+            CleanupFailures.merge(primary, cleanup)
         }
     }
 }

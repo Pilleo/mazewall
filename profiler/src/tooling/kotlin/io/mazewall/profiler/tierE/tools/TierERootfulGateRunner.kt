@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -141,7 +142,7 @@ public object TierERootfulGateRunner {
         val containerSha = MessageDigest
             .getInstance("SHA-256")
             .digest(Files.readAllBytes(containerfile))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
         val label = runContainerCommand(
             endpoint.command(
                 "image",
@@ -216,7 +217,7 @@ public object TierERootfulGateRunner {
         val key = MessageDigest
             .getInstance("SHA-256")
             .digest(Files.readAllBytes(wrapper) + Files.readAllBytes(containerfile))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
             .take(12)
         val uid = Files.getAttribute(repository, "unix:uid") as Int
         val cache = "mazewall-tier-e-rootful-gradle-jdk25-$uid-$key"
@@ -405,13 +406,21 @@ public object TierERootfulGateRunner {
                         "Pinned rootful image tag changed during aggregate gate"
                     }
                 }
-            } catch (error: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                error: Throwable,
+            ) {
+                // Container/volume owner rollback must preserve any Throwable, including Error.
                 primary = error
                 Files.writeString(artifacts.resolve("benchmark-gate-status.txt"), "FAILED\n")
             } finally {
                 try {
                     owner.finish(primary == null)
-                } catch (cleanup: Throwable) {
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    cleanup: Throwable,
+                ) {
+                    // Merge container retirement/recovery Throwable without losing primary failure.
                     primary = CleanupFailures.merge(primary, cleanup)
                 }
             }

@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Validate restored native build products before privileged use; CTest results are never cached. */
 public object TierENativeArtifactPackage {
@@ -152,5 +153,5 @@ public object TierENativeArtifactPackage {
 
     private fun hash(file: Path): String = hex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 
-    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
 }

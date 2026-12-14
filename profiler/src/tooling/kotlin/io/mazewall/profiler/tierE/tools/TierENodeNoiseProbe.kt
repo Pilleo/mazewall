@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.runContainerCommand
 import kotlinx.serialization.json.Json
@@ -249,20 +250,26 @@ public object TierENodeNoiseProbe {
                     "Observed attachment marker does not belong to the profiled workload"
                 }
             })
-        } catch (failure: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            // Process/executor rollback must cancel active runner on any Throwable.
             primary = failure
-            throw failure
         } finally {
             active?.cancel(true)
             executor.shutdownNow()
             val interrupted = Thread.interrupted()
             try {
-                check(executor.awaitTermination(30, TimeUnit.SECONDS)) { "Node-noise target did not settle after cancellation" }
-            } catch (cleanup: Throwable) {
-                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+                if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                    primary = CleanupFailures.merge(primary, IllegalStateException("Node-noise target did not settle after cancellation"))
+                }
+            } catch (cleanup: InterruptedException) {
+                primary = CleanupFailures.merge(primary, cleanup)
             } finally {
                 if (Thread.interrupted() || interrupted) Thread.currentThread().interrupt()
             }
         }
+        primary?.let { throw it }
     }
 }
