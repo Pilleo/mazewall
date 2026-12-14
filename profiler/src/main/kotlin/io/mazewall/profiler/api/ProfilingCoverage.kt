@@ -15,6 +15,9 @@ public enum class ProfileStrategy {
 
     /** Explicit external collector; pinned interpreter/Serial runtime, process-wide selected openat entries only. */
     HOTSPOT_AGENTLESS,
+
+    /** Explicit child JVM started with the Tier E agent. Coverage stays incomplete. */
+    TIER_E_AGENT,
 }
 
 public enum class IoUringVisibility {
@@ -366,6 +369,7 @@ public class ProfilingCoverage internal constructor(
         ): Boolean =
             listOf(
                 strategy != ProfileStrategy.HOTSPOT_AGENTLESS,
+                strategy != ProfileStrategy.TIER_E_AGENT,
                 drainComplete,
                 droppedEvents == 0,
                 ioUring != IoUringVisibility.BLIND,

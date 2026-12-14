@@ -64,6 +64,10 @@ makes the run incomplete; this is not a false-completeness or policy bypass clai
   prevention. Run focused native ownership tests and the project completion gate
   during implementation; this review ran neither native tests nor a JVM reuse probe.
 
+**Landed, not closed:** `canonical_raw_stack_admissible` requires one owned guard per frame. `capture_stack` skips reusable raw-stack insertion otherwise and releases any partial guards. A metadata-budget refusal still returns the copied frame for this invocation. `canonical_admission_test` covers complete, partial, empty, and zero-frame coverage. No JVM unload/reload probe, so this does not claim live stale-label prevention. Closure still waits on that probe and the project completion gate.
+
+`canonical_admission_test` exited 0 again. Source admission is proven. A JVM unload/reload of a cached method id was not run. Do not close this issue, and do not treat a one-byte retention test as this proof.
+
 ## Ownership reconciliation
 
 Coordinate the [allocator-failure owner](issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-.md),

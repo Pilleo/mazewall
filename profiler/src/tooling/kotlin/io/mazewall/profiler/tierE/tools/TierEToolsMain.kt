@@ -1,5 +1,9 @@
 package io.mazewall.profiler.tierE.tools
 
+import io.mazewall.profiler.api.AgentOptions
+import io.mazewall.profiler.api.MazewallProfiler
+import io.mazewall.profiler.api.ProfileOptions
+import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.tierE.tools.controller.TierESplitFixtureController
 import io.mazewall.testing.containers.ContainerEndpointDiscovery
 import io.mazewall.testing.containers.ContainerEngine
@@ -16,9 +20,30 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 public fun main(args: Array<String>) {
+    if (args.firstOrNull() == "agent-run") {
+        try {
+            val request = parseAgentRunArgs(args.drop(1))
+            val result =
+                MazewallProfiler
+                    .open(
+                        ProfileOptions(strategy = ProfileStrategy.TIER_E_AGENT, processWide = true, captureStacks = true),
+                        if (request.definitions.toString().isEmpty()) {
+                            AgentOptions(request.agentLibrary)
+                        } else {
+                            AgentOptions(request.agentLibrary, request.definitions)
+                        },
+                    ).use { it.profileCommand(request.command) }
+            writeAgentDocument(request.output, result.toProfileDocumentJson())
+            exitProcess(result.value)
+        } catch (failure: IllegalArgumentException) {
+            System.err.println(failure.message)
+            exitProcess(2)
+        }
+    }
     if (args.size in 3..4 && args[0] in setOf("native-timing-readiness", "native-timing-diagnostic")) {
         val endpoint = when (
             val selected = ContainerEndpointDiscovery().discover(
@@ -834,7 +859,7 @@ public fun main(args: Array<String>) {
         )
         else -> {
             System.err.println(
-                "usage: json-field <file> <name> | arm-status <dir> <baseline:0|1> | legacy-summary <dir> <allow:0|1> | coverage <oracle> <manifest> <terminal> <verdict> | target-cpu <dir> [--host-pid N --starttime N] | collector-cpu --pid N --hz N --boundary after_terminal_report_before_shutdown --out FILE | row <meta-json> <artifact-dir> | verify-dir <decision-dir> | verify-jsonl <rows> <manifest> <before> <after> <terminal> | summarize <rows> <decision> | fingerprint <repo> [--verify <before>]",
+                "usage: agent-run --agent <so> --definitions <file> --out <report.json> -- <java> [args] | json-field <file> <name> | arm-status <dir> <baseline:0|1> | legacy-summary <dir> <allow:0|1> | coverage <oracle> <manifest> <terminal> <verdict> | target-cpu <dir> [--host-pid N --starttime N] | collector-cpu --pid N --hz N --boundary after_terminal_report_before_shutdown --out FILE | row <meta-json> <artifact-dir> | verify-dir <decision-dir> | verify-jsonl <rows> <manifest> <before> <after> <terminal> | summarize <rows> <decision> | fingerprint <repo> [--verify <before>]",
             )
             exitProcess(2)
         }
@@ -852,4 +877,51 @@ public fun main(args: Array<String>) {
     },
     )
     if (result.verdict != "PASS") exitProcess(1)
+}
+
+internal data class AgentCliRequest(
+    val agentLibrary: Path,
+    val definitions: Path,
+    val output: Path,
+    val command: List<String>,
+)
+
+internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
+    val separator = args.indexOf("--")
+    require(separator > 0 && separator < args.lastIndex) { "agent-run requires --agent, --out, and a command after --" }
+    val command = args.drop(separator + 1)
+    require(command.isNotEmpty() && command.none { it.isEmpty() }) { "agent-run command must be non-empty" }
+    val values = linkedMapOf<String, String>()
+    var index = 0
+    while (index < separator) {
+        val key = args[index]
+        require(key == "--agent" || key == "--definitions" || key == "--out") { "unknown agent-run option: $key" }
+        require(index + 1 < separator) { "missing value for $key" }
+        require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
+        index += 2
+    }
+    require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
+    return AgentCliRequest(
+        Path.of(values.getValue("--agent")),
+        values["--definitions"]?.let(Path::of) ?: Path.of(""),
+        Path.of(values.getValue("--out")),
+        command,
+    )
+}
+
+private fun writeAgentDocument(
+    output: Path,
+    document: String,
+) {
+    require(output.isAbsolute) { "report output must be absolute" }
+    require(!Files.exists(output)) { "report output already exists" }
+    require(output.parent != null && Files.isDirectory(output.parent)) { "report output directory must exist" }
+    val temporary = Files.createTempFile(output.parent, ".tier-e-agent-", ".json")
+    try {
+        Files.writeString(temporary, document)
+        Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE)
+    } catch (failure: Throwable) {
+        Files.deleteIfExists(temporary)
+        throw failure
+    }
 }
