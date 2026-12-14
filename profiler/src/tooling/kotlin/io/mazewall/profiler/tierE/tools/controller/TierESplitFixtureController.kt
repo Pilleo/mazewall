@@ -10,6 +10,7 @@ import io.mazewall.profiler.tierE.tools.TierERunConfiguration
 import io.mazewall.profiler.tierE.tools.TierESplitCoverageVerifier
 import io.mazewall.profiler.tierE.tools.TierESplitOperationVerifier
 import io.mazewall.profiler.tierE.tools.TierETargetCpuSample
+import io.mazewall.profiler.tierE.tools.withMinimalContainerfileContext
 import io.mazewall.testing.containers.ContainerCommandResult
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.runContainerCommand
@@ -252,11 +253,13 @@ public object TierESplitFixtureController {
         val image = config.container.image
         val available = command(engine("image", "inspect", image), required = false)
         if (available.exitCode != 0) {
-            command(
-                engine("build", "-t", image, "-f", root.resolve("infra/dev/Containerfile").toString(), root.toString()),
-                Duration.ofMinutes(5),
-                artifacts.resolve("image-build.log"),
-            )
+            withMinimalContainerfileContext(root.resolve("infra/dev/Containerfile")) { stagedContainerfile, buildContext ->
+                command(
+                    engine("build", "-t", image, "-f", stagedContainerfile.toString(), buildContext.toString()),
+                    Duration.ofMinutes(5),
+                    artifacts.resolve("image-build.log"),
+                )
+            }
         }
         val pidNamespace = Files.readSymbolicLink(Path.of("/proc/self/ns/pid")).toString()
         val guestNamespace = command(engine("run", "--rm", "--pid=host", "--entrypoint", "readlink", image, "/proc/self/ns/pid"), Duration.ofSeconds(20))

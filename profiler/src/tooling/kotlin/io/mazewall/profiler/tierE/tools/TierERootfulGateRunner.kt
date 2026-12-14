@@ -161,18 +161,20 @@ public object TierERootfulGateRunner {
             expectedImageId,
         )
         if (selection.rebuild) {
-            docker(
-                "build",
-                "--label",
-                "io.mazewall.containerfile.sha256=$containerSha",
-                "-t",
-                image,
-                "-f",
-                containerfile.toString(),
-                repository.toString(),
-                timeout = Duration.ofMinutes(15),
-                log = artifacts.resolve("image-build.log"),
-            )
+            withMinimalContainerfileContext(containerfile) { stagedContainerfile, buildContext ->
+                docker(
+                    "build",
+                    "--label",
+                    "io.mazewall.containerfile.sha256=$containerSha",
+                    "-t",
+                    image,
+                    "-f",
+                    stagedContainerfile.toString(),
+                    buildContext.toString(),
+                    timeout = Duration.ofMinutes(15),
+                    log = artifacts.resolve("image-build.log"),
+                )
+            }
         }
         val sourceState = TierESourceFingerprint.read(repository, null)
         val sourceBefore = sourceState.getValue("source_digest").jsonPrimitive.content

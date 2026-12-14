@@ -11,11 +11,13 @@ public object TierERootfulSourceTransfer {
     private val inputs = listOf(
         "gradle",
         "build-logic",
+        "detekt-rules",
         "enforcer",
         "platform",
         "profiler",
         "portals",
         "integrations",
+        "test-support",
         "tests",
         "demos",
         "infra",
@@ -24,9 +26,12 @@ public object TierERootfulSourceTransfer {
         "src",
         "docs",
         "gradlew",
+        "gradlew.bat",
         "build.gradle.kts",
         "settings.gradle.kts",
         "gradle.properties",
+        "gradle.lockfile",
+        "settings-gradle.lockfile",
         ".editorconfig",
     )
 

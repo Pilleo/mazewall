@@ -1,7 +1,7 @@
 ---
 title: "Prevent root-owned outputs from containerized tests and Tier E gates"
 severity: "MEDIUM"
-status: "open"
+status: "resolved"
 updated: "2026-12-14"
 priority: high
 dependencies: []
@@ -152,7 +152,7 @@ do not establish that all ownership-producing paths are already corrected.
 ---
 ## Repository-review locality/context expansion — 2026-11-04
 
-[TOOL-01](../reviews/2026-11-04-repository-review-findings.md#tool-01) adds build-context
+[TOOL-01](../../reviews/2026-11-04-repository-review-findings.md#tool-01) adds build-context
 eligibility and endpoint ordering: validate the **effective default endpoint before context
 transfer**, and use a minimal/source-free runner-image context rather than the broad checkout.
 Test explicit/default local and remote endpoint cases with no build effect on refusal. Existing
@@ -186,14 +186,13 @@ Verification (executed after final edit):
 
 ---
 
-## Current Status
+## Resolution (2026-12-14)
 
-`scripts/run_containerized_tests.sh` is hardened (preflight + post-run host ownership check). Remaining work is removing the rw `$repository:$repository` `--privileged` bind mount and post-hoc `$runId-chown` container from `TierETrustworthyRunner.kt` (`profiler/src/tooling/...`).
-
----
-
-## Current Status
-
-`scripts/run_containerized_tests.sh` is hardened (preflight + post-run host ownership check). Remaining work is removing the rw `$repository:$repository` `--privileged` bind mount and post-hoc `$runId-chown` container from `TierETrustworthyRunner.kt` (`profiler/src/tooling/...`).
+Resolved:
+- `scripts/run_containerized_tests.sh` enforces caller-owned preflight and post-run ownership across every output directory (including `profiler/native/build`, legacy `profiler-native/build`, `demos/*`, `test-support/*`, `detekt-rules/build`, `integrations/spring/*`) and container/NVD caches, verified with `MAZEWALL_DOCKER_HOST=unix:///var/run/docker.sock ./scripts/run_containerized_tests.sh :platform:compileKotlin` against local rootful Docker `29.10.2` and an empty `find ... -uid 0` census.
+- `TierETrustworthyRunner` + `TierETrustworthyContainerCommands` eliminate rw `$repository:$repository`, host `$repository/build/tier-e-benchmark-cache`, builder `--privileged`/`--pid=host`/`--userns=host`/`seccomp=unconfined`, and post-hoc `$runId-chown` by staging source via stdin tar + `.tier-e-source-paths.nul` into ephemeral engine-owned `$runId-workspace` + persistent `mazewall-tier-e-benchmark-cache-$uid-$key` volumes, exporting bundles caller-owned via `docker cp` + `TierETrustedArtifactExport.publish`, and preserving primary exceptions during container/volume cleanup.
+- `TierERootfulSourceTransfer` includes `detekt-rules`, `test-support`, `gradlew.bat`, `gradle.lockfile`, and `settings-gradle.lockfile`, and `TierEBenchmarkBundleFingerprint` supports `.git`-free staged `/workspace` runs via `MAZEWALL_TIER_E_SOURCE_PATHS_FILE` with byte-identical `tier-e-benchmark-bundle-v3` hashes and scope/traversal validation.
+- `TierEContainerBuildContext` stages only `infra/dev/Containerfile` into an empty temp directory (cleaned up without masking primary exceptions) for `docker build` in `TierERootfulGateRunner` and `TierESplitFixtureController`.
+- Verified after final edits: `:profiler:compileToolingKotlin`, `:profiler:compileTestKotlin`, `:profiler:ktlintToolingCheck`, `:profiler:detektTooling` (0 errors), `:profiler:ktlintTestSourceSetCheck`, 7 focused `:profiler:test` classes (`TierETrustworthyRunnerTest`, `TierERootfulSourceTransferTest`, `TierEBenchmarkBundleFingerprintTest`, `TierENativeCompatibilityTest`, `TierETrustworthyContainerOwnerTest`, `TierETrustworthySettlementTest`, `TierEContainerBuildContextTest`), and `egm-codebase-details` audit.
 
 <!-- id: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test  file: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md -->
