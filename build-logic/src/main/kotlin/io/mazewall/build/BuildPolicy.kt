@@ -27,7 +27,18 @@ object BuildPolicy {
         if (isCi) {
             1
         } else {
-            minOf(cpus / 5, (totalMemGiB / 16L).toInt()).coerceIn(1, 4)
+            minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 4)
+        }
+
+    fun adaptiveFreshJvmForks(
+        isCi: Boolean,
+        cpus: Int,
+        totalMemGiB: Long,
+    ): Int =
+        if (isCi) {
+            1
+        } else {
+            minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 3)
         }
 
     fun adaptiveTestHeap(

@@ -151,11 +151,23 @@ fun Test.configureBaselineLane() {
     maxParallelForks = 1
 }
 
+val isCi =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+val freshJvmForks =
+    io.mazewall.build.BuildPolicy
+        .adaptiveFreshJvmForks(
+            isCi,
+            Runtime.getRuntime().availableProcessors(),
+            io.mazewall.build.BuildPolicy
+                .hostMemoryGiB(),
+        )
+
 fun Test.configureFreshJvmLane() {
     configureEnforcerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
-    maxParallelForks = 1
+    maxParallelForks = freshJvmForks
 }
 
 val integrationTest =
@@ -166,7 +178,9 @@ val integrationTest =
 val freshJvmTest =
     tasks.register<Test>("freshJvmTest") {
         configureFreshJvmLane()
-        mustRunAfter(integrationTest)
+        if (isCi) {
+            mustRunAfter(integrationTest)
+        }
     }
 
 tasks.register<Test>("confinedIntegrationTest") {
@@ -174,9 +188,11 @@ tasks.register<Test>("confinedIntegrationTest") {
     description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
     doFirst(MapFilesAccessCheckAction())
     outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
-    forkEvery = 1
+    forkEvery = 0
     maxParallelForks = 1
-    mustRunAfter(freshJvmTest)
+    if (isCi) {
+        mustRunAfter(freshJvmTest)
+    }
 }
 
 if (FocusedTestTasks.requested(gradle.startParameter)) {
@@ -186,7 +202,9 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
         }
     tasks.register<Test>("freshJvmTestFocused") {
         configureFreshJvmLane()
-        mustRunAfter(integrationTestFocused)
+        if (isCi) {
+            mustRunAfter(integrationTestFocused)
+        }
     }
 }
 
@@ -283,9 +301,6 @@ val managedLayoutFixtureJar =
 
 val managedFixturePlatformJar = platformJar
 tasks.named<Test>("test") {
-    val isCi =
-        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     val probeParallelism =
         providers
             .gradleProperty("mazewall.test.probeParallelism")

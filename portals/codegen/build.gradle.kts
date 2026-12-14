@@ -68,7 +68,10 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
-    maxParallelForks = 1
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    maxParallelForks = if (isCi) 1 else 2
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     dependsOn(":portals:runtime:jar", ":platform:jar", ":enforcer:jar")
     evaluationDependsOn(":portals:runtime")

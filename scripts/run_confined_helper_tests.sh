@@ -100,7 +100,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                 for field in CapInh CapPrm CapEff CapBnd CapAmb; do
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
-                set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --no-daemon --no-parallel --max-workers=1
+                set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --no-daemon --no-parallel --max-workers=1
                 if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
                 exec ./gradlew "$@"
             '\'' sh "$1" "$2" "$3" "$4"
