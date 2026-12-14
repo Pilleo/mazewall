@@ -172,7 +172,22 @@ std::string lifecycle_barrier_gate_path;
 // Benchmark-only fault injection. The marker has already been cleared before
 // this can run, so the original native call continues without stale exact state.
 std::atomic<bool> force_capture_failure_once{false};
-std::atomic<bool> fail_alloc_stack_publish{false};
+constexpr const char* FAIL_ALLOC_STACK_PUBLISH = "stack-publish";
+constexpr const char* FAIL_ALLOC_FRAME_RESERVE = "frame-reserve";
+constexpr const char* FAIL_ALLOC_EXECUTION_INSERT = "execution-insert";
+constexpr const char* FAIL_ALLOC_INVOCATION_PUBLISH = "invocation-publish";
+constexpr const char* FAIL_ALLOC_CANONICAL_INSERT = "canonical-insert";
+std::atomic<const char*> fail_alloc_site{nullptr};
+
+[[noreturn]] void throw_alloc_fault(const char* site) {
+    std::fprintf(stderr, "mazewall-stack-agent: fail-alloc=contained site=%s\n", site);
+    throw std::bad_alloc();
+}
+
+void take_alloc_fault(const char* site) {
+    const char* expected = site;
+    if (fail_alloc_site.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) throw_alloc_fault(site);
+}
 std::string capture_failure_gate_path;
 std::atomic<bool> force_exec_once{false};
 mazewall::profiler::CaptureProfile capture_profile = mazewall::profiler::CaptureProfile::full();
@@ -795,7 +810,7 @@ std::uint32_t intern_stack(std::vector<LogicalFrame> frames, bool truncated, std
     if (!reservation.reserved()) return 0;
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
-            if (fail_alloc_stack_publish.exchange(false, std::memory_order_acq_rel)) throw std::bad_alloc();
+            take_alloc_fault(FAIL_ALLOC_STACK_PUBLISH);
             logical_stacks.push_back(std::make_shared<LogicalStack>(LogicalStack{id, std::move(frames), truncated, symbol_epoch}));
             logical_stack_index.emplace(hash, id);
         },
@@ -813,7 +828,12 @@ bool record_invocation(InvocationDefinition definition) {
         std::lock_guard lock(definitions_mutex);
         ScopedNativeReservation reservation(sizeof(InvocationDefinition));
         if (!reservation.reserved()) return false;
-        if (!mazewall::profiler::contain_allocation([&] { invocation_definitions.push_back(definition); }, [] {})) return false;
+        if (!mazewall::profiler::contain_allocation(
+                [&] {
+                    take_alloc_fault(FAIL_ALLOC_INVOCATION_PUBLISH);
+                    invocation_definitions.push_back(definition);
+                },
+                [] {})) return false;
         reservation.commit();
         definition_generation.fetch_add(1, std::memory_order_release);
     }
@@ -863,6 +883,7 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
     if (guard == nullptr) return {};
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
+            take_alloc_fault(FAIL_ALLOC_EXECUTION_INSERT);
             executions_by_java_thread_id.emplace(id, ExecutionEntry{context, guard});
             execution_definitions.push_back(ExecutionDefinition{execution_id, kind});
         },
@@ -937,7 +958,10 @@ void remember_canonical_context(JNIEnv* env, RawStack stack, std::uint32_t stack
     }
     CanonicalContext owned{stack_id, std::move(guards), retained_bytes};
     const auto published = mazewall::profiler::contain_allocation(
-        [&] { canonical_contexts.emplace(std::move(stack), std::move(owned)); },
+        [&] {
+            take_alloc_fault(FAIL_ALLOC_CANONICAL_INSERT);
+            canonical_contexts.emplace(std::move(stack), std::move(owned));
+        },
         [&] { release_guards(env, owned.class_guards); });
     if (!published) return;
     reservation.commit();
@@ -1343,6 +1367,7 @@ private:
         Capture outcome{};
         bool have_outcome = false;
         const auto allocated = mazewall::profiler::contain_allocation([&] {
+            take_alloc_fault(FAIL_ALLOC_FRAME_RESERVE);
             logical.reserve(retained);
             if (emission_mode == EmissionMode::unique_stack_syscall) class_guards.reserve(retained);
             const auto logical_metadata_started = benchmark_started();
@@ -2116,8 +2141,17 @@ bool apply_options(const char* options) {
             if (lifecycle_barrier_gate_path.empty()) return false;
         } else if (option == "force-capture-failure-once") {
             force_capture_failure_once.store(true, std::memory_order_release);
-        } else if (option == "fail-alloc=stack-publish") {
-            if (fail_alloc_stack_publish.exchange(true, std::memory_order_acq_rel)) return false;
+        } else if (option.starts_with("fail-alloc=")) {
+            const auto site = option.substr(std::strlen("fail-alloc="));
+            const char* known = nullptr;
+            if (site == FAIL_ALLOC_STACK_PUBLISH) known = FAIL_ALLOC_STACK_PUBLISH;
+            else if (site == FAIL_ALLOC_FRAME_RESERVE) known = FAIL_ALLOC_FRAME_RESERVE;
+            else if (site == FAIL_ALLOC_EXECUTION_INSERT) known = FAIL_ALLOC_EXECUTION_INSERT;
+            else if (site == FAIL_ALLOC_INVOCATION_PUBLISH) known = FAIL_ALLOC_INVOCATION_PUBLISH;
+            else if (site == FAIL_ALLOC_CANONICAL_INSERT) known = FAIL_ALLOC_CANONICAL_INSERT;
+            else return false;
+            const char* empty = nullptr;
+            if (!fail_alloc_site.compare_exchange_strong(empty, known, std::memory_order_acq_rel)) return false;
         } else if (option.starts_with("capture-failure-gate=")) {
             capture_failure_gate_path = option.substr(std::strlen("capture-failure-gate="));
             if (capture_failure_gate_path.empty()) return false;

@@ -591,6 +591,18 @@ set_tests_properties(agent_alloc_failure_contained PROPERTIES
     PASS_REGULAR_EXPRESSION "stack-captures=[0-9]+ stack-failures=[1-9]"
     FAIL_REGULAR_EXPRESSION "std::bad_alloc|terminate called")
 
+foreach(site frame-reserve execution-insert invocation-publish canonical-insert)
+    add_test(
+        NAME agent_alloc_failure_${site}
+        COMMAND "${Java_JAVA_EXECUTABLE}"
+            "-agentpath:$<TARGET_FILE:mazewall_stack_agent>=fail-alloc=${site},session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail-${site}.mzse,mode=full-stream"
+            -cp "${AGENT_TEST_CLASSES}"
+            AgentWorkload 0 platform 1)
+    set_tests_properties(agent_alloc_failure_${site} PROPERTIES
+        PASS_REGULAR_EXPRESSION "fail-alloc=contained site=${site}"
+        FAIL_REGULAR_EXPRESSION "std::bad_alloc|terminate called")
+endforeach()
+
 add_test(
     NAME agent_virtual_smoke_test
     COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_stack_agent>" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 virtual 20

@@ -166,6 +166,30 @@ internal data class AgentCollection(
     val agentLosses: Long = 0,
 )
 
+internal fun finishCollection(
+    session: TierEProfilerSession,
+    definitions: Path,
+    producerClosed: Boolean,
+): AgentCollection {
+    val syscalls = session.finish(definitions, producerClosed).syscalls
+    val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
+    val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
+    val events =
+        resolved.mapNotNull { syscall ->
+            val captured = syscall.stackDefinition?.frames.orEmpty()
+            val frames = captured.filter { it.kind == ManagedFrameKind.JAVA }.ifEmpty { captured }
+            val frame = frames.firstOrNull() ?: return@mapNotNull null
+            AgentEvent(
+                syscall.observation.syscallNumber,
+                syscall.observation.task.tid,
+                frame.className,
+                frame.methodName,
+                frames.map { it.className to it.methodName },
+            )
+        }
+    return AgentCollection(resolved.size, events, agentLosses)
+}
+
 internal interface AgentWorkload {
     val pid: Int
 
@@ -230,25 +254,7 @@ private class SessionAgentCollector(
     override fun finish(
         definitions: Path,
         producerClosed: Boolean,
-    ): AgentCollection {
-        val syscalls = session.finish(definitions, producerClosed).syscalls
-        val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
-        val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
-        val events =
-            resolved.mapNotNull { syscall ->
-                val captured = syscall.stackDefinition?.frames.orEmpty()
-                val frames = captured.filter { it.kind == ManagedFrameKind.JAVA }.ifEmpty { captured }
-                val frame = frames.firstOrNull() ?: return@mapNotNull null
-                AgentEvent(
-                    syscall.observation.syscallNumber,
-                    syscall.observation.task.tid,
-                    frame.className,
-                    frame.methodName,
-                    frames.map { it.className to it.methodName },
-                )
-            }
-        return AgentCollection(resolved.size, events, agentLosses)
-    }
+    ): AgentCollection = finishCollection(session, definitions, producerClosed)
 
     override fun close() {
         session.close()

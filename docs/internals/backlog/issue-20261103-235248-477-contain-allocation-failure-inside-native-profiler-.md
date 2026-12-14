@@ -33,5 +33,7 @@ Repository-wide review, 2026-11-04: [TE-02](../reviews/2026-11-04-repository-rev
 
 `agent_alloc_failure_contained` passed: `fail-alloc=stack-publish` throws once inside stack publication, the JVM exits 0, and the summary shows `stack-failures=1` without `std::bad_alloc` or `terminate called`. This is one publication site, not every allocating path. `status` stays open.
 
+`agent_alloc_failure_frame-reserve`, `agent_alloc_failure_execution-insert`, `agent_alloc_failure_invocation-publish`, and `agent_alloc_failure_canonical-insert` also passed. Each throws once inside its `contain_allocation`, the JVM exits 0, and stderr contains `fail-alloc=contained site=<site>` without `terminate called`. Metadata-cache insertion is still not injected. `status` stays open.
+
 ---
 <!-- id: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-  file: issue-20261103-235248-477-contain-allocation-failure-inside-native-profiler-.md -->
