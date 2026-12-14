@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const acceptedPatch = "061353364e66efd8be5596a776eb2ea2e361cfd33ff71f8e78895328146b8415"
+const acceptedPatch = "55b3dd96401b359fed2ae7e24b3639c19b965641e06bdc14f5be66f81e1c8936"
 const gadgetRevision = "7097db144ccd8dab15373f27ec98d2c3d22e4588"
 const profilerRevision = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
 const gadgetImagePrefix = "ghcr.io/inspektor-gadget/gadget/mw-hotspot-openat@"

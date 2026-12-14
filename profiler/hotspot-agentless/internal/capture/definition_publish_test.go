@@ -32,7 +32,7 @@ func capturePublishModelJoin(t *testing.T, name string, done <-chan struct{}) bo
 
 func TestDefinitionCallbackReceiptPublishers(t *testing.T) {
 	old := GadgetPatchSHA
-	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+	GadgetPatchSHA = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 	t.Cleanup(func() { GadgetPatchSHA = old })
 	for _, mode := range []string{"owned", "exec", "drain", "nil-final", "finish", "expiry", "prune", "resolver", "final"} {
 		t.Run(mode, func(t *testing.T) {
@@ -240,7 +240,7 @@ func TestDefinitionRunReturnDeferBeforeNativeStartup(t *testing.T) {
 
 func TestDefinitionObservedPendingGuardAndLateCallback(t *testing.T) {
 	old := GadgetPatchSHA
-	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+	GadgetPatchSHA = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 	t.Cleanup(func() { GadgetPatchSHA = old })
 	value := validObservationFixture(validBindingFixture())
 	state := &definitionAccounting{expected: validBindingFixture()}
@@ -359,7 +359,7 @@ func TestDefinitionReceiptUTF8CapAndWriterFailures(t *testing.T) {
 
 func TestDefinitionReturnBoundaryPreservesRawAndCleanupCauses(t *testing.T) {
 	old := GadgetPatchSHA
-	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+	GadgetPatchSHA = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 	t.Cleanup(func() { GadgetPatchSHA = old })
 	cfg := Config{PID: 123, Image: "image@sha256:" + strings.Repeat("a", 64), Store: "unused"}
 	cleanup, fatal := errors.New("cleanup failure"), errors.New("fatal failure")
@@ -443,7 +443,7 @@ func TestDefinitionReturnBoundaryPreservesRawAndCleanupCauses(t *testing.T) {
 
 func TestDefinitionReturnBoundaryPendingSuppression(t *testing.T) {
 	old := GadgetPatchSHA
-	GadgetPatchSHA = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+	GadgetPatchSHA = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 	t.Cleanup(func() { GadgetPatchSHA = old })
 	cfg := Config{PID: 123, Image: "image@sha256:" + strings.Repeat("a", 64), Store: "unused"}
 	cleanup := errors.New("pending cleanup")

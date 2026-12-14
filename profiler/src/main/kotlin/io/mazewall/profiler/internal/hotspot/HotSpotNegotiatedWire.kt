@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 internal const val HOTSPOT_GADGET_REVISION = "7097db144ccd8dab15373f27ec98d2c3d22e4588"
 internal const val HOTSPOT_PROFILER_REVISION = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
-internal const val HOTSPOT_PATCH_SHA256 = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+internal const val HOTSPOT_PATCH_SHA256 = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 
 internal data class CapturedHotSpotIdentity(
     val state: String,

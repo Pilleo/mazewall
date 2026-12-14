@@ -563,9 +563,9 @@ func TestKobjectFactoryFinishPendingRetainsOwner(t *testing.T) {
 
 func TestKobjectFactoryRetireUnmapErrorCarrier(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, c, scope := kwFactoryLaunchFixture(t); defer scope.Stop(context.Background()); objects, _, _ := kwColdEpochFixture(t); gate := objects.gate; attempts := 0; gate.mu.Lock(); unmap := gate.munmap; gate.munmap = func([]byte) error { attempts++; return syscall.EIO }; gate.mu.Unlock(); p.mu.Lock(); p.objects = objects; p.mu.Unlock()
+		p, c, scope := kwFactoryLaunchFixture(t); defer scope.Stop(context.Background()); objects, _, _ := kwColdEpochFixture(t); gate := objects.gate; var attempts atomic.Int32; gate.mu.Lock(); unmap := gate.munmap; gate.munmap = func([]byte) error { attempts.Add(1); return syscall.EIO }; gate.mu.Unlock(); p.mu.Lock(); p.objects = objects; p.mu.Unlock()
 		defer func() { gate.mu.Lock(); gate.munmap = unmap; gate.mu.Unlock(); _ = p.requestFactoryCleanup(c); <-c.cleanupDone }()
-		_ = p.Retire(); synctest.Wait(); p.mu.Lock(); retained := c.pinPhase == kwFactoryPinCleanupOwned && errors.Is(c.cleanupErr, syscall.EIO); p.mu.Unlock(); if !retained || attempts != 1 { t.Fatal("failed unmap was not retained") }; var carrier *kobjectFactoryError; if err := p.Retire(); !errors.As(err, &carrier) || carrier.cleanup != p || !errors.Is(err, syscall.EIO) { t.Fatalf("unmap owner or error lost: %v", err) }
+		_ = p.Retire(); synctest.Wait(); p.mu.Lock(); retained := c.pinPhase == kwFactoryPinCleanupOwned && errors.Is(c.cleanupErr, syscall.EIO); p.mu.Unlock(); if !retained || attempts.Load() != 1 { t.Fatalf("failed unmap was not retained: retained=%v attempts=%d", retained, attempts.Load()) }; var carrier *kobjectFactoryError; if err := p.Retire(); !errors.As(err, &carrier) || carrier.cleanup != p || !errors.Is(err, syscall.EIO) { t.Fatalf("unmap owner or error lost: %v", err) }
 	})
 }
 

@@ -285,8 +285,8 @@ func (p *preparedKobjectWitness) requestFactoryCleanup(c *kwFactoryStartClaim) e
 	p.mu.Lock()
 	if c == nil || p.startClaim != c || c.request == nil { p.mu.Unlock(); return errors.New("factory cleanup request unavailable") }
 	cause := errors.New("factory cleanup requested"); p.stopRequested = true; if c.phase == kwFactoryClaimPending && p.phase != kwFactoryHandedOff { p.rejectFactoryClaimLocked(c, cause) }
-	component, wake := p.component, c.cleanupWake; select { case <-c.request: default: close(c.request) }; p.mu.Unlock()
-	if wake != nil { select { case wake <- struct{}{}: default: } }; if component != nil { component.requestStartupRejection(cause) }; return nil
+	component, wake := p.component, c.cleanupWake; select { case <-c.request: default: close(c.request) }; if wake != nil { select { case wake <- struct{}{}: default: } }; p.mu.Unlock()
+	if component != nil { component.requestStartupRejection(cause) }; return nil
 }
 
 func (p *preparedKobjectWitness) failFactoryEnrollment(c *kwFactoryStartClaim, cause error, adopted *periodiccaller.OwnedOperation, scope *periodiccaller.OwnedScope, request, publication, cleanupDone, wake, pinDone chan struct{}) error {

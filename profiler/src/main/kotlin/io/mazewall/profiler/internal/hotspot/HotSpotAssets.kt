@@ -18,7 +18,7 @@ private const val MAX_MANIFEST_JSON_DEPTH = 2
 private const val OCI_SCHEMA = 2
 private const val GADGET_REVISION = "7097db144ccd8dab15373f27ec98d2c3d22e4588"
 private const val PROFILER_REVISION = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
-private const val PATCH_SHA256 = "44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e"
+private const val PATCH_SHA256 = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 private val SHA256_PATTERN = Regex("[a-f0-9]{64}")
 
 /** Local integrity/version admission. The operator supplies a trusted manifest and owns installation. */

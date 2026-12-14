@@ -78,7 +78,7 @@ go run ./cmd/mw-collector-tools build-receipt \
 ```
 
 The current source-preparation fingerprint is
-`44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e`.
+`7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
 remains pending. Earlier receipts, including `c39ce3f7…`, do not qualify this revision.
 

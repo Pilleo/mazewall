@@ -305,7 +305,7 @@ class HotSpotAssetsTest {
             {"schema_version":1,"collector_version":"${if (observed) 3 else 2}","capture_abi":2,"wire_schema":${if (observed) 3 else 2},
              "platform":"linux-amd64","gadget_revision":"7097db144ccd8dab15373f27ec98d2c3d22e4588",
              "profiler_revision":"ef6cf29492c8a980f889052903fa2dd0c0765cc0",
-             "patch_sha256":"44ea7eac04082479f7d7e370ee2d9a78710de982b891ca0c24873774b9f5825e",
+             "patch_sha256":"7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe",
              "gadget_digest":"sha256:$blobHash","files":{$files}}
         """.trimIndent(),
         )
