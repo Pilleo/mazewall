@@ -1,3 +1,5 @@
+import io.mazewall.build.BuildPolicy
+import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.grantFriendAccess
 
 plugins {
@@ -104,41 +106,65 @@ configurations.named("integrationTestCompileClasspath") {
     )
 }
 
+fun Test.configurePortalIntegrationSuite() {
+    group = "verification"
+    description = "Process-portal kernel tests (spawn worker JVM)"
+    val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+    inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
+    delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
+    val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
+    inputs.property("ioTestDevice", ioTestDevice.orElse(""))
+    ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
+    val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
+    inputs.property("supervisorQualification", supervisorQualification)
+    environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
+    outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
+    outputs.upToDateWhen { supervisorQualification != "1" }
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+    }
+    jvmArgs(
+        "--enable-native-access=ALL-UNNAMED",
+        "-Xmx256m",
+        "-Dfile.encoding=UTF-8",
+    )
+    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
+    forkEvery = 1
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    maxParallelForks =
+        if (delegatedCgroupRoot.isPresent || supervisorQualification == "1") {
+            1
+        } else {
+            BuildPolicy
+                .adaptiveFreshJvmForks(
+                    isCi,
+                    Runtime.getRuntime().availableProcessors(),
+                    BuildPolicy
+                        .hostMemoryGiB(),
+                )
+        }
+    // Worker classpath resolution happens at EXECUTION time (Gradle 9 forbids eager
+    // configuration-time resolution), so the producer must be built explicitly or the
+    // resolved path is missing worker classes -> ClassNotFoundException in the worker JVM.
+    dependsOn(":portals:worker:jar")
+    jvmArgumentProviders.add(portalWorkerCpArgProvider)
+}
+
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        group = "verification"
-        description = "Process-portal kernel tests (spawn worker JVM)"
-        val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
-        inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
-        delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
-        val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
-        inputs.property("ioTestDevice", ioTestDevice.orElse(""))
-        ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
-        val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
-        inputs.property("supervisorQualification", supervisorQualification)
-        environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
-        outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
-        outputs.upToDateWhen { supervisorQualification != "1" }
-        testClassesDirs = sourceSets["integrationTest"].output.classesDirs
-        classpath = sourceSets["integrationTest"].runtimeClasspath
-        useJUnitPlatform()
-        filter {
-            excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
-        }
-        jvmArgs(
-            "--enable-native-access=ALL-UNNAMED",
-            "-Xmx256m",
-            "-Dfile.encoding=UTF-8",
-        )
-        systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
-        forkEvery = 1
-        maxParallelForks = 1
-        // Worker classpath resolution happens at EXECUTION time (Gradle 9 forbids eager
-        // configuration-time resolution), so the producer must be built explicitly or the
-        // resolved path is missing worker classes -> ClassNotFoundException in the worker JVM.
-        dependsOn(":portals:worker:jar")
-        jvmArgumentProviders.add(portalWorkerCpArgProvider)
+        configurePortalIntegrationSuite()
     }
+
+if (FocusedTestTasks.requested(gradle.startParameter)) {
+    tasks.register<Test>("integrationTestFocused") {
+        configurePortalIntegrationSuite()
+    }
+}
 
 tasks.register<Test>("isolatedLauncherQualification") {
     group = "verification"
