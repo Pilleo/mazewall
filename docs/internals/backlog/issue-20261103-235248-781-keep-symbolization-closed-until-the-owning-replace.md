@@ -33,5 +33,7 @@ Repository-wide review, 2026-11-04: [TE-03](../reviews/2026-11-04-repository-rev
 
 **Landed, not closed:** `begin_replacement` is an exclusive CAS. An external replacement that overlaps a cooperative one stays `external_replacement_unproven`, so the owner's complete cannot reopen capture. `ClassPrepare` no longer completes a replacement. The begin export sets the thread-local owner flag only after acquisition succeeds. `symbolization_generation_test` failed on the old overlap, then passed, including a two-thread exclusive begin. No JVM retransformation race was run. Closure still waits on the project completion gate.
 
+`agent_redefinition_smoke_test` passed and printed `redefinition-fixture: status=PASS`. That smoke does not prove a capture taken during the retransform was refused. That capture proof remains `symbolization_generation_test`. `status` stays open.
+
 ---
 <!-- id: issue-20261103-235248-781-keep-symbolization-closed-until-the-owning-replace  file: issue-20261103-235248-781-keep-symbolization-closed-until-the-owning-replace.md -->
