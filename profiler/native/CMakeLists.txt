@@ -253,12 +253,26 @@ set(LIVE_HELPER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewa
 set(LIVE_HELPER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/LiveStackBootstrap.class")
 set(LIVE_OBSERVER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")
 set(LIVE_OBSERVER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/ProductionDeploymentVerifier.class")
+set(LIVE_RETRANSFORM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/live-retransform-classes")
+set(LIVE_RETRANSFORM_CLASS "${LIVE_RETRANSFORM_CLASSES}/io/mazewall/ffi/internal/LiveRetransformAgent.class")
+set(LIVE_RETRANSFORM_AGENT_JAR "${CMAKE_CURRENT_BINARY_DIR}/live-retransform-agent.jar")
+add_custom_command(OUTPUT "${LIVE_RETRANSFORM_CLASS}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${LIVE_RETRANSFORM_CLASSES}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${LIVE_RETRANSFORM_CLASSES}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveRetransformAgent.java"
+    DEPENDS tests/LiveRetransformAgent.java VERBATIM)
+add_custom_command(OUTPUT "${LIVE_RETRANSFORM_AGENT_JAR}"
+    COMMAND "${Java_JAR_EXECUTABLE}" cfm "${LIVE_RETRANSFORM_AGENT_JAR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/live-retransform-agent.mf"
+        -C "${LIVE_RETRANSFORM_CLASSES}" io/mazewall/ffi/internal
+    DEPENDS "${LIVE_RETRANSFORM_CLASS}" tests/live-retransform-agent.mf VERBATIM)
+add_custom_target(live_retransform_agent_jar ALL DEPENDS "${LIVE_RETRANSFORM_AGENT_JAR}")
 add_custom_command(OUTPUT "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -cp "${LIVE_RETRANSFORM_AGENT_JAR}" -d "${AGENT_TEST_CLASSES}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveStackContextWorkload.java"
         "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}"
-    DEPENDS tests/LiveStackContextWorkload.java "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}" VERBATIM)
+    DEPENDS tests/LiveStackContextWorkload.java "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}" "${LIVE_RETRANSFORM_AGENT_JAR}" VERBATIM)
 foreach(startup_case only shared missing loader mismatch annotated)
     add_test(NAME live_stack_agent_${startup_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
@@ -358,6 +372,45 @@ add_test(NAME live_stack_agent_guard_runtime_shared
         guard_runtime_shared $<TARGET_FILE:mazewall_stack_agent_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_runtime_shared PROPERTIES TIMEOUT 90)
+foreach(retransform_variant only shared)
+    add_test(NAME live_stack_agent_retransform_${retransform_variant}
+        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+            "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=${retransform_variant}"
+            "-javaagent:${LIVE_RETRANSFORM_AGENT_JAR}"
+            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+            retransform_${retransform_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
+            "${LIVE_RETRANSFORM_AGENT_JAR}")
+    set_tests_properties(live_stack_agent_retransform_${retransform_variant} PROPERTIES TIMEOUT 90)
+endforeach()
+add_test(NAME live_stack_agent_retransform_refusal
+    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        retransform_refusal $<TARGET_FILE:mazewall_stack_agent_jni_test>
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
+        "${LIVE_RETRANSFORM_AGENT_JAR}")
+set_tests_properties(live_stack_agent_retransform_refusal PROPERTIES TIMEOUT 90)
+foreach(error_variant only shared)
+    add_test(NAME live_stack_agent_guard_error_path_${error_variant}
+        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+            "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=${error_variant}"
+            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+            guard_error_path_${error_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
+            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+    set_tests_properties(live_stack_agent_guard_error_path_${error_variant} PROPERTIES TIMEOUT 90)
+endforeach()
+add_test(NAME live_stack_agent_guard_hiding_only
+    COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+        -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+        --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+        "-agentpath:$<TARGET_FILE:mazewall_stack_agent_jni_test>=live-stack=only"
+        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        guard_hiding_only $<TARGET_FILE:mazewall_stack_agent_jni_test>
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+set_tests_properties(live_stack_agent_guard_hiding_only PROPERTIES TIMEOUT 90)
 add_test(NAME live_stack_agent_deployment_launch_matrix
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_launch_matrix $<TARGET_FILE:mazewall_stack_agent>

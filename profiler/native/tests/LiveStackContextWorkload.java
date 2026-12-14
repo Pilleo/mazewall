@@ -72,8 +72,11 @@ public final class LiveStackContextWorkload {
             require(control0(42, 0, null) == mappings && control0(2, 0, null) == initialized && control0(21, 0, null) == refs, "dispatch causes no effects");
             return;
         }
+        if (args[0].equals("retransform_refusal")) { launchRetransformRefusals(args); return; }
         if (args[0].equals("deployment_launch_matrix")) { launchMatrix(args); return; }
-        if (args[0].startsWith("deployment") || args[0].startsWith("enrollment") || args[0].startsWith("guard_") || args[0].equals("host_runtime_refusal")) {
+        if (args[0].startsWith("deployment") || args[0].startsWith("enrollment")
+                || args[0].startsWith("guard_") || args[0].startsWith("retransform_")
+                || args[0].equals("host_runtime_refusal")) {
             preparation(args);
             return;
         }
@@ -269,16 +272,28 @@ public final class LiveStackContextWorkload {
         paths.put("libnio", home.resolve("lib/libnio.so").toRealPath());
         paths.put("libc", Path.of("/usr/lib/x86_64-linux-gnu/libc.so.6").toRealPath());
         paths.put("loader", Path.of("/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2").toRealPath());
+        boolean retransform = args[0].equals("retransform_only")
+                || args[0].equals("retransform_shared")
+                || args[0].equals("retransform_rejected_launch");
+        if (retransform) {
+            paths.put("libinstrument", home.resolve("lib/libinstrument.so").toRealPath());
+            paths.put("retransform_jar", Path.of(args[4]).toRealPath());
+        }
         var artifacts = new ArrayList<LiveStackBootstrap.ArtifactIdentity>();
         for (var entry : paths.entrySet()) {
             String role = entry.getKey(); Path path = entry.getValue(); String hash = digest(path);
-            String evidence = List.of("agent", "helper").contains(role) ? source :
+            String evidence = List.of("agent", "helper", "retransform_jar").contains(role) ? source :
                 List.of("libc", "loader").contains(role) ? "ubuntu:libc6:2.43-2ubuntu2.4" :
                 "jdk25u:7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c";
-            String build = List.of("helper", "release", "modules").contains(role) ? "sha256:" + hash : buildId(path, output, role);
+            String build = List.of("helper", "release", "modules", "retransform_jar").contains(role) ? "sha256:" + hash : buildId(path, output, role);
             artifacts.add(new LiveStackBootstrap.ArtifactIdentity(role, path.toString(), hash, build, evidence));
         }
-        var identity = new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,
+        var profile = retransform ? LiveStackBootstrap.Profile.RETRANSFORM_TEST_V1 : LiveStackBootstrap.Profile.CLOSED_V1;
+        Optional<LiveStackBootstrap.RetransformFixture> fixture = retransform
+            ? Optional.of(new LiveStackBootstrap.RetransformFixture("retransform_jar", "libinstrument",
+                LiveRetransformAgent.class.getName(), ModifiableTarget.class.getName()))
+            : Optional.empty();
+        var identity = new LiveStackBootstrap.LiveDeploymentIdentity(profile,
             java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream().anyMatch(a -> a.endsWith("=live-stack=shared"))
                 ? LiveStackBootstrap.Variant.SHARED : LiveStackBootstrap.Variant.ONLY, source, artifacts,
             java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments(),
@@ -294,7 +309,7 @@ public final class LiveStackContextWorkload {
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cb70, "libjvm", 0xaf6980),
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cb88, "libjvm", 0xb0f040),
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cba8, "libjvm", 0xb05e90)),
-            args[0].equals("enrollment_minimum") ? List.of(2) : List.of(2, 257), Optional.empty());
+            args[0].equals("enrollment_minimum") ? List.of(2) : List.of(2, 257), fixture);
         Files.writeString(output.resolve("candidate.txt"), identity.toString(), java.nio.file.StandardOpenOption.CREATE_NEW);
         return identity;
     }
@@ -315,7 +330,7 @@ public final class LiveStackContextWorkload {
         }
         var identity = candidate(args, output);
         Files.copy(Path.of("/proc/self/maps"), output.resolve("maps-before-deployment"));
-        if (args[0].equals("deployment_rejected_launch")) {
+        if (args[0].equals("deployment_rejected_launch") || args[0].equals("retransform_rejected_launch")) {
             try { LiveStackBootstrap.checkDeployment(identity); throw new AssertionError("incompatible actual launch accepted"); }
             catch (UnsupportedOperationException | UnsatisfiedLinkError expected) { /* no startup is not late-load readiness */ }
             assertUnready(args[1]); System.out.println("actual incompatible launch refused; zero unready info payload"); return;
@@ -391,6 +406,9 @@ public final class LiveStackContextWorkload {
         }
         long[] process = LiveStackBootstrap.checkDeployment(identity);
         require(process != null && process.length == 3 && process[0] > 0 && process[1] > 0 && process[2] == ProcessHandle.current().pid(), "checked deployment tuple");
+        if (args[0].startsWith("retransform_")) { retransformGuard(args, output, process); return; }
+        if (args[0].startsWith("guard_error_path_")) { errorPathGuard(args, output, process); return; }
+        if (args[0].equals("guard_hiding_only")) { hidingGuard(args, output, process); return; }
         if (args[0].startsWith("guard_fifo_")) { fifoGuard(args, output, process); return; }
         if (args[0].startsWith("guard_")) { runtimeGuard(args, output, process); return; }
         if (args[0].equals("deployment_negative")) {
@@ -727,6 +745,301 @@ public final class LiveStackContextWorkload {
         while (control0(operation, 0, null) != expected && System.nanoTime() < deadline) Thread.sleep(1);
         require(control0(operation, 0, null) == expected, "deterministic boundary reached " + operation + ":" + expected);
     }
+    public static final class ModifiableTarget {
+        public static int marker() { return 1; }
+    }
+
+    private static final class RetransformWorker extends Thread {
+        private final long installation;
+        private final String validPath;
+        private volatile boolean retransformed;
+        private Throwable failure;
+
+        RetransformWorker(long installation, String validPath) {
+            this.installation = installation;
+            this.validPath = validPath;
+        }
+
+        @Override
+        public void run() {
+            try {
+                LiveStackBootstrap.prepareWorker();
+                require(control0(26, installation, null) > 0, "retransform worker Register");
+                require(control0(27, 0, null) == 0, "retransform worker Begin");
+                require(ModifiableTarget.marker() == 1, "enrolled target loaded before retransform");
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "open0 Available before external retransform");
+                require(control0(40, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "openat0 Available before external retransform");
+
+                long serialBefore = control0(12, 0, null);
+                LiveRetransformAgent.retransformOnController(ModifiableTarget.class);
+                retransformed = true;
+                require(control0(12, 0, null) > serialBefore,
+                    "external transformer-free agent retransformation fired ClassFileLoadHook");
+                require(control0(53, 0, null) == ((4L << 32) | 9L),
+                    "external retransformation yields permanent Stale/GenerationInvalid");
+
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 4,
+                    "post-retransform open0 observes Stale");
+                require(control0(40, 0, validPath) >= 0 && control0(29, 0, null) == 4,
+                    "post-retransform openat0 observes Stale");
+                require(control0(53, 0, null) == ((4L << 32) | 9L),
+                    "old generation stays Stale/GenerationInvalid even after shared diagnostic activity");
+                require(control0(28, 0, null) == 0, "retransform worker End");
+            } catch (Throwable error) {
+                failure = error;
+            }
+        }
+    }
+
+    private static final class ErrorPathWorker extends Thread {
+        private final long installation;
+        private final String validPath;
+        private final String missingPath;
+        private final String notDirPath;
+        private final String eaccesPath;
+        private Throwable failure;
+
+        ErrorPathWorker(long installation, String validPath, String missingPath, String notDirPath, String eaccesPath) {
+            this.installation = installation;
+            this.validPath = validPath;
+            this.missingPath = missingPath;
+            this.notDirPath = notDirPath;
+            this.eaccesPath = eaccesPath;
+        }
+
+        private void assertErrorPath(int controlOp, String path, int expectedErrno) throws Exception {
+            control0(48, 1, null);
+            try {
+                Class<?> unixExceptionClass = Class.forName("sun.nio.fs.UnixException");
+                var errnoMethod = unixExceptionClass.getDeclaredMethod("errno");
+                errnoMethod.setAccessible(true);
+                try {
+                    control0(controlOp, 0, path);
+                    throw new AssertionError("Expected UnixException for op=" + controlOp + " path=" + path);
+                } catch (Throwable thrown) {
+                    require(unixExceptionClass.isInstance(thrown), "Expected UnixException but got: " + thrown);
+                    int actualErrno = (int) errnoMethod.invoke(thrown);
+                    require(actualErrno == expectedErrno, "Expected errno=" + expectedErrno + " got=" + actualErrno);
+                }
+                require(control0(49, 0, null) >= 1,
+                    "MethodEntry must intercept UnixException.<init> before first constructor bytecode");
+                require(control0(50, 0, null) != 0,
+                    "Snapshot must already be unpublished before first constructor bytecode of UnixException.<init>");
+                long copyState = control0(53, 0, null);
+                require((copyState >>> 32) != 0,
+                    "Snapshot remains unpublished after original error path returns");
+            } finally {
+                control0(48, 0, null);
+            }
+        }
+
+        @Override
+        public void run() {
+            try {
+                LiveStackBootstrap.prepareWorker();
+                require(control0(26, installation, null) > 0, "error-path worker Register");
+                require(control0(27, 0, null) == 0, "error-path worker Begin");
+                for (int i = 0; i < 50; i++) {
+                    require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 0, "warmup open0");
+                    require(control0(40, 0, validPath) >= 0 && control0(29, 0, null) == 0, "warmup openat0");
+                }
+                for (int op : new int[]{30, 40}) {
+                    assertErrorPath(op, missingPath, 2);   // ENOENT
+                    assertErrorPath(op, notDirPath, 20);   // ENOTDIR
+                    assertErrorPath(op, eaccesPath, 13);   // EACCES (chmod 000 without CAP_DAC_OVERRIDE)
+                }
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "open0 recovers Available on fresh witness after error paths");
+                require(control0(40, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "openat0 recovers Available on fresh witness after error paths");
+                require(control0(28, 0, null) == 0, "error-path worker End");
+            } catch (Throwable error) {
+                failure = error;
+            }
+        }
+    }
+
+    private static final class HidingWorker extends Thread {
+        private final long installation;
+        private final String validPath;
+        private Throwable failure;
+
+        HidingWorker(long installation, String validPath) {
+            this.installation = installation;
+            this.validPath = validPath;
+        }
+
+        @Override
+        public void run() {
+            try {
+                LiveStackBootstrap.prepareWorker();
+                require(control0(26, installation, null) > 0, "hiding worker Register");
+                require(control0(27, 0, null) == 0, "hiding worker Begin");
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "initial open0 witness acknowledged and Available");
+                require(control0(52, 0, Thread.currentThread().getThreadGroup()) == 0,
+                    "public JVMTI GetThreadGroupChildren succeeded");
+                require(control0(51, 0, null) == 0, "disabled per-thread MethodEntry for hiding simulation");
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) != 0,
+                    "inherited hiding rejects without reusing prior witness in same task");
+                require(control0(51, 1, null) == 0, "re-enabled per-thread MethodEntry");
+                require(control0(30, 0, validPath) >= 0 && control0(29, 0, null) == 0,
+                    "re-enabled MethodEntry restores Available with fresh witness");
+                require(control0(28, 0, null) == 0, "hiding worker End");
+            } catch (Throwable error) {
+                failure = error;
+            }
+        }
+    }
+
+    private static void retransformGuard(String[] args, Path output, long[] process) throws Throwable {
+        try (var lifecycle = new Lifecycle(args[1], process, output)) {
+            long firstInstallation = lifecycle.reserve();
+            Class<?> dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher");
+            Class<?>[] owners = {
+                dispatcher, LiveStackContextWorkload.class, RetransformWorker.class,
+                GuardWorker.class, ModifiableTarget.class, Thread.class
+            };
+            var methods = new ArrayList<java.lang.reflect.Executable>();
+            for (var owner : owners) methods.addAll(List.of(owner.getDeclaredMethods()));
+            var methodArray = methods.toArray(java.lang.reflect.Executable[]::new);
+            long[] enrolled = LiveStackBootstrap.enroll(firstInstallation, owners, methodArray);
+            LiveStackBootstrap.checkSeal(firstInstallation, enrolled[0]);
+            require(lifecycle.invoke(2, firstInstallation, enrolled[0]) == 0, "first retransform Seal");
+
+            Path fixture = output.resolve("retransform-fixture");
+            Files.writeString(fixture, "retransform fixture", java.nio.file.StandardOpenOption.CREATE_NEW);
+            var worker = new RetransformWorker(firstInstallation, fixture.toString());
+            worker.start(); join(worker);
+            if (worker.failure != null) throw worker.failure;
+            require(worker.retransformed, "external retransformation executed");
+            require(control0(34, 0, null) == 0, "physical ThreadEnd before worker retirement");
+            lifecycle.retire(firstInstallation);
+
+            // External retransformation racing checkSeal forces refusal, and joining before reprepare succeeds.
+            long racedInstallation = lifecycle.reserve();
+            long[] racedEnrolled = LiveStackBootstrap.enroll(racedInstallation, owners, methodArray);
+            control0(3, 4, null);
+            var sealResult = new java.util.concurrent.atomic.AtomicReference<Object>();
+            Thread prep = new Thread(() -> {
+                try { LiveStackBootstrap.checkSeal(racedInstallation, racedEnrolled[0]); sealResult.set(Boolean.TRUE); }
+                catch (Throwable failure) { sealResult.set(failure); }
+            });
+            prep.start();
+            awaitControl(4, 4);
+            LiveRetransformAgent.retransformOnController(ModifiableTarget.class);
+            control0(5, 0, null);
+            join(prep);
+            require(sealResult.get() instanceof UnsupportedOperationException,
+                "external retransform racing checkSeal must fail preparation");
+            require(lifecycle.invoke(2, racedInstallation, racedEnrolled[0]) == 4,
+                "core Seal refuses raced generation");
+            lifecycle.retire(racedInstallation);
+
+            long freshInstallation = lifecycle.reserve();
+            long[] freshEnrolled = LiveStackBootstrap.enroll(freshInstallation, owners, methodArray);
+            LiveStackBootstrap.checkSeal(freshInstallation, freshEnrolled[0]);
+            require(lifecycle.invoke(2, freshInstallation, freshEnrolled[0]) == 0,
+                "fresh generation after joined retransform controller Seals cleanly");
+            var freshWorker = new GuardWorker(freshInstallation, fixture.toString(), false);
+            freshWorker.start(); join(freshWorker);
+            if (freshWorker.failure != null) throw freshWorker.failure;
+            require(control0(34, 0, null) == 0, "fresh retransform worker ThreadEnd before retirement");
+            lifecycle.retire(freshInstallation);
+            require(control0(9, 0, null) == 0, "retransform teardown releases all enrolled refs");
+        }
+        Files.writeString(output.resolve("retransform-assertions.txt"),
+            args[0] + ": external retransform invalidation, race, join-before-reprepare, and retirement passed",
+            java.nio.file.StandardOpenOption.CREATE_NEW);
+    }
+
+    private static void errorPathGuard(String[] args, Path output, long[] process) throws Throwable {
+        try (var lifecycle = new Lifecycle(args[1], process, output)) {
+            long installation = lifecycle.reserve();
+            Class<?> dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher");
+            Class<?>[] owners = {dispatcher, LiveStackContextWorkload.class, ErrorPathWorker.class, Thread.class};
+            var methods = new ArrayList<java.lang.reflect.Executable>();
+            for (var owner : owners) methods.addAll(List.of(owner.getDeclaredMethods()));
+            long[] enrolled = LiveStackBootstrap.enroll(installation, owners, methods.toArray(java.lang.reflect.Executable[]::new));
+            LiveStackBootstrap.checkSeal(installation, enrolled[0]);
+            require(lifecycle.invoke(2, installation, enrolled[0]) == 0, "error-path Seal");
+            Path validFile = output.resolve("valid-error-fixture");
+            Files.writeString(validFile, "error path fixture", java.nio.file.StandardOpenOption.CREATE_NEW);
+            Path unreadableFile = output.resolve("unreadable-error-fixture");
+            Files.writeString(unreadableFile, "chmod 000 fixture", java.nio.file.StandardOpenOption.CREATE_NEW);
+            Files.setPosixFilePermissions(unreadableFile, java.util.Set.of());
+            var worker = new ErrorPathWorker(
+                installation,
+                validFile.toString(),
+                output.resolve("does-not-exist").toString(),
+                validFile.resolve("child").toString(),
+                unreadableFile.toString());
+            worker.start(); join(worker);
+            if (worker.failure != null) throw worker.failure;
+            require(control0(34, 0, null) == 0, "error-path physical ThreadEnd");
+            lifecycle.retire(installation);
+            require(control0(9, 0, null) == 0, "error-path teardown releases all refs");
+        }
+    }
+
+    private static void hidingGuard(String[] args, Path output, long[] process) throws Throwable {
+        try (var lifecycle = new Lifecycle(args[1], process, output)) {
+            long installation = lifecycle.reserve();
+            Class<?> dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher");
+            Class<?>[] owners = {dispatcher, LiveStackContextWorkload.class, HidingWorker.class, Thread.class};
+            var methods = new ArrayList<java.lang.reflect.Executable>();
+            for (var owner : owners) methods.addAll(List.of(owner.getDeclaredMethods()));
+            long[] enrolled = LiveStackBootstrap.enroll(installation, owners, methods.toArray(java.lang.reflect.Executable[]::new));
+            LiveStackBootstrap.checkSeal(installation, enrolled[0]);
+            require(lifecycle.invoke(2, installation, enrolled[0]) == 0, "hiding Seal");
+            Path validFile = output.resolve("valid-hiding-fixture");
+            Files.writeString(validFile, "hiding fixture", java.nio.file.StandardOpenOption.CREATE_NEW);
+            var worker = new HidingWorker(installation, validFile.toString());
+            worker.start(); join(worker);
+            if (worker.failure != null) throw worker.failure;
+            require(control0(34, 0, null) == 0, "hiding physical ThreadEnd");
+            lifecycle.retire(installation);
+            require(control0(9, 0, null) == 0, "hiding teardown releases all refs");
+        }
+    }
+
+    private static void launchRetransformRefusals(String[] args) throws Exception {
+        Path output = Files.createTempDirectory(Files.createDirectories(Path.of(args[3])), "retransform-refusal-");
+        Path javaExecutable = Path.of(System.getProperty("java.home"), "bin/java");
+        String jar = System.getProperty("java.class.path");
+        Path directory = Path.of(args[1]).getParent();
+        Path retransformJar = Path.of(args[4]).toRealPath();
+        for (String test : List.of("closed-with-javaagent", "extra-coagent", "renamed-coagent", "extra-javaagent")) {
+            Path own = Files.createDirectory(output.resolve(test));
+            var command = new ArrayList<String>(List.of(
+                javaExecutable.toString(), "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading",
+                "-Xshare:off", "-XX:+UnlockExperimentalVMOptions", "-XX:-EnableJVMCI",
+                "--enable-native-access=ALL-UNNAMED", "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
+                "-XX:-CreateCoredumpOnCrash", "-XX:ErrorFile=" + own.resolve("hs_err_pid%p.log"),
+                "-agentpath:" + args[1] + "=live-stack=only",
+                "-javaagent:" + retransformJar));
+            if (test.equals("extra-coagent")) command.add("-agentpath:" + directory.resolve("liblive_stack_participant.so"));
+            if (test.equals("renamed-coagent")) command.add("-agentpath:" + directory.resolve("renamed-participant.so"));
+            if (test.equals("extra-javaagent")) command.add("-javaagent:" + retransformJar);
+            if (test.equals("closed-with-javaagent")) {
+                command.addAll(List.of("-cp", jar, LiveStackContextWorkload.class.getName(),
+                    "deployment_rejected_launch", args[1], args[2], own.toString()));
+            } else {
+                command.addAll(List.of("-cp", jar, LiveStackContextWorkload.class.getName(),
+                    "retransform_rejected_launch", args[1], args[2], own.toString(), retransformJar.toString()));
+            }
+            Path log = own.resolve("child.log");
+            var child = new ProcessBuilder(command).directory(own.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            boolean exited = child.waitFor(15, TimeUnit.SECONDS);
+            if (!exited) { child.destroyForcibly(); child.waitFor(); }
+            require(exited && child.exitValue() == 0, "retransform refusal exited cleanly for " + test + ": " + Files.readString(log));
+            require(Files.readString(log).contains("actual incompatible launch refused"), "missing refusal output for " + test);
+        }
+        System.out.println("retransform refusal matrix: 4 co-agent/closed-profile abuse cases refused");
+    }
+
     public static class Twin { public Twin() {} public void operation() {} }
     public static class Base { public void inherited() {} }
     public static final class Derived extends Base {}

@@ -1,7 +1,7 @@
 ---
 title: "Establish safe Java reentry handling for live native open snapshots"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "profiler"
@@ -20,7 +20,7 @@ updated: "2026-12-14"
 # 🟡 [Severity: HIGH]: Establish safe Java reentry handling for live native open snapshots
 
 **Context:**
-The [live snapshot foundation](issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md) does not grant application access: B2.1 is an inert native core with synthetic tests. The original frozen B1 excluded callback-capable originals; the independently reviewed [amendment](../designs/enforcer/live-stack-scoping.md#41-reviewed-re-entry-amendment-and-qualification-gate-2026-11-04) now specifies a bounded guard and closed envelope. This issue records one callback/admission gap, not a production exploit claim or a general instrumentation redesign.
+The [live snapshot foundation](issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md) does not grant application access: B2.1 is an inert native core with synthetic tests. The original frozen B1 excluded callback-capable originals; the independently reviewed [amendment](../../designs/enforcer/live-stack-scoping.md#41-reviewed-re-entry-amendment-and-qualification-gate-2026-11-04) now specifies a bounded guard and closed envelope. This issue records one callback/admission gap, not a production exploit claim or a general instrumentation redesign.
 
 In candidate Temurin source commit `7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c`, [open0 and openat0](https://github.com/adoptium/jdk25u/blob/7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c#L502-L533) call `throwUnixException` on error; it calls `JNU_NewObjectByName`, whose [NewObjectV](https://github.com/adoptium/jdk25u/blob/7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c/src/java.base/share/native/libjava/jni_util.c#L368-L396) executes a Java constructor before the original returns. Warming or success-only tests cannot prove whole-original callback freedom.
 
@@ -248,6 +248,8 @@ serial-integration gate remain pending; this issue and all requirements stay ope
 
 ## Current Status
 
-Still `open` (`profiler/native/src/agent.cpp` merged via PR #601): `libjimage`/`libmanagement`/`libsimdsort`/`libzip` are already declared in `LiveStackBootstrap.java` and `live_distribution_manifest.cpp`; remaining scope is the written source-nonreach audit receipt, `LiveRetransformAgent.java`, and Needed #3 negative tests.
+Resolved (`profiler/native/src/agent.cpp` merged via PR #601; `libjimage`/`libmanagement`/`libsimdsort`/`libzip` declared in `LiveStackBootstrap.java` and `live_distribution_manifest.cpp`).
+
+**Resolution (2026-12-14):** Resolved across Commit L (`1e9a47bd5`) and Commit M (`LiveRetransformAgent.java`, `Profile.RETRANSFORM_TEST_V1`, `#ifdef MAZEWALL_LIVE_JNI_TEST` entry/exit observation hooks, `retransform_*`/`guard_error_path_*`/`guard_hiding_only` CTests, and [the nonreach and retransform audit receipt](../../evidence/tier-e-b2-nonreach-and-retransform-audit-20261214.md), verified with `161/161` Temurin CTests and `126/126` host OpenJDK 25 CI CTests while Live runtime guards remain closed).
 
 <!-- id: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati  file: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md -->

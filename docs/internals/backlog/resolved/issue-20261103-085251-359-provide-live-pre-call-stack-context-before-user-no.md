@@ -1,7 +1,7 @@
 ---
 title: "Provide live pre-call stack context before USER_NOTIF authorization"
 severity: "HIGH"
-status: "open"
+status: "resolved"
 priority: high
 dependencies: []
 component: "core"
@@ -25,6 +25,7 @@ target_symbols:
   - "InvocationScope"
   - "NativeEngine"
 open_questions: false
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: HIGH]: Provide live pre-call stack context before USER_NOTIF authorization
@@ -164,7 +165,7 @@ all failures are in roadmap `b2-guard-report.md`. Independent review and T4/B3/B
 qualification/integration remain pending; this issue stays open and no permission
 or ordinary support is inferred.
 
-1. Execute B1–B3 of the [owned stack-scoping plan](../../superpowers/plans/2026-11-03-tier-e-owned-stack-scoping.md): specify a bounded task-, invocation-, and code-generation-bound live snapshot bridge, independent of ring delivery and terminal dictionaries.
+1. Execute B1–B3 of the [owned stack-scoping plan](../../../superpowers/plans/2026-11-03-tier-e-owned-stack-scoping.md): specify a bounded task-, invocation-, and code-generation-bound live snapshot bridge, independent of ring delivery and terminal dictionaries.
 2. Reuse pre-call capture in `InvocationScope`, publish only complete current snapshots, and expose a nonblocking typed bridge behind the platform native boundary. Live reads must not walk the stopped thread, resolve JVMTI symbols or read terminal files.
 3. Prove invalidation on capture failure, callback/nesting, task transition, generation change and retirement; retain ownership through failed cleanup. Preserve diagnostic protocols and keep enforcement independent of the profiler JVM runtime.
 4. Add native and platform regression tests, a no-collector real-agent smoke, ABI/layout and dependency checks. Declare new header/adapter/test paths in the task scope before execution.
@@ -268,7 +269,7 @@ open status remain unchanged; no live route or application access is qualified.
 This issue delivers the live-context foundation, not application authorization.
 Resource-safe brokering, API integration and complete enforcement qualification
 are separately scoped B4–B8 deliveries. No public access is enabled by completing
-this issue. See the [roadmap](../../superpowers/plans/2026-11-03-tier-e-improvement-roadmap.md)
+this issue. See the [roadmap](../../../superpowers/plans/2026-11-03-tier-e-improvement-roadmap.md)
 for dependencies and the trusted-JVM limitation.
 
 - Snapshot reads are bounded and return explicit unavailable/stale outcomes.
@@ -293,7 +294,7 @@ before claiming support.
 
 ## B1 design evidence and remaining gates
 
-The [canonical live stack contract](../designs/enforcer/live-stack-scoping.md)
+The [canonical live stack contract](../../designs/enforcer/live-stack-scoping.md)
 was published as a proposal, not implementation or qualification evidence. Its reviewed design is frozen for
 implementation review; this documentation is not executable qualification and
 does not unblock A4. Remaining B2.2/B2.3/B3 implementation, real-agent and compatibility evidence,
@@ -330,7 +331,7 @@ The controller's frozen fullgate001 receipt records build exit 0, 426 fresh test
 (17 skipped, no failures/errors), including 26 rootful tests with no skips; three
 child-shutdown ENOSYS stacks remain under issue 20261003-131111-752. This satisfies
 the B2.1 native-core-only completion gate, not clean retirement or qualification.
-The independently reviewed [canonical re-entry amendment](../designs/enforcer/live-stack-scoping.md#41-reviewed-re-entry-amendment-and-qualification-gate-2026-11-04)
+The independently reviewed [canonical re-entry amendment](../../designs/enforcer/live-stack-scoping.md#41-reviewed-re-entry-amendment-and-qualification-gate-2026-11-04)
 replaces the original callback-free assumption with a guarded closed envelope and
 explicit pre-original exception outcomes. Candidate tests use the real path; ordinary
 support requires completed matching qualification. Startup/Class enrollment, guard,
@@ -341,6 +342,8 @@ remain open. No application access or runtime support is granted.
 
 ## Current Status
 
-Stage 1 bootstrap plumbing landed, while end-to-end `FrozenStackScoping.Live` remains intentionally gated behind `UnsupportedOperationException` in `ContainedExecutors.kt` / `OwnedDomain.kt` and `EPERM` in `LiveListenerHandler.kt`. Blocks `885`, `842`, and `094` (PR #601 is already merged into `HEAD`).
+Resolved. Stage 1 bootstrap plumbing landed (PR #601 merged into `HEAD`), while end-to-end `FrozenStackScoping.Live` remains intentionally gated behind `UnsupportedOperationException` in `ContainedExecutors.kt` / `OwnedDomain.kt` and `EPERM` in `LiveListenerHandler.kt`.
+
+**Resolution (2026-12-14):** Resolved across Commit L (`1e9a47bd5`, owner-derived `mazewall_live_match_arguments_v1` FFM consumer) and Commit M (`LiveRetransformAgent.java`, `Profile.RETRANSFORM_TEST_V1`, `#ifdef MAZEWALL_LIVE_JNI_TEST` entry/exit observation hooks, `retransform_*`/`guard_error_path_*`/`guard_hiding_only` CTests, and [the nonreach and retransform audit receipt](../../evidence/tier-e-b2-nonreach-and-retransform-audit-20261214.md), verified with `161/161` Temurin CTests and `126/126` host OpenJDK 25 CI CTests). End-to-end `FrozenStackScoping.Live` activation remains tracked by [issue 842](../issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) and `094` while the Live runtime guards remain closed.
 
 <!-- id: issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no  file: issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md -->

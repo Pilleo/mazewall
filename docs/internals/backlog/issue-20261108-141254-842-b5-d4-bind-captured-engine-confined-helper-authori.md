@@ -48,7 +48,7 @@ Both the observed sample and managed T4 cohort are controlled fixtures; neither 
 
 ## Current Status
 
-Stage 1 helper authority landed with `HelperSupportLifetime.NoWriters`; production Live activation and custodian proof remain `blocked` on `issue-20261103-085251-359`.
+Stage 1 helper authority landed with `HelperSupportLifetime.NoWriters`; prerequisites [issue 359](resolved/issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md) and [issue 957](resolved/issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md) are resolved (`1e9a47bd5` and Commit M), while `842` remains open on helper authority/cold-closure hardening and `094` Stage 2/B7 activation.
 
 <!-- id: issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori  file: issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md -->
 

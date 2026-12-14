@@ -52,7 +52,7 @@ jobs:
               run: |
                   cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-build"
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
-                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|guard_(runtime|runtime_shared|enable_failure|fifo_.*)))$'
+                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Set up Go
               uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:

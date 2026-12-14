@@ -279,8 +279,16 @@ final class LiveStackBootstrap {
     // Invoked only by the registered preparation native, before any enrollment gate.
     private static String[] deploymentInputs(LiveDeploymentIdentity identity, int startupVariant) {
         try {
-            if (identity == null || identity.profile() != Profile.CLOSED_V1
-                    || identity.variant().ordinal() != startupVariant || identity.retransformFixture().isPresent()) {
+            boolean retransform = identity != null && identity.profile() == Profile.RETRANSFORM_TEST_V1;
+            var fixture = retransform ? identity.retransformFixture().orElse(null) : null;
+            if (identity == null
+                    || (!retransform && (identity.profile() != Profile.CLOSED_V1 || identity.retransformFixture().isPresent()))
+                    || identity.variant().ordinal() != startupVariant
+                    || (retransform && (fixture == null
+                        || !fixture.jarArtifactId().equals("retransform_jar")
+                        || !fixture.libinstrumentArtifactId().equals("libinstrument")
+                        || !fixture.controllerClass().equals("io.mazewall.ffi.internal.LiveRetransformAgent")
+                        || fixture.targetClass().isBlank()))) {
                 throw new UnsupportedOperationException("live deployment: profile/variant or incomplete fixture");
             }
             if (managedIdentity(identity)) {
@@ -307,7 +315,8 @@ final class LiveStackBootstrap {
             // Last-option-wins overrides are not admitted merely because a required flag appeared.
             for (String argument : actualArguments) {
                 if (List.of("-XX:-DisableAttachMechanism", "-XX:+EnableDynamicAgentLoading", "-XX:+EnableJVMCI", "-Xshare:on", "-Xshare:auto").contains(argument)
-                        || argument.startsWith("-javaagent:") || argument.startsWith("-agentlib:")
+                        || (!retransform && argument.startsWith("-javaagent:"))
+                        || argument.startsWith("-agentlib:")
                         || argument.startsWith("-Xrun") || argument.startsWith("-XX:SharedArchiveFile=")
                         || argument.startsWith("-Djava.system.class.loader=") || argument.startsWith("--patch-module")
                         || argument.startsWith("--module-path") || argument.startsWith("-p=") || argument.startsWith("-Xbootclasspath")) {
@@ -323,8 +332,10 @@ final class LiveStackBootstrap {
             if (!identity.sourceEvidenceId().matches("sha256:[0-9a-f]{64}") || !identity.helperArtifactId().equals("helper")) {
                 throw new UnsupportedOperationException("live deployment: missing source/build evidence identity");
             }
-            var roles = List.of("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader");
-            var fixedHashes = java.util.Map.of(
+            var roles = retransform
+                ? List.of("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader", "libinstrument", "retransform_jar")
+                : List.of("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader");
+            var fixedHashes = new java.util.HashMap<String, String>(java.util.Map.of(
                 "java", "1bf1aaef01e4f8d7c85d913c60fb2ee4624cbe54d4053254c59657b7ea913b25",
                 "release", "8545053a54a73969a65db2c8157f40f89bcdcf7526ae90a7ce9b3061c01bc34a",
                 "modules", "f5463cffa81c51b3c13f57e2c23eacceab2b12e842069acf2facd5485f63bc85",
@@ -332,7 +343,10 @@ final class LiveStackBootstrap {
                 "libjava", "af54a944d819ebfdec651a9b6b77dc7a4126c871f6b74dcf1fd69aa8edd17053",
                 "libnio", "1db89f7ef9251543c9bf46c6355046d8ba8b6620ed908c7f9487e52db3ecee08",
                 "libc", "85e64f97e348786a8fb4d9f3d52fec289e2fb86bba20f0731dfe61990525e0f7",
-                "loader", "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14");
+                "loader", "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14"));
+            if (retransform) {
+                fixedHashes.put("libinstrument", "ff58ba0bde5c5354ac8c491e7f20332d56e29496f33d0aa5fc6e298ae0e6abcf");
+            }
             if (identity.artifacts().size() != roles.size()) throw new UnsupportedOperationException("live deployment: artifact set");
             var artifacts = new java.util.HashMap<String, ArtifactIdentity>();
             for (var artifact : identity.artifacts()) {
@@ -352,17 +366,20 @@ final class LiveStackBootstrap {
                 if (!actual.equals(artifact.sha256()) || !actual.equals(fixedHashes.getOrDefault(artifact.role(), actual))) {
                     throw new UnsupportedOperationException("live deployment: artifact digest mismatch " + artifact.role());
                 }
-                String source = List.of("agent", "helper").contains(artifact.role()) ? identity.sourceEvidenceId()
+                String source = List.of("agent", "helper", "retransform_jar").contains(artifact.role()) ? identity.sourceEvidenceId()
                     : List.of("libc", "loader").contains(artifact.role()) ? "ubuntu:libc6:2.43-2ubuntu2.4"
                     : "jdk25u:7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c";
                 if (!source.equals(artifact.sourceBuildEvidenceId())) throw new UnsupportedOperationException("live deployment: source association");
-                if (List.of("helper", "release", "modules").contains(artifact.role()) && !artifact.buildId().equals("sha256:" + actual)) {
+                if (List.of("helper", "release", "modules", "retransform_jar").contains(artifact.role()) && !artifact.buildId().equals("sha256:" + actual)) {
                     throw new UnsupportedOperationException("live deployment: non-ELF build identity");
                 }
             }
             var home = java.nio.file.Path.of(System.getProperty("java.home"));
-            var relative = java.util.Map.of("java", "bin/java", "release", "release", "modules", "lib/modules",
-                "libjvm", "lib/server/libjvm.so", "libjava", "lib/libjava.so", "libnio", "lib/libnio.so");
+            var relative = new java.util.HashMap<String, String>(java.util.Map.of("java", "bin/java", "release", "release", "modules", "lib/modules",
+                "libjvm", "lib/server/libjvm.so", "libjava", "lib/libjava.so", "libnio", "lib/libnio.so"));
+            if (retransform) {
+                relative.put("libinstrument", "lib/libinstrument.so");
+            }
             for (var entry : relative.entrySet()) {
                 if (!home.resolve(entry.getValue()).toRealPath().toString().equals(artifacts.get(entry.getKey()).canonicalPath())) {
                     throw new UnsupportedOperationException("live deployment: runtime artifact path");
@@ -371,6 +388,17 @@ final class LiveStackBootstrap {
             String helperPath = java.nio.file.Path.of(LiveStackBootstrap.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath().toString();
             if (!helperPath.equals(artifacts.get("helper").canonicalPath()) || !classpath.contains(helperPath)) {
                 throw new UnsupportedOperationException("live deployment: actual helper artifact");
+            }
+            if (retransform) {
+                String retransformJarPath = artifacts.get("retransform_jar").canonicalPath();
+                String expectedJavaAgent = "-javaagent:" + retransformJarPath;
+                if (helperPath.equals(retransformJarPath)
+                        || actualArguments.stream().filter(a -> a.startsWith("-javaagent:")).count() != 1
+                        || !actualArguments.contains(expectedJavaAgent)) {
+                    throw new UnsupportedOperationException("live deployment: extra/renamed/substituted retransform javaagent");
+                }
+                Class<?> controller = Class.forName(fixture.controllerClass(), false, ClassLoader.getSystemClassLoader());
+                checkManagedWitness(controller, retransformJarPath);
             }
             for (String entry : classpath) {
                 if (!java.nio.file.Path.of(entry).toRealPath().toString().equals(entry)
@@ -399,7 +427,7 @@ final class LiveStackBootstrap {
                 throw new UnsupportedOperationException("live deployment: unaudited binding/dependency/route");
             }
             return nativeProjection(artifacts, identity.routeSubset());
-        } catch (java.io.IOException | java.net.URISyntaxException | java.security.NoSuchAlgorithmException failure) {
+        } catch (java.io.IOException | java.net.URISyntaxException | java.security.NoSuchAlgorithmException | ClassNotFoundException failure) {
             throw new UnsupportedOperationException("live deployment: artifact inspection failed", failure);
         }
     }
