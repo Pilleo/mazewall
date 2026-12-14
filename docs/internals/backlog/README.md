@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 177 | *Total Resolved Issues:* 1083
+*Total Active Issues:* 176 | *Total Resolved Issues:* 1084
 
 Active totals include open and deferred issues in nested folders. Explicitly marked archived rows preserve historical links.
 After updating issue files and their index rows, run `./gradlew refreshBacklogTotals validateBacklogIndex`.
@@ -274,7 +274,6 @@ Task 6 resolved: [Bound portal RPC transport and share closeable capability owne
 | [issue-20261103-235248-781](issue-20261103-235248-781-keep-symbolization-closed-until-the-owning-replace.md) | Keep symbolization closed until the owning replacement completes | high | profiler |
 | Archived [issue-20261103-235249-167](resolved/issue-20261103-235249-167-publish-native-invocation-watermarks-independently.md) | Publish native invocation watermarks independently of completion order | medium | profiler |
 | [issue-20261103-235249-509](issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill.md) | Bound total HotSpot line-table decoding and refill allocation | high | profiler |
-| [issue-20261103-235249-904](issue-20261103-235249-904-bind-packaged-hotspot-executables-to-their-actual-.md) | Bind packaged HotSpot executables to their actual build and source provenance | medium | profiler |
 | Archived [issue-20261103-235250-240](resolved/issue-20261103-235250-240-verify-materialized-hotspot-dependency-sources-bef.md) | Verify materialized HotSpot dependency sources before preparation reuse | medium | profiler |
 | Archived [issue-20261103-235250-506](resolved/issue-20261103-235250-506-accept-contract-permitted-pre-ready-hotspot-events.md) | Accept contract-permitted pre-ready HotSpot events in the shared Go decoder | high | profiler |
 | Archived [issue-20261103-235250-806](resolved/issue-20261103-235250-806-bind-strict-hotspot-terminal-evidence-to-negotiate.md) (resolved 2026-12-14) | Bind strict HotSpot terminal evidence to negotiated provider and captured epoch | medium | profiler |

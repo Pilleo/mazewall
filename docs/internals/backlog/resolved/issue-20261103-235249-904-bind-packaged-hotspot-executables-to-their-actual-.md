@@ -1,7 +1,7 @@
 ---
 title: "Bind packaged HotSpot executables to their actual build and source provenance"
 severity: "MEDIUM"
-status: "deferred"
+status: "resolved"
 priority: medium
 dependencies: ["issue-20261103-235250-240-verify-materialized-hotspot-dependency-sources-bef"]
 component: "profiler"
@@ -45,6 +45,14 @@ Repository-wide review, 2026-11-04: [HS-03](../reviews/2026-11-04-repository-rev
 ---
 
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+
+## Resolution (2026-12-14)
+
+- Extracted `verifyCollectorBinaryIdentity` and added `verifyCollectorAsset` in `profiler/hotspot-agentless/internal/tooling/footprint.go`, reusing the non-size footprint checks (static `ELF64`/`EM_X86_64`, no `PT_INTERP`, exact `io.mazewall/experiments/hotspot-agentless/cmd/mw-hotspot-collector` build path and main module, `CGO_ENABLED=0`/`GOOS=linux`/`GOARCH=amd64`/`-trimpath=true`/`-buildmode=exe`, no `-overlay`) and additionally verifying embedded `gadget_revision`, `profiler_revision`, `patch_sha256`, requested `wire.Profile`, prepared `./build/deps/{gadget,profiler}-<patch>` replacements, and rejecting retired external bridge or unverified local replacements.
+- Bound `packProfileAssetsWithPolicy`, `publishProfileAssetsWithPolicy`, `verifyProfileAssetsWithPolicy`, and `installAssetsWithPolicy` in `profiler/hotspot-agentless/internal/tooling/assets.go` to `verifyCollectorAsset` so text fixtures, wrong build paths, stale patches, wrong runtime profiles, wrong platform/settings, and unverified local replacements fail before bundle publication while preserving `EACCES`/`EPERM` execute-check error causes.
+- Updated `releaseDistributionWithPolicy` in `profiler/hotspot-agentless/internal/tooling/distribution.go` (via `verifiedPreparation` and `matchLinkedModule`) to bind `lock.{Gadget,Profiler}.Revision`, match every linked module's `Version`, `Sum`, and `Replace` (remote or HS-04-verified local `./build/deps/*` directory), verify the prepared `tracer.ebpf.amd64` overlay bytes are embedded in the collector binary, and archive source/license trees strictly from those verified selections before creating temporary or output release artifacts.
+- Updated `profiler/hotspot-agentless/internal/tooling/assets_test.go` to build real static stripped Go collector ELF binaries and added `TestPackRejectsFixtureStaleWrongProfileAndInvalidPlatformBeforePublication`, plus `TestReleaseDistributionBindsProvenanceAndRejectsMismatchesBeforePublication` in `profiler/hotspot-agentless/internal/tooling/distribution_test.go` (covering positive stripped release, version mismatch, replacement mismatch, modified local overlay source, differing embedded eBPF overlay bytes, and unverified local replacement with path equality).
+- Verified with `go test -C profiler/hotspot-agentless -race -v ./internal/tooling/... ./internal/bridge/...`, `go test -C profiler/hotspot-agentless -race -modfile build/experiment.go.mod ./internal/tooling/... ./internal/bridge/...`, `go vet -C profiler/hotspot-agentless ./internal/tooling/... ./cmd/mw-collector-tools/...`, and `go build -C profiler/hotspot-agentless ./cmd/mw-collector-tools` (all passed without skips).
 
 ---
 <!-- id: issue-20261103-235249-904-bind-packaged-hotspot-executables-to-their-actual-  file: issue-20261103-235249-904-bind-packaged-hotspot-executables-to-their-actual-.md -->

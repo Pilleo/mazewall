@@ -6,14 +6,182 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
 	"io.mazewall/experiments/hotspot-agentless/internal/bridge/bundle"
 	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
+
+type testCollectorOptions struct {
+	buildPkg       string
+	patch          string
+	depPatch       string
+	gadgetRev      string
+	profilerRev    string
+	profiles       []string
+	strip          bool
+	trimpath       bool
+	goos           string
+	goarch         string
+	cgo            string
+	extraLocalDep  bool
+	skipDepReplace bool
+}
+
+func defaultCollectorOptions() testCollectorOptions {
+	return testCollectorOptions{
+		buildPkg:    "cmd/mw-hotspot-collector",
+		patch:       acceptedPatch,
+		depPatch:    acceptedPatch,
+		gadgetRev:   gadgetRevision,
+		profilerRev: profilerRevision,
+		profiles:    []string{string(wire.Strict25), string(wire.Observed25)},
+		strip:       true,
+		trimpath:    true,
+		goos:        "linux",
+		goarch:      "amd64",
+		cgo:         "0",
+	}
+}
+
+func compileTestCollector(dir string, opts testCollectorOptions) ([]byte, error) {
+	depPatch := opts.depPatch
+	if depPatch == "" {
+		depPatch = opts.patch
+	}
+	gadgetDir := filepath.Join(dir, "build/deps/gadget-"+depPatch)
+	profilerDir := filepath.Join(dir, "build/deps/profiler-"+depPatch)
+	if err := os.MkdirAll(filepath.Join(gadgetDir, "pkg/marker"), 0755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(gadgetDir, "go.mod"), []byte("module "+gadgetModulePath+"\n\ngo 1.26\n"), 0644); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(gadgetDir, "pkg/marker/marker.go"), []byte("package marker\nfunc Gadget() string { return \"gadget\" }\n"), 0644); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(profilerDir, "pkg/marker"), 0755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(profilerDir, "go.mod"), []byte("module "+profilerModulePath+"\n\ngo 1.26\n"), 0644); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(profilerDir, "pkg/marker/marker.go"), []byte("package marker\nfunc Profiler() string { return \"profiler\" }\n"), 0644); err != nil {
+		return nil, err
+	}
+
+	var mod strings.Builder
+	mod.WriteString("module " + collectorModulePath + "\n\ngo 1.26\n\nrequire (\n")
+	mod.WriteString("\t" + gadgetModulePath + " v0.0.0\n")
+	mod.WriteString("\t" + profilerModulePath + " v0.0.0\n")
+	if opts.extraLocalDep {
+		extraDir := filepath.Join(dir, "local/extra")
+		if err := os.MkdirAll(extraDir, 0755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(extraDir, "go.mod"), []byte("module example.test/extra\n\ngo 1.26\n"), 0644); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(extraDir, "extra.go"), []byte("package extra\nfunc Tag() string { return \"extra\" }\n"), 0644); err != nil {
+			return nil, err
+		}
+		mod.WriteString("\texample.test/extra v0.0.0\n")
+	}
+	mod.WriteString(")\n")
+	if !opts.skipDepReplace {
+		mod.WriteString("\nreplace (\n")
+		mod.WriteString("\t" + gadgetModulePath + " => ./build/deps/gadget-" + depPatch + "\n")
+		mod.WriteString("\t" + profilerModulePath + " => ./build/deps/profiler-" + depPatch + "\n")
+		if opts.extraLocalDep {
+			mod.WriteString("\texample.test/extra => ./local/extra\n")
+		}
+		mod.WriteString(")\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod.String()), 0644); err != nil {
+		return nil, err
+	}
+
+	cmdDir := filepath.Join(dir, opts.buildPkg)
+	if err := os.MkdirAll(cmdDir, 0755); err != nil {
+		return nil, err
+	}
+	var src strings.Builder
+	src.WriteString("package main\n\nimport (\n\t\"fmt\"\n\tgm \"" + gadgetModulePath + "/pkg/marker\"\n\tpm \"" + profilerModulePath + "/pkg/marker\"\n")
+	if opts.extraLocalDep {
+		src.WriteString("\t\"example.test/extra\"\n")
+	}
+	src.WriteString(")\n\nvar patch, gadgetRev, profilerRev, profiles string\n\nfunc main() {\n\tfmt.Println(patch, gadgetRev, profilerRev, profiles, gm.Gadget(), pm.Profiler())\n")
+	if opts.extraLocalDep {
+		src.WriteString("\tfmt.Println(extra.Tag())\n")
+	}
+	src.WriteString("}\n")
+	if err := os.WriteFile(filepath.Join(cmdDir, "main.go"), []byte(src.String()), 0644); err != nil {
+		return nil, err
+	}
+
+	output := filepath.Join(dir, "collector")
+	args := []string{"build"}
+	if opts.trimpath {
+		args = append(args, "-trimpath")
+	}
+	ldflags := "-X main.patch=" + opts.patch +
+		" -X main.gadgetRev=" + opts.gadgetRev +
+		" -X main.profilerRev=" + opts.profilerRev +
+		" -X main.profiles=" + strings.Join(opts.profiles, ",")
+	if opts.strip {
+		ldflags = "-s -w " + ldflags
+	}
+	args = append(args, "-buildvcs=false", "-ldflags", ldflags, "-o", output, "./"+opts.buildPkg)
+	child := exec.Command("go", args...)
+	child.Dir = dir
+	child.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED="+opts.cgo, "GOOS="+opts.goos, "GOARCH="+opts.goarch)
+	if out, err := child.CombinedOutput(); err != nil {
+		return nil, errors.New(err.Error() + ": " + string(out))
+	}
+	return os.ReadFile(output)
+}
+
+var (
+	cachedCollectorOnce sync.Once
+	cachedCollectorData []byte
+	cachedCollectorErr  error
+)
+
+func defaultCollectorBytes(t *testing.T) []byte {
+	t.Helper()
+	cachedCollectorOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "mw-collector-fixture-")
+		if err != nil {
+			cachedCollectorErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		cachedCollectorData, cachedCollectorErr = compileTestCollector(dir, defaultCollectorOptions())
+	})
+	if cachedCollectorErr != nil {
+		t.Fatalf("compile default test collector: %v", cachedCollectorErr)
+	}
+	return cachedCollectorData
+}
+
+func buildTestCollector(t *testing.T, opts testCollectorOptions) string {
+	t.Helper()
+	dir := t.TempDir()
+	data, err := compileTestCollector(dir, opts)
+	if err != nil {
+		t.Fatalf("compile test collector: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "mw-hotspot-collector")
+	if err := os.WriteFile(out, data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
 type assetFixture struct{ root, store, collector, bundle, layer, digest string }
 
@@ -26,7 +194,7 @@ func newAssetFixture(t *testing.T) assetFixture {
 	if err := os.MkdirAll(filepath.Join(f.store, "blobs", "sha256"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f.collector, []byte("ELF fixture"), 0755); err != nil {
+	if err := os.WriteFile(f.collector, defaultCollectorBytes(t), 0755); err != nil {
 		t.Fatal(err)
 	}
 	push := func(data []byte, media string) map[string]any {
@@ -302,5 +470,76 @@ func TestNativeVerificationPreservesExecuteSyscallCauses(t *testing.T) {
 		if !errors.Is(err, cause) {
 			t.Fatal("native verification swallowed execute syscall cause", err)
 		}
+	}
+}
+
+func TestPackRejectsFixtureStaleWrongProfileAndInvalidPlatformBeforePublication(t *testing.T) {
+	t.Run("positive-strict-and-observed", func(t *testing.T) {
+		f := newAssetFixture(t)
+		f.pack(t)
+		if _, err := verifyAssets(f.bundle); err != nil {
+			t.Fatalf("genuine stripped strict collector rejected: %v", err)
+		}
+		obs := newAssetFixture(t)
+		if err := packProfileAssets(obs.collector, obs.store, gadgetImagePrefix+obs.digest, obs.bundle, wire.Observed25); err != nil {
+			t.Fatalf("genuine stripped observed collector pack rejected: %v", err)
+		}
+		if _, err := verifyProfileAssets(obs.bundle, wire.Observed25, unix.Access); err != nil {
+			t.Fatalf("genuine stripped observed collector verify rejected: %v", err)
+		}
+	})
+
+	fixtureExe := filepath.Join(t.TempDir(), "fixture-elf")
+	if err := os.WriteFile(fixtureExe, []byte("ELF fixture"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	staleOpts := defaultCollectorOptions()
+	staleOpts.patch = strings.Repeat("a", 64)
+	staleOpts.depPatch = staleOpts.patch
+
+	wrongBuildPathOpts := defaultCollectorOptions()
+	wrongBuildPathOpts.buildPkg = "cmd/other"
+
+	strictOnlyOpts := defaultCollectorOptions()
+	strictOnlyOpts.profiles = []string{string(wire.Strict25)}
+
+	observedOnlyOpts := defaultCollectorOptions()
+	observedOnlyOpts.profiles = []string{string(wire.Observed25)}
+
+	noTrimpathOpts := defaultCollectorOptions()
+	noTrimpathOpts.trimpath = false
+
+	arm64Opts := defaultCollectorOptions()
+	arm64Opts.goarch = "arm64"
+
+	extraLocalOpts := defaultCollectorOptions()
+	extraLocalOpts.extraLocalDep = true
+
+	cases := []struct {
+		name      string
+		profile   wire.Profile
+		collector string
+	}{
+		{"text-fixture", wire.Strict25, fixtureExe},
+		{"wrong-build-path", wire.Strict25, buildTestCollector(t, wrongBuildPathOpts)},
+		{"stale-patch", wire.Strict25, buildTestCollector(t, staleOpts)},
+		{"strict-only-for-observed", wire.Observed25, buildTestCollector(t, strictOnlyOpts)},
+		{"observed-only-for-strict", wire.Strict25, buildTestCollector(t, observedOnlyOpts)},
+		{"missing-trimpath", wire.Strict25, buildTestCollector(t, noTrimpathOpts)},
+		{"wrong-goarch", wire.Strict25, buildTestCollector(t, arm64Opts)},
+		{"unverified-local-replace", wire.Strict25, buildTestCollector(t, extraLocalOpts)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAssetFixture(t)
+			err := packProfileAssets(tc.collector, f.store, gadgetImagePrefix+f.digest, f.bundle, tc.profile)
+			if err == nil {
+				t.Fatalf("packProfileAssets admitted invalid collector %s", tc.name)
+			}
+			if _, statErr := os.Lstat(f.bundle); !os.IsNotExist(statErr) {
+				t.Fatalf("failed pack published bundle for %s", tc.name)
+			}
+		})
 	}
 }
