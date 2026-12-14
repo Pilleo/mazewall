@@ -7,6 +7,14 @@ description: >
 
 # Create backlog issue
 
+**Do NOT file a backlog issue for:**
+- Multi-step planned features or refactors (use OpenSpec `openspec/changes/`).
+- Speculative ideas or future roadmap enhancements (add a 1-line bullet to `docs/plans/IDEAS.md`).
+- External repositories or scratch-VM ops issues.
+- Whole-release or hardware qualification checklists (track those in `STABILITY.md` or OpenSpec milestones).
+
+Every backlog issue must be an actionable in-repo bug or technical debt item whose acceptance criteria can run in this repository (`status: open`, or `status: blocked` with a non-empty `blocked_by:` reference; `status: deferred` is disallowed).
+
 Do not invent issue filenames.
 
 ```bash

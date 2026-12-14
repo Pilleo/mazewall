@@ -1,7 +1,7 @@
 ---
 title: "Require path-gated agentless Go tests and vulnerability checks in CI"
 severity: "HIGH"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "ci"
@@ -128,7 +128,7 @@ default-branch run that actually performs analysis.** PR555's fresh-cache reuse
 is PR evidence only. Run `40137910686` refreshed before its analysis step skipped
 updating; that same-run skip does not qualify cross-run freshness. Docs-only run
 `40117220432` skipped scanning and cannot qualify. This item and the linked
-[NVD ingestion item](issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md)
+[NVD ingestion item](resolved/issue-20260908-173331-804-investigate-dependency-check-nvd-record-processing.md)
 remain open until the remaining evidence exists. Do not create artificial runs,
 remove shared caches, extend budgets, weaken gates or start a future-window
 watcher to close this checkpoint.
@@ -147,14 +147,8 @@ selection semantics, not execution of the current native graph.
 
 ---
 
-**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+## Current Status (Active Defect)
 
----
-
-## Deferral Reason & Unblock Path
-
-**Reason:** Two concrete blockers verified on 2026-12-14: (a) probing all 15 modified replacement packages offline on `build/deps/*-0a84c7bd...` exposed existing overlay regressions hidden by root `go test ./...` (`go.opentelemetry.io/ebpf-profiler/kallsyms` fails to compile at `kallsyms_test.go:296,371,460` due to `reloadWorker` arity mismatch; `pkg/operators/ebpf`, `periodiccaller`, and `tracer` fail overlay tests including `TestKobjectFactoryGraphLateObjectOwnership` synctest deadlock), and repairing `patches/` requires rootful Docker eBPF regeneration via `scripts/rebuild-profiler-ebpf.sh`; (b) closing the NVD checkpoint requires observing an ordinary default-branch CI run performing warm-cache analysis (artificial runs forbidden).
-
-**Unblock Path:** Fix the failing overlay patches/tests in an authorized rootful Docker environment, wire all 15 host-safe overlay packages into `make unit` + `.github/workflows/ci.yml`, and record one ordinary default-branch CI run performing live warm-cache NVD analysis.
+Reopened from `deferred` to `open`: root `go test ./...` skips the 15 modified replacement overlay packages (`kallsyms_test.go` compile failure plus `pkg/operators/ebpf`, `periodiccaller`, and `tracer` overlay failures), and the default-branch CI `govulncheck` run still needs verification.
 
 <!-- id: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab  file: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md -->

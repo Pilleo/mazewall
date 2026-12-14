@@ -74,5 +74,11 @@ Coordinator release gates remain operator work: fleet commit of the consumer fix
 
 1. What is the exact beta / `0.2.0` packaged consumer release-gate matrix across JDK 22 and JDK 25 (Java + Kotlin consumers against published `:platform`, `:enforcer`, and `:profiler` artifacts)?
 2. Should the leftover `tests/consumers/lockdown/` and `tests/consumers/koog-portal/` directories (and historical `0.1.0-candidate.*` Koog lockfiles) be deleted now or retained as archived reference fixtures until `0.2.0`?
+
 ---
+
+## Current Status
+
+Still `open` (`open_questions: true`). Core packaged-consumer compatibility and JPMS/`@RequiresOptIn`/`@ApiStatus.Experimental` rules stay open pending consumer-harness wiring and release-tier checks.
+
 <!-- id: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates  file: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md -->

@@ -1,7 +1,7 @@
 ---
 title: "Define independent profiler outcomes and upstream maintenance budget"
 severity: "MEDIUM"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "profiler"
@@ -9,7 +9,7 @@ target_modules: []
 target_files:
   - "profiler/HOTSPOT_AGENTLESS.md"
 target_symbols: []
-open_questions: false
+open_questions: true
 updated: "2026-12-13"
 ---
 
@@ -38,16 +38,10 @@ is not native or Kubernetes persistence acceptance. Current definition-accountin
 work and its original-attachment qualification remain with issue042. No second engine,
 native run or external-release status is inferred by this review.
 
-
-## Deferral (2026-12-13)
-
-- HotSpot-agentless upstream overlay maintenance budget and stop criteria (`profiler/HOTSPOT_AGENTLESS.md`) belong to Track 3–4 outside the active 0.1.0/0.2.0 scope.
 ---
 
-## Deferral Reason & Unblock Path
+## Open Decision (Keep/Split vs. Retire)
 
-**Reason:** Requires an explicit operator product and governance decision establishing the upstream eBPF overlay maintenance budget, stop criteria, and target upstream/JDK tuple across the 9 patch families (ARCH-06).
-
-**Unblock Path:** Record the operator's written maintenance budget, stop criteria, and bounded tuple decision for the agentless HotSpot profiler before further overlay expansion.
+1. Fix broken Go overlay tests (`HS-02`) + `HS-01` and split `profiler/hotspot-agentless` into an independently owned repo (deleting the duplicate `profiler/experiments/hotspot-agentless/` tree), OR freeze/retire it in favor of rootless CI profiling + `BobYamlExporter`?
 
 <!-- id: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-  file: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md -->

@@ -145,5 +145,11 @@ that unknown; do not downgrade or archive it based on these passing controls.
 ## Open Questions (2026-12-13)
 
 1. Given that all four reproducible causes (`102`, `259`, `923`, `444`) are fixed, forensic inspection ties `hs_err_pid88950.log` to pre-fix GraalVM 25 JVMCI (`CodeHeap::expand_by`), and fresh GraalVM 25 runs pass `SandboxDispatcherCacheTest`, `MmapProtectionTest`, and `BpfHardeningTest`, does the operator approve archiving `494` as resolved or require an additional dedicated GraalVM 25 JVMCI stress/reproducer gate first?
+
 ---
+
+## Current Status
+
+Still `open` (`open_questions: true`). Requires isolating remaining intermittent worker `CodeHeap`/executable-mapping `EPERM` paths on Temurin/OpenJDK/GraalVM in a disposable JVM.
+
 <!-- id: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-  file: issue-20261015-120935-494-diagnose-executable-mapping-eperm-during-enforcer-.md -->

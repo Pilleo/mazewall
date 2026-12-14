@@ -1,7 +1,7 @@
 ---
 title: "Provide live pre-call stack context before USER_NOTIF authorization"
 severity: "HIGH"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -339,10 +339,8 @@ remain open. No application access or runtime support is granted.
 
 ---
 
-## Deferral Reason & Unblock Path
+## Current Status
 
-**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
-
-**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+Stage 1 bootstrap plumbing landed, while end-to-end `FrozenStackScoping.Live` remains intentionally gated behind `UnsupportedOperationException` in `ContainedExecutors.kt` / `OwnedDomain.kt` and `EPERM` in `LiveListenerHandler.kt`. Blocks `885`, `842`, and `094` (PR #601 is already merged into `HEAD`).
 
 <!-- id: issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no  file: issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no.md -->

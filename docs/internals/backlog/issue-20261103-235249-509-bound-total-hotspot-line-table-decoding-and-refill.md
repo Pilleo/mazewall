@@ -1,7 +1,7 @@
 ---
 title: "Bound total HotSpot line-table decoding and refill allocation"
 severity: "HIGH"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "profiler"
@@ -47,14 +47,8 @@ Repository-wide review, 2026-11-04: [HS-01](../reviews/2026-11-04-repository-rev
 
 ---
 
-**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+## Current Status (Active Defect)
 
----
-
-## Deferral Reason & Unblock Path
-
-**Reason:** Editing `patches/profiler-epoch-memory.patch` or `patches/profiler-additions/interpreter/hotspot/` changes `patchID` (`0a84c7bd...`) and requires authorized rootful Docker (`DOCKER_HOST=unix:///var/run/docker.sock`) with `ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d...` via `scripts/rebuild-profiler-ebpf.sh` to regenerate `support/types.go` and `tracer.ebpf.{amd64,arm64}`, update `prepare_test.go`, and re-qualify native bundles (Track 3–4).
-
-**Unblock Path:** In an authorized rootful Docker environment, patch `getMethodMemory` and `RecordingReader` with a cumulative line-table byte/entry budget, geometric buffer refill, and cancellation checks, run `make deps` to rebuild native eBPF artifacts and update provenance tests, add unterminated/boundary regressions under the HS-02 overlay gate, and re-qualify native capture.
+Reopened from `deferred` to `open`: `getMethodMemory` in `profiler/hotspot-agentless/patches/profiler-epoch-memory.patch` still performs unbounded quadratic line-table refill allocation without a cumulative byte/entry budget.
 
 <!-- id: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill  file: issue-20261103-235249-509-bound-total-hotspot-line-table-decoding-and-refill.md -->

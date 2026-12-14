@@ -53,4 +53,9 @@ This review neither qualifies a core promotion nor authorizes publication or rel
 2. Should pinning third-party GitHub Actions (`actions/checkout`, `actions/setup-java`, `gradle/actions/setup-gradle`, `actions/cache`, `actions/upload-artifact`, `actions/dependency-review-action`) to immutable commit SHAs happen in this release-hardening track or in a dedicated workflow-pinning PR?
 
 ---
+
+## Current Status
+
+Still `open` (`open_questions: true`). Standalone `:lockdown` was already retired in `HEAD`; remaining CI/consumer workflow decoupling awaits final release-tier gate updates.
+
 <!-- id: issue-20261028-230731-560-decouple-core-release-qualification-from-optional-  file: issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md -->

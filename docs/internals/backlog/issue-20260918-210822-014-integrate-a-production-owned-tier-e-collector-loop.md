@@ -1,7 +1,7 @@
 ---
 title: "Integrate a production-owned Tier E collector loop with bounded adaptive polling"
 severity: "HIGH"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -73,14 +73,14 @@ retained only as an explicit experiment and continuous polling remains the produ
 
 ---
 
-**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+## Current Status
+
+`TierECollectorLoop` is implemented (`CONTINUOUS` default), while adaptive/readiness polling still failed its 15% CPU / p99 promotion gates and non-harness production entry-point integration remains open.
 
 ---
 
-## Deferral Reason & Unblock Path
+## Current Status
 
-**Reason:** Tier-E eBPF collector hardening (`405`/`817`/`716` landed pending orchestrator review; remaining items require rootful Linux kernel/multi-kernel benchmarking or Tier-E tooling/native integration) is deferred while sibling worktree `.worktrees/tier-e-agent-operator` (`feat/tier-e-agent-operator`) finishes active Tier-E operator work and Track 0–2 focuses on `:enforcer`/`MazewallProcess`/Spring AI.
-
-**Unblock Path:** Merge `feat/tier-e-agent-operator`, complete orchestrator review for already-landed `405`/`817`/`716`, and run the authorized rootful Linux kernel qualification/benchmark harness for the remaining Tier-E items in Track 3–4.
+`TierECollectorLoop` is implemented (`CONTINUOUS` default), while adaptive/readiness polling still failed its 15% CPU / p99 promotion gates and non-harness production entry-point integration remains open.
 
 <!-- id: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop  file: issue-20260918-210822-014-integrate-a-production-owned-tier-e-collector-loop.md -->

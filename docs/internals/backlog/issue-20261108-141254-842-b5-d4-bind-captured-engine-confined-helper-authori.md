@@ -1,7 +1,7 @@
 ---
 title: "B5 D4 bind captured-engine confined helper authority"
 severity: "HIGH"
-status: "deferred"
+status: "blocked"
 priority: high
 dependencies: []
 component: "core"
@@ -12,6 +12,8 @@ target_files:
 target_symbols:
   - "OwnedStackScopingBootstrap"
 open_questions: false
+blocked_by:
+  - "issue-20261103-085251-359-provide-live-pre-call-stack-context-before-user-no"
 ---
 
 # 🟡 [Severity: HIGH]: B5 D4 bind captured-engine confined helper authority
@@ -44,6 +46,11 @@ Root accepted the controlled pre-SETUP sample and full002 as **ACCEPT_SCOPED_CON
 Both the observed sample and managed T4 cohort are controlled fixtures; neither is the final production classpath. Final producer/custodian, child cold-file closure and Live activation remain unestablished. Issue 842 remains open, and all existing Needed items remain unchanged and unchecked.
 
 ---
+
+## Current Status
+
+Stage 1 helper authority landed with `HelperSupportLifetime.NoWriters`; production Live activation and custodian proof remain `blocked` on `issue-20261103-085251-359`.
+
 <!-- id: issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori  file: issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md -->
 
 
@@ -103,9 +110,3 @@ The attempt's manifest is `654efc3666bca4199a1c76912edef1722a6658992d9cc1079c831
 The current-source DSO SHA-256 is `85065351f172b9059871321f544bdf1f96040ff45dfbaa8da42b77702caffc48`; it is byte-identical to retained earlier bytes and has nine strong plus 918 existing other exports. The managed fixture JAR is `925575673722564cafd6edc8beaa6fa17c1c6883fffdf014ecb6be2a870777d8`; all three packaged bridge class entries match. Four production files match the D4 source checkpoint. Quality001 covered 16 ordinary cases with no skips/failures; full gate covered 4,759 tests with 45 skips, no failures/errors. Full and focused measurements, prior failure history, issue 752 Unknown, and all qualification limits are in the portable evidence.
 
 This bounded private result does not establish production manifest/custody, general support closure, protected-native qualification, public/native Live activation, B6 or B5 completion. Keep issue 842 open and all Needed entries unchanged. Preserve historical `MODE_UNLAUNCHED` and 49-candidate statements as dated prior checkpoints; this entry does not rewrite them.
-
-## Deferral Reason & Unblock Path
-
-**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
-
-**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.

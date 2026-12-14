@@ -1,7 +1,7 @@
 ---
 title: "Prevent root-owned outputs from containerized tests and Tier E gates"
 severity: "MEDIUM"
-status: "deferred"
+status: "open"
 updated: "2026-12-14"
 priority: high
 dependencies: []
@@ -184,9 +184,16 @@ Verification (executed after final edit):
 - `bash scripts/tests/containerized_runner_context_test.sh` passed (validates expanded `profiler-native` / `demos/agent-sandbox-demo` preflight blocks plus post-run contamination detection on exit `0`, exit `17` preservation, and `NVD_CACHE` contamination).
 - `./gradlew :test :ktlintCheck --console=plain` passed (`ContainerizedTestRunnerOwnershipTest`: 6 tests, 0 skipped, 0 failures).
 
-## Deferral Reason & Unblock Path
-- **Why deferred:** Remaining producer and verification scope in items 1, 2, 4, and 5 spans active Tier-E native/benchmark files (`profiler/native/`, `TierEToolsMain.kt`, `TierERootfulGateRunner`, `TierETrustworthyRunner`) while `.worktrees/tier-e-agent-operator` (`feat/tier-e-agent-operator`) is actively modifying `profiler/native/` and `TierEToolsMain.kt`, and item 5 requires a local rootful Docker before/after owner census across every producer (including `TierETrustworthyRunner` `$runId-chown` artifact volume setup).
-- **How to unblock:** Once `feat/tier-e-agent-operator` merges, audit `TierETrustworthyRunner` and sibling Tier-E native/benchmark producers for full read-only source / engine-volume isolation, execute the local rootful Docker before/after owner census across all producers and outcomes, record receipts here, and archive under `resolved/`.
+---
+
+## Current Status
+
+`scripts/run_containerized_tests.sh` is hardened (preflight + post-run host ownership check). Remaining work is removing the rw `$repository:$repository` `--privileged` bind mount and post-hoc `$runId-chown` container from `TierETrustworthyRunner.kt` (`profiler/src/tooling/...`).
 
 ---
+
+## Current Status
+
+`scripts/run_containerized_tests.sh` is hardened (preflight + post-run host ownership check). Remaining work is removing the rw `$repository:$repository` `--privileged` bind mount and post-hoc `$runId-chown` container from `TierETrustworthyRunner.kt` (`profiler/src/tooling/...`).
+
 <!-- id: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test  file: issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md -->

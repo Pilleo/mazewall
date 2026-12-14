@@ -1,7 +1,7 @@
 ---
 title: "Eliminate Tier E CPU-global perf tracepoint sampling loss"
 severity: "HIGH"
-status: "deferred"
+status: "open"
 priority: high
 dependencies: []
 component: "core"
@@ -64,14 +64,14 @@ causal conclusions. Keep this issue open and preserve fail-closed event accounti
 
 ---
 
-**Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
+## Current Status
+
+Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEKotlinDaemon.kt`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
 
 ---
 
-## Deferral Reason & Unblock Path
+## Current Status
 
-**Reason:** Tier-E eBPF collector hardening (`405`/`817`/`716` landed pending orchestrator review; remaining items require rootful Linux kernel/multi-kernel benchmarking or Tier-E tooling/native integration) is deferred while sibling worktree `.worktrees/tier-e-agent-operator` (`feat/tier-e-agent-operator`) finishes active Tier-E operator work and Track 0–2 focuses on `:enforcer`/`MazewallProcess`/Spring AI.
-
-**Unblock Path:** Merge `feat/tier-e-agent-operator`, complete orchestrator review for already-landed `405`/`817`/`716`, and run the authorized rootful Linux kernel qualification/benchmark harness for the remaining Tier-E items in Track 3–4.
+Direct `BPF_RAW_TRACEPOINT_OPEN` backend landed (`TierEKotlinDaemon.kt`), while intermittent unique-edge drops under load (`326`) and 1,000/s + host-noise capacity qualification remain unresolved.
 
 <!-- id: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli  file: issue-20260921-005549-084-eliminate-tier-e-cpu-global-perf-tracepoint-sampli.md -->

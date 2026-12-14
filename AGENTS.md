@@ -42,7 +42,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 
 - Never create or use Git worktrees unless the operator explicitly authorizes their use for the current task. Work in the current checkout by default; a skill, isolation preference, or generic instruction to continue does not grant worktree permission.
 - Read the relevant design document before changing behavior, threat model, native layout, or protocol semantics.
-- Keep design documentation and public guidance accurate when behavior changes; archive a backlog item only with evidence.
+- Keep design documentation and public guidance accurate when behavior changes. Backlog issues track actionable in-repo bugs and debt (`open` or `blocked` with explicit `blocked_by`). Close an issue to `resolved/` immediately when the scoped fix and runnable tests land (`resolved`), when bounded by kernel/JVM physics or non-goals (`wont-fix`), or when moved to OpenSpec / `docs/plans/IDEAS.md` / an external handoff doc (`superseded`). Never hold a landed code fix open for unprovisioned hardware, passive future CI runs, or downstream release matrices (record qualification matrices in `STABILITY.md` or OpenSpec milestones).
 - Treat existing uncommitted work as user-owned. Stage only files belonging to the current change.
 - Before conflict resolution or branch updates, inspect `git status` and preserve unrelated work with a recoverable stash when needed.
 
