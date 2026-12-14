@@ -29,7 +29,7 @@ class PackagedConsumerMatrixHarnessTest {
 
     @Test
     fun `command selects JDK 25 once and keeps both language checks`() {
-        val arguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.20", writeLocks = false)
+        val arguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false)
         assertEquals(listOf("-PconsumerJdk=25"), arguments.filter { it.startsWith("-PconsumerJdk=") })
         assertTrue(
             arguments.containsAll(
@@ -37,6 +37,7 @@ class PackagedConsumerMatrixHarnessTest {
                     "--no-daemon",
                     "--no-build-cache",
                     "--no-configuration-cache",
+                    "-PincludeProfilerApi=true",
                     ":java-api:clean",
                     ":kotlin-api:clean",
                     ":java-api:run",
@@ -46,12 +47,20 @@ class PackagedConsumerMatrixHarnessTest {
                     ":java-api:verifyCallableEntry",
                     ":java-api:verifyScopeBoundaries",
                     ":kotlin-api:verifyScopeBoundaries",
+                    ":profiler-api:clean",
+                    ":profiler-api:check",
+                    ":java-api:verifyProfilerTestScope",
                     "resolveIntegrationBaselines",
                 ),
             ),
         )
         assertFalse(arguments.contains("--write-locks"))
-        assertTrue(packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.20", writeLocks = true).contains("--write-locks"))
+        assertTrue(packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = true).contains("--write-locks"))
+
+        val withoutProfiler = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, includeProfilerApi = false)
+        assertFalse(withoutProfiler.contains("-PincludeProfilerApi=true"))
+        assertFalse(withoutProfiler.contains(":profiler-api:check"))
+        assertFalse(withoutProfiler.contains(":java-api:verifyProfilerTestScope"))
     }
 
     @Test

@@ -1,6 +1,6 @@
 # Mazewall Backlog Index
 
-*Total Active Issues:* 11 | *Total Resolved Issues:* 1249
+*Total Active Issues:* 10 | *Total Resolved Issues:* 1250
 
 Tracks actionable in-repo bugs and technical debt (`status: open` or `status: blocked` with non-empty `blocked_by`). Closed issues (`resolved`, `wont-fix`, `superseded`) move directly to [resolved/](resolved/); speculative enhancements live in [docs/plans/IDEAS.md](../../plans/IDEAS.md); external Kubescape trackers live in [kubescape-external-handoff.md](../designs/profiler/kubescape-external-handoff.md); historical review narratives live in [HISTORY.md](HISTORY.md).
 
@@ -18,6 +18,5 @@ After updating issue files, run `./gradlew refreshBacklogTotals validateBacklogI
 | [issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) | HIGH | open | B5 D4 bind captured-engine confined helper authority |
 | [issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md](issue-20261114-023757-094-b6-bind-authenticated-listener-authorization-to-ex.md) | HIGH | open | B6 bind authenticated listener authorization to exact Live worker task |
 | [issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md](issue-20260925-141818-005-prevent-root-owned-outputs-from-containerized-test.md) | MEDIUM | open | Prevent root-owned outputs from containerized tests and Tier E gates |
-| [issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md](issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md) | MEDIUM | open | Stable packaged consumer compatibility gates |
 | [issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md](issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md) | MEDIUM | open | Define independent profiler outcomes and upstream maintenance budget |
 <!-- backlog-active-table:end -->

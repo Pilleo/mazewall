@@ -18,8 +18,9 @@ class PackagedConsumerMatrixTest {
         val root = Path.of(required("consumerWorkspace"))
         val repository = Path.of(required("consumerRepository"))
         val version = required("consumerVersion")
-        val compiler = System.getProperty("consumerKotlinVersion", "2.4.20")
+        val compiler = System.getProperty("consumerKotlinVersion", "2.4.21")
         val consumerJdk = System.getProperty("consumerJdk", "25")
+        val includeProfilerApi = System.getProperty("includeProfilerApi", "true") != "false"
         require(repository.isAbsolute && Files.isDirectory(repository)) { "An existing absolute publication repository is required" }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+[-.a-zA-Z0-9]*").matches(version)) { "Invalid pinned candidate version" }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(compiler)) { "Consumer compiler must be a stable pinned release" }
@@ -27,8 +28,14 @@ class PackagedConsumerMatrixTest {
         val lock = SharedVerificationLock.resolve(root, System.getProperty("verificationLock"))
         SharedVerificationLock.acquire(lock, waitSeconds = 60).use {
             Files.createDirectory(evidence.also { Files.createDirectories(it.parent) })
+            val expectedModules =
+                if (includeProfilerApi) {
+                    listOf("platform", "enforcer", "profiler")
+                } else {
+                    listOf("platform", "enforcer")
+                }
             val hashes = buildList {
-                for (module in listOf("platform", "enforcer")) {
+                for (module in expectedModules) {
                     for (extension in listOf("jar", "pom", "module")) {
                         val artifact = repository.resolve("io/mazewall/$module/$version/$module-$version.$extension")
                         require(Files.isRegularFile(artifact)) { "Missing real Maven publication: $artifact" }
@@ -45,7 +52,16 @@ class PackagedConsumerMatrixTest {
             Files.writeString(evidence.resolve("worktree-status.txt"), status.stdout, CREATE_NEW)
             checkedCommand(listOf(root.resolve("gradlew").toString(), "--version"), root, evidence, "gradle-version", Duration.ofSeconds(30))
 
-            val arguments = packagedConsumerArguments(root, repository, version, compiler, System.getProperty("consumerWriteLocks") == "true", consumerJdk)
+            val arguments =
+                packagedConsumerArguments(
+                    root,
+                    repository,
+                    version,
+                    compiler,
+                    System.getProperty("consumerWriteLocks") == "true",
+                    consumerJdk,
+                    includeProfilerApi,
+                )
             runPackagedConsumer(root, evidence, arguments, Duration.ofMinutes(6), consumerJdk)
         }
     }
@@ -60,6 +76,7 @@ internal fun packagedConsumerArguments(
     compiler: String,
     writeLocks: Boolean,
     consumerJdk: String = "25",
+    includeProfilerApi: Boolean = true,
 ): List<String> =
     buildList {
         add(root.resolve("gradlew").toString())
@@ -73,6 +90,7 @@ internal fun packagedConsumerArguments(
         add("-PconsumerVersion=$version")
         add("-PconsumerKotlinVersion=$compiler")
         add("-PconsumerJdk=$consumerJdk")
+        if (includeProfilerApi) add("-PincludeProfilerApi=true")
         if (writeLocks) add("--write-locks")
         addAll(
             listOf(
@@ -90,6 +108,15 @@ internal fun packagedConsumerArguments(
                 "resolveIntegrationBaselines",
             ),
         )
+        if (includeProfilerApi) {
+            addAll(
+                listOf(
+                    ":profiler-api:clean",
+                    ":profiler-api:check",
+                    ":java-api:verifyProfilerTestScope",
+                ),
+            )
+        }
     }
 
 internal fun runPackagedConsumer(
