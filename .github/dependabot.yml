@@ -8,6 +8,9 @@ updates:
     ignore:
       - dependency-name: "org.apache.logging.log4j:*"
       - dependency-name: "com.thoughtworks.xstream:xstream"
+      # Spring Boot 3.5.7+ breaks binary compatibility with intentional vulnerableLog4j 2.14.1 in :demos:vulnerable-web-app
+      - dependency-name: "org.springframework.boot:*"
+        versions: [">= 3.5.7, < 4.0.0"]
 
   - package-ecosystem: "gradle"
     directory: "/build-logic"

@@ -1,24 +1,24 @@
 [versions]
 kotlin = "2.4.21"
-kotlinxSerializationJSON = "1.9.0"
-kotlinxCoroutines = "1.10.2"
+kotlinxSerializationJSON = "1.13.0"
+kotlinxCoroutines = "1.11.0"
 detekt = "2.0.0-alpha.3"
 ktlint = "14.2.0"
 pitest = "1.19.0"
-pitestJunit5Plugin = "1.2.1"
+pitestJunit5Plugin = "1.2.3"
 jacoco = "0.8.16"
-junit = "5.10.2"
-archunit = "1.4.1"
-kotest = "5.8.1"
-kotlinpoet = "2.2.0"
+junit = "5.14.5"
+archunit = "1.5.1"
+kotest = "5.9.1"
+kotlinpoet = "2.4.0"
 ktlintEngine = "1.7.0"
-slf4j = "2.0.13"
-junitPlatform = "1.10.2"
+slf4j = "2.0.20"
+junitPlatform = "1.14.5"
+# Pinned to 3.5.6: 3.5.7+ SpringBootPropertySource breaks binary compatibility with intentional vulnerableLog4j 2.14.1
 springBoot = "3.5.6"
 springBoot4 = "4.1.1"
-springKotlin = "2.4.0"
 langchain4j = "0.33.0"
-h2 = "2.2.224"
+h2 = "2.4.240"
 vulnerableLog4j = "2.14.1"
 vulnerableXstream = "1.4.17"
 
@@ -61,5 +61,5 @@ kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinPluginSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
-kotlinPluginSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "springKotlin" }
+kotlinPluginSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
 springBoot = { id = "org.springframework.boot", version.ref = "springBoot" }

@@ -95,7 +95,7 @@ detekt {
 }
 
 ktlint {
-    version.set("1.7.0")
+    version.set(libs.versions.ktlintEngine.get())
     filter {
         exclude("**/demo/vulnapp/controller/**")
         exclude("**/demo/vulnapp/service/**")

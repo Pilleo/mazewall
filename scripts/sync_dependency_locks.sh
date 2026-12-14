@@ -4,43 +4,49 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-ROOT_DEPENDENCY_TASKS=(
-    buildEnvironment
-    dependencies
-    :platform:buildEnvironment
-    :platform:dependencies
-    :detekt-rules:buildEnvironment
-    :detekt-rules:dependencies
-    :enforcer:buildEnvironment
-    :enforcer:dependencies
-    :profiler:buildEnvironment
-    :profiler:dependencies
-    :portals:buildEnvironment
-    :portals:dependencies
-    :portals:runtime:buildEnvironment
-    :portals:runtime:dependencies
-    :portals:codegen:buildEnvironment
-    :portals:codegen:dependencies
-    :portals:worker:buildEnvironment
-    :portals:worker:dependencies
-    :test-support:containers:buildEnvironment
-    :test-support:containers:dependencies
-    :test-support:shared:buildEnvironment
-    :test-support:shared:dependencies
-    :test-support:native-fixtures:buildEnvironment
-    :test-support:native-fixtures:dependencies
-    :test-support:enforcer-fixtures:buildEnvironment
-    :test-support:enforcer-fixtures:dependencies
-    :demos:cli-demo:buildEnvironment
-    :demos:cli-demo:dependencies
-    :demos:vulnerable-web-app:buildEnvironment
-    :demos:vulnerable-web-app:dependencies
-    :demos:agent-sandbox-demo:buildEnvironment
-    :demos:agent-sandbox-demo:dependencies
-    :integrations:spring:mazewall-spring-boot:buildEnvironment
-    :integrations:spring:mazewall-spring-boot:dependencies
-    :integrations:spring:mazewall-spring-boot-starter:buildEnvironment
-    :integrations:spring:mazewall-spring-boot-starter:dependencies
+MANAGED_LOCKFILES=(
+    "gradle.lockfile"
+    "settings-gradle.lockfile"
+    "build-logic/gradle.lockfile"
+    "build-logic/settings-gradle.lockfile"
+    "platform/gradle.lockfile"
+    "detekt-rules/gradle.lockfile"
+    "enforcer/gradle.lockfile"
+    "profiler/gradle.lockfile"
+    "portals/gradle.lockfile"
+    "portals/runtime/gradle.lockfile"
+    "portals/codegen/gradle.lockfile"
+    "portals/worker/gradle.lockfile"
+    "test-support/containers/gradle.lockfile"
+    "test-support/shared/gradle.lockfile"
+    "test-support/native-fixtures/gradle.lockfile"
+    "test-support/enforcer-fixtures/gradle.lockfile"
+    "demos/cli-demo/gradle.lockfile"
+    "demos/vulnerable-web-app/gradle.lockfile"
+    "demos/agent-sandbox-demo/gradle.lockfile"
+    "integrations/spring/mazewall-spring-boot/gradle.lockfile"
+    "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile"
+)
+
+RESOLVE_TASKS=(
+    resolveVerificationArtifacts
+    :platform:resolveVerificationArtifacts
+    :detekt-rules:resolveVerificationArtifacts
+    :enforcer:resolveVerificationArtifacts
+    :profiler:resolveVerificationArtifacts
+    :portals:resolveVerificationArtifacts
+    :portals:runtime:resolveVerificationArtifacts
+    :portals:codegen:resolveVerificationArtifacts
+    :portals:worker:resolveVerificationArtifacts
+    :test-support:containers:resolveVerificationArtifacts
+    :test-support:shared:resolveVerificationArtifacts
+    :test-support:native-fixtures:resolveVerificationArtifacts
+    :test-support:enforcer-fixtures:resolveVerificationArtifacts
+    :demos:cli-demo:resolveVerificationArtifacts
+    :demos:vulnerable-web-app:resolveVerificationArtifacts
+    :demos:agent-sandbox-demo:resolveVerificationArtifacts
+    :integrations:spring:mazewall-spring-boot:resolveVerificationArtifacts
+    :integrations:spring:mazewall-spring-boot-starter:resolveVerificationArtifacts
 )
 
 reset_verification_metadata() {
@@ -57,12 +63,38 @@ reset_verification_metadata() {
 XML
 }
 
+INIT_SCRIPT="$(mktemp --suffix=.gradle.kts)"
+trap 'rm -f "$INIT_SCRIPT"' EXIT
+
+cat > "$INIT_SCRIPT" <<'GRADLE'
+allprojects {
+    val proj = this
+    tasks.register("resolveVerificationArtifacts") {
+        doLast {
+            proj.buildscript.configurations
+                .filter { it.isCanBeResolved }
+                .forEach { cfg -> cfg.resolve() }
+            proj.configurations
+                .filter { it.isCanBeResolved }
+                .forEach { cfg -> cfg.resolve() }
+        }
+    }
+}
+GRADLE
+
+rm -f "${MANAGED_LOCKFILES[@]}"
+
+./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-locks --dependency-verification=off --no-configuration-cache --console=plain
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
+    --write-locks --dependency-verification=off --no-configuration-cache --console=plain
+
 reset_verification_metadata "build-logic/gradle/verification-metadata.xml"
 reset_verification_metadata "gradle/verification-metadata.xml"
 
-./gradlew -p build-logic buildEnvironment dependencies \
-    --write-locks --write-verification-metadata sha256 --refresh-dependencies --console=plain
-./gradlew -PincludeSpringIntegration=true "${ROOT_DEPENDENCY_TASKS[@]}" \
-    --write-locks --write-verification-metadata sha256 --refresh-dependencies --no-configuration-cache --console=plain
+./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
+    --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
 
 ./gradlew :verifyGradleReproducibility --console=plain

@@ -34,7 +34,9 @@ gradlePlugin {
 
 dependencyLocking {
     lockAllConfigurations()
-    lockMode.set(LockMode.STRICT)
+    if (file("gradle.lockfile").isFile) {
+        lockMode.set(LockMode.STRICT)
+    }
 }
 
 dependencies {
