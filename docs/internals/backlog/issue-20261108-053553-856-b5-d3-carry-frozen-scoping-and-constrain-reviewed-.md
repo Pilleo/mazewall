@@ -56,4 +56,11 @@ The controller accepted the frozen-value carry and reviewed route-planning incre
 The real Legacy test observed exact policy/session identity and process exits, but daemon descriptor cleanup is not established: observed EBADF failures remain under [issue 869](issue-20261108-113441-869-investigate-supervisor-daemon-ebadf-during-session.md). Individual listener graceful retirement and the other qualifications in the controller decision also remain open. This issue remains open.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+
 <!-- id: issue-20261108-053553-856-b5-d3-carry-frozen-scoping-and-constrain-reviewed-  file: issue-20261108-053553-856-b5-d3-carry-frozen-scoping-and-constrain-reviewed-.md -->

@@ -70,3 +70,9 @@ This bounded domain route preattaches genuine typed support slots, counts alread
 ### Subsequent B5 carrier handoff checkpoint — 2026-11-13
 
 The [portable B5 evidence](../evidence/tier-e-b5-carrier-helper-capture-20261113.md) and [issue 842 checkpoint](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) record the later bounded carrier capture/handoff acceptance; this does not requalify earlier B4 runs. Raw/token, arena, VM, and bare-component frontiers remain open.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Implementation and host/confined-helper regressions for B4 D2 fixes (`653`, `509`, `373`, `457`, `836`, `628`, `642`, `928`, `210`, `009`, `249`, `849`) already landed and pass in `:enforcer:unitCheck` / `confined-helper-kernel` CI, while closure waits on resolving the non-root checkpoint socket-policy baseline (`issue-20261106-081057-933`), completing the combined whole-B4 independent review gate, and (`029`/`877`/`695`/`338`) checkpoint-provider review (Track 3–4).
+
+**Unblock Path:** Resolve the non-root checkpoint socket-policy baseline in `issue-20261106-081057-933`, run the combined confined-helper kernel gate (`./scripts/run_confined_helper_tests.sh`) with independent whole-B4 review, and archive the verified B4 family.

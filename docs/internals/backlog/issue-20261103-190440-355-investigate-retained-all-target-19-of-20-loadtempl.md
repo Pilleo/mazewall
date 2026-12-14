@@ -62,3 +62,9 @@ Controller readiness clarification: unchanged closed-gate polling already produc
 ## Deferral (2026-12-13)
 
 - Privileged Tier-E A4 eBPF/JVMTI 19-of-20 `loadTemplate` attribution work (consumed one-shot live task already retired under `issue-079`) belongs to Track 3–4.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Host diagnostic and hardening slices (`942`, `412`, `029`, `774`, `684`, `824`, `150` Step 1) landed on disk while the consumed one-shot A4 LIVE path was retired in `48527fe17`; remaining causal/uprobe-fanout/shared-FD investigation (`355`, `045`, `150`, `660`) and fresh kernel/controller gates require rootful Linux kernel execution after `feat/tier-e-agent-operator` merges (Track 3–4).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator`, approve archiving the host-landed replay-verified controls (`942`/`412`/`029`/`774`/`684`/`824`), and run an authorized rootful kernel causal harness for `355`/`045`/`150`/`660` if Tier-E A4 investigation resumes.

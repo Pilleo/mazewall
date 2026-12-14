@@ -249,4 +249,11 @@ serial-integration gate remain pending; this issue and all requirements stay ope
 
 - Live native JVMTI C++ reentry handling (B2–B3/T4/T6 live-stack-scoping track) is deferred to Track 3–4.
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+
 <!-- id: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati  file: issue-20261104-122636-957-establish-safe-java-reentry-handling-for-live-nati.md -->

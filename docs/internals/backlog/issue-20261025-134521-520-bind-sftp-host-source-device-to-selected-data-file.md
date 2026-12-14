@@ -41,4 +41,11 @@ Final outcome review R1 confirms hardcoded sourceDevice2049 rejects the selected
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Multipass VM infrastructure, `libssh` SFTP host transport, and offline node-builder VM storage capacity outside this repository (Track 4).
+
+**Unblock Path:** Provision an authorized offline node-builder VM with verified disk headroom and SFTP transport diagnostics, run the bounded control-receipt matrix, attach raw VM receipts, and archive.
+
 <!-- id: issue-20261025-134521-520-bind-sftp-host-source-device-to-selected-data-file  file: issue-20261025-134521-520-bind-sftp-host-source-device-to-selected-data-file.md -->

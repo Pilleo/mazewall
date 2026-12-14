@@ -44,4 +44,11 @@ runs on the intended host. Local automated measurements, generated archives and
 synthetic fixture reviewers are not human observations or remote release evidence.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Requires a live human rehearsal session by an unfamiliar developer running the complete feature tour end-to-end; deferred until Track 0–2 stabilizes the `:enforcer` zero-profiling quickstart, `MazewallProcess`, and Spring AI demos.
+
+**Unblock Path:** Schedule and complete a recorded human rehearsal against the published Track 1–2 quickstart and demo suite, capture friction fixes, and archive.
+
 <!-- id: issue-20261013-005319-256-rehearse-the-complete-feature-tour-with-an-unfamil  file: issue-20261013-005319-256-rehearse-the-complete-feature-tour-with-an-unfamil.md -->

@@ -29,4 +29,11 @@ Use MazeWall profiling to generate candidate worker policies, then verify them a
 
 - Future profiling-to-policy adversarial verification harness enhancement (Java4Shell roadmap P2 #18) is deferred past Track 1/2.
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Greenfield security-oriented adversarial profiling-to-policy verification harness (Java4Shell P2 #18) deferred to Track 3–4 while Track 0–2 focuses on `:enforcer`, `MazewallProcess`, and Spring AI.
+
+**Unblock Path:** Approve the threat model and harness schema during Track 3–4 and implement the automated adversarial verification suite.
+
 <!-- id: issue-20261120-170412-295-security-oriented-profiling  file: issue-20261120-170412-295-security-oriented-profiling.md -->

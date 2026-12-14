@@ -43,4 +43,11 @@ Portal developer-experience plan P11: evaluate the browser shared-buffer pattern
 - For executable prototype changes run the root full build plus the distinct standalone checks; a report-only outcome needs reference checks, `./scripts/adkw check-backlog` and `git diff --check`.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Portal post-M1 hardening, batching/codec performance, and framework pilot items (note: `619` is partially superseded for root-launcher deployments by resolved `#197`, and `457` already tests current `PortalCodec` equivalence while waiting on `#684`) are deferred to Track 3–4 while Track 0–2 prioritizes `:enforcer`, `MazewallProcess`, Spring AI, and `:profiler` stability.
+
+**Unblock Path:** Resume in Track 3–4 after Track 0–2 ships, following dependency order (`#291` -> `#201` -> `#452`, `#684` -> `#457`, `#388` -> `#106`, and delegated cgroup v2 host setup for `#932`/`#158`).
+
 <!-- id: issue-20261103-090027-452-evaluate-an-optional-immutable-bulk-input-transpor  file: issue-20261103-090027-452-evaluate-an-optional-immutable-bulk-input-transpor.md -->

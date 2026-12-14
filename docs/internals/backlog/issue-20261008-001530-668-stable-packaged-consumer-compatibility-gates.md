@@ -11,7 +11,7 @@ target_files:
 target_symbols:
   - "packagedConsumers"
 open_questions: true
-updated: "2026-12-13"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: MEDIUM]: Stable packaged consumer compatibility gates
@@ -68,11 +68,11 @@ Coordinator release gates remain operator work: fleet commit of the consumer fix
 
 ## Progress Evidence — `0.1.0` `:lockdown` packaged consumer
 - Added standalone packaged consumer fixture `tests/consumers/lockdown/` (`java-classpath`, `java-jpms`, `kotlin-api`) and `./gradlew :lockdownConsumerCheck` (`LockdownPackagedConsumerTest`, tagged `lockdown-consumer`), staging only `io.mazewall:mazewall-lockdown` and running across JDK 22 and JDK 25 with Kotlin 2.4.21.
+- **2026-12-14 repo state update:** Standalone `:lockdown` and `:lockdownConsumerCheck` were retired in `f8924cb49` (`build: retire koog and standalone lockdown, drop spotbugs, and slim module scripts`), while legacy `tests/consumers/lockdown/` and `tests/consumers/koog-portal/` directories remain on disk.
 
-
-## Open Questions (2026-12-13)
+## Open Questions (2026-12-14)
 
 1. What is the exact beta / `0.2.0` packaged consumer release-gate matrix across JDK 22 and JDK 25 (Java + Kotlin consumers against published `:platform`, `:enforcer`, and `:profiler` artifacts)?
-2. Should `tests/consumers/lockdown/` and `:lockdownConsumerCheck` be retired together with standalone `:lockdown` before `0.2.0` (per `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`), or kept through `0.1.x`?
+2. Should the leftover `tests/consumers/lockdown/` and `tests/consumers/koog-portal/` directories (and historical `0.1.0-candidate.*` Koog lockfiles) be deleted now or retained as archived reference fixtures until `0.2.0`?
 ---
 <!-- id: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates  file: issue-20261008-001530-668-stable-packaged-consumer-compatibility-gates.md -->

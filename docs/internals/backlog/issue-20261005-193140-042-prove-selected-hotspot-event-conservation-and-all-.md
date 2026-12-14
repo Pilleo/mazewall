@@ -1036,3 +1036,9 @@ remains distinct; the 20-value native diagnostic has not yet been qualified.
 The new preparation identity is
 `7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`;
 this source correction alone does not promote the qualification ledger.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded by stock-Linux kernel and HotSpot JVM runtime limits (JIT/GC safepoint lifetime, mounted virtual-thread carrier identity, all-source kernel loss conservation, and dense interpreter readout cost) that cannot be solved in host userspace alone (Track 4).
+
+**Unblock Path:** Re-evaluate in an authorized rootful Linux kernel/JVM testbed if new upstream kernel/eBPF/OpenJDK capabilities arrive during Track 4, or record an explicit permanent scope boundary decision and archive.

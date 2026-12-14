@@ -21,3 +21,9 @@ paperclip_identifier: "MAZ-1428"
 1. Formally implement the `Monoid` interface for `Policy<S, State>`.
 2. Define the identity element (`empty` policy) and ensure that combination is associative.
 3. Leverage this monoidal composition to cleanly verify, merge, and diff sandbox configurations.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Breaking/major public API redesign (`Policy<S, State>` `Monoid` abstraction) requiring explicit API approval under `AGENTS.md` and `checkKotlinAbi` stability rules; deferred to avoid public ABI churn during Track 0–2.
+
+**Unblock Path:** Approve a major public API design proposal preserving Java 22 usability and `verifySupportedApiSurface` compliance alongside algebraic composition laws.

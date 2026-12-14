@@ -39,3 +39,9 @@ every new enum entry must map for every arch or the test fails.
 4. CI: add cross-build/test matrix entries only if container images exist; otherwise document as
    compile-verified-until-hardware-available.
 5. Extend `SyscallProbeMatrix`/differential suite to iterate all supported arches.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Adding `s390x` (big-endian cBPF word-order parameterization in `BpfBuilder`/`emitInspections`), `ppc64le`, and `riscv64` lacks CI/hardware runners for live Linux kernel syscall verification (note: `Arch.kt` and `Syscall` moved under `platform/src/main/kotlin/io/mazewall/platform/syscall/`).
+
+**Unblock Path:** Provision real hardware or QEMU/container Linux runners for `s390x`/`ppc64le`/`riscv64`, implement endian-aware 64-bit cBPF argument splitting plus independently verified UAPI tables, and pass cross-arch kernel verification.

@@ -115,3 +115,9 @@ The [native-only wrapper evidence](../evidence/tier-e-b6-native-match-wrapper-20
 
 
 The durable [Tier E pause/resume handoff](../evidence/tier-e-pause-handoff-20261114.md) summarizes accepted bounded checkpoints and the remaining B6 gates for clean-checkout resumption. Plain-text `.superpowers` references elsewhere in this issue identify workspace-only historical receipts, not portable dependencies. Issue 094 remains OPEN; Needed 3 and both production Live guards remain closed.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.

@@ -55,4 +55,11 @@ and [mechanism decision](../../plans/2026-10-17-hotspot-jitgc-native-mechanism-d
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded by stock-Linux kernel and HotSpot JVM runtime limits (JIT/GC safepoint lifetime, mounted virtual-thread carrier identity, all-source kernel loss conservation, and dense interpreter readout cost) that cannot be solved in host userspace alone (Track 4).
+
+**Unblock Path:** Re-evaluate in an authorized rootful Linux kernel/JVM testbed if new upstream kernel/eBPF/OpenJDK capabilities arrive during Track 4, or record an explicit permanent scope boundary decision and archive.
+
 <!-- id: issue-20261005-193139-440-qualify-pinned-hotspot-jit-and-gc-lifetime-candida  file: issue-20261005-193139-440-qualify-pinned-hotspot-jit-and-gc-lifetime-candida.md -->

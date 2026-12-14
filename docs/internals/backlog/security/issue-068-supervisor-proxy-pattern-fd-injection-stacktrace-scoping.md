@@ -23,3 +23,9 @@ paperclip_identifier: "MAZ-1426"
 2.  **FD Injection:** For file access, the proxy executes the open and injects the FD via `SECCOMP_IOCTL_NOTIF_ADDFD`.
 3.  **Confused Deputy Mitigation:** The proxy must NEVER use string manipulation for path resolution. It must strictly use `openat2` with the `RESOLVE_BENEATH` flag to ensure the kernel physically blocks TOCTTOU symlink escapes.
 For full architectural details, see `designs/enforcer/supervisor-proxy-design.md`.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** FD injection (`SECCOMP_IOCTL_NOTIF_ADDFD`) and `openat2(..., RESOLVE_BENEATH)` are already implemented in `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/` (`SupervisedOpen.kt`, `OpenRouteExecutor.kt`, `SupervisorSessionHandler.kt`), whereas production live stacktrace scoping stays gated behind B2–B6 activation (`issue-20261104-122636-957`, `issue-20261108-113622-885`, `issue-20261108-141254-842`, `issue-20261114-023757-094`) and active Tier-E work (`feat/tier-e-agent-operator`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete the B2–B6 security review and live kernel qualification, and lift production Live guards before closing.

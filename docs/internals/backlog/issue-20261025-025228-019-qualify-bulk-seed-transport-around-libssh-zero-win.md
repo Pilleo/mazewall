@@ -44,3 +44,9 @@ HotSpot VM bulk seed remains blocked. Official libssh 0.11.3 commit 301d0e16dfa8
 ## SFTP qualification follow-up — still open
 
 The selected SFTP batch stopped at stress host receipt validation; incomplete and real seed were NOT_RUN. [Source-device follow-up520](issue-20261025-134521-520-bind-sftp-host-source-device-to-selected-data-file.md) tracks the separately confirmed host literal2049 versus selected data filesystem1792 mismatch and strict offline regressions. [Final review](../../../.superpowers/sdd/2026-10-25-hotspot-sftp-seed-handoff/final-review.md) approves execution/report adherence and independently supports recorded exposure release/receiver wait, not accepted transport or seed qualification. Frozen accepted UNKNOWN and historical causal UNKNOWN remain unchanged. No retry/new clock is authorized; this issue is not archived or closed by that report or an eventual offline device fix.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Multipass VM infrastructure, `libssh` SFTP host transport, and offline node-builder VM storage capacity outside this repository (Track 4).
+
+**Unblock Path:** Provision an authorized offline node-builder VM with verified disk headroom and SFTP transport diagnostics, run the bounded control-receipt matrix, attach raw VM receipts, and archive.

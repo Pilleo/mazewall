@@ -22,4 +22,11 @@ Architecture assessment finding 6: the existing benchmark is a bounded ASCII che
 2. For the later Portal roadmap pilot, reuse this measurement owner after the [Micronaut HTTP path](issue-20261203-020603-388-intercept-one-finite-micronaut-json-body.md) is qualified. Compare equivalent local and portal work, capturing latency percentiles, throughput, allocations and memory under declared concurrency and cold/warm conditions. Report actual endpoint coverage against the [full corpus](issue-20261203-020602-697-classify-a-pinned-micronaut-json-body-corpus.md), including unsupported and unknown routes. Set thresholds from the pilot and intended workload before expanding to Spring. This does not block the existing general adoption work.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Packaged application adoption and containment cost benchmarking is deferred until Track 1–2 (`MazewallProcess` and Spring AI adapters) stabilize so measurements reflect the `0.2.0` API surface.
+
+**Unblock Path:** Execute the equal-work benchmark suite under `benchmarks/` against packaged `0.2.0` artifacts on target Linux kernels during Track 2–3 and archive with receipts.
+
 <!-- id: issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an  file: issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md -->

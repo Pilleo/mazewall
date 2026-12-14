@@ -32,3 +32,9 @@ Not an M1 gate. Streaming, multipart, direct mapper calls and Spring are outside
 - The selected route has a tested no-fallback path and a named list of bypasses that are not claimed.
 - Unprotected routes remain explicit. No streaming or multipart request is parsed locally under the protected label.
 - Core gains no required Micronaut dependency.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Portal post-M1 hardening, batching/codec performance, and framework pilot items (note: `619` is partially superseded for root-launcher deployments by resolved `#197`, and `457` already tests current `PortalCodec` equivalence while waiting on `#684`) are deferred to Track 3–4 while Track 0–2 prioritizes `:enforcer`, `MazewallProcess`, Spring AI, and `:profiler` stability.
+
+**Unblock Path:** Resume in Track 3–4 after Track 0–2 ships, following dependency order (`#291` -> `#201` -> `#452`, `#684` -> `#457`, `#388` -> `#106`, and delegated cgroup v2 host setup for `#932`/`#158`).

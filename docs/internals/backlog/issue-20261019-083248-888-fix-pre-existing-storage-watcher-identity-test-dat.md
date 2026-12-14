@@ -22,4 +22,11 @@ Storage full race suite exposes reflect.DeepEqual through assert.NotEqual on liv
 1. In a separately scoped storage change, assert pointer/channel identity without deep-reflecting live synchronization state and own/join disposable watchers; prove race suite no longer fails while preserving distinct watcher contract
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Kubescape repositories (`kubescape/node-agent`, `kubescape/storage`), external bridge publication, or live Kubernetes persisted-profile cluster qualification outside this repository, scheduled for Track 4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** In Track 4, check out the external Kubescape fork/cluster testbed alongside pinned collector/bridge artifacts, run the required race and persisted-profile cluster qualification suites, record CI/cluster receipts, and archive.
+
 <!-- id: issue-20261019-083248-888-fix-pre-existing-storage-watcher-identity-test-dat  file: issue-20261019-083248-888-fix-pre-existing-storage-watcher-identity-test-dat.md -->

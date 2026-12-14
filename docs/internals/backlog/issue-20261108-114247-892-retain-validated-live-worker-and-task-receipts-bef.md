@@ -30,4 +30,11 @@ A `Refused` result may represent PREPARING, ATTEMPTING or UNVERIFIED uncertainty
 Individual daemon descriptor cleanup remains Unknown under [issue 869](issue-20261108-113441-869-investigate-supervisor-daemon-ebadf-during-session.md); profiler/listener retirement under issue 752, actual dynamic Live worker-to-installer proof under issue 856, D2 clean-CLOSED-first under issue 013, and Legacy denial issue 509 remain open. The 45 skipped full-build cases are not execution qualification. T4 distribution and cold-file closure, B4/B6, helper NoWriters authority and broader native/JFR/workload qualifications remain open as stated in the decision.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+
 <!-- id: issue-20261108-114247-892-retain-validated-live-worker-and-task-receipts-bef  file: issue-20261108-114247-892-retain-validated-live-worker-and-task-receipts-bef.md -->

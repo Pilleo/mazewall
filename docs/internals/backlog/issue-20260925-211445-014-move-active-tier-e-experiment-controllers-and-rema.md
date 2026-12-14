@@ -425,4 +425,11 @@ issue remains open and no new runtime qualification is claimed.
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Tier-E eBPF collector hardening (`405`/`817`/`716` landed pending orchestrator review; remaining items require rootful Linux kernel/multi-kernel benchmarking or Tier-E tooling/native integration) is deferred while sibling worktree `.worktrees/tier-e-agent-operator` (`feat/tier-e-agent-operator`) finishes active Tier-E operator work and Track 0–2 focuses on `:enforcer`/`MazewallProcess`/Spring AI.
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator`, complete orchestrator review for already-landed `405`/`817`/`716`, and run the authorized rootful Linux kernel qualification/benchmark harness for the remaining Tier-E items in Track 3–4.
+
 <!-- id: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema  file: issue-20260925-211445-014-move-active-tier-e-experiment-controllers-and-rema.md -->

@@ -45,4 +45,11 @@ The controller accepted this component **with explicit limits** after independen
 This issue remains open for broader qualification. Test-supplied digest/build/source records do not establish independent deployment provenance, authorized pins or a NoWriters lifetime. The finite production candidate continues to refuse before managed I/O, witness loading or JNI when trusted expectations are absent; no native Ready or Live activation follows. The qualified old JNI callback, expanded T4 native projection/parser, final distribution and affected native/load/provider/ZIP/Cleaner/JFR audits remain open. Captured-engine counted pre-filter helper authority under issue 842, B4 cold closure, both D4 guards and B6 remain open. Daemon descriptor EBADF under issue 869 and profiler/listener ENOSYS/retirement under issue 752 remain Unknown. The 45 skipped cases are not execution qualification.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+
 <!-- id: issue-20261108-141806-423-t4-validate-exact-managed-final-jar-layout  file: issue-20261108-141806-423-t4-validate-exact-managed-final-jar-layout.md -->

@@ -63,3 +63,9 @@ Root accepted `ACCEPT_STRUCTURAL_TASK_LIFECYCLE_WITH_B6_CLOSED`. See the [portab
 ## Bounded packaged-helper flow cross-reference — 2026-11-14
 
 The private packaged-helper flow is recorded under primary [issue 842](issue-20261108-141254-842-b5-d4-bind-captured-engine-confined-helper-authori.md) with [portable evidence](../evidence/tier-e-b5-packaged-helper-qualification-20261114.md). This does not expand issue 885's accepted structural task-lifecycle result: B6 remains closed, production Live/helper/native qualification remains unestablished, and issue 885 Needed entries remain unchanged.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.

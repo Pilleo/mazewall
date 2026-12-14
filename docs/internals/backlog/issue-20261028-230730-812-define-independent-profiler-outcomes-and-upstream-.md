@@ -43,4 +43,11 @@ native run or external-release status is inferred by this review.
 
 - HotSpot-agentless upstream overlay maintenance budget and stop criteria (`profiler/HOTSPOT_AGENTLESS.md`) belong to Track 3–4 outside the active 0.1.0/0.2.0 scope.
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Requires an explicit operator product and governance decision establishing the upstream eBPF overlay maintenance budget, stop criteria, and target upstream/JDK tuple across the 9 patch families (ARCH-06).
+
+**Unblock Path:** Record the operator's written maintenance budget, stop criteria, and bounded tuple decision for the agentless HotSpot profiler before further overlay expansion.
+
 <!-- id: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-  file: issue-20261028-230730-812-define-independent-profiler-outcomes-and-upstream-.md -->

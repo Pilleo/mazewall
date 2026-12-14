@@ -34,3 +34,9 @@ and [the inbound property projection](resolved/issue-20261203-071022-754-qualify
 Keep this item deferred. If the selected serializer documents a supported
 construction path, verify it through the directional contract and inbound
 property projection issues.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Portal post-M1 hardening, batching/codec performance, and framework pilot items (note: `619` is partially superseded for root-launcher deployments by resolved `#197`, and `457` already tests current `PortalCodec` equivalence while waiting on `#684`) are deferred to Track 3–4 while Track 0–2 prioritizes `:enforcer`, `MazewallProcess`, Spring AI, and `:profiler` stability.
+
+**Unblock Path:** Resume in Track 3–4 after Track 0–2 ships, following dependency order (`#291` -> `#201` -> `#452`, `#684` -> `#457`, `#388` -> `#106`, and delegated cgroup v2 host setup for `#932`/`#158`).

@@ -25,3 +25,9 @@ paperclip_identifier: "MAZ-1490"
 **Architectural Decision:**
 1. **Tooling & Task Integration:** Implement as a dedicated Gradle task `:enforcer:assessAotEligibility` that inspects GraalVM reachability configuration (`reachability-metadata.json`, `reflect-config.json`, `jni-config.json`) and scans application bytecode call-graphs.
 2. **Schema & Report Format:** Output a structured `ThreadContainmentAssessment.json` reporting `DATA_ONLY_THREAD_ELIGIBLE` or `REJECTED`, logging all reachability violations and observed native boundaries.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Scheduled for Track 3 (`0.3.0-alpha.1` deterministic static capability-ceiling & AOT reachability assessment in `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) after Track 0–2 stabilizes `:enforcer` `0.2.0` and Spring AI integration.
+
+**Unblock Path:** Enter Track 3, approve the `ThreadContainmentAssessment.json` schema and `:enforcer:assessAotEligibility` Gradle task specification, and implement static + dynamic verification.

@@ -78,3 +78,9 @@ The full build completed in 33m41s with 19 producers, 690 suites, 4,550 cases, 4
 Literal diagnostics remain separate with causality and individual retirement unestablished: 20 socket `NativeCloseFailure` EBADF lines, one eventfd completion-wakeup EBADF, five non-EBADF `NativeCloseFailure` lines, three profiler shutdown occurrences, and one Landlock ENOSYS warning. These are not merged into shared causes or described as harmless. Issues 752/869, broader Tier E, original 20+20/72, native and Live qualification remain open.
 
 Evidence: [spawn-composition controller decision](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-509-spawn-composition-full-build/controller-decision.md), [full-build report](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-509-spawn-composition-full-build/report.md), and [independent terminal audit](../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task-7-509-spawn-composition-full-build/independent-review.md). No archive follows from this bounded acceptance.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Implementation and host/confined-helper regressions for B4 D2 fixes (`653`, `509`, `373`, `457`, `836`, `628`, `642`, `928`, `210`, `009`, `249`, `849`) already landed and pass in `:enforcer:unitCheck` / `confined-helper-kernel` CI, while closure waits on resolving the non-root checkpoint socket-policy baseline (`issue-20261106-081057-933`), completing the combined whole-B4 independent review gate, and (`029`/`877`/`695`/`338`) checkpoint-provider review (Track 3–4).
+
+**Unblock Path:** Resolve the non-root checkpoint socket-policy baseline in `issue-20261106-081057-933`, run the combined confined-helper kernel gate (`./scripts/run_confined_helper_tests.sh`) with independent whole-B4 review, and archive the verified B4 family.

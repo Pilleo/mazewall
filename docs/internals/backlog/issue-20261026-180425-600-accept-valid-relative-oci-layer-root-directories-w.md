@@ -40,4 +40,11 @@ The [existing read-only proposal](../../../.superpowers/sdd/2026-10-26-hotspot-o
 This issue remains **open**, not archived from local tests or source review. [Current Docker outcome](../../../.superpowers/sdd/2026-10-26-hotspot-offline-build-storage-recovery/rootful-docker-outcome.md) and [Task3 report](../../../.superpowers/sdd/2026-10-26-hotspot-offline-build-storage-recovery/task-3-docker-report.md) distinguish completed storage/closure gates from the unqualified artifact and later integration gates. No manual sudo/authentication setup or new operator permission handoff is needed to use the already-working Docker route. Captured issues395/019/431/520 and all historical failures/UNKNOWNs are unchanged.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Kubescape repositories (`kubescape/node-agent`, `kubescape/storage`), external bridge publication, or live Kubernetes persisted-profile cluster qualification outside this repository, scheduled for Track 4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** In Track 4, check out the external Kubescape fork/cluster testbed alongside pinned collector/bridge artifacts, run the required race and persisted-profile cluster qualification suites, record CI/cluster receipts, and archive.
+
 <!-- id: issue-20261026-180425-600-accept-valid-relative-oci-layer-root-directories-w  file: issue-20261026-180425-600-accept-valid-relative-oci-layer-root-directories-w.md -->

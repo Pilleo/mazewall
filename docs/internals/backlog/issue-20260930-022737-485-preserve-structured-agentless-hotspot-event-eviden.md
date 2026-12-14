@@ -69,4 +69,11 @@ Implement Task 2 of the approved standalone plan on fast-master: expose Gadget's
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Code and host/race tests already landed under `profiler/hotspot-agentless/`, while archival explicitly waits on an independent delivery/publication review or fresh native qualification of rebuilt collector assets in an authorized rootful Docker/kernel environment (Track 3–4 in `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** Complete independent delivery review of the landed `profiler/hotspot-agentless/` changes and run fresh native collector bundle qualification under authorized rootful Docker (or approve archival against existing host receipts during Track 3–4).
+
 <!-- id: issue-20260930-022737-485-preserve-structured-agentless-hotspot-event-eviden  file: issue-20260930-022737-485-preserve-structured-agentless-hotspot-event-eviden.md -->

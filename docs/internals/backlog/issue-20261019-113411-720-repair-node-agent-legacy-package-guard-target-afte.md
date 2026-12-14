@@ -34,4 +34,11 @@ delta cannot alter the binary inputs; valid prior checks are reused. Review/reso
 control plane rather than automatic archival.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Kubescape repositories (`kubescape/node-agent`, `kubescape/storage`), external bridge publication, or live Kubernetes persisted-profile cluster qualification outside this repository, scheduled for Track 4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** In Track 4, check out the external Kubescape fork/cluster testbed alongside pinned collector/bridge artifacts, run the required race and persisted-profile cluster qualification suites, record CI/cluster receipts, and archive.
+
 <!-- id: issue-20261019-113411-720-repair-node-agent-legacy-package-guard-target-afte  file: issue-20261019-113411-720-repair-node-agent-legacy-package-guard-target-afte.md -->

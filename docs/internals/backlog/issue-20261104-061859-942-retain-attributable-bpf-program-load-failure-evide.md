@@ -49,4 +49,11 @@ Acceptance: compiling behavioral named-load and layout RED, focused failure/owne
 **Host implementation evidence (2026-11-04):** Named-load attribution and 104-versus-144 same-call layout failed behaviorally before production edits; stale-budget rejection also failed before the consumer repair. Focused tests passed, then the final `:profiler:test` suite passed 1,665 tests with zero failures/errors and four unrelated opt-in HotSpot skips. `:profiler:compileIntegrationTestKotlin`, `:profiler:verifyTierEA4DiagnosticWiring`, unfiltered `:profiler:ktlintCheck`, `:profiler:detektMain`, `:profiler:spotbugsMain` and root `detektWarningRatchet` passed (profiler: zero added normalized warnings; inventory unchanged). See [the handoff report](../../../.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/a4-follow-up-verifier-report.md) for commands, XML, schema and hashes. Issue remains open: independent review, full build and fresh kernel qualification are controller-owned and not yet established by these host results.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Host diagnostic and hardening slices (`942`, `412`, `029`, `774`, `684`, `824`, `150` Step 1) landed on disk while the consumed one-shot A4 LIVE path was retired in `48527fe17`; remaining causal/uprobe-fanout/shared-FD investigation (`355`, `045`, `150`, `660`) and fresh kernel/controller gates require rootful Linux kernel execution after `feat/tier-e-agent-operator` merges (Track 3–4).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator`, approve archiving the host-landed replay-verified controls (`942`/`412`/`029`/`774`/`684`/`824`), and run an authorized rootful kernel causal harness for `355`/`045`/`150`/`660` if Tier-E A4 investigation resumes.
+
 <!-- id: issue-20261104-061859-942-retain-attributable-bpf-program-load-failure-evide  file: issue-20261104-061859-942-retain-attributable-bpf-program-load-failure-evide.md -->

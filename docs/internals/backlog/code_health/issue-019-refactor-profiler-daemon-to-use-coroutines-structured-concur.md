@@ -22,3 +22,9 @@ paperclip_identifier: "MAZ-1409"
 1. Use `supervisorScope` and `launch` for managing connection handlers and session loops.
 2. Replace synchronous `transport.poll` loops with non-blocking equivalents (e.g., using a coroutine-friendly wrapper around `epoll` or `io_uring`).
 3. This improves the daemon's scalability and makes its lifecycle management more robust and idiomatic.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Large internal concurrency redesign of `ProfilerDaemonEngine` (`supervisorScope` + non-blocking `epoll`/`io_uring`) deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) so Track 0–2 avoids introducing coroutine/epoll regression risk into `:profiler` while delivering `:enforcer`/`MazewallProcess`/Spring AI.
+
+**Unblock Path:** After Track 2 ships, author an explicit daemon concurrency design guaranteeing clean cancellation, zero Virtual Thread carrier pinning, and green parity across all `:profiler` daemon integration tests.

@@ -40,4 +40,11 @@ Only after that selection may a new source/custody/policy package be prepared/re
 No automatic prune, deletion, resize, retry, old clock/approval reuse, guest query/probe, public acquisition, network/permission/native grant, native application/collector/profile or integration action. Preserve captured issues019/431/520 and all old frozen references unchanged/open/unarchived. Current public181MiB charged/75MiB remaining, latest resolution-source ledger,1136MiB withheld and inclusive134217728-byte host P cap remain unchanged; all new documentation is charged. [Environment](../../../.superpowers/sdd/2026-10-25-hotspot-offline-build-resume/environment-scope.md) and [integration gates](../../../.superpowers/sdd/2026-10-25-hotspot-offline-build-resume/integration-gates.md) remain BLOCKED_BY_IMAGES; full integration is incomplete.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Multipass VM infrastructure, `libssh` SFTP host transport, and offline node-builder VM storage capacity outside this repository (Track 4).
+
+**Unblock Path:** Provision an authorized offline node-builder VM with verified disk headroom and SFTP transport diagnostics, run the bounded control-receipt matrix, attach raw VM receipts, and archive.
+
 <!-- id: issue-20261026-003721-395-select-a-bounded-storage-recovery-budget-for-the-e  file: issue-20261026-003721-395-select-a-bounded-storage-recovery-budget-for-the-e.md -->

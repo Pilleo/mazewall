@@ -44,4 +44,11 @@ this item stays open for that integration/review evidence.
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Depends on external Kubescape repositories (`kubescape/node-agent`, `kubescape/storage`), external bridge publication, or live Kubernetes persisted-profile cluster qualification outside this repository, scheduled for Track 4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** In Track 4, check out the external Kubescape fork/cluster testbed alongside pinned collector/bridge artifacts, run the required race and persisted-profile cluster qualification suites, record CI/cluster receipts, and archive.
+
 <!-- id: issue-20261022-223621-210-persist-decoder-accepted-hotspot-readiness-before-  file: issue-20261022-223621-210-persist-decoder-accepted-hotspot-readiness-before-.md -->

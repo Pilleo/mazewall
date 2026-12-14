@@ -10,7 +10,7 @@ target_files:
   - ".github/workflows/ci.yml"
 target_symbols: []
 open_questions: true
-updated: "2026-12-13"
+updated: "2026-12-14"
 ---
 
 # 🟡 [Severity: MEDIUM]: Decouple core release qualification from optional integration releases
@@ -45,11 +45,12 @@ This review neither qualifies a core promotion nor authorizes publication or rel
 
 - `publish` in `.github/workflows/ci.yml` is scoped to `:lockdown:verifyLockdownPublication :lockdown:publishMavenJavaPublicationToGitHubPackagesRepository` without optional `-PincludeSpringIntegration` / `-PincludeKoogIntegration` / `-PkoogBootstrap` flags, guarded by `CheckCiCachePolicy` and `CiCachePolicyTest`.
 - **Correction (verified in repo `2026-12-13`):** Previous notes stated `publish` was already decoupled from `optional-integrations`. In fact, `.github/workflows/ci.yml:674-760`, `scripts/ci_required_gate.py`, and `CheckCiCachePolicy.kt:27,449-450` **still** join `optional-integrations` (including `:integrations:koog:build`) into `build-test-publish`, which gates both `publish` (`:lockdown`) and `publish-preview` (`:platform`, `:enforcer`, `:profiler`). Additionally, GitHub Actions workflows still reference mutable major tags (`@v4`/`@v5`/`@v6`) rather than pinned commit SHAs.
+- **2026-12-14 update (`f8924cb49`):** Commit `f8924cb49` (`build: retire koog and standalone lockdown, drop spotbugs, and slim module scripts`) retired `:integrations:koog`, standalone `:lockdown`, and the separate `optional-integrations` job from `.github/workflows/ci.yml` and `settings.gradle.kts`. Currently, `publish` in `.github/workflows/ci.yml:310-314` publishes `:platform`, `:enforcer`, and `:profiler`, while `:integrations:spring:mazewall-spring-boot{,-starter}:check` still runs inline inside `core-quality` (`.github/workflows/ci.yml:43-48`) and third-party GitHub Actions still reference mutable major tags (`@v4`/`@v5`/`@v6`).
 
-## Open Questions (2026-12-13)
+## Open Questions (2026-12-14)
 
-1. Should `optional-integrations` (and dead `:integrations:koog`) be removed from the mandatory `build-test-publish` release gate now, or together with standalone `:lockdown` retirement before `0.2.0` (per `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`)?
-2. Should pinning third-party GitHub Actions to commit SHAs happen in this release-hardening track or in a separate dedicated workflow-pinning PR?
+1. Should `:integrations:spring:mazewall-spring-boot{,-starter}:check` be split out of `core-quality` (`.github/workflows/ci.yml:43-48`) into an independent optional job so Spring adapter failures do not block `:platform`/`:enforcer`/`:profiler` publication, or kept inline as a core gate through `0.2.0`?
+2. Should pinning third-party GitHub Actions (`actions/checkout`, `actions/setup-java`, `gradle/actions/setup-gradle`, `actions/cache`, `actions/upload-artifact`, `actions/dependency-review-action`) to immutable commit SHAs happen in this release-hardening track or in a dedicated workflow-pinning PR?
 
 ---
 <!-- id: issue-20261028-230731-560-decouple-core-release-qualification-from-optional-  file: issue-20261028-230731-560-decouple-core-release-qualification-from-optional-.md -->

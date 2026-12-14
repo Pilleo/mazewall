@@ -150,4 +150,11 @@ selection semantics, not execution of the current native graph.
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Two concrete blockers verified on 2026-12-14: (a) probing all 15 modified replacement packages offline on `build/deps/*-0a84c7bd...` exposed existing overlay regressions hidden by root `go test ./...` (`go.opentelemetry.io/ebpf-profiler/kallsyms` fails to compile at `kallsyms_test.go:296,371,460` due to `reloadWorker` arity mismatch; `pkg/operators/ebpf`, `periodiccaller`, and `tracer` fail overlay tests including `TestKobjectFactoryGraphLateObjectOwnership` synctest deadlock), and repairing `patches/` requires rootful Docker eBPF regeneration via `scripts/rebuild-profiler-ebpf.sh`; (b) closing the NVD checkpoint requires observing an ordinary default-branch CI run performing warm-cache analysis (artificial runs forbidden).
+
+**Unblock Path:** Fix the failing overlay patches/tests in an authorized rootful Docker environment, wire all 15 host-safe overlay packages into `make unit` + `.github/workflows/ci.yml`, and record one ordinary default-branch CI run performing live warm-cache NVD analysis.
+
 <!-- id: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab  file: issue-20261021-115502-293-require-path-gated-agentless-go-tests-and-vulnerab.md -->

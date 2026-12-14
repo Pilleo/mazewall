@@ -72,4 +72,11 @@ formatting passed. The separate delegated-cgroup OOM qualification remains open.
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** 95% implemented and verified in `HEAD` (`PortalRestartBudget`, `PortalReplacementDecision`, `PortalReplacementMachine`, unit tests, and `ProcessBrokerIntegrationTest`); only delegated cgroup v2 OOM-kill replacement qualification (`MAZEWALL_TEST_DELEGATED_CGROUP_ROOT` per `portals/runtime/DELEGATED_CGROUP_TEST.md`) remains, and Portal M1 hardening is deferred to Track 3–4.
+
+**Unblock Path:** Run an OOM-kill worker replacement integration test under a host-delegated cgroup v2 memory limit (`MAZEWALL_TEST_DELEGATED_CGROUP_ROOT`) verifying `memory.events` `oom_kill`, budget consumption, and terminal exhaustion, then archive.
+
 <!-- id: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-  file: issue-20261103-090026-932-bound-stateless-portal-worker-replacement-with-an-.md -->

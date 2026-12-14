@@ -27,4 +27,11 @@ Task4a actual JDK25 FORK-mode probe allowed the malicious web-stack shell withou
 
 - Scoped to the legacy `demos/agent-sandbox-demo` `USER_NOTIF` `VFORK`/`FORK` callback (`AgentDemo.kt` already fails closed when `launchMechanism != vfork`) and superseded once Track 1 `MazewallProcess` replaces ad-hoc `ProcessBuilder` tool calls.
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Tracks an OpenJDK `ProcessBuilder` `FORK` launch-mechanism boundary (`jspawnhelper` assumption). Track 1 replaces `ProcessBuilder`/`ProcessImpl` for sandboxed CLI launches via pure-FFM `MazewallProcess` (`docs/internals/designs/enforcer/sandboxed-process-launcher.md`).
+
+**Unblock Path:** Ship Track 1 `MazewallProcess` (`openspec/changes/add-sandboxed-process-launcher/`), migrate supervised subprocess demos away from `ProcessBuilder` `FORK` reliance (or document explicit `FORK` non-support), and archive.
+
 <!-- id: issue-20261012-192946-226-track-unsupported-jdk-fork-launch-callback-bypass-  file: issue-20261012-192946-226-track-unsupported-jdk-fork-launch-callback-bypass-.md -->

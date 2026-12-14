@@ -40,4 +40,11 @@ reconstruct, refund or reinstall. Preserve identity-only context cleanup and the
 source-drift regression. The route stays paused pending scoped disposable qualification.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Implementation and host/confined-helper regressions for B4 D2 fixes (`653`, `509`, `373`, `457`, `836`, `628`, `642`, `928`, `210`, `009`, `249`, `849`) already landed and pass in `:enforcer:unitCheck` / `confined-helper-kernel` CI, while closure waits on resolving the non-root checkpoint socket-policy baseline (`issue-20261106-081057-933`), completing the combined whole-B4 independent review gate, and (`029`/`877`/`695`/`338`) checkpoint-provider review (Track 3–4).
+
+**Unblock Path:** Resolve the non-root checkpoint socket-policy baseline in `issue-20261106-081057-933`, run the combined confined-helper kernel gate (`./scripts/run_confined_helper_tests.sh`) with independent whole-B4 review, and archive the verified B4 family.
+
 <!-- id: issue-20261102-193152-877-post-validate-owned-binding-state-after-provider-i  file: issue-20261102-193152-877-post-validate-owned-binding-state-after-provider-i.md -->

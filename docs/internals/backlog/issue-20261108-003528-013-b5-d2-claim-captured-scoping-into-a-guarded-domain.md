@@ -52,4 +52,11 @@ Preparation: [D2 plan](../../../.superpowers/sdd/2026-11-03-tier-e-improvement-r
 This issue remains **open**. The original clean CLOSED-before-first-late-failure qualification needs a legitimate successful Live preparation and is not waived. The Live guard still refuses before helper setup and worker effects; no JNI or packaged Ready, B6 dispatcher, live body or native activation is established. Three profiler shutdown exceptions remain unresolved, and individual process, descriptor and pump retirement is unknown under issue 752. Broader qualification and rollback limits remain open.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded B5/T4/B6 Stage 1 prerequisites (`348`, `759`, `013`, `856`, `892`, `423`, `405`, `270`, `335`, `569`, `368`, `328`) are already implemented and passing host/native tests, while production Live guards intentionally remain closed across `ManagedRuntime`, `OwnedDomain`, `ContainedExecutors`, and `SupervisorInstaller` pending Tier-E native prerequisites (`477`, `781`, `840` active in `feat/tier-e-agent-operator`), pinned-JDK JVMTI re-entry guard & mapped-library reconciliation (`957`), trusted production manifest/`NoWriters` custody (`842`), and security-reviewed B6 Stage 2 self-read/resource policy (`885`, `094`).
+
+**Unblock Path:** Merge `feat/tier-e-agent-operator` (`477`/`781`/`840`), complete security review for `957`/`842`/B6 Stage 2 self-read & resource policy, and pass live `USER_NOTIF` + protected-native qualification before lifting production Live guards.
+
 <!-- id: issue-20261108-003528-013-b5-d2-claim-captured-scoping-into-a-guarded-domain  file: issue-20261108-003528-013-b5-d2-claim-captured-scoping-into-a-guarded-domain.md -->

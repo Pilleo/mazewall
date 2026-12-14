@@ -50,4 +50,11 @@ bytes. Independent scoped review and the final configured gate remain pending,
 alongside the unchanged publication, pins and released-graph/native gates.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Code and host/race tests already landed under `profiler/hotspot-agentless/`, while archival explicitly waits on an independent delivery/publication review or fresh native qualification of rebuilt collector assets in an authorized rootful Docker/kernel environment (Track 3–4 in `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** Complete independent delivery review of the landed `profiler/hotspot-agentless/` changes and run fresh native collector bundle qualification under authorized rootful Docker (or approve archival against existing host receipts during Track 3–4).
+
 <!-- id: issue-20261019-163139-343-reject-contradictory-oci-descriptor-media-before-d  file: issue-20261019-163139-343-reject-contradictory-oci-descriptor-media-before-d.md -->

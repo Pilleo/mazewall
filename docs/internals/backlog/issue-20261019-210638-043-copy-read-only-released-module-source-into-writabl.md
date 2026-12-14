@@ -55,4 +55,11 @@ blocked/separate. The static embedded-version comparison concern is unverified,
 not a demonstrated finding and not part of this issue or fix.
 
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Code and host/race tests already landed under `profiler/hotspot-agentless/`, while archival explicitly waits on an independent delivery/publication review or fresh native qualification of rebuilt collector assets in an authorized rootful Docker/kernel environment (Track 3–4 in `docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`).
+
+**Unblock Path:** Complete independent delivery review of the landed `profiler/hotspot-agentless/` changes and run fresh native collector bundle qualification under authorized rootful Docker (or approve archival against existing host receipts during Track 3–4).
+
 <!-- id: issue-20261019-210638-043-copy-read-only-released-module-source-into-writabl  file: issue-20261019-210638-043-copy-read-only-released-module-source-into-writabl.md -->

@@ -37,5 +37,11 @@ launched, and no threshold, timeout or expected count changed. See the local
 
 **Deferred (2026-12-13):** Deferred to Track 3–4 (`docs/plans/2026-12-13-mazewall-master-strategy-roadmap.md`) while Track 0–2 work focuses on `:enforcer`, `MazewallProcess`, Spring AI, and core `:profiler` stability.
 
+## Deferral Reason & Unblock Path
+
+**Reason:** The 2026-11-03 A3 investigation found no deterministic causal counterexample and noted that the historical raw event data is irrecoverably lost; further rootful causal reproduction or repeat reference acquisition requires the rootful Tier-E container harness (`TierERootfulContainerEndpointIntegrationTest`) and is deferred while `feat/tier-e-agent-operator` is active and Track 0–2 prioritizes `:enforcer`/`MazewallProcess`/Spring AI.
+
+**Unblock Path:** After `feat/tier-e-agent-operator` merges, either run an authorized rootful Tier-E repeat acquisition with diagnostic capture to reproduce/fix a 71/72 drop while preserving strict 72/72 enforcement, or approve closing against the A3 investigation report in Track 3–4.
+
 ---
 <!-- id: issue-20261019-084828-251-investigate-tier-e-delayed-artifact-coverage-dropp  file: issue-20261019-084828-251-investigate-tier-e-delayed-artifact-coverage-dropp.md -->

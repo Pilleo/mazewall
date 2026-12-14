@@ -23,3 +23,9 @@ paperclip_identifier: "MAZ-1432"
 1. Define marker interfaces `ReadOnly` and `ReadWrite`.
 2. Refactor `NativeTransaction` to `NativeTransaction<Mode>`.
 3. Update `NativeEngine` methods to demand specific modes via context receivers, e.g., `context(_: NativeTransaction<out ReadOnly>)` for `processVmReadv` and `context(_: NativeTransaction<ReadWrite>)` for `prctl`. This ensures at compile-time that restricted scopes cannot perform mutating operations.
+
+## Deferral Reason & Unblock Path
+
+**Reason:** `NativeTransaction` was already removed in resolved `issue-211`; replacing it with phantom/context capability traits on `NativeEngine` (`NativeProcess` vs read-only memory trait) depends on Kotlin stabilizing context parameters and an internal `:platform`/`:enforcer` trait split.
+
+**Unblock Path:** Wait for Kotlin context parameters to stabilize, then design and implement an internal `NativeEngine` read-only vs read-write trait split in `:platform`/`:enforcer`.

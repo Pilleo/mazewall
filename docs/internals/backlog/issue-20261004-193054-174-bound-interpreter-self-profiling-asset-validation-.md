@@ -129,4 +129,11 @@ admission/dense public readout; no600promotion or bound/profile/native change. S
 
 - HotSpot-agentless `-Xint` self-profiling (`profiler/hotspot-agentless/`) belongs to Track 3–4 outside the active 0.1.0/0.2.0 stabilization scope.
 ---
+
+## Deferral Reason & Unblock Path
+
+**Reason:** Bounded by stock-Linux kernel and HotSpot JVM runtime limits (JIT/GC safepoint lifetime, mounted virtual-thread carrier identity, all-source kernel loss conservation, and dense interpreter readout cost) that cannot be solved in host userspace alone (Track 4).
+
+**Unblock Path:** Re-evaluate in an authorized rootful Linux kernel/JVM testbed if new upstream kernel/eBPF/OpenJDK capabilities arrive during Track 4, or record an explicit permanent scope boundary decision and archive.
+
 <!-- id: issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-  file: issue-20261004-193054-174-bound-interpreter-self-profiling-asset-validation-.md -->
