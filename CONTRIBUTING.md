@@ -24,7 +24,7 @@ As a contributor, keep the north star in mind: give developers easy-to-use tools
 
 ## Architecture in One Paragraph
 
-mazewall has two production modules: **`:enforcer`** (zero-dependency production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`) and **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler). The demo subprojects in `demos/` consume both. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See `designs/core/architectural-map.md` for the full sequence diagram.
+mazewall is organized around core and portal modules: **`:platform`** (shared Linux FFM bindings, syscall metadata, and `NativeEngine` boundary), **`:enforcer`** (production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`), **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler), and **`:portals:runtime`**, **`:portals:codegen`**, and **`:portals:worker`** (process-isolated portal worker runtime and code generation). The demo subprojects in `demos/` consume these artifacts. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See `designs/core/architectural-map.md` for the full sequence diagram.
 
 ---
 
@@ -66,15 +66,15 @@ See the [test ownership map](tests/README.md), [script index](scripts/README.md)
 
 The full build already selects kernel and fresh-JVM suites for included modules (defaulting to the `BASELINE` lane automatically when `CAP_CHECKPOINT_RESTORE` is absent on the host); equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
 
-Convention plugins live in the standalone included build `build-logic` (`./gradlew -p build-logic check`), while shared test utilities live in `:test-support:*`. Focused/module checks are not substitutes for the complete root gate. GitHub CI runs four required verification lanes (`core-quality`, `confined-helper-kernel`, `mutation-tests`, `security-check`) joined by `build-test-publish`. Run the full gate before local publication.
+Convention plugins live in the standalone included build `build-logic` (`./gradlew -p build-logic check`), while shared test utilities live in `:test-support:*`. Focused/module checks are not substitutes for the complete root gate. GitHub CI runs four required verification lanes (`core-quality`, `confined-helper-kernel`, `mutation-tests`, `security-check`) joined by `build-test-publish`. Run the full gate before local publication. When dependency declarations change, refresh dependency locks and verification checksums with `bash scripts/sync_dependency_locks.sh`.
 
 ### Commit verification
 
 The version-controlled `scripts/hooks/pre-commit` audits the staged source on every
 commit (including alternate indexes, filenames with spaces, and renames) and runs the
-full cached Gradle build (`build`, `:portals:runtime:integrationTest` / `:portals:runtime:test`
-when `:portals:runtime` is included, and the host `BASELINE` + rootful Docker `CONFINED`
-split when `CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
+full cached Gradle build (`./gradlew build`, which already covers `:portals:runtime`
+and uses the host `BASELINE` + rootful Docker `CONFINED` split when
+`CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
 isolation before invoking Gradle or Docker. Kernel integration suites and the `CONFINED`
 container are reused locally when code and the kernel environment are unchanged; set
 `MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or `-Pmazewall.freshKernelEvidence=true` (Gradle)
@@ -122,7 +122,7 @@ The Podman environment provides the correct kernel capabilities and nested secco
 ```bash
 ./gradlew :enforcer:unitCheck  # host-safe coverage thresholds
 # Host-only mutation thresholds: serial modules, two PIT workers, one ordinary test fork
-./gradlew :enforcer:pitest :platform:pitest :profiler:pitest \
+./gradlew :enforcer:pitest :platform:pitest :profiler:pitest :portals:runtime:pitest \
   --max-workers=1 --no-parallel \
   -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
 ./gradlew :enforcer:kernelCheck # combined native-contract thresholds

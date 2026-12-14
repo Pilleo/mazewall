@@ -184,9 +184,7 @@ GRADLE
   [[ $(git --git-dir="$case_dir/foreign/.git" config --local user.name) == 'Foreign Fixture' ]] || fail 'foreign identity not updated'
   [[ $(git --git-dir="$case_dir/foreign/.git" config --local core.bare) == true ]] || fail 'foreign config not updated'
   printf 'build\n' > "$case_dir/expected-args"
-  if [[ $portal == included ]]; then
-    printf ':portals:runtime:integrationTest\n:portals:runtime:test\n' >> "$case_dir/expected-args"
-  else
+  if [[ $portal != included ]]; then
     grep -q 'GATE DEGRADED' "$case_dir/hook.log" || fail 'excluded portal gate was silent'
   fi
   printf '%s\n' --build-cache --configuration-cache >> "$case_dir/expected-args"
@@ -343,7 +341,7 @@ RUNNER
   status=$?
   set -e
 
-  printf '%s\n' build :portals:runtime:integrationTest :portals:runtime:test -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
+  printf '%s\n' build -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
 
   if [[ $mode == unavailable ]]; then

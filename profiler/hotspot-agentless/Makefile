@@ -4,8 +4,10 @@ DOCKER ?= docker
 DOCKER_HOST_ARG ?=
 OUTPUT ?= build/mw-hotspot-collector
 SOURCE_DATE_EPOCH ?= 1790985600
-GO_IMAGE := $(shell $(GO) run ./cmd/mw-collector-tools image --key go)
-GADGET_BUILDER := $(shell $(GO) run ./cmd/mw-collector-tools image --key gadget_builder)
+BUILDER_PULL ?= missing
+OCI_STORE ?= $(CURDIR)/build/oci-store
+GO_IMAGE = $(shell $(GO) run ./cmd/mw-collector-tools image --key go)
+GADGET_BUILDER = $(shell $(GO) run ./cmd/mw-collector-tools image --key gadget_builder)
 
 .PHONY: deps unit vuln build container-build gadget bundle verify-bundle install
 deps:
@@ -34,12 +36,12 @@ container-build: deps
 gadget:
 	mkdir -p build/gadget
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(GO) run ./cmd/mw-gadget-build --builder-image $(GADGET_BUILDER) \
-		--builder-image-pull always --output "$$(pwd)/build/gadget" \
+		--builder-image-pull $(BUILDER_PULL) --output "$$(pwd)/build/gadget" \
 		--tag mw-hotspot-openat:v1 gadgets/openat-stack
-	image=$$($(GO) run ./cmd/mw-collector-tools oci-ref --store "$$HOME/.ig/oci-store" --name mw-hotspot-openat:v1) && printf '%s\n' "$$image" > build/gadget-image.ref
+	image=$$($(GO) run ./cmd/mw-collector-tools oci-ref --store "$(OCI_STORE)" --name mw-hotspot-openat:v1) && printf '%s\n' "$$image" > build/gadget-image.ref
 
 bundle: container-build gadget
-	$(GO) run ./cmd/mw-collector-tools pack --collector build/mw-hotspot-collector --store "$$HOME/.ig/oci-store" --image "$$(cat build/gadget-image.ref)" --output build/assets
+	$(GO) run ./cmd/mw-collector-tools pack --collector build/mw-hotspot-collector --store "$(OCI_STORE)" --image "$$(cat build/gadget-image.ref)" --output build/assets
 
 verify-bundle:
 	$(GO) run ./cmd/mw-collector-tools verify --bundle build/assets

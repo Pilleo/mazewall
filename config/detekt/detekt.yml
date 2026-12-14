@@ -456,7 +456,7 @@ potential-bugs:
         severity: error
         ignoredSubjectTypes:
             # Mapper tables dispatch a subset of Syscall and forward the rest.
-            - "io.mazewall.core.Syscall"
+            - "io.mazewall.platform.syscall.Syscall"
             # JDK FFM layout hierarchy; remaining layouts are MemorySegment.
             - "java.lang.foreign.MemoryLayout"
     EqualsAlwaysReturnsTrueOrFalse:

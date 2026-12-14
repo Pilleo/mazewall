@@ -35,8 +35,6 @@ tasks.withType<JacocoReport>().configureEach {
 if (project != rootProject && !project.path.startsWith(":demos:") && project.path != ":detekt-rules") {
     val jacocoExcludes =
         listOf(
-            "**/io/mazewall/RealNative*",
-            "**/io/mazewall/RealTransactionManager*",
             "**/io/mazewall/enforcer/JvmFloorWorkload*",
             "**/io/mazewall/enforcer/internal/supervisor/JVMValidationListener*",
             "**/io/mazewall/ffi/networking/SupervisorSeccompNotifInstaller*",
@@ -49,11 +47,6 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
             "**/io/mazewall/profiler/internal/ProfilerTraceListener*",
             "**/io/mazewall/profiler/internal/ProfilerDaemonManager*",
             "**/io/mazewall/profiler/triage/DiagnosticTriageRunner*",
-            "**/io/mazewall/orchestrator/OrchestratorDaemonKt*",
-            "**/io/mazewall/orchestrator/RealGitHubClient*",
-            "**/io/mazewall/orchestrator/RealJulesClient*",
-            "**/io/mazewall/orchestrator/TelegramBot*",
-            "**/io/mazewall/orchestrator/RealOrchestratorEnvironment*",
         )
 
     val coverageEnabled =
@@ -108,19 +101,9 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
 
     val kernelExecutionData =
         fileTree(project.layout.buildDirectory.dir("jacoco")) {
-            include("integrationTest.exec", "freshJvmTest.exec")
+            include("integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
         }
-    val combinedExecutionData =
-        if (project.name == "platform" && rootProject.findProject(":enforcer") != null) {
-            files(
-                unitExecutionData,
-                kernelExecutionData,
-                fileTree(rootProject.layout.projectDirectory.dir("enforcer/build/jacoco")).include("test.exec", "integrationTest.exec", "freshJvmTest.exec"),
-                fileTree(rootProject.layout.projectDirectory.dir("enforcer/build/jacoco/unit-children")).include("*.exec"),
-            )
-        } else {
-            files(unitExecutionData, kernelExecutionData)
-        }
+    val combinedExecutionData = files(unitExecutionData, kernelExecutionData)
 
     val mainSourceSet = extensions.getByType<SourceSetContainer>().named("main")
     val coveredClasses =
@@ -151,6 +134,7 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
         tasks.names.filter {
             it == "integrationTest" ||
                 it == "freshJvmTest" ||
+                it == "rootfulContainerTest" ||
                 (it == "confinedIntegrationTest" && kernelLane != "BASELINE")
         }
     }
@@ -171,19 +155,37 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
             dependsOn(unitTest)
             dependsOn(
                 tasks.withType<Test>().matching {
-                    it.name == "integrationTest" || it.name == "freshJvmTest" || it.name == "installedDistributionTest"
+                    it.name == "integrationTest" ||
+                        it.name == "freshJvmTest" ||
+                        it.name == "installedDistributionTest" ||
+                        it.name == "rootfulContainerTest" ||
+                        (it.name == "confinedIntegrationTest" && kernelLane != "BASELINE")
                 },
             )
-            if (project.name == "platform" && rootProject.findProject(":enforcer") != null) {
-                dependsOn(
-                    ":enforcer:test",
-                    ":enforcer:integrationTest",
-                    ":enforcer:freshJvmTest",
-                )
-            }
             executionData.setFrom(combinedExecutionData)
             configureClasses()
         }
+
+    val unitCoverageFloors =
+        mapOf(
+            ":enforcer" to "0.82",
+            ":profiler" to "0.70",
+            ":platform" to "0.65",
+            ":portals:runtime" to "0.60",
+            ":portals:codegen" to "0.65",
+            ":portals:worker" to "0.55",
+            ":integrations:spring:mazewall-spring-boot" to "0.80",
+        )
+    val combinedCoverageFloors =
+        mapOf(
+            ":enforcer" to "0.82",
+            ":profiler" to "0.70",
+            ":platform" to "0.65",
+            ":portals:runtime" to "0.70",
+            ":portals:codegen" to "0.65",
+            ":portals:worker" to "0.55",
+            ":integrations:spring:mazewall-spring-boot" to "0.80",
+        )
 
     val jacocoTestCoverageVerification =
         tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
@@ -195,34 +197,15 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
             executionData.setFrom(unitExecutionData)
             classDirectories.setFrom(coveredClasses)
             violationRules {
-                when (project.name) {
-                    "enforcer" ->
-                        rule {
-                            element = "BUNDLE"
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.82".toBigDecimal()
-                            }
+                unitCoverageFloors[project.path]?.let { minRatio ->
+                    rule {
+                        element = "BUNDLE"
+                        limit {
+                            counter = "INSTRUCTION"
+                            value = "COVEREDRATIO"
+                            minimum = minRatio.toBigDecimal()
                         }
-                    "profiler" ->
-                        rule {
-                            element = "BUNDLE"
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.70".toBigDecimal()
-                            }
-                        }
-                    "platform" ->
-                        rule {
-                            element = "BUNDLE"
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.65".toBigDecimal()
-                            }
-                        }
+                    }
                 }
             }
         }
@@ -237,51 +220,13 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
             executionData.setFrom(combinedExecutionData)
             classDirectories.setFrom(coveredClasses)
             violationRules {
-                when (project.name) {
-                    "enforcer" ->
-                        rule {
-                            element = "BUNDLE"
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.82".toBigDecimal()
-                            }
-                        }
-                    "profiler" ->
-                        rule {
-                            element = "BUNDLE"
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.68".toBigDecimal()
-                            }
-                        }
-                    "platform" -> {
-                        rule {
-                            element = "CLASS"
-                            includes = listOf("io.mazewall.platform.native.LinuxNative")
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.78".toBigDecimal()
-                            }
-                        }
-                        rule {
-                            element = "CLASS"
-                            includes =
-                                listOf(
-                                    "io.mazewall.ffi.Layouts",
-                                    "io.mazewall.ffi.LayoutValidator",
-                                    "io.mazewall.ffi.memory.SegmentPool",
-                                    "io.mazewall.ffi.memory.NativeArena",
-                                    "io.mazewall.ffi.internal.RealNativeFileSystem",
-                                    "io.mazewall.ffi.internal.RealNativeProcess",
-                                )
-                            limit {
-                                counter = "INSTRUCTION"
-                                value = "COVEREDRATIO"
-                                minimum = "0.70".toBigDecimal()
-                            }
+                combinedCoverageFloors[project.path]?.let { minRatio ->
+                    rule {
+                        element = "BUNDLE"
+                        limit {
+                            counter = "INSTRUCTION"
+                            value = "COVEREDRATIO"
+                            minimum = minRatio.toBigDecimal()
                         }
                     }
                 }

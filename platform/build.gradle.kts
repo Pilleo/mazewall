@@ -47,6 +47,12 @@ val managedT4PlatformFixtureJar =
             include("io/mazewall/ffi/internal/LiveStackBootstrap\$*.class")
         }
     }
+val managedT4FixtureElements =
+    configurations.create("managedT4FixtureElements") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+        outgoing.artifact(managedT4PlatformFixtureJar)
+    }
 
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
@@ -143,7 +149,6 @@ dependencies {
 }
 
 pitest {
-    junit5PluginVersion.set("1.2.1")
     targetClasses.set(
         setOf(
             "io.mazewall.platform.syscall.SeccompAction*",
@@ -155,9 +160,6 @@ pitest {
     )
     excludedClasses.set(
         setOf(
-            "io.mazewall.ffi.nix.*",
-            "io.mazewall.ffi.linux.*",
-            "io.mazewall.MockNativeEngine*",
             // ACT_KILL_THREAD's native code is the kernel's zero value, so PIT's
             // "replace return with zero" mutant is observationally equivalent.
             "io.mazewall.platform.syscall.SeccompAction${'$'}ACT_KILL_THREAD",

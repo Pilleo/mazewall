@@ -38,10 +38,21 @@ sourceSets {
     }
 }
 
-evaluationDependsOn(":platform")
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
-val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
+val resolvedPlatformJar =
+    configurations.runtimeClasspath
+        .get()
+        .incoming
+        .artifactView {
+            attributes.attribute(
+                org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                objects.named(org.gradle.api.attributes.LibraryElements.JAR),
+            )
+            componentFilter { id ->
+                id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath == ":platform"
+            }
+        }.files
 for (suite in listOf("integrationTest", "freshJvmTest", "confinedIntegrationTest")) {
     kotlinCompilations.named(suite) {
         associateWith(kotlinCompilations.getByName("main"))
@@ -72,6 +83,9 @@ val compileVulnerableRop =
     tasks.register<Exec>("compileVulnerableRop") {
         group = "build"
         description = "Compiles the vulnerable C library for CET testing"
+        onlyIf("CET C fixture requires Linux x86_64") {
+            System.getProperty("os.name") == "Linux" && System.getProperty("os.arch") in setOf("amd64", "x86_64")
+        }
         inputs
             .files(
                 rootProject.file("scripts/run_cet_demo.sh"),
@@ -178,9 +192,7 @@ val integrationTest =
 val freshJvmTest =
     tasks.register<Test>("freshJvmTest") {
         configureFreshJvmLane()
-        if (isCi) {
-            mustRunAfter(integrationTest)
-        }
+        mustRunAfter(integrationTest)
     }
 
 tasks.register<Test>("confinedIntegrationTest") {
@@ -190,9 +202,7 @@ tasks.register<Test>("confinedIntegrationTest") {
     outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
     forkEvery = 0
     maxParallelForks = 1
-    if (isCi) {
-        mustRunAfter(freshJvmTest)
-    }
+    mustRunAfter(freshJvmTest)
 }
 
 if (FocusedTestTasks.requested(gradle.startParameter)) {
@@ -202,16 +212,14 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
         }
     tasks.register<Test>("freshJvmTestFocused") {
         configureFreshJvmLane()
-        if (isCi) {
-            mustRunAfter(integrationTestFocused)
-        }
+        mustRunAfter(integrationTestFocused)
     }
 }
 
 dependencies {
     api(project(":platform"))
     compileOnly(libs.kotlinxCoroutines)
-    implementation(libs.kotlinxSerialization)
+    api(libs.kotlinxSerialization)
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
@@ -236,8 +244,6 @@ publishing {
 }
 
 pitest {
-    junit5PluginVersion.set("1.2.1")
-
     // Core security logic must have high mutation coverage
     targetClasses.set(
         setOf(
@@ -250,16 +256,6 @@ pitest {
             "io.mazewall.enforcer.api.PolicyDefinition*",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine*",
             "io.mazewall.enforcer.state.ContainmentStateRegistry*",
-        ),
-    )
-
-    // Exclude slow/fragile kernel tests and native bridges
-    excludedClasses.set(
-        setOf(
-            "io.mazewall.LinuxNative*",
-            "io.mazewall.RealNativeEngine*",
-            "io.mazewall.IsolatedProcessTester*",
-            "io.mazewall.MockNativeEngine*",
         ),
     )
 
@@ -299,7 +295,6 @@ val managedLayoutFixtureJar =
         }
     }
 
-val managedFixturePlatformJar = platformJar
 tasks.named<Test>("test") {
     val probeParallelism =
         providers
@@ -319,29 +314,18 @@ tasks.named<Test>("test") {
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects duplicate nested helper class")
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
     }
-    dependsOn(platformJar, tasks.named("jar"), managedLayoutFixtureJar)
+    dependsOn(tasks.named("jar"), managedLayoutFixtureJar)
     jvmArgumentProviders.add(
-        objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).apply {
-            getPlatformJar().set(managedFixturePlatformJar)
-            getEnforcerJar().set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
-            getFixtureJar().set(managedLayoutFixtureJar.flatMap { it.archiveFile })
-            getRuntimeFiles().from(configurations.runtimeClasspath)
+        objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
+            fixtureArgs.platformJar.from(resolvedPlatformJar)
+            fixtureArgs.enforcerJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+            fixtureArgs.fixtureJar.set(managedLayoutFixtureJar.flatMap { it.archiveFile })
+            fixtureArgs.runtimeFiles.from(configurations.runtimeClasspath)
         },
     )
 }
 
 // Explicit fixture-only task. It is not wired into test, check, or production classpaths.
-val managedT4PlatformFixtureJar =
-    providers.provider {
-        project(":platform")
-            .tasks
-            .named<Jar>("managedT4PlatformFixtureJar")
-            .get()
-            .archiveFile
-            .get()
-            .asFile
-    }
-
 val managedT4FixtureEnabled =
     when (val value = providers.gradleProperty("mazewallManagedT4Fixture").orNull) {
         null, "false" -> false
@@ -350,10 +334,21 @@ val managedT4FixtureEnabled =
     }
 
 if (managedT4FixtureEnabled) {
+    val managedT4PlatformFixture =
+        configurations.create("managedT4PlatformFixture") {
+            isCanBeConsumed = false
+            isCanBeResolved = true
+            isTransitive = false
+            resolutionStrategy.deactivateDependencyLocking()
+        }
+    dependencies {
+        add("managedT4PlatformFixture", project(mapOf("path" to ":platform", "configuration" to "managedT4FixtureElements")))
+    }
+    val managedT4FixtureFiles: FileCollection = files(managedT4PlatformFixture)
     tasks.register<Test>("managedT4FixtureTest") {
         group = "verification"
         description = "Runs the separately authorized synthetic managed t4 native fixture."
-        dependsOn(tasks.named("testClasses"), tasks.named("jar"), managedLayoutFixtureJar, ":platform:managedT4PlatformFixtureJar")
+        dependsOn(tasks.named("testClasses"), tasks.named("jar"), managedLayoutFixtureJar)
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
         filter {
@@ -362,7 +357,12 @@ if (managedT4FixtureEnabled) {
             includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects duplicate nested helper class")
             includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
         }
-        inputs.files(managedT4PlatformFixtureJar, tasks.named<Jar>("jar").flatMap { it.archiveFile }, managedLayoutFixtureJar.flatMap { it.archiveFile }, configurations.runtimeClasspath)
+        inputs.files(
+            managedT4FixtureFiles,
+            tasks.named<Jar>("jar").flatMap { it.archiveFile },
+            managedLayoutFixtureJar.flatMap { it.archiveFile },
+            configurations.runtimeClasspath,
+        )
         doFirst {
             val expected = providers.gradleProperty("mazewallT4Expected").orNull ?: error("fixture expectation manifest required")
             val agent = providers.gradleProperty("mazewallT4Agent").orNull ?: error("fixture agent path required")
@@ -374,7 +374,7 @@ if (managedT4FixtureEnabled) {
                     ?: error("Expected exactly one runtime dependency matching ${pattern.pattern}")
             val ordered =
                 listOf(
-                    managedT4PlatformFixtureJar.get().canonicalPath,
+                    managedT4FixtureFiles.singleFile.canonicalPath,
                     tasks
                         .named<Jar>("jar")
                         .get()

@@ -37,6 +37,3 @@ ktlint = disabled
 
 [**/ProfilerInstaller.kt]
 ktlint = disabled
-
-[**/LinuxNativeCoverageTest.kt]
-ktlint = disabled

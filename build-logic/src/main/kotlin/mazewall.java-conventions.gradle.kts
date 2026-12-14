@@ -19,6 +19,12 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(BuildPolicy.RELEASE_VERSION)
+    options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:unchecked"))
+}
+
+tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
 
 val isCi =
@@ -52,6 +58,13 @@ val isJitpack = providers.environmentVariable("JITPACK").orNull == "true"
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    providers.gradleProperty("mazewall.test.runtimeJdk").orNull?.let { targetJdk ->
+        javaLauncher.set(
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(targetJdk.toInt()))
+            },
+        )
+    }
     if (isJitpack) {
         enabled = false
     }

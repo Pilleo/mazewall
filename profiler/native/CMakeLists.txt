@@ -255,7 +255,7 @@ set(LIVE_OBSERVER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/maze
 set(LIVE_OBSERVER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/ProductionDeploymentVerifier.class")
 add_custom_command(OUTPUT "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 22 -d "${AGENT_TEST_CLASSES}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveStackContextWorkload.java"
         "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}"
     DEPENDS tests/LiveStackContextWorkload.java "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}" VERBATIM)
@@ -366,13 +366,13 @@ set_tests_properties(live_stack_agent_deployment_launch_matrix PROPERTIES TIMEOU
 add_custom_command(
     OUTPUT "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java"
     VERBATIM
 )
 add_custom_command(
     OUTPUT "${AGENT_TEST_CLASSES}/RedefinitionWorkload.class" "${AGENT_TEST_CLASSES}/RedefinitionAgent.class"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionAgent.java"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionAgent.java"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionAgent.java"
     VERBATIM
 )

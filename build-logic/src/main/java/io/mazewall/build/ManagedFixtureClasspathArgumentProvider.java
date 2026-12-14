@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 /** Isolates the packaged fixture's ordered classpath from Gradle project state. */
 public abstract class ManagedFixtureClasspathArgumentProvider implements CommandLineArgumentProvider {
     @Classpath
-    public abstract RegularFileProperty getPlatformJar();
+    public abstract ConfigurableFileCollection getPlatformJar();
 
     @Classpath
     public abstract RegularFileProperty getEnforcerJar();
@@ -33,7 +33,7 @@ public abstract class ManagedFixtureClasspathArgumentProvider implements Command
     public Iterable<String> asArguments() {
         try {
             var paths = List.of(
-                getPlatformJar().get().getAsFile().getCanonicalPath(),
+                getPlatformJar().getSingleFile().getCanonicalPath(),
                 getEnforcerJar().get().getAsFile().getCanonicalPath(),
                 dependency(Pattern.compile("^kotlin-stdlib-[0-9].*\\.jar$")),
                 dependency(Pattern.compile("^kotlinx-serialization-core-jvm-[0-9].*\\.jar$")),

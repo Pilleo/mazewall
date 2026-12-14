@@ -45,5 +45,9 @@ if [ "$1" = "--install-dev" ]; then
   rm -rf "$DIST_DIR"
   mv "$TEMP_DIR" "$DIST_DIR"; exit 0
 fi
+if [ "${1:-}" = "check-backlog" ]; then
+  shift
+  exec "$WRAPPER_DIR/../gradlew" -p "$WRAPPER_DIR/.." validateBacklogIndex --console=plain "$@"
+fi
 [ -x "$DIST_BIN" ] || { echo "ADK is not installed. Use --install-dev." >&2; exit 2; }
 exec "$DIST_BIN" "$@"

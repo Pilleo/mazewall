@@ -21,10 +21,10 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
-    testImplementation("org.junit.platform:junit-platform-launcher:1.10.2")
+    testImplementation(libs.junit.platform.launcher)
     testCompileOnly(project(":platform"))
     testRuntimeOnly(libs.junit.jupiter.engine)
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly(libs.junit.platform.launcher)
     listOf("enforcer", "platform", "profiler", "portals:runtime", "portals:worker", "portals:codegen").forEach { module ->
         testRuntimeOnly(project(":$module"))
     }

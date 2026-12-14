@@ -1,15 +1,39 @@
 package io.mazewall.build
 
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
+
+/** Probes the host `clang --version` string for build-cache fingerprinting, or `"absent"`. */
+abstract class ClangVersionValueSource : ValueSource<String, ValueSourceParameters.None> {
+    override fun obtain(): String =
+        try {
+            val process = ProcessBuilder("clang", "--version").redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText().trim()
+            if (process.waitFor() == 0 && output.isNotEmpty()) output else "absent"
+        } catch (_: IOException) {
+            "absent"
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "absent"
+        }
+}
 
 /** Compiles `invocation_state.c` to BPF ELF and extracts its `.BTF` section. */
 abstract class GenerateInvocationStateBtf
@@ -17,22 +41,38 @@ abstract class GenerateInvocationStateBtf
     constructor(
         private val execOperations: ExecOperations,
     ) : DefaultTask() {
-        @get:InputFile abstract val source: RegularFileProperty
+        @get:InputFile
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        abstract val source: RegularFileProperty
 
-        @get:OutputFile abstract val objectFile: RegularFileProperty
+        @get:Input
+        abstract val clangVersion: Property<String>
+
+        @get:Input
+        abstract val requireClang: Property<Boolean>
+
+        @get:Optional
+        @get:InputFile
+        @get:PathSensitive(PathSensitivity.NONE)
+        abstract val fallbackBtf: RegularFileProperty
 
         @get:OutputFile abstract val resource: RegularFileProperty
 
         @TaskAction
         fun generate() {
-            objectFile
-                .get()
-                .asFile.parentFile
-                .mkdirs()
-            resource
-                .get()
-                .asFile.parentFile
-                .mkdirs()
+            val outputFile = resource.get().asFile
+            outputFile.parentFile.mkdirs()
+            if (clangVersion.get() == "absent") {
+                if (requireClang.get() || !fallbackBtf.isPresent) {
+                    throw GradleException(
+                        "clang is required to generate ${outputFile.name} (requireClang=${requireClang.get()}, fallbackPresent=${fallbackBtf.isPresent})",
+                    )
+                }
+                fallbackBtf.get().asFile.copyTo(outputFile, overwrite = true)
+                return
+            }
+            val compiledObject = temporaryDir.resolve("invocation_state.o")
+            compiledObject.parentFile.mkdirs()
             execOperations.exec {
                 // Disposable producer paths must not change the published BTF/plugin classpath.
                 commandLine(
@@ -46,10 +86,10 @@ abstract class GenerateInvocationStateBtf
                     "-c",
                     source.get().asFile.absolutePath,
                     "-o",
-                    objectFile.get().asFile.absolutePath,
+                    compiledObject.absolutePath,
                 )
             }
-            extractBtf(objectFile.get().asFile, resource.get().asFile)
+            extractBtf(compiledObject, outputFile)
         }
 
         private fun extractBtf(

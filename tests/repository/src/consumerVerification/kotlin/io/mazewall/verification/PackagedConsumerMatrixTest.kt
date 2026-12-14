@@ -19,6 +19,7 @@ class PackagedConsumerMatrixTest {
         val repository = Path.of(required("consumerRepository"))
         val version = required("consumerVersion")
         val compiler = System.getProperty("consumerKotlinVersion", "2.4.20")
+        val consumerJdk = System.getProperty("consumerJdk", "25")
         require(repository.isAbsolute && Files.isDirectory(repository)) { "An existing absolute publication repository is required" }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+[-.a-zA-Z0-9]*").matches(version)) { "Invalid pinned candidate version" }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(compiler)) { "Consumer compiler must be a stable pinned release" }
@@ -44,8 +45,8 @@ class PackagedConsumerMatrixTest {
             Files.writeString(evidence.resolve("worktree-status.txt"), status.stdout, CREATE_NEW)
             checkedCommand(listOf(root.resolve("gradlew").toString(), "--version"), root, evidence, "gradle-version", Duration.ofSeconds(30))
 
-            val arguments = packagedConsumerArguments(root, repository, version, compiler, System.getProperty("consumerWriteLocks") == "true")
-            runPackagedConsumer(root, evidence, arguments, Duration.ofMinutes(6))
+            val arguments = packagedConsumerArguments(root, repository, version, compiler, System.getProperty("consumerWriteLocks") == "true", consumerJdk)
+            runPackagedConsumer(root, evidence, arguments, Duration.ofMinutes(6), consumerJdk)
         }
     }
 
@@ -58,6 +59,7 @@ internal fun packagedConsumerArguments(
     version: String,
     compiler: String,
     writeLocks: Boolean,
+    consumerJdk: String = "25",
 ): List<String> =
     buildList {
         add(root.resolve("gradlew").toString())
@@ -70,7 +72,7 @@ internal fun packagedConsumerArguments(
         add("-PconsumerRepository=$repository")
         add("-PconsumerVersion=$version")
         add("-PconsumerKotlinVersion=$compiler")
-        add("-PconsumerJdk=25")
+        add("-PconsumerJdk=$consumerJdk")
         if (writeLocks) add("--write-locks")
         addAll(
             listOf(
@@ -95,9 +97,10 @@ internal fun runPackagedConsumer(
     evidence: Path,
     arguments: List<String>,
     timeout: Duration,
+    consumerJdk: String = "25",
 ) {
-    Files.write(evidence.resolve("jdk25.argv"), arguments, CREATE_NEW)
-    checkedCommand(arguments, root, evidence, "jdk25", timeout)
+    Files.write(evidence.resolve("jdk$consumerJdk.argv"), arguments, CREATE_NEW)
+    checkedCommand(arguments, root, evidence, "jdk$consumerJdk", timeout)
 }
 
 private fun checkedCommand(

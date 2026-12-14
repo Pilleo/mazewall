@@ -94,7 +94,6 @@ for engine in docker podman; do
 done
 reject_bind_path 'XDG_CACHE_HOME=relative-cache'
 reject_bind_path "TMPDIR=$fixture/temp:invalid"
-reject_bind_path GITHUB_ACTIONS=true "RUNNER_TEMP=$fixture/runner:invalid"
 
 : > "$RUNNER_TRACE"
 FIXTURE_ENDPOINT=unix:///var/run/docker.sock BUILDX_BUILDER=external RUNNER_EXPECT_MOUNT="$checkout:$checkout" \
@@ -125,7 +124,7 @@ fi
 exec "$real_find" "$@"
 STUB
 chmod +x "$fixture/bin/find"
-for module in portals portals/runtime portals/codegen portals/worker profiler-native demos/agent-sandbox-demo; do
+for module in portals portals/runtime portals/codegen portals/worker demos/agent-sandbox-demo; do
     foreign_output="$checkout/$module/build"
     mkdir -p "$foreign_output"
     : > "$RUNNER_TRACE"
@@ -172,16 +171,17 @@ if [[ $status != 17 ]] ||
 fi
 rm -f "$post_marker"
 
-cache_marker="$fixture/cache/mazewall/nvd-db/contaminated.marker"
+cache_home=$(FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock "$runner" --print-cache-home)
+cache_marker="$cache_home/contaminated.marker"
 rm -f "$cache_marker"
 status=0
 FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
     RUNNER_POST_CONTAMINATE_MARKER="$cache_marker" \
     FIXTURE_FOREIGN_MARKER="$cache_marker" \
-    FIXTURE_FOREIGN_ROOT="$fixture/cache/mazewall/nvd-db" \
+    FIXTURE_FOREIGN_ROOT="$cache_home" \
     "$runner" :enforcer:test > "$fixture/post-run-cache.log" 2>&1 || status=$?
 if [[ $status != 1 ]] ||
-    ! grep -Fq "Post-run ownership verification failed: non-caller-owned container cache entry: $fixture/cache/mazewall/nvd-db/post-run-foreign" "$fixture/post-run-cache.log"; then
+    ! grep -Fq "Post-run ownership verification failed: non-caller-owned container cache entry: $cache_home/post-run-foreign" "$fixture/post-run-cache.log"; then
     printf 'Runner did not fail on post-run foreign cache entry (status=%s)\n' "$status" >&2
     cat "$fixture/post-run-cache.log" >&2
     exit 1

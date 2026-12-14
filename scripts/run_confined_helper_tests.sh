@@ -22,9 +22,9 @@ gradle_home=$(cd "$gradle_home" && pwd -P)
 uid=$(id -u)
 gid=$(id -g)
 [[ $uid -ne 0 && -O "$gradle_home" ]] || { echo 'caller-owned non-root Gradle home required' >&2; exit 2; }
-candidate="$root/.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/b4-d2-implementation-001/matched-control020/environment-preparation003/candidate-gradle-home"
 if [[ "$gradle_home" == "$root" || "$gradle_home" == "$root/"* ]]; then
-    [[ "$gradle_home" == "$candidate" ]] || { echo 'ambiguous checkout/cache alias' >&2; exit 2; }
+    echo 'ambiguous checkout/cache alias' >&2
+    exit 2
 fi
 profile="$root/infra/dev/confined-helper-seccomp.json"
 printf '%s  %s\n' 94b42d4064fc993773f44488ea55406017ab1ef5a0ee5ccc3e5fd19859763136 "$profile" | sha256sum -c -

@@ -85,9 +85,7 @@ echo '==> Staged security audit passed.'
 # Inclusion is read directly from settings.gradle.kts: probing via './gradlew projects'
 # would cost two full Gradle configuration passes per commit for statically known facts.
 BUILD_TASKS=("build")
-if grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
-  BUILD_TASKS+=(":portals:runtime:integrationTest" ":portals:runtime:test")
-else
+if ! grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
   # Report an explicit exclusion of the portal integration tests.
   echo "!!! GATE DEGRADED: ':portals:runtime' is not included in settings.gradle.kts."
   echo "!!! Committing WITHOUT :portals:runtime integration tests. Re-include before merging."

@@ -54,8 +54,17 @@ abstract class VerifyPitestTargetInventory : DefaultTask() {
         if (selectors.isEmpty()) {
             throw GradleException("$path: PIT $kind must contain at least one selector")
         }
+        val rawInventory = classNames(roots)
+        for (exclusion in expandSelectors(exclusions).toSortedSet()) {
+            val pattern = selectorPattern(exclusion, path)
+            if (rawInventory.none { name -> pattern.matcher(name).matches() }) {
+                throw GradleException(
+                    "$path: PIT exclusion selector '$exclusion' has no compiled match in $kind; checked ${roots.sorted()}",
+                )
+            }
+        }
         val excluded = expandSelectors(exclusions).map { selectorPattern(it, path) }
-        val inventory = classNames(roots).filter { name -> excluded.none { pattern -> pattern.matcher(name).matches() } }
+        val inventory = rawInventory.filter { name -> excluded.none { pattern -> pattern.matcher(name).matches() } }
         for (selector in expandSelectors(selectors).toSortedSet()) {
             val pattern = selectorPattern(selector, path)
             val matches = inventory.filter { name -> pattern.matcher(name).matches() }

@@ -3,11 +3,9 @@ import io.mazewall.build.BuildPolicy
 group = BuildPolicy.GROUP
 version = BuildPolicy.VERSION
 
-configurations.configureEach {
-    if (
-        isCanBeResolved &&
-            (name.endsWith("RuntimeClasspath") || name in setOf("detekt", "jacocoAgent", "jacocoAnt", "ktlint"))
-    ) {
-        resolutionStrategy.activateDependencyLocking()
+dependencyLocking {
+    lockAllConfigurations()
+    if (rootProject.layout.projectDirectory.file("gradle.lockfile").asFile.isFile) {
+        lockMode.set(LockMode.STRICT)
     }
 }

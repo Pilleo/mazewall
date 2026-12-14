@@ -20,11 +20,11 @@ java {
 
 kotlin {
     jvmToolchain(25)
-    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_22)
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.release.set(22)
+    options.release.set(25)
 }
 
 gradlePlugin {
@@ -32,13 +32,9 @@ gradlePlugin {
     }
 }
 
-repositories {
-    gradlePluginPortal()
-    mavenCentral()
-}
-
 dependencyLocking {
     lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {

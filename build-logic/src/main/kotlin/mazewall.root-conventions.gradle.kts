@@ -3,13 +3,16 @@ import io.mazewall.build.RefreshBacklogTotalsAction
 import io.mazewall.build.ValidateBacklogIndexAction
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.WriteStampAction
-import org.gradle.api.plugins.ExtensionAware
+import io.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
+import org.gradle.api.plugins.ExtensionAware
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.kotlin.dsl.extra
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
+import org.gradle.testing.jacoco.tasks.JacocoReport
 import java.io.File
 
 plugins {
@@ -28,20 +31,15 @@ fun Project.isDemoOrAggregate(): Boolean = path == ":demos" || path.startsWith("
 tasks.register("format") {
     group = "formatting"
     description = "Formats Kotlin sources and Gradle scripts with ktlint"
+    dependsOn(":ktlintFormat")
     dependsOn(
-        ":ktlintFormat",
-        ":platform:ktlintFormat",
-        ":detekt-rules:ktlintFormat",
-        ":enforcer:ktlintFormat",
-        ":profiler:ktlintFormat",
-        ":portals:ktlintFormat",
-        ":portals:runtime:ktlintFormat",
-        ":portals:codegen:ktlintFormat",
-        ":portals:worker:ktlintFormat",
-        ":test-support:containers:ktlintFormat",
-        ":test-support:shared:ktlintFormat",
-        ":test-support:native-fixtures:ktlintFormat",
-        ":test-support:enforcer-fixtures:ktlintFormat",
+        provider {
+            subprojects.flatMap { child ->
+                child.tasks.names
+                    .filter { it == "ktlintFormat" }
+                    .map { child.tasks.named(it) }
+            }
+        },
     )
 }
 
@@ -75,8 +73,18 @@ tasks.register("unitCheck") {
                     .filterNot { it.isDemoOrAggregate() || it.path == ":detekt-rules" }
                     .flatMap { child ->
                         child.tasks.names
-                            .filter { it in setOf("unitCheck", "ktlintCheck", "detektMain", "checkKotlinAbi") }
-                            .map { child.tasks.named(it) }
+                            .filter {
+                                it in
+                                    setOf(
+                                        "unitCheck",
+                                        "ktlintCheck",
+                                        "detektMain",
+                                        "detektTooling",
+                                        "detektTriage",
+                                        "detektProfileDiagnostics",
+                                        "checkKotlinAbi",
+                                    )
+                            }.map { child.tasks.named(it) }
                     }
         },
     )
@@ -103,6 +111,12 @@ val verifyGradleReproducibility =
         group = "verification"
         description = "Verifies that dependency locks and checksum metadata are checked in."
         verificationMetadata.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
+        buildLogicVerificationMetadata.set(layout.projectDirectory.file("build-logic/gradle/verification-metadata.xml"))
+        val springLockfiles =
+            listOf(
+                "integrations/spring/mazewall-spring-boot/gradle.lockfile",
+                "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile",
+            ).map(layout.projectDirectory::file)
         val expectedLockfiles =
             listOf(
                 "gradle.lockfile",
@@ -110,8 +124,10 @@ val verifyGradleReproducibility =
                 "build-logic/gradle.lockfile",
                 "build-logic/settings-gradle.lockfile",
                 "platform/gradle.lockfile",
+                "detekt-rules/gradle.lockfile",
                 "enforcer/gradle.lockfile",
                 "profiler/gradle.lockfile",
+                "portals/gradle.lockfile",
                 "portals/runtime/gradle.lockfile",
                 "portals/codegen/gradle.lockfile",
                 "portals/worker/gradle.lockfile",
@@ -122,8 +138,18 @@ val verifyGradleReproducibility =
                 "demos/cli-demo/gradle.lockfile",
                 "demos/agent-sandbox-demo/gradle.lockfile",
                 "demos/vulnerable-web-app/gradle.lockfile",
-            ).map(layout.projectDirectory::file)
+            ).map(layout.projectDirectory::file) + springLockfiles.filter { it.asFile.isFile }
         lockfiles.from(expectedLockfiles)
+        libraryLockfiles.from(
+            listOf(
+                "platform/gradle.lockfile",
+                "enforcer/gradle.lockfile",
+                "profiler/gradle.lockfile",
+                "portals/runtime/gradle.lockfile",
+                "portals/codegen/gradle.lockfile",
+                "portals/worker/gradle.lockfile",
+            ).map(layout.projectDirectory::file) + springLockfiles,
+        )
         stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
     }
 
@@ -249,9 +275,17 @@ val verifySupportedApiSurface =
                     ),
             ) + portalArtifacts.associate { file("portals/$it/api/$it.api") to portalImplementationPackages }
         val internalLauncher = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
+        val platformSnapshot = file("platform/api/platform.api")
+        val platformForbiddenSymbols =
+            listOf(
+                "io/mazewall/ffi/",
+                "io/mazewall/platform/native/",
+                "io/mazewall/seccomp/",
+                "java/lang/foreign/",
+            )
         val stamp = layout.buildDirectory.file("verification-stamps/supported-api-surface.stamp")
         val stampFile = stamp.get().asFile
-        inputs.files(snapshots.keys).withPropertyName("apiSnapshots").withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(snapshots.keys + platformSnapshot).withPropertyName("apiSnapshots").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
         doLast {
             val violations =
@@ -260,6 +294,10 @@ val verifySupportedApiSurface =
                         val content = snapshot.readText().replace(internalLauncher, "")
                         forbiddenSymbols.filter(content::contains).map { "$snapshot exposes $it" }
                     }.toMutableList()
+            val platformContent = platformSnapshot.readText()
+            platformForbiddenSymbols
+                .filter(platformContent::contains)
+                .forEach { violations.add("$platformSnapshot exposes $it") }
             val platformTypePattern = Regex("""io/mazewall/platform/[\w/$]+""")
             snapshots.keys.forEach { snapshot ->
                 val allowed =
@@ -419,6 +457,100 @@ tasks.register<Delete>("cleanAllTestResults") {
     )
 }
 
+if (findProject(":platform") != null && findProject(":enforcer") != null) {
+    val rootKernelLane = resolveKernelLane()
+    val platformMainClasses =
+        files(
+            fileTree(layout.projectDirectory.dir("platform/build/classes/kotlin/main")),
+            fileTree(layout.projectDirectory.dir("platform/build/classes/java/main")),
+        )
+    val platformMainSources =
+        files(
+            layout.projectDirectory.dir("platform/src/main/kotlin"),
+            layout.projectDirectory.dir("platform/src/main/java"),
+        )
+    val platformCombinedExec =
+        files(
+            fileTree(layout.projectDirectory.dir("platform/build/jacoco")) {
+                include("test.exec", "integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
+            },
+            fileTree(layout.projectDirectory.dir("platform/build/jacoco/unit-children")) {
+                include("*.exec")
+            },
+            fileTree(layout.projectDirectory.dir("enforcer/build/jacoco")) {
+                include("test.exec", "integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
+            },
+            fileTree(layout.projectDirectory.dir("enforcer/build/jacoco/unit-children")) {
+                include("*.exec")
+            },
+        )
+    val jacocoPlatformCombinedReport =
+        tasks.register<JacocoReport>("jacocoPlatformCombinedReport") {
+            group = "verification"
+            description = "Generates cross-module combined unit and kernel coverage for :platform."
+            dependsOn(
+                ":platform:classes",
+                ":platform:processResources",
+                ":platform:test",
+                ":platform:integrationTest",
+                ":enforcer:test",
+                ":enforcer:integrationTest",
+                ":enforcer:freshJvmTest",
+            )
+            if (rootKernelLane != "BASELINE") {
+                dependsOn(":enforcer:confinedIntegrationTest")
+            }
+            additionalSourceDirs.setFrom(platformMainSources)
+            sourceDirectories.setFrom(platformMainSources)
+            classDirectories.setFrom(platformMainClasses)
+            executionData.setFrom(platformCombinedExec)
+        }
+    val jacocoPlatformKernelCoverageVerification =
+        tasks.register<JacocoCoverageVerification>("jacocoPlatformKernelCoverageVerification") {
+            group = "verification"
+            description = "Verifies cross-module :platform + :enforcer native contract coverage."
+            dependsOn(jacocoPlatformCombinedReport)
+            mustRunAfter(jacocoPlatformCombinedReport)
+            dependsOn(":platform:classes")
+            classDirectories.setFrom(platformMainClasses)
+            executionData.setFrom(platformCombinedExec)
+            violationRules {
+                rule {
+                    element = "CLASS"
+                    includes = listOf("io.mazewall.platform.native.LinuxNative")
+                    limit {
+                        counter = "INSTRUCTION"
+                        value = "COVEREDRATIO"
+                        minimum = "0.78".toBigDecimal()
+                    }
+                }
+                rule {
+                    element = "CLASS"
+                    includes =
+                        listOf(
+                            "io.mazewall.ffi.Layouts",
+                            "io.mazewall.ffi.LayoutValidator",
+                            "io.mazewall.ffi.memory.SegmentPool",
+                            "io.mazewall.ffi.memory.NativeArena",
+                            "io.mazewall.ffi.internal.RealNativeFileSystem",
+                            "io.mazewall.ffi.internal.RealNativeProcess",
+                        )
+                    limit {
+                        counter = "INSTRUCTION"
+                        value = "COVEREDRATIO"
+                        minimum = "0.70".toBigDecimal()
+                    }
+                }
+            }
+        }
+    tasks.named("kernelCheck") {
+        dependsOn(jacocoPlatformKernelCoverageVerification)
+    }
+    tasks.named("check") {
+        dependsOn(jacocoPlatformKernelCoverageVerification)
+    }
+}
+
 tasks.named("check") {
     dependsOn(
         detektWarningRatchet,
@@ -428,6 +560,9 @@ tasks.named("check") {
         ":platform:checkKotlinAbi",
         ":enforcer:checkKotlinAbi",
         ":profiler:checkKotlinAbi",
+        ":portals:runtime:checkKotlinAbi",
+        ":portals:codegen:checkKotlinAbi",
+        ":portals:worker:checkKotlinAbi",
     )
     dependsOn(
         provider {

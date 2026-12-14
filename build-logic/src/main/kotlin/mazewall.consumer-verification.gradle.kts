@@ -46,7 +46,7 @@ tasks.register<Test>("consumerCheck") {
     classpath = consumerVerification.runtimeClasspath
     useJUnitPlatform { includeTags("packaged-consumer") }
     systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
-    for (name in listOf("consumerRepository", "consumerVersion", "consumerKotlinVersion", "consumerEvidence", "consumerWriteLocks", "verificationLock")) {
+    for (name in listOf("consumerRepository", "consumerVersion", "consumerKotlinVersion", "consumerJdk", "consumerEvidence", "consumerWriteLocks", "verificationLock")) {
         providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
     }
     outputs.upToDateWhen { false }

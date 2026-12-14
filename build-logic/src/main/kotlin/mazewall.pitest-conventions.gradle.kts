@@ -2,11 +2,13 @@ import info.solidsoft.gradle.pitest.PitestPluginExtension
 import info.solidsoft.gradle.pitest.PitestTask
 import io.mazewall.build.VerifyPitestTargetInventory
 import org.gradle.api.GradleException
+import org.gradle.api.artifacts.VersionCatalogsExtension
 
 plugins {
     id("info.solidsoft.pitest")
 }
 
+val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val pitestThreads =
     providers
         .gradleProperty("mazewall.pitest.threads")
@@ -22,6 +24,7 @@ val pitestThreads =
 
 val pitestExtension = extensions.getByType<PitestPluginExtension>()
 pitestExtension.apply {
+    junit5PluginVersion.set(libs.findVersion("pitestJunit5Plugin").get().requiredVersion)
     threads.set(pitestThreads)
     mainProcessJvmArgs.set(
         listOf("-Xms128m", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),

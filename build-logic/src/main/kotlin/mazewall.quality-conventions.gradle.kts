@@ -2,9 +2,10 @@ import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import dev.detekt.gradle.extensions.FailOnSeverity
 import org.gradle.api.artifacts.VersionCatalogsExtension
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.jvm.toolchain.JavaToolchainService
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
-import java.io.File
 
 plugins {
     id("mazewall.test-conventions")
@@ -49,13 +50,16 @@ if (project != rootProject && !project.path.startsWith(":demos:")) {
             }
         }
     }
+    val requiredDetektTasks = setOf("detektMain", "detektTooling", "detektTriage", "detektProfileDiagnostics")
     tasks.named("check") {
-        dependsOn("detektMain")
+        dependsOn(provider { tasks.names.filter { it in requiredDetektTasks }.map(tasks::named) })
     }
 }
 
+val javaToolchain = extensions.getByType<JavaPluginExtension>().toolchain
+val javaToolchains = extensions.getByType<JavaToolchainService>()
 tasks.withType<Detekt>().configureEach {
-    jdkHome.set(layout.dir(providers.systemProperty("java.home").map(::File)))
+    jdkHome.set(javaToolchains.launcherFor(javaToolchain).map { it.metadata.installationPath })
     reports {
         checkstyle.required.set(true)
         html.required.set(false)

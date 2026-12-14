@@ -8,14 +8,14 @@ cd "$PROJECT_ROOT"
 
 # Check if we are running on Linux x86_64
 if [ "$(uname)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
-    echo "Warning: Native CET compilation is only supported on Linux x86_64. Skipping compilation."
-    exit 0
+    echo "Error: Native CET compilation is only supported on Linux x86_64." >&2
+    exit 1
 fi
 
 # Check if gcc is available
 if ! command -v gcc &> /dev/null; then
-    echo "Warning: gcc is not installed. Skipping native CET compilation."
-    exit 0
+    echo "Error: gcc is not installed." >&2
+    exit 1
 fi
 
 # Ensure the C source file exists

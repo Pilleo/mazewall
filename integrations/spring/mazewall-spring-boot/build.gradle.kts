@@ -7,17 +7,11 @@ plugins {
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
-    withSourcesJar()
-}
-
-dependencyLocking {
-    lockAllConfigurations()
-    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {
     api(project(":enforcer"))
-    api(platform("org.springframework.boot:spring-boot-dependencies:4.1.1"))
+    api(platform(libs.spring.boot4.bom))
     api("org.springframework:spring-aop")
     api("org.springframework:spring-tx")
     api("org.springframework:spring-context")

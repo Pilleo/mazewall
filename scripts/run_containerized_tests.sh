@@ -38,9 +38,6 @@ validate_bind_path checkout "$PROJECT_ROOT"
 validate_bind_path XDG_CACHE_HOME "$CACHE_BASE"
 if [[ "$PRINT_CACHE_HOME" == false ]]; then
     validate_bind_path TMPDIR "${TMPDIR:-/tmp}"
-    if [[ "${GITHUB_ACTIONS:-false}" == true && -n "${RUNNER_TEMP:-}" ]]; then
-        validate_bind_path RUNNER_TEMP "$RUNNER_TEMP"
-    fi
 fi
 
 OUTPUT_DIRS=(
@@ -51,7 +48,6 @@ OUTPUT_DIRS=(
     "${PROJECT_ROOT}/platform/build"
     "${PROJECT_ROOT}/profiler/build"
     "${PROJECT_ROOT}/profiler/native/build"
-    "${PROJECT_ROOT}/profiler-native/build"
     "${PROJECT_ROOT}/portals/build"
     "${PROJECT_ROOT}/portals/runtime/build"
     "${PROJECT_ROOT}/portals/codegen/build"
@@ -89,7 +85,7 @@ verify_caller_owned_outputs() {
 verify_caller_owned_caches() {
     local phase=$1
     local cache_dir foreign status=0
-    for cache_dir in "${CACHE_HOME}" "${NVD_CACHE}"; do
+    for cache_dir in "${CACHE_HOME}"; do
         if [[ -d "${cache_dir}" ]]; then
             foreign=$(find "${cache_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
             if [[ -n "${foreign}" ]]; then
@@ -190,13 +186,12 @@ PROJECT_KEY=$(printf '%s' "${PROJECT_ROOT}" | sha256sum | cut -c1-12)
 TOOLCHAIN_KEY=$(sha256sum "${PROJECT_ROOT}/gradle/wrapper/gradle-wrapper.properties" \
     "${PROJECT_ROOT}/infra/dev/Containerfile" | sha256sum | cut -c1-12)
 CACHE_HOME="${CACHE_BASE}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
-NVD_CACHE="${CACHE_BASE}/mazewall/nvd-db"
 if [[ "${PRINT_CACHE_HOME}" == true ]]; then
     printf '%s\n' "${CACHE_HOME}"
     exit 0
 fi
-mkdir -p "${CACHE_HOME}/dependency-check-data" "${NVD_CACHE}"
-[[ -O "${CACHE_HOME}" && -O "${CACHE_HOME}/dependency-check-data" && -O "${NVD_CACHE}" ]] || {
+mkdir -p "${CACHE_HOME}"
+[[ -O "${CACHE_HOME}" ]] || {
     echo 'container-specific cache must be caller-owned' >&2; exit 1;
 }
 verify_caller_owned_caches preflight || exit 1
@@ -239,7 +234,6 @@ CONTAINER_ARGS=(
     --cap-add SYS_PTRACE
     -v "${PROJECT_ROOT}:${PROJECT_ROOT}"
     -v "${CACHE_HOME}:/container-gradle-home"
-    -v "${NVD_CACHE}:/container-gradle-home/dependency-check-data"
     -e GRADLE_USER_HOME=/container-gradle-home
     -e JAVA_TOOL_OPTIONS=-Djava.util.prefs.userRoot=/container-gradle-home/java-preferences
     -e HOME=/tmp
@@ -250,7 +244,6 @@ CONTAINER_ARGS=(
     -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-false}"
     -e LANG=C.UTF-8
     -e LC_ALL=C.UTF-8
-    -e NVD_API_KEY
     -e GITHUB_TOKEN
     -e GITHUB_ACTOR
     -w "${PROJECT_ROOT}"
@@ -260,18 +253,6 @@ if command -v runc &> /dev/null; then
     if [[ "$CONTAINER_ENGINE" == podman ]]; then
         CONTAINER_ARGS+=(--runtime runc)
     fi
-fi
-
-if [ "${GITHUB_ACTIONS:-false}" == "true" ] && [ -n "${RUNNER_TEMP:-}" ]; then
-    CONTAINER_ARGS+=(
-        -v "${RUNNER_TEMP}:${RUNNER_TEMP}"
-        -e RUNNER_TEMP
-        -e GITHUB_STEP_SUMMARY
-        -e GITHUB_STATE
-        -e GITHUB_OUTPUT
-        -e GITHUB_ENV
-        -e GITHUB_WORKSPACE
-    )
 fi
 
 # Pass caller arguments straight through to Gradle. Module-inclusion policy

@@ -41,10 +41,12 @@ dependencyResolutionManagement {
     // Use Maven Central as the default repository (where Gradle will download dependencies) in all subprojects.
     repositories {
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
         System.getenv("GITHUB_ACTOR")?.let { actor ->
             maven {
                 url = uri("https://maven.pkg.github.com/Pilleo/mazewall")
+                content {
+                    includeGroup("io.mazewall")
+                }
                 credentials {
                     username = actor
                     password = System.getenv("GITHUB_TOKEN")

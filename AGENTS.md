@@ -1,6 +1,6 @@
 # mazewall agent guide
 
-mazewall is a Linux JVM sandboxing library built on Seccomp-BPF, Landlock, and the JDK Foreign Function & Memory API. It targets JDK 25 idioms and supports JDK 22 or later.
+mazewall is a Linux JVM sandboxing library built on Seccomp-BPF, Landlock, and the JDK Foreign Function & Memory API. It targets and requires JDK 25 or later.
 
 ## Security invariants
 

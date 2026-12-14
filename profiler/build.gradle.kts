@@ -114,9 +114,26 @@ if (includeHotSpotGoBuild) {
     }
 }
 
+val isCiEnv =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+val requireClangBtf =
+    isCiEnv || providers.gradleProperty("mazewallRequireClangBtf").orNull.equals("true", ignoreCase = true)
+val prebuiltBtf = layout.projectDirectory.file("src/main/c/btf/invocation_state.btf.prebuilt")
+val generateInvocationStateBtf =
+    tasks.register<GenerateInvocationStateBtf>("generateInvocationStateBtf") {
+        source.set(layout.projectDirectory.file("src/main/c/btf/invocation_state.c"))
+        resource.set(layout.buildDirectory.file("generated/resources/btf/invocation_state.btf"))
+        clangVersion.set(providers.of(io.mazewall.build.ClangVersionValueSource::class.java) {})
+        requireClang.set(requireClangBtf)
+        if (prebuiltBtf.asFile.isFile) {
+            fallbackBtf.set(prebuiltBtf)
+        }
+    }
+
 sourceSets {
     main {
-        resources.srcDir(layout.buildDirectory.dir("generated/resources"))
+        resources.srcDir(files(layout.buildDirectory.dir("generated/resources")).builtBy(generateInvocationStateBtf))
     }
     create("integrationTest") {
         compileClasspath += main.get().output + test.get().output
@@ -237,17 +254,6 @@ distributions.main {
             filePermissions { unix("rwxr-xr-x") }
         }
     }
-}
-
-val generateInvocationStateBtf =
-    tasks.register<GenerateInvocationStateBtf>("generateInvocationStateBtf") {
-        source.set(layout.projectDirectory.file("src/main/c/btf/invocation_state.c"))
-        objectFile.set(layout.buildDirectory.file("generated/btf/invocation_state.o"))
-        resource.set(layout.buildDirectory.file("generated/resources/btf/invocation_state.btf"))
-    }
-
-tasks.named("processResources") {
-    dependsOn(generateInvocationStateBtf)
 }
 
 // Associate integration tests with main and test to allow accessing internal members and test utilities
@@ -441,7 +447,7 @@ tasks.named("unitCheck") {
 dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
-    implementation(libs.kotlinxSerialization)
+    api(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
 
     testImplementation(project(":test-support:shared"))
@@ -467,7 +473,6 @@ publishing {
 }
 
 pitest {
-    junit5PluginVersion.set("1.2.1")
     targetClasses.set(
         setOf(
             "io.mazewall.profiler.compiler.BobCompiler*",
@@ -482,9 +487,6 @@ pitest {
     excludedClasses.set(
         setOf(
             "io.mazewall.profiler.internal.ProfilerDaemon*",
-            "io.mazewall.profiler.engine.ProfilerTransport*",
-            "io.mazewall.profiler.StraceProfiler*",
-            "io.mazewall.profiler.ebpf.*",
         ),
     )
 

@@ -20,7 +20,7 @@ Use the local `0.1.0-SNAPSHOT` builds to evaluate process lockdown, experimental
 
 | Requirement | Minimum | Recommended |
 |---|---|---|
-| **JDK (application runtime)** | 22 | 25 |
+| **JDK (application runtime)** | 25 | 25 |
 | **Linux kernel** | 3.17 (Seccomp basic) | Verify the features required by your policy |
 | **Landlock filesystem isolation** | kernel 5.13 | 6.7+ (adds TCP `bind`/`connect` port restrictions; not general network control) |
 
@@ -29,9 +29,12 @@ Use the local `0.1.0-SNAPSHOT` builds to evaluate process lockdown, experimental
 
 **No native C libraries or kernel modules are required. Root is not required on a compatible Linux host, but an outer container profile or runtime policy can prevent filter installation.**
 
-Building this repository requires **JDK 25**. Kotlin consumers need a compiler
-compatible with the library's metadata; the packaged consumer checks use stable
-Kotlin **2.4.20** (the producer version is in [the version catalog](gradle/libs.versions.toml)).
+Building and running this repository requires a **JDK 25** toolchain; production
+artifacts compile to **JDK 25** bytecode and stdlib APIs (`--release 25` /
+`-Xjdk-release=25`).
+Kotlin consumers need a compiler compatible with the library's metadata; the
+packaged consumer checks use stable Kotlin **2.4.20** (the producer version is in
+[the version catalog](gradle/libs.versions.toml)).
 
 ---
 
@@ -364,6 +367,8 @@ describes the prerequisites and the host/kernel split.
 # Full quality gate on a suitably configured host
 ./gradlew build
 ```
+
+When dependency declarations change in the checkout, run `bash scripts/sync_dependency_locks.sh` to refresh dependency lockfiles and checksum verification metadata.
 
 ---
 
