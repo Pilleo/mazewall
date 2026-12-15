@@ -192,7 +192,7 @@ internal object PathRouter {
                 continue
             }
 
-            if (rawPath in PUBLISH_ONLY_EXACT) {
+            if (rawPath in PUBLISH_ONLY_EXACT || isNonSourceMarkdown(rawPath)) {
                 continue
             }
 
@@ -223,7 +223,7 @@ internal object PathRouter {
 
     private fun isCiToolingTrigger(path: String): Boolean = path in CI_TOOLING_TRIGGER_EXACT || CI_TOOLING_TRIGGER_PREFIXES.any(path::startsWith)
 
-    private fun isRootMarkdown(path: String): Boolean = "/" !in path && path.endsWith(".md")
+    private fun isNonSourceMarkdown(path: String): Boolean = path.endsWith(".md") && "/src/" !in "/$path"
 
     private fun classifyMutationPath(path: String): Collection<PitModule> {
         if (path in MUTATION_ALL_EXACT || MUTATION_ALL_PREFIXES.any(path::startsWith)) {
@@ -242,7 +242,7 @@ internal object PathRouter {
         if (path.startsWith("portals/runtime/") || path in PORTALS_RUNTIME_EXACT) {
             return listOf(PitModule.PORTALS_RUNTIME)
         }
-        if (path in SAFE_SKIP_EXACT || MUTATION_SAFE_SKIP_PREFIXES.any(path::startsWith) || isRootMarkdown(path)) {
+        if (path in SAFE_SKIP_EXACT || MUTATION_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return emptyList()
         }
         return PitModule.entries
@@ -252,7 +252,7 @@ internal object PathRouter {
         if (path.startsWith("profiler/native/include/")) {
             return true
         }
-        if (path in SAFE_SKIP_EXACT || CONFINED_SAFE_SKIP_PREFIXES.any(path::startsWith) || isRootMarkdown(path)) {
+        if (path in SAFE_SKIP_EXACT || CONFINED_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return false
         }
         return true
