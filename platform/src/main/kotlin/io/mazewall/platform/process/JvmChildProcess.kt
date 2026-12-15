@@ -129,7 +129,7 @@ internal object JvmChildProcess {
                     process.inputStream.bufferedReader().use { reader ->
                         while (true) {
                             val line = readLine(reader) ?: break
-                            if (readySentinel != null && line.contains(readySentinel)) {
+                            if (readySentinel != null && line == readySentinel) {
                                 observed.set(true)
                                 ready.countDown()
                             }

@@ -327,7 +327,8 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
             val worker = checkNotNull(owned.worker.get())
             while (!isNativeRead(worker) && System.nanoTime() < readyDeadline) Thread.yield()
             check(isNativeRead(worker)) { "Control must reach an actual blocking native socket read" }
-            println("PROXY_NATIVE_WORKER_BLOCKED javaThreadId=${worker.threadId()} nativeRead=true")
+            println("PROXY_NATIVE_WORKER_BLOCKED_INFO javaThreadId=${worker.threadId()} nativeRead=true")
+            println("PROXY_NATIVE_WORKER_BLOCKED")
             val wait = AtomicReference<TimeoutException>()
             val result = runCatching {
                 withDiagnosticCleanup(action = {

@@ -16,6 +16,7 @@ import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Comparator
 
 public data class ProfileOptions(
     val strategy: ProfileStrategy = ProfileStrategy.AUTO,
@@ -81,11 +82,11 @@ public class MazewallProfiler private constructor(
         check(!closed) { "MazewallProfiler is closed" }
         require(resolved == ProfileStrategy.TIER_E_AGENT) { "profileCommand requires explicit TIER_E_AGENT" }
         val selected = checkNotNull(agentOptions) { "AgentOptions are required" }
-        // shortcut: an empty library path means MAZEWALL_TIER_E_AGENT; reject it when callers need a missing-path error.
-        val library = selected.agentLibrary.takeIf { it.toString().isNotEmpty() } ?: agentLibraryFromEnvironment()
-        // shortcut: this temp directory is never deleted; remove it after finish() once a failed launch must not leave files behind.
-        val definitions = selected.definitions ?: AgentProfiler.prepareOwnedFiles(Files.createTempDirectory("tier-e-agent")).definitions
-        return agentResult(agentRunner.run(library, definitions, command))
+        val library = selected.agentLibrary
+        require(library.toString().isNotBlank()) { "AgentOptions.agentLibrary must not be blank" }
+        return withOptionalOwnedTempDir(selected.definitions) { definitions ->
+            agentResult(agentRunner.run(library, definitions, command))
+        }
     }
 
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
@@ -98,14 +99,38 @@ public class MazewallProfiler private constructor(
         return hotSpotFactory.attach(pid, hotSpotOptions).also { hotSpotSession = it }
     }
 
-    private fun agentLibraryFromEnvironment(): Path {
-        val configured = System.getenv("MAZEWALL_TIER_E_AGENT")
-        require(!configured.isNullOrBlank()) {
-            "Set MAZEWALL_TIER_E_AGENT or pass an agent library. " +
-                "Build it with: cmake -S profiler/native -B profiler/native/build && " +
-                "cmake --build profiler/native/build --target mazewall_stack_agent"
+    @Suppress("TooGenericExceptionCaught")
+    private fun <T> withOptionalOwnedTempDir(
+        explicitDefinitions: Path?,
+        block: (Path) -> T,
+    ): T {
+        if (explicitDefinitions != null) return block(explicitDefinitions)
+        val ownedDir = Files.createTempDirectory("tier-e-agent")
+        var blockFailure: Throwable? = null
+        try {
+            val definitions = AgentProfiler.prepareOwnedFiles(ownedDir).definitions
+            return block(definitions)
+        } catch (failure: Throwable) {
+            blockFailure = failure
+            throw failure
+        } finally {
+            deleteOwnedTempDir(ownedDir, blockFailure)
         }
-        return Path.of(configured)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun deleteOwnedTempDir(
+        ownedDir: Path,
+        primaryFailure: Throwable?,
+    ) {
+        try {
+            Files.walk(ownedDir).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            }
+        } catch (cleanupFailure: Throwable) {
+            if (primaryFailure == null) throw cleanupFailure
+            primaryFailure.addSuppressed(cleanupFailure)
+        }
     }
 
     private fun agentResult(outcome: AgentRunOutcome): ProfilingResult<Int> {

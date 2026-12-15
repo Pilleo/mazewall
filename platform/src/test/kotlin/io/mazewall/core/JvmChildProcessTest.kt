@@ -133,6 +133,22 @@ class JvmChildProcessTest {
     }
 
     @Test
+    fun `stdout pump ignores line that only contains readiness sentinel`() {
+        val process = DummyProcess(stdout = "not MAZEWALL_DAEMON_READY yet\n")
+        val lines = mutableListOf<String>()
+        val pump =
+            JvmChildProcess.startStdoutPump(
+                process,
+                readySentinel = "MAZEWALL_DAEMON_READY",
+                onLine = { lines.add(it) },
+                threadName = "test-child-stdout-substring",
+            )
+        assertFalse(JvmChildProcess.awaitReady(pump, 5))
+        pump.thread.join(5_000)
+        assertEquals(listOf("not MAZEWALL_DAEMON_READY yet"), lines)
+    }
+
+    @Test
     fun `bounded stdout pump discards oversized lines and keeps reading`() {
         val process = DummyProcess(stdout = "READY_OK${"x".repeat(16_384)}\r\n0123456789\rlast")
         val lines = mutableListOf<String>()

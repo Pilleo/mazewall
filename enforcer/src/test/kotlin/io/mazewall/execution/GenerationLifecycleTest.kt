@@ -2,20 +2,37 @@ package io.mazewall.enforcer.internal.execution
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 
 class GenerationLifecycleTest {
     @Test
-    fun `failed or draining startup cannot publish protected readiness`() {
-        for (terminal in listOf(GenerationPhase.FAILED, GenerationPhase.DRAINING, GenerationPhase.CLOSED)) {
-            assertNotEquals(GenerationPhase.READY, GenerationLifecycle.evaluate(terminal, GenerationEvent.PREPARED))
+    fun `every phase and event transitions to its exact successor`() {
+        val expected = mapOf(
+            (GenerationPhase.PREPARING to GenerationEvent.PREPARED) to GenerationPhase.READY,
+            (GenerationPhase.READY to GenerationEvent.PREPARED) to GenerationPhase.READY,
+            (GenerationPhase.DRAINING to GenerationEvent.PREPARED) to GenerationPhase.DRAINING,
+            (GenerationPhase.FAILED to GenerationEvent.PREPARED) to GenerationPhase.FAILED,
+            (GenerationPhase.CLOSED to GenerationEvent.PREPARED) to GenerationPhase.CLOSED,
+            (GenerationPhase.PREPARING to GenerationEvent.DRAIN) to GenerationPhase.DRAINING,
+            (GenerationPhase.READY to GenerationEvent.DRAIN) to GenerationPhase.DRAINING,
+            (GenerationPhase.DRAINING to GenerationEvent.DRAIN) to GenerationPhase.DRAINING,
+            (GenerationPhase.FAILED to GenerationEvent.DRAIN) to GenerationPhase.FAILED,
+            (GenerationPhase.CLOSED to GenerationEvent.DRAIN) to GenerationPhase.CLOSED,
+            (GenerationPhase.PREPARING to GenerationEvent.FAILED) to GenerationPhase.FAILED,
+            (GenerationPhase.READY to GenerationEvent.FAILED) to GenerationPhase.FAILED,
+            (GenerationPhase.DRAINING to GenerationEvent.FAILED) to GenerationPhase.FAILED,
+            (GenerationPhase.FAILED to GenerationEvent.FAILED) to GenerationPhase.FAILED,
+            (GenerationPhase.CLOSED to GenerationEvent.FAILED) to GenerationPhase.CLOSED,
+            (GenerationPhase.PREPARING to GenerationEvent.RETIRED) to GenerationPhase.CLOSED,
+            (GenerationPhase.READY to GenerationEvent.RETIRED) to GenerationPhase.CLOSED,
+            (GenerationPhase.DRAINING to GenerationEvent.RETIRED) to GenerationPhase.CLOSED,
+            (GenerationPhase.FAILED to GenerationEvent.RETIRED) to GenerationPhase.CLOSED,
+            (GenerationPhase.CLOSED to GenerationEvent.RETIRED) to GenerationPhase.CLOSED,
+        )
+        assertEquals(GenerationPhase.entries.size * GenerationEvent.entries.size, expected.size)
+        for ((input, successor) in expected) {
+            val (phase, event) = input
+            assertEquals(successor, GenerationLifecycle.evaluate(phase, event), "Transition failed for $phase + $event")
         }
-    }
-
-    @Test
-    fun `retired generations never reopen on delayed preparation or failure`() {
-        assertEquals(GenerationPhase.CLOSED, GenerationLifecycle.evaluate(GenerationPhase.CLOSED, GenerationEvent.PREPARED))
-        assertEquals(GenerationPhase.CLOSED, GenerationLifecycle.evaluate(GenerationPhase.CLOSED, GenerationEvent.FAILED))
     }
 
     @Test

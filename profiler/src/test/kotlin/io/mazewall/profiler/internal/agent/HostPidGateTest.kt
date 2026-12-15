@@ -7,8 +7,8 @@ import kotlin.test.assertTrue
 
 class HostPidGateTest {
     @Test
-    fun `host init cgroup is accepted and a container pid 1 is refused`() {
-        assertDoesNotThrow { HostPidGate.requireInitialNamespace("0::/init.scope\n") }
+    fun `initial pid namespace link is accepted and cgroup strings or foreign links are refused`() {
+        assertDoesNotThrow { HostPidGate.requireInitialNamespace("pid:[4026531836]") }
         val failure =
             assertThrows(IllegalArgumentException::class.java) {
                 HostPidGate.requireInitialNamespace("0::/docker/abc\n")
@@ -20,6 +20,14 @@ class HostPidGateTest {
         assertThrows(IllegalArgumentException::class.java) {
             HostPidGate.requireInitialNamespace("0::/\n")
         }
-        assertDoesNotThrow { HostPidGate.requireInitialNamespace("0::/../../init.scope\n") }
+        assertThrows(IllegalArgumentException::class.java) {
+            HostPidGate.requireInitialNamespace("0::/../../init.scope\n")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            HostPidGate.requireInitialNamespace("0::/init.scope\n")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            HostPidGate.requireInitialNamespace("pid:[4026539999]")
+        }
     }
 }
