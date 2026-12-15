@@ -107,7 +107,7 @@ jobs:
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
                   ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Set up Go
-              uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
               with:
                   go-version-file: profiler/hotspot-agentless/go.mod
                   cache: true
