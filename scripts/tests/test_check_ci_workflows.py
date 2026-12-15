@@ -173,6 +173,23 @@ class CheckCiWorkflowsTest(unittest.TestCase):
         self.assertNotIn(" assemble ", f" {baseline_run} ")
 
         confined_steps = {step.get("name"): step for step in jobs["confined-helper-kernel"]["steps"]}
+        self.assertEqual(confined_steps["Checkout Code"]["with"]["fetch-depth"], 0)
+        self.assertEqual(confined_steps["Detect Confined Helper Changes"]["id"], "targets")
+        self.assertIn("scripts/ci_confined_targets.py", confined_steps["Detect Confined Helper Changes"]["run"])
+        for gated_name in (
+            "Identify Confined Runner Image",
+            "Restore Confined Runner Image",
+            "Load or Build Confined Runner Image",
+            "Identify Confined Gradle Inputs",
+            "Restore Confined Gradle Dependencies",
+            "Restore Confined Gradle Task Outputs",
+            "Run Fresh Confined Helper Kernel Tests",
+        ):
+            self.assertEqual(confined_steps[gated_name]["if"], "steps.targets.outputs.run == 'true'")
+        self.assertEqual(
+            confined_steps["Upload Confined Helper Evidence"]["if"],
+            "always() && steps.targets.outputs.run == 'true'",
+        )
         restore_deps = confined_steps["Restore Confined Gradle Dependencies"]["with"]
         save_deps = confined_steps["Save Confined Gradle Dependencies"]["with"]
         self.assertTrue(restore_deps["key"].startswith("confined-dependencies-v3-"))
@@ -191,6 +208,7 @@ class CheckCiWorkflowsTest(unittest.TestCase):
         self.assertNotIn("Setup Gradle", security_steps)
         self.assertNotIn("Verify Dependency Locks and Checksums", security_steps)
         self.assertIn("scripts/tests/test_ci_mutation_targets.py", security_steps["Validate CI Workflows and Required Gate"]["run"])
+        self.assertIn("scripts/tests/test_ci_confined_targets.py", security_steps["Validate CI Workflows and Required Gate"]["run"])
 
 
 if __name__ == "__main__":
