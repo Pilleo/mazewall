@@ -99,6 +99,10 @@ tasks.check {
     dependsOn(jacocoCoverageVerification)
 }
 
+tasks.jar {
+    archiveClassifier.set("thin")
+}
+
 val sha256File = layout.buildDirectory.file("libs/mazewall-ci.jar.sha256")
 
 tasks.register<Jar>("fatJar") {
