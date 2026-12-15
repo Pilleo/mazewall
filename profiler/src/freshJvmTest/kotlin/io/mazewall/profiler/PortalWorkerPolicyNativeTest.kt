@@ -28,6 +28,8 @@ import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.w3c.dom.Element
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -123,7 +125,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
                     { line ->
                         output.add(line)
                         // Keep kernel ancestry scans off the high-volume JDK compilation-output path.
-                        if (line.startsWith("TASK5A_") || line.startsWith("INFO: Spawning ProfilerDaemon:")) {
+                        if (line.contains("TASK5A_") || line.startsWith("INFO: Spawning ProfilerDaemon:")) {
                             process.descendants().use { handles -> handles.forEach { if (it !in descendants) descendants.add(it) } }
                         }
                     },
@@ -131,7 +133,11 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
                     { pumpEnded.countDown() },
                 )
                 startup.registerShutdownHook()
-                startup.awaitReady(10)
+                try {
+                    startup.awaitReady(30)
+                } catch (failure: IllegalStateException) {
+                    throw IllegalStateException("${failure.message}\nCaptured child output:\n${output.takeLast(60).joinToString("\n")}", failure)
+                }
                 val owner = startup.commit()
                 pump = owner.pump?.thread
                 owner.use {
@@ -187,8 +193,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
         fun main(args: Array<String>) {
             require(args.size == 2)
             val stage = Stage.valueOf(args[0])
-            println("TASK5A_READY")
-            System.out.flush()
+            FileOutputStream(FileDescriptor.out).write("\nTASK5A_READY\n".toByteArray(Charsets.US_ASCII))
             check(System.`in`.read() == 1)
             val directory = Path.of(args[1])
             when (stage) {

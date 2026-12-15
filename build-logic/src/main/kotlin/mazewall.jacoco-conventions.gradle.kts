@@ -99,9 +99,19 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
         }
     }
 
+    val kernelLane = resolveKernelLane()
+    val kernelExecIncludes =
+        buildList {
+            add("integrationTest.exec")
+            add("freshJvmTest.exec")
+            add("rootfulContainerTest.exec")
+            if (kernelLane != "BASELINE") {
+                add("confinedIntegrationTest.exec")
+            }
+        }
     val kernelExecutionData =
         fileTree(project.layout.buildDirectory.dir("jacoco")) {
-            include("integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
+            include(kernelExecIncludes)
         }
     val combinedExecutionData = files(unitExecutionData, kernelExecutionData)
 
@@ -129,7 +139,6 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
         configureClasses()
     }
 
-    val kernelLane = resolveKernelLane()
     val kernelTestTaskNames = provider {
         tasks.names.filter {
             it == "integrationTest" ||
@@ -176,15 +185,12 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
             ":portals:worker" to "0.55",
             ":integrations:spring:mazewall-spring-boot" to "0.80",
         )
+    // Only modules whose combined floor strictly exceeds unitCoverageFloors run
+    // jacocoKernelCoverageVerification inside kernelCheck; identical floors are
+    // already enforced by unitCheck (Core Host Quality) and check/mergeCheck.
     val combinedCoverageFloors =
         mapOf(
-            ":enforcer" to "0.82",
-            ":profiler" to "0.70",
-            ":platform" to "0.65",
             ":portals:runtime" to "0.70",
-            ":portals:codegen" to "0.65",
-            ":portals:worker" to "0.55",
-            ":integrations:spring:mazewall-spring-boot" to "0.80",
         )
 
     val jacocoTestCoverageVerification =
@@ -242,7 +248,15 @@ if (project != rootProject && !project.path.startsWith(":demos:") && project.pat
         group = "verification"
         description = "Runs privileged kernel and fresh-JVM integration tests."
         dependsOn(kernelTestTaskNames.map { it.map(tasks::named) })
-        dependsOn(jacocoKernelTestReport, jacocoKernelCoverageVerification)
+        dependsOn(
+            kernelTestTaskNames.map { names ->
+                when {
+                    names.isEmpty() -> emptyList()
+                    project.path in combinedCoverageFloors -> listOf(jacocoKernelTestReport, jacocoKernelCoverageVerification)
+                    else -> listOf(jacocoKernelTestReport)
+                }
+            },
+        )
     }
     tasks.named("check") {
         dependsOn("unitCheck")
