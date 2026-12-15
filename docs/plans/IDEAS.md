@@ -51,3 +51,13 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
   - **JetBrains Lincheck** — Model-checking concurrent and Virtual-Thread interleavings on supervisor/portal state machines once `MazewallProcess` / `ReentrantReadWriteLock` registry transitions expand.
   - **GitHub CodeQL** — Automated multi-language dataflow taint/security scanning for JVM + C/C++ + Go once repository CI stabilizes around Maven Central releases.
 - **Structured specification workflow (`OpenSpec`)** — Defer full `openspec/changes/` ceremony until breaking cross-module RFCs or regular external contributors justify the extra process overhead beyond `docs/architecture/proposal-*.md`.
+
+## CI & Build Performance (Deferred Options)
+
+*Deferred — revisit only when an explicit bottleneck trigger below is hit:*
+
+- **Split `baseline-kernel` into 2 parallel CI jobs (`enforcer+platform` vs `profiler+portals`)** — Could shave ~2–3m off the critical path, at the cost of an 8th required lane (`scripts/ci_required_gate.py`, branch rules, docs) and doubled ~2 GB container/Gradle cache restores + duplicate compilation. *Revisit trigger:* warm `baseline-kernel` stays `> 9m` after removing `assemble` and raising `--max-workers=3`.
+- **Decouple `build-logic` from root `gradle/libs.versions.toml`** — Keeps monorepo build caches warm on root catalog edits, at the cost of dual Kotlin/plugin version truth and Dependabot complexity. *Revisit trigger:* weekly catalog churn dominates CI runner minutes.
+- **Parallelize/batch `:portals:runtime:integrationTest` (`forkEvery = 1, maxParallelForks = 1`)** — Could cut portal integration from ~5m → ~2m, requiring a per-class audit of all 14 portal integration tests for seccomp/cgroup/worker-spawn isolation. *Revisit trigger:* `:portals:runtime:integrationTest` remains the sole tail straggler in `baseline-kernel`.
+- **Cross-job JaCoCo `.exec` artifact passing (`core-quality` → `baseline-kernel`)** — Avoids re-running unit tests inside Podman, but adding `needs: [core-quality]` would serialize the two longest lanes and worsen PR wall-clock latency unless backed by a remote Gradle Build Cache. *Revisit trigger:* remote Gradle Build Cache adoption.
+- **Raise `BuildPolicy.adaptiveUnitTestForks` on CI from `1` → `2`** — Trims per-module unit-test tails, at the risk of JVM/memory oversubscription and `AgentHttpCompatibilityTest` 3000ms timing flakes when combined with 4 Gradle workers. *Revisit trigger:* `Core Host Quality` stays `> 6m` after scaling CI `maxWorkerCount = 4`.

@@ -17,19 +17,19 @@ Mazewall separates host-safe unit/tooling verification from privileged Linux ker
 | Full local quality gate | `./gradlew build` | Runs full host + `BASELINE` integration suites |
 | Single kernel test class | `./gradlew :enforcer:integrationTestFocused --tests <Class>` or `:enforcer:freshJvmTestFocused --tests <Class>` | Same `*Focused` pattern on `:profiler`; preserves canonical kernel `UP-TO-DATE` cache |
 | Containerized kernel suite | `./scripts/run_containerized_tests.sh kernelCheck` | Runs `kernelCheck` inside Linux kernel >= 6.2 container with required capabilities |
-| `build-logic` & Spring & Demos | `./gradlew -p build-logic check`, `./gradlew -p integrations/spring check`, `./gradlew -p demos/vulnerable-web-app check` | Independent composite/subproject checks |
+| `build-logic` & Spring & Demos | `./gradlew -p build-logic check --build-cache`, `./gradlew -PincludeSpringIntegration=true :integrations:spring:mazewall-spring-boot:check :demos:cli-demo:check` | Independent composite build / opt-in Spring Boot + demo checks |
 
 ## CI Pipeline Topology (7 Required Parallel Lanes)
 
 PR validation in `.github/workflows/ci.yml` splits verification into 7 independent parallel jobs converging on the required merge gate `build-test-publish`:
 
-1. **`core-quality`**: Host compilation, unit tests, `ktlint`, Detekt + warning ratchet, ArchUnit (`ArchitectureTest`), API surface (`verifySupportedApiSurface`), package topology, `validateBacklog`, `validateDocRefs`, and JaCoCo coverage floor enforcement.
-2. **`integrations-and-consumers`**: Spring Boot integration tests, starter checks, and standalone consumer sample builds.
+1. **`core-quality`**: Host compilation, unit tests, `ktlint`, Detekt + warning ratchet, ArchUnit (`ArchitectureTest`), API surface (`verifySupportedApiSurface`), package topology, `validateBacklog`, `validateDocRefs`, `verifyGradleReproducibility`, JaCoCo coverage floor enforcement, and bare-metal `:portals:*` / `:profiler` `assemble` packaging.
+2. **`integrations-and-consumers`**: Cached `build-logic` checks, combined Spring Boot 4 + demo quality/`assemble` verification, and standalone consumer sample builds on JDK 25.
 3. **`native-and-agentless`**: `tier-e` C++ CMake/CTest (`profiler/native/**` + JNI bootstrap helpers) and `profiler/hotspot-agentless` Go `make unit vuln`. On `pull_request` events, each side runs only when its paths change (keeping the required lane green in seconds for unrelated PRs); on default-branch/tag pushes both run unconditionally with Go caches keyed on `profiler/hotspot-agentless/go.sum` and `dependencies.lock.json`.
-4. **`baseline-kernel`**: Standard unprivileged/baseline container kernel integration + fresh-JVM suite (`-PmazewallKernelLane=BASELINE`).
-5. **`confined-helper-kernel`**: Privileged `CONFINED` kernel suite (`-PmazewallKernelLane=CONFINED`) using rootful Docker (`CAP_CHECKPOINT_RESTORE` / `YAMA` checks).
-6. **`mutation-tests`**: PIT mutation testing across `:platform` and `:enforcer` critical security code.
-7. **`security-check`**: Fixture-author spoofing check (`Reject Fixture Commit Authors`), banned artifact path gate (`Reject Banned Artifact Paths`), GitHub dependency review, and CI workflow/gate integrity tests (`check_ci_workflows.py`, `test_ci_required_gate.py`).
+4. **`baseline-kernel`**: Standard unprivileged/baseline container kernel `:kernelCheck` (`-PmazewallKernelLane=BASELINE --max-workers=3`; packaging is handled outside Podman by `core-quality` and `integrations-and-consumers`).
+5. **`confined-helper-kernel`**: Privileged `CONFINED` kernel suite (`-PmazewallKernelLane=CONFINED`) using rootful Docker (`CAP_CHECKPOINT_RESTORE` / `YAMA` checks), with dependency caches keyed by confined wrapper/lockfile inputs and wrapper-pinned `restore-keys`.
+6. **`mutation-tests`**: PIT mutation testing across `:platform`, `:enforcer`, `:profiler`, and `:portals:runtime` (`--max-workers=2` to preserve a 1:1 CPU budget across 2-thread PIT minions). On `pull_request` events, `scripts/ci_mutation_targets.py` scopes targets fail-closed from the PR merge diff (`HEAD^1..HEAD`); non-PR events and unrecognized paths run all 4 modules unconditionally.
+7. **`security-check`**: Fast non-Gradle security & integrity lane running fixture-author spoofing checks (`Reject Fixture Commit Authors`), banned artifact path gate (`Reject Banned Artifact Paths`), GitHub dependency review, and CI workflow/gate/targeting unit tests (`check_ci_workflows.py`, `test_ci_required_gate.py`, `test_check_ci_workflows.py`, `test_ci_mutation_targets.py`). Lockfile/checksum verification runs in `core-quality`.
 
 ## Kernel Lanes & `KernelEnvironmentFingerprint`
 
