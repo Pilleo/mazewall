@@ -66,7 +66,7 @@ keywords:
 
 * **Status:** Accepted / ADR-Locked (Final)
 * **Target Modules:** `:platform` (FFM syscalls, layouts, ELF `PT_INTERP` parser, `posix_spawn` + `pidfd`/`epoll` launcher and non-blocking pipe poller), `:enforcer` (`io.mazewall.enforcer.api` primary home for process-wide zero-profiling presets and `MazewallProcess`), `:profiler` (`ProfileStrategy` subprocess flavours and `BillOfBehavior` → `ProcessSandboxSpec` compiler), incubator Spring AI adapters (`ToolCallback` / `spring-ai-agent`), and release/consumer qualification under `tests/consumers/`
-* **Target Runtime:** Linux 5.13+ (Landlock ABI v1–v8, Seccomp-BPF), OpenJDK 22+ runtime floor / JDK 25 repo toolchain (pure FFM API, `explicitApi()`, `checkKotlinAbi`, `verifySupportedApiSurface`), `x86_64` and `aarch64`
+* **Target Runtime:** Linux 5.13+ (Landlock ABI v1–v8, Seccomp-BPF), JDK 25+ (`--release 25` / `-Xjdk-release=25`, pure FFM API, `explicitApi()`, `checkKotlinAbi`, `verifySupportedApiSurface`), `x86_64` qualified (`aarch64` planned via `issue-768`)
 
 ---
 
@@ -479,6 +479,9 @@ Existing `ProfileStrategy` values (`USER_NOTIF`, `EBPF`, `HYBRID_NO_URING`, `HOT
 ---
 
 ## 9. Release & Rollout Strategy
+
+> [!NOTE]
+> **2026-12-14 Roadmap Alignment:** Revisions in [2026-12-13-mazewall-master-strategy-roadmap.md](../../../plans/2026-12-13-mazewall-master-strategy-roadmap.md) and [ai-agent-threat-coverage-and-strategy.md](../../research/ai-agent-threat-coverage-and-strategy.md) supersede the rollout ordering in §9 and §10 below: `:lockdown` is already removed from Gradle and CI, Maven Central publishing plus Phases 1–4 enforcement core ship before §8's profiler flavours, JDK 25+ (`--release 25`) is the explicit runtime floor, and Spring AI / `spring-ai-agent` adapters are deferred behind external adoption.
 
 Aligned with `STABILITY.md` and the current Mazewall consolidation direction (superseding the earlier `docs/plans/2026-11-28-release-cleanup-roadmap.md` `:lockdown`-first layout):
 

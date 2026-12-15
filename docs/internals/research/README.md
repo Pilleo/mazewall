@@ -5,6 +5,7 @@ status and evidence limits.
 
 | Note | Subject |
 | --- | --- |
+| [AI agent threat coverage and strategy](ai-agent-threat-coverage-and-strategy.md) | OWASP Agentic (2026) and LLM (2025) mapping, CVE analysis, competitive landscape, and roadmap recommendations; analysis only |
 | [HotSpot SBOB coverage and performance](hotspot-sbob-coverage-and-performance.md) | Measured attribution, coverage dimensions and future OTel/Gadget optimization candidates; analysis only |
 | [BPF upstream validation](bpf-upstream-validation.md) | Pinned Go/C/Rust comparisons, fragment and oracle gaps, reusable verdict corpora and kernel conformance cases; proposed follow-ups |
 | [BPF assembly and JIT](bpf-assembly-and-jit.md) | BPF research |

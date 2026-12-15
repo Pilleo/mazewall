@@ -11,6 +11,8 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Controlled worker spawning (`MazewallProcess` / `clone3`)** — Support finely scoped child-process spawning with bounded privileges inside workers ([issue-20261120-170351-396](../internals/backlog/resolved/issue-20261120-170351-396-controlled-worker-spawning.md)).
 - **Smaller worker authority & stronger identity isolation** — Further shrink ambient worker privileges and isolate worker OS identities ([issue-059](../internals/backlog/resolved/issue-20261120-170410-059-smaller-worker-authority.md), [issue-619](../internals/backlog/resolved/issue-20261120-170410-619-stronger-identity-isolation.md)).
 - **Additional CPU architectures (`s390x`, `ppc64le`, `riscv64`)** — Expand `Arch` syscall metadata and BPF conformance when CI runners exist ([issue-20260823-172004](../internals/backlog/resolved/issue-20260823-172004-additional-architecture-coverage.md)).
+- **`SealedProcessSpawner` (opt-in pre-lockdown binary-catalog spawner)** — Fork one minimal helper before `ProcessLockdown.install(NO_EXEC_HOTSPOT)` under a pre-exec Landlock `EXECUTE` allowlist pinned strictly to an operator-declared binary catalog so Tier 1 `NO_EXEC_HOTSPOT` can coexist with `MazewallProcess` and Portal worker replacement ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
+- **Pre-connected `socketpair` proxy FD for `MazewallProcess`** — Pass a pre-connected UDS proxy FD into `MazewallProcess` to enable unbypassable external egress proxy routing on Linux 5.13+ while keeping `socket(AF_UNIX)` and `AF_INET`/`AF_INET6` denied ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
 
 ## Process Portals Post-M1 Roadmap (Track 4+)
 
@@ -21,6 +23,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Live resource remote handles** — Represent stateful host/worker resources across Portal RPC boundaries ([issue-008](../internals/backlog/resolved/issue-20261203-020604-008-represent-live-resources-as-portal-remote-handles.md)).
 - **Passive Java record DTO allowlist & constructor equivalence** — Tighten codegen DTO reconstruction guarantees ([issue-274](../internals/backlog/resolved/issue-20261202-214752-274-restrict-portal-dto-reconstruction-to-an-allowlist.md), [issue-457](../internals/backlog/resolved/issue-20261203-071022-457-qualify-portal-dto-constructor-equivalence.md)).
 - **Micronaut JSON HTTP pilot & Spring Jackson assessment** — Intercept one finite HTTP JSON body via Micronaut first, then evaluate Spring Jackson ([issue-388](../internals/backlog/resolved/issue-20261203-020603-388-intercept-one-finite-micronaut-json-body.md), [issue-106](../internals/backlog/resolved/issue-20261203-071023-106-assess-spring-jackson-portal-integration-after-the.md)).
+- **Pre-exec Landlock inheritance & codegen-free `RawPortal`** — Spawn `:portals:worker` via `MazewallProcess`'s `posix_spawn` to lower `:portals` from Linux 7.0+ (ABI v8) to Linux 5.13+ (ABI v1) and add a raw `(toolId, ByteArray, ReadFds) -> ByteArray` entrypoint without Gradle KotlinPoet codegen ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
 
 ## Profiler, Benchmarking & DX
 
@@ -28,6 +31,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Coroutine/structured-concurrency daemon refactor** — Only revisit if blocking I/O or `io_uring` bottlenecks appear in `:profiler` daemon ([issue-019](../internals/backlog/resolved/issue-019-refactor-profiler-daemon-to-use-coroutines-structured-concur.md)).
 - **Packaged app adoption & containment cost benchmark** — Measure realistic end-to-end containment overhead once Track 1–2 APIs settle ([issue-805](../internals/backlog/resolved/issue-20261028-230731-805-measure-realistic-packaged-application-adoption-an.md)).
 - **Unfamiliar-developer feature tour rehearsal** — Live DX walkthrough of docs, quickstart, and examples after Track 0–2 stabilization ([issue-256](../internals/backlog/resolved/issue-20261013-005319-256-rehearse-the-complete-feature-tour-with-an-unfamil.md)).
+- **Subprocess substrate profiling (`SUBPROCESS_USER_NOTIF`)** — Profile static binary dependencies once while passing dynamic session paths explicitly in code, superseding "Agentic Profiler Flavour" path-template inference ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
 
 ## Kotlin API Ergonomics (Long-Term)
 
