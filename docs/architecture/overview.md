@@ -20,6 +20,7 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 | `:portals:codegen` | `io.mazewall.portal.codegen` (automatic) | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
 | `integrations/spring` | `io.mazewall.spring.*` (automatic) | Spring Boot starter, runtime lifecycle bridge, bean advisor integration | Optional framework adapter |
 | `demos/` | — | End-to-end sample applications and deployment contract fixtures | Non-library demos |
+| `tools/ci/` | — | Standalone Kotlin CI routing, workflow/policy validator, and security-audit CLI (`mazewall-ci`) | Internal CI tooling (non-published) |
 
 ## Public API & Package Boundary
 

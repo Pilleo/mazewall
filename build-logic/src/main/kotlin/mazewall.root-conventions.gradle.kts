@@ -115,6 +115,7 @@ val verifyGradleReproducibility =
         description = "Verifies that dependency locks and checksum metadata are checked in."
         verificationMetadata.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
         buildLogicVerificationMetadata.set(layout.projectDirectory.file("build-logic/gradle/verification-metadata.xml"))
+        ciToolsVerificationMetadata.set(layout.projectDirectory.file("tools/ci/gradle/verification-metadata.xml"))
         val springLockfiles =
             listOf(
                 "integrations/spring/mazewall-spring-boot/gradle.lockfile",
@@ -126,6 +127,8 @@ val verifyGradleReproducibility =
                 "settings-gradle.lockfile",
                 "build-logic/gradle.lockfile",
                 "build-logic/settings-gradle.lockfile",
+                "tools/ci/gradle.lockfile",
+                "tools/ci/settings-gradle.lockfile",
                 "platform/gradle.lockfile",
                 "detekt-rules/gradle.lockfile",
                 "enforcer/gradle.lockfile",

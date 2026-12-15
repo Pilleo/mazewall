@@ -20,6 +20,10 @@ abstract class VerifyDependencyState : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val buildLogicVerificationMetadata: RegularFileProperty
 
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val ciToolsVerificationMetadata: RegularFileProperty
+
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val lockfiles: ConfigurableFileCollection
@@ -40,6 +44,10 @@ abstract class VerifyDependencyState : DefaultTask() {
         val buildLogicMetadata = buildLogicVerificationMetadata.asFile.get()
         check(buildLogicMetadata.isFile && buildLogicMetadata.readText().contains("<component ")) {
             "Missing or empty build-logic Gradle checksum metadata: ${buildLogicMetadata.path}"
+        }
+        val ciToolsMetadata = ciToolsVerificationMetadata.asFile.get()
+        check(ciToolsMetadata.isFile && ciToolsMetadata.readText().contains("<component ")) {
+            "Missing or empty tools/ci Gradle checksum metadata: ${ciToolsMetadata.path}"
         }
         val missing = lockfiles.files.filterNot { it.isFile }
         check(missing.isEmpty()) { "Missing dependency locks: ${missing.joinToString { it.path }}" }

@@ -1,0 +1,187 @@
+package io.mazewall.ci
+
+import java.io.IOException
+import java.io.PrintWriter
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+
+internal sealed interface CiCommand {
+    data class Route(
+        val scope: RoutingScope,
+        val repoRoot: Path,
+    ) : CiCommand
+
+    data class SecurityCheckCmd(
+        val repoRoot: Path,
+        val workflowFiles: List<Path>,
+    ) : CiCommand
+
+    data object Help : CiCommand
+}
+
+internal object CiMain {
+    fun run(
+        args: Array<String>,
+        env: Map<String, String> = System.getenv(),
+        defaultRepoRoot: Path = Path.of("").toAbsolutePath().normalize(),
+        out: PrintWriter = PrintWriter(System.out, true),
+        err: PrintWriter = PrintWriter(System.err, true),
+    ): Int {
+        val command = parseArgs(args, defaultRepoRoot, err) ?: return 2
+        return when (command) {
+            CiCommand.Help -> {
+                printUsage(out)
+                0
+            }
+            is CiCommand.Route -> executeRoute(command, env, out, err)
+            is CiCommand.SecurityCheckCmd -> SecurityCheck.runAll(
+                repoRoot = command.repoRoot,
+                env = env,
+                explicitWorkflowFiles = command.workflowFiles,
+                out = out,
+                err = err,
+            )
+        }
+    }
+
+    private fun executeRoute(
+        command: CiCommand.Route,
+        env: Map<String, String>,
+        out: PrintWriter,
+        err: PrintWriter,
+    ): Int {
+        val eventName = env["EVENT_NAME"].orEmpty()
+        val prHeadSha = env["PR_HEAD_SHA"].orEmpty()
+        val diff = GitDiff.resolvePrMergeDiff(eventName, prHeadSha, command.repoRoot)
+        val decision = PathRouter.classify(diff)
+
+        val githubOutput = env["GITHUB_OUTPUT"]?.trim().orEmpty()
+        if (githubOutput.isNotEmpty()) {
+            val lines = decision.githubOutputPairs(command.scope).joinToString(separator = "\n", postfix = "\n") { (k, v) -> "$k=$v" }
+            try {
+                Files.writeString(
+                    Path.of(githubOutput),
+                    lines,
+                    Charsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.APPEND,
+                )
+            } catch (failure: IOException) {
+                err.println("ERROR: Failed to write GITHUB_OUTPUT ($githubOutput): ${failure.message ?: "I/O error"}")
+                return 1
+            }
+        }
+        out.println(decision.summaryLine(command.scope))
+        return 0
+    }
+
+    private fun parseArgs(
+        args: Array<String>,
+        defaultRepoRoot: Path,
+        err: PrintWriter,
+    ): CiCommand? {
+        if (args.isEmpty()) {
+            printUsage(err)
+            return null
+        }
+        if (args[0] == "--help" || args[0] == "-h") {
+            return CiCommand.Help
+        }
+        return when (args[0]) {
+            "route" -> parseRouteArgs(args, defaultRepoRoot, err)
+            "security-check" -> parseSecurityCheckArgs(args, defaultRepoRoot, err)
+            else -> {
+                err.println("Unknown subcommand: ${args[0]}")
+                printUsage(err)
+                null
+            }
+        }
+    }
+
+    private fun parseRouteArgs(
+        args: Array<String>,
+        defaultRepoRoot: Path,
+        err: PrintWriter,
+    ): CiCommand? {
+        var scope: RoutingScope? = null
+        var repoRoot = defaultRepoRoot
+        var index = 1
+        while (index < args.size) {
+            when (val token = args[index]) {
+                "--scope" -> {
+                    val value = args.getOrNull(++index)
+                    if (value == null) {
+                        err.println("Missing value for --scope")
+                        return null
+                    }
+                    scope = RoutingScope.fromCliValue(value)
+                    if (scope == null) {
+                        err.println("Invalid --scope value: $value (expected native-go, mutation, or confined)")
+                        return null
+                    }
+                }
+                "--repo-root" -> {
+                    val value = args.getOrNull(++index)
+                    if (value == null) {
+                        err.println("Missing value for --repo-root")
+                        return null
+                    }
+                    repoRoot = Path.of(value).toAbsolutePath().normalize()
+                }
+                else -> {
+                    err.println("Unknown argument for route: $token")
+                    return null
+                }
+            }
+            index++
+        }
+        if (scope == null) {
+            err.println("route requires --scope <native-go|mutation|confined>")
+            return null
+        }
+        return CiCommand.Route(scope, repoRoot)
+    }
+
+    private fun parseSecurityCheckArgs(
+        args: Array<String>,
+        defaultRepoRoot: Path,
+        err: PrintWriter,
+    ): CiCommand? {
+        var repoRoot = defaultRepoRoot
+        val workflowFiles = mutableListOf<Path>()
+        var index = 1
+        while (index < args.size) {
+            when (val token = args[index]) {
+                "--repo-root" -> {
+                    val value = args.getOrNull(++index)
+                    if (value == null) {
+                        err.println("Missing value for --repo-root")
+                        return null
+                    }
+                    repoRoot = Path.of(value).toAbsolutePath().normalize()
+                }
+                else -> {
+                    if (token.startsWith("--")) {
+                        err.println("Unknown flag for security-check: $token")
+                        return null
+                    }
+                    workflowFiles.add(Path.of(token))
+                }
+            }
+            index++
+        }
+        return CiCommand.SecurityCheckCmd(repoRoot, workflowFiles)
+    }
+
+    private fun printUsage(writer: PrintWriter) {
+        writer.println("Usage: mazewall-ci <route --scope native-go|mutation|confined | security-check> [--repo-root <dir>]")
+    }
+}
+
+fun main(args: Array<String>) {
+    val exitCode = CiMain.run(args)
+    if (exitCode != 0) {
+        kotlin.system.exitProcess(exitCode)
+    }
+}

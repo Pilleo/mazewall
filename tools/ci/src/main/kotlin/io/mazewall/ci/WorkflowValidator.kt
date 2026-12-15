@@ -1,0 +1,579 @@
+package io.mazewall.ci
+
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.exceptions.YamlEngineException
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.streams.asSequence
+
+internal object WorkflowValidator {
+    private val PINNED_ACTION_RE = Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@]+)?@[0-9a-f]{40}""")
+    private val PINNED_DOCKER_RE = Regex("""docker://[^\s@]+@sha256:[0-9a-f]{64}""")
+    private val SECRETS_EXPR_RE = Regex("""\$\{\{\s*secrets\.""")
+    private val GATE_LANE_ENUM_RE = Regex("""[A-Z0-9_]+\s*=\s*"([a-z0-9-]+)"""")
+    private val DEPENDABOT_EXPECTED_IGNORES = setOf(
+        "org.apache.logging.log4j:*",
+        "com.thoughtworks.xstream:*",
+        "org.yaml:snakeyaml",
+        "dev.langchain4j:*",
+        "org.springframework.boot:org.springframework.boot.gradle.plugin",
+    )
+
+    fun discoverFiles(repoRoot: Path): List<Path> {
+        val found = sortedSetOf<Path>()
+        val workflowsDir = repoRoot.resolve(".github/workflows")
+        if (Files.isDirectory(workflowsDir)) {
+            Files.list(workflowsDir).use { stream ->
+                stream
+                    .asSequence()
+                    .filter { Files.isRegularFile(it) && (it.fileName.toString().endsWith(".yml") || it.fileName.toString().endsWith(".yaml")) }
+                    .forEach(found::add)
+            }
+        }
+        val actionsDir = repoRoot.resolve(".github/actions")
+        if (Files.isDirectory(actionsDir)) {
+            Files.walk(actionsDir).use { stream ->
+                stream
+                    .asSequence()
+                    .filter { Files.isRegularFile(it) && (it.fileName.toString() == "action.yml" || it.fileName.toString() == "action.yaml") }
+                    .forEach(found::add)
+            }
+        }
+        return found.toList()
+    }
+
+    fun isPinnedUses(value: Any?): Boolean {
+        val uses = (value as? String)?.trim() ?: return false
+        if (uses.isEmpty()) return false
+        if (uses.startsWith("./")) {
+            return ".." !in uses.split("/")
+        }
+        if (uses.startsWith("docker://")) {
+            return PINNED_DOCKER_RE.matches(uses)
+        }
+        return PINNED_ACTION_RE.matches(uses)
+    }
+
+    fun loadSingleYamlMapping(
+        path: Path,
+        display: String,
+    ): Result<Map<String, Any?>> {
+        val content = try {
+            Files.readString(path, Charsets.UTF_8)
+        } catch (failure: IOException) {
+            return Result.failure(IllegalArgumentException("$display: ${failure.message ?: "unable to read file"}"))
+        }
+        val settings = LoadSettings
+            .builder()
+            .setAllowDuplicateKeys(false)
+            .setAllowRecursiveKeys(false)
+            .setMaxAliasesForCollections(50)
+            .build()
+        val documents = try {
+            Load(settings).loadAllFromString(content).toList()
+        } catch (failure: YamlEngineException) {
+            return Result.failure(IllegalArgumentException("$display: ${failure.message ?: "invalid YAML"}"))
+        }
+        if (documents.size != 1 || documents[0] !is Map<*, *>) {
+            return Result.failure(IllegalArgumentException("$display: expected one YAML mapping"))
+        }
+        return Result.success(toStringKeyMap(documents[0] as Map<*, *>))
+    }
+
+    fun validateWorkflowFiles(
+        repoRoot: Path,
+        explicitFiles: List<Path> = emptyList(),
+        verifyLocalTargetsExist: Boolean = explicitFiles.isEmpty(),
+    ): Pair<Int, List<String>> {
+        val files = if (explicitFiles.isNotEmpty()) {
+            explicitFiles.map { if (it.isAbsolute) it else repoRoot.resolve(it) }
+        } else {
+            discoverFiles(repoRoot)
+        }
+        if (files.isEmpty()) {
+            return 0 to listOf("No workflow or action YAML found")
+        }
+
+        val violations = mutableListOf<String>()
+        for (path in files) {
+            val display = try {
+                repoRoot.relativize(path).toString()
+            } catch (_: IllegalArgumentException) {
+                path.toString()
+            }
+            val doc = loadSingleYamlMapping(path, display).getOrElse { failure ->
+                return files.size to listOf(failure.message ?: "$display: invalid YAML")
+            }
+            violations.addAll(collectUsesViolations(doc, display, repoRoot, verifyLocalTargetsExist))
+            if (display.startsWith(".github/actions/")) {
+                val raw = Files.readString(path, Charsets.UTF_8)
+                if (SECRETS_EXPR_RE.containsMatchIn(raw)) {
+                    violations.add("$display: composite actions must not reference \${{ secrets.* }} directly")
+                }
+            }
+        }
+        return files.size to violations
+    }
+
+    fun validateRepoPolicy(repoRoot: Path): List<String> {
+        val violations = mutableListOf<String>()
+        val ciDoc = loadSingleYamlMapping(repoRoot.resolve(".github/workflows/ci.yml"), ".github/workflows/ci.yml")
+            .getOrElse { return listOf(it.message ?: "missing ci.yml") }
+        val publishDoc = loadSingleYamlMapping(repoRoot.resolve(".github/workflows/_publish-preview.yml"), ".github/workflows/_publish-preview.yml")
+            .getOrElse { return listOf(it.message ?: "missing _publish-preview.yml") }
+        val dependabotDoc = loadSingleYamlMapping(repoRoot.resolve(".github/dependabot.yml"), ".github/dependabot.yml")
+            .getOrElse { return listOf(it.message ?: "missing dependabot.yml") }
+
+        val ciJobs = asStringMap(ciDoc["jobs"]) ?: return listOf(".github/workflows/ci.yml: missing jobs mapping")
+        val requiredLanes = readRequiredGateLanes(repoRoot, violations)
+
+        validateRequiredGateWiring(ciJobs, requiredLanes, violations)
+        validatePrepareCiToolWiring(ciJobs, violations)
+        validateCoreAndIntegrationsWiring(ciJobs, violations)
+        validateKernelAndMutationWiring(ciJobs, violations)
+        validateSecurityCheckWiring(ciJobs, violations)
+        validatePublishWiring(ciJobs, publishDoc, violations)
+        validateDependabotPolicy(dependabotDoc, violations)
+
+        return violations
+    }
+
+    private fun readRequiredGateLanes(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ): List<String> {
+        val gateScript = repoRoot.resolve("scripts/ci_required_gate.py")
+        if (!Files.isRegularFile(gateScript)) {
+            violations.add("Missing scripts/ci_required_gate.py")
+            return emptyList()
+        }
+        val text = Files.readString(gateScript, Charsets.UTF_8)
+        val laneBlock = Regex("""class Lane\(Enum\):([\s\S]*?)\nclass """)
+            .find(text)
+            ?.groupValues
+            ?.get(1)
+            ?: run {
+                violations.add("Unable to locate class Lane(Enum) in scripts/ci_required_gate.py")
+                return emptyList()
+            }
+        val lanes = GATE_LANE_ENUM_RE.findAll(laneBlock).map { it.groupValues[1] }.toList()
+        if (lanes.size != 7) {
+            violations.add("Expected 7 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
+        }
+        return lanes
+    }
+
+    private fun validateRequiredGateWiring(
+        ciJobs: Map<String, Any?>,
+        requiredLanes: List<String>,
+        violations: MutableList<String>,
+    ) {
+        val gate = asStringMap(ciJobs["build-test-publish"])
+        if (gate == null) {
+            violations.add("ci.yml: missing build-test-publish job")
+            return
+        }
+        if (gate["name"] != "Build, Test, Security Scan & Publish") {
+            violations.add("ci.yml: build-test-publish name must be 'Build, Test, Security Scan & Publish'")
+        }
+        val gateNeeds = asStringList(gate["needs"])
+        if (gateNeeds != requiredLanes) {
+            violations.add("ci.yml: build-test-publish needs $gateNeeds != required-gate lanes $requiredLanes")
+        }
+        for (laneId in requiredLanes) {
+            if (laneId !in ciJobs) {
+                violations.add("ci.yml: missing required lane job '$laneId'")
+            }
+        }
+    }
+
+    private fun validatePrepareCiToolWiring(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val prepare = asStringMap(ciJobs["prepare-ci-tool"])
+        if (prepare == null) {
+            violations.add("ci.yml: missing prepare-ci-tool job")
+            return
+        }
+        val outputs = asStringMap(prepare["outputs"])
+        if (outputs?.containsKey("jar_sha256") != true) {
+            violations.add("ci.yml: prepare-ci-tool must export outputs.jar_sha256")
+        }
+        for (criticalJob in listOf("core-quality", "integrations-and-consumers", "baseline-kernel")) {
+            val job = asStringMap(ciJobs[criticalJob])
+            if (job == null) {
+                violations.add("ci.yml: missing job '$criticalJob'")
+            } else if ("needs" in job && asStringList(job["needs"]).isNotEmpty()) {
+                violations.add("ci.yml: '$criticalJob' must start at t=0 without needs dependencies")
+            }
+        }
+        for (consumerJob in listOf("native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
+            val job = asStringMap(ciJobs[consumerJob])
+            val needs = asStringList(job?.get("needs"))
+            if ("prepare-ci-tool" !in needs) {
+                violations.add("ci.yml: '$consumerJob' must declare needs: [prepare-ci-tool]")
+            }
+        }
+    }
+
+    private fun validateCoreAndIntegrationsWiring(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val coreSteps = stepsByName(ciJobs["core-quality"])
+        val coreRun = coreSteps["Run Host Unit and Reproducibility Gates"]?.get("run") as? String ?: ""
+        for (task in listOf(
+            ":unitCheck",
+            ":verifyGradleReproducibility",
+            ":portals:runtime:assemble",
+            ":portals:codegen:assemble",
+            ":portals:worker:assemble",
+            ":profiler:assemble",
+        )) {
+            if (task !in coreRun) {
+                violations.add("ci.yml: core-quality must run $task")
+            }
+        }
+
+        val integSteps = stepsByName(ciJobs["integrations-and-consumers"])
+        val buildLogicRun = integSteps["Run Build Logic Checks"]?.get("run") as? String ?: ""
+        if ("--build-cache" !in buildLogicRun || "-p build-logic check" !in buildLogicRun) {
+            violations.add("ci.yml: integrations-and-consumers 'Run Build Logic Checks' must run '-p build-logic check --build-cache'")
+        }
+        val toolsCiRun = integSteps["Run Tools CI Checks"]?.get("run") as? String ?: ""
+        if ("--build-cache" !in toolsCiRun || "-p tools/ci check" !in toolsCiRun) {
+            violations.add("ci.yml: integrations-and-consumers 'Run Tools CI Checks' must run '-p tools/ci check --build-cache'")
+        }
+        val springDemoRun = integSteps["Run Spring Integration and Demo Checks"]?.get("run") as? String ?: ""
+        for (token in listOf(
+            "-PincludeSpringIntegration=true",
+            ":integrations:spring:mazewall-spring-boot:assemble",
+            ":demos:vulnerable-web-app:assemble",
+            "--continue",
+        )) {
+            if (token !in springDemoRun) {
+                violations.add("ci.yml: integrations-and-consumers Spring/demo step missing '$token'")
+            }
+        }
+    }
+
+    private fun validateKernelAndMutationWiring(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
+        val baselineRun = baselineSteps["Run Privileged Kernel Gate"]?.get("run") as? String ?: ""
+        if ("--max-workers=3" !in baselineRun || " assemble " in " $baselineRun ") {
+            violations.add("ci.yml: baseline-kernel must pass --max-workers=3 without assemble")
+        }
+
+        val nativeSteps = stepsByName(ciJobs["native-and-agentless"])
+        if (asIntOrNull(asStringMap(nativeSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("ci.yml: native-and-agentless Checkout Code must use fetch-depth: 0")
+        }
+        if (nativeSteps.values.any { (it["uses"] as? String)?.startsWith("actions/setup-java@") == true }) {
+            violations.add("ci.yml: native-and-agentless must not run actions/setup-java (breaks CMake/JNI JDK)")
+        }
+        val changesStep = nativeSteps["Detect Native and Agentless Go Changes"]
+        if (changesStep?.get("id") != "changes") {
+            violations.add("ci.yml: native-and-agentless detection step must have id 'changes'")
+        }
+        if (nativeSteps["Run Native Stack Agent CMake and CTest"]?.get("if") != "steps.changes.outputs.native == 'true'") {
+            violations.add("ci.yml: native CMake/CTest step must gate on steps.changes.outputs.native == 'true'")
+        }
+        val setupGo = nativeSteps["Set up Go"]
+        if (setupGo?.get("if") != "steps.changes.outputs.go == 'true'" ||
+            asStringMap(setupGo["with"])?.get("cache") != true
+        ) {
+            violations.add("ci.yml: Set up Go step must gate on steps.changes.outputs.go == 'true' with cache: true")
+        }
+        val goCachePaths = asStringMap(setupGo?.get("with"))?.get("cache-dependency-path") as? String ?: ""
+        if ("profiler/hotspot-agentless/go.sum" !in goCachePaths || "profiler/hotspot-agentless/dependencies.lock.json" !in goCachePaths) {
+            violations.add("ci.yml: Set up Go cache-dependency-path must include go.sum and dependencies.lock.json")
+        }
+        if (nativeSteps["Run HotSpot Agentless Go Unit and Vulnerability Gates"]?.get("if") != "steps.changes.outputs.go == 'true'") {
+            violations.add("ci.yml: Go unit/vuln step must gate on steps.changes.outputs.go == 'true'")
+        }
+
+        val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
+        if (asIntOrNull(asStringMap(confinedSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("ci.yml: confined-helper-kernel Checkout Code must use fetch-depth: 0")
+        }
+        if (confinedSteps["Detect Confined Helper Changes"]?.get("id") != "targets") {
+            violations.add("ci.yml: confined-helper-kernel target step must have id 'targets'")
+        }
+        for (gatedName in listOf(
+            "Identify Confined Runner Image",
+            "Restore Confined Runner Image",
+            "Load or Build Confined Runner Image",
+            "Identify Confined Gradle Inputs",
+            "Restore Confined Gradle Dependencies",
+            "Restore Confined Gradle Task Outputs",
+            "Run Fresh Confined Helper Kernel Tests",
+        )) {
+            if (confinedSteps[gatedName]?.get("if") != "steps.targets.outputs.run == 'true'") {
+                violations.add("ci.yml: confined-helper-kernel step '$gatedName' must gate on steps.targets.outputs.run == 'true'")
+            }
+        }
+        if (confinedSteps["Upload Confined Helper Evidence"]?.get("if") != "always() && steps.targets.outputs.run == 'true'") {
+            violations.add("ci.yml: confined-helper-kernel evidence upload must gate on always() && steps.targets.outputs.run == 'true'")
+        }
+        val restoreDeps = asStringMap(confinedSteps["Restore Confined Gradle Dependencies"]?.get("with"))
+        val saveDeps = asStringMap(confinedSteps["Save Confined Gradle Dependencies"]?.get("with"))
+        val restoreKey = restoreDeps?.get("key") as? String ?: ""
+        val saveKey = saveDeps?.get("key") as? String ?: ""
+        if (!restoreKey.startsWith("confined-dependencies-v3-") || restoreKey != saveKey) {
+            violations.add("ci.yml: confined-helper-kernel dependency restore/save keys must match confined-dependencies-v3-*")
+        }
+        val buildInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("BUILD_INPUTS") as? String ?: ""
+        if ("!tools/ci/**" !in buildInputs) {
+            violations.add("ci.yml: confined-helper-kernel BUILD_INPUTS must exclude '!tools/ci/**'")
+        }
+
+        val mutationSteps = stepsByName(ciJobs["mutation-tests"])
+        if (asIntOrNull(asStringMap(mutationSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("ci.yml: mutation-tests Checkout Code must use fetch-depth: 0")
+        }
+        if (mutationSteps["Detect Mutation Test Targets"]?.get("id") != "targets") {
+            violations.add("ci.yml: mutation-tests detection step must have id 'targets'")
+        }
+        for (gatedName in listOf("Setup JDK 25 & Gradle", "Run PIT Mutation Coverage")) {
+            if (mutationSteps[gatedName]?.get("if") != "steps.targets.outputs.run == 'true'") {
+                violations.add("ci.yml: mutation-tests step '$gatedName' must gate on steps.targets.outputs.run == 'true'")
+            }
+        }
+        val pitRun = mutationSteps["Run PIT Mutation Coverage"]?.get("run") as? String ?: ""
+        if ("--max-workers=2" !in pitRun || ":platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest" !in pitRun) {
+            violations.add("ci.yml: mutation-tests must pass --max-workers=2 and retain the PIT task allowlist")
+        }
+    }
+
+    private fun validateSecurityCheckWiring(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val securitySteps = stepsByName(ciJobs["security-check"])
+        for (step in securitySteps.values) {
+            val uses = step["uses"] as? String ?: continue
+            if (uses.startsWith("gradle/actions/setup-gradle@") ||
+                uses.startsWith("actions/setup-java@") ||
+                uses.startsWith("./.github/actions/setup-jdk-gradle")
+            ) {
+                violations.add("ci.yml: security-check must not invoke setup-java or setup-gradle (found $uses)")
+            }
+        }
+        val scriptsRun = securitySteps["Run Script and Hook Regression Tests"]?.get("run") as? String ?: ""
+        for (requiredScript in listOf(
+            "scripts/test_ci_required_gate.py",
+            "scripts/tests/git_hook_environment_test.sh",
+            "scripts/tests/containerized_runner_context_test.sh",
+        )) {
+            if (requiredScript !in scriptsRun) {
+                violations.add("ci.yml: security-check must run $requiredScript")
+            }
+        }
+    }
+
+    private fun validatePublishWiring(
+        ciJobs: Map<String, Any?>,
+        publishDoc: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val snapshotSteps = stepsByName(ciJobs["publish"])
+        val setupWith = asStringMap(snapshotSteps["Setup JDK 25 & Gradle"]?.get("with"))
+        if (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true) {
+            violations.add("ci.yml: publish job must use cache-read-only: true")
+        }
+
+        val previewCaller = asStringMap(ciJobs["publish-preview"])
+        if (previewCaller == null) {
+            violations.add("ci.yml: missing publish-preview reusable workflow caller")
+            return
+        }
+        if (previewCaller["uses"] != "./.github/workflows/_publish-preview.yml") {
+            violations.add("ci.yml: publish-preview must call ./.github/workflows/_publish-preview.yml")
+        }
+        if (asStringList(previewCaller["needs"]) != listOf("build-test-publish")) {
+            violations.add("ci.yml: publish-preview caller must depend on [build-test-publish]")
+        }
+        val callerPerms = asStringMap(previewCaller["permissions"])
+        if (callerPerms?.get("packages") != "write") {
+            violations.add("ci.yml: publish-preview caller must declare packages: write")
+        }
+        val callerSecrets = asStringMap(previewCaller["secrets"])
+        if (callerSecrets?.containsKey("GRADLE_ENCRYPTION_KEY") != true) {
+            violations.add("ci.yml: publish-preview caller must pass GRADLE_ENCRYPTION_KEY")
+        }
+
+        val topPerms = asStringMap(publishDoc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("_publish-preview.yml: must declare empty top-level permissions: {}")
+        }
+        val onBlock = asStringMap(publishDoc["on"])
+        val workflowCall = asStringMap(onBlock?.get("workflow_call"))
+        val callSecret = asStringMap(asStringMap(workflowCall?.get("secrets"))?.get("GRADLE_ENCRYPTION_KEY"))
+        if (callSecret == null || callSecret["required"] != false) {
+            violations.add("_publish-preview.yml: workflow_call.secrets.GRADLE_ENCRYPTION_KEY must set required: false")
+        }
+        val subJobs = asStringMap(publishDoc["jobs"]) ?: emptyMap()
+        val pubPreview = asStringMap(subJobs["publish-preview"])
+        val pubSteps = stepsByName(pubPreview)
+        val checkout = pubSteps.values.firstOrNull { (it["uses"] as? String)?.startsWith("actions/checkout@") == true }
+        if (asIntOrNull(asStringMap(checkout?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("_publish-preview.yml: publish-preview checkout must keep fetch-depth: 0")
+        }
+        val verifyPkg = asStringMap(subJobs["verify-preview-packages"])
+        if (asStringMap(verifyPkg?.get("permissions"))?.get("packages") != "read") {
+            violations.add("_publish-preview.yml: verify-preview-packages must restrict permissions to packages: read")
+        }
+        val verifySteps = stepsByName(verifyPkg)
+        if (verifySteps.values.any { (it["uses"] as? String)?.startsWith("./.github/actions/setup-jdk-gradle") == true }) {
+            violations.add("_publish-preview.yml: verify-preview-packages must not use setup-jdk-gradle")
+        }
+    }
+
+    private fun validateDependabotPolicy(
+        dependabotDoc: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        if (asIntOrNull(dependabotDoc["version"]) != 2) {
+            violations.add(".github/dependabot.yml: version must be 2")
+        }
+        val updates = asListOfMaps(dependabotDoc["updates"])
+        if (updates.any { it["directory"] == "/build-logic" || it["directory"] == "/tools/ci" }) {
+            violations.add(".github/dependabot.yml: must not declare separate /build-logic or /tools/ci entries")
+        }
+        if (updates.any { asIntOrNull(it["open-pull-requests-limit"]) != 1 }) {
+            violations.add(".github/dependabot.yml: every ecosystem must set open-pull-requests-limit: 1")
+        }
+        val gradleRoot = updates.firstOrNull { it["package-ecosystem"] == "gradle" && it["directory"] == "/" }
+        if (gradleRoot == null) {
+            violations.add(".github/dependabot.yml: missing root gradle ecosystem entry")
+            return
+        }
+        val excludes = asStringList(gradleRoot["exclude-paths"])
+        if ("demos/**" !in excludes || "tests/consumers/**" !in excludes) {
+            violations.add(".github/dependabot.yml: root gradle must exclude demos/** and tests/consumers/**")
+        }
+        if (asStringMap(gradleRoot["groups"])?.containsKey("gradle-dependencies") != true) {
+            violations.add(".github/dependabot.yml: root gradle must group gradle-dependencies")
+        }
+        val ignoredNames = asListOfMaps(gradleRoot["ignore"]).mapNotNull { it["dependency-name"] as? String }.toSet()
+        for (expected in DEPENDABOT_EXPECTED_IGNORES) {
+            if (expected !in ignoredNames) {
+                violations.add(".github/dependabot.yml: missing ignored vulnerable/demo dependency '$expected'")
+            }
+        }
+    }
+
+    private fun collectUsesViolations(
+        doc: Map<String, Any?>,
+        display: String,
+        repoRoot: Path,
+        verifyLocalTargetsExist: Boolean,
+    ): List<String> {
+        val violations = mutableListOf<String>()
+
+        fun checkLocalTarget(
+            uses: String,
+            isWorkflowCall: Boolean,
+            label: String,
+        ) {
+            if (!uses.startsWith("./")) return
+            val rel = uses.removePrefix("./")
+            if (".." in rel.split("/")) {
+                violations.add("$display: $label has local path traversal in uses: $uses")
+                return
+            }
+            if (!verifyLocalTargetsExist) return
+            val target = repoRoot.resolve(rel).normalize()
+            if (isWorkflowCall) {
+                if (!Files.isRegularFile(target)) {
+                    violations.add("$display: $label references missing local workflow $uses")
+                }
+            } else {
+                val existsAsDir = Files.isRegularFile(target.resolve("action.yml")) || Files.isRegularFile(target.resolve("action.yaml"))
+                val existsAsFile = Files.isRegularFile(target)
+                if (!existsAsDir && !existsAsFile) {
+                    violations.add("$display: $label references missing local action $uses")
+                }
+            }
+        }
+
+        fun checkUsesEntry(
+            uses: Any?,
+            isWorkflowCall: Boolean,
+            label: String,
+        ) {
+            val trimmed = (uses as? String)?.trim()
+            if (trimmed != null && trimmed.startsWith("./")) {
+                checkLocalTarget(trimmed, isWorkflowCall = isWorkflowCall, label = label)
+            } else if (!isPinnedUses(uses)) {
+                violations.add("$display: $label has unpinned uses: $uses")
+            }
+        }
+
+        val jobs = asStringMap(doc["jobs"])
+        if (jobs != null) {
+            for ((jobId, rawJob) in jobs) {
+                val job = asStringMap(rawJob) ?: continue
+                if ("uses" in job) {
+                    checkUsesEntry(job["uses"], isWorkflowCall = true, label = "job '$jobId'")
+                }
+                val steps = asListOfMaps(job["steps"])
+                for ((idx, step) in steps.withIndex()) {
+                    if ("uses" !in step) continue
+                    val stepName = step["name"] as? String ?: "step[$idx]"
+                    checkUsesEntry(step["uses"], isWorkflowCall = false, label = "job '$jobId' ($stepName)")
+                }
+            }
+        }
+
+        val runs = asStringMap(doc["runs"])
+        if (runs != null) {
+            val steps = asListOfMaps(runs["steps"])
+            for ((idx, step) in steps.withIndex()) {
+                if ("uses" !in step) continue
+                val stepName = step["name"] as? String ?: "runs.steps[$idx]"
+                checkUsesEntry(step["uses"], isWorkflowCall = false, label = "composite action ($stepName)")
+            }
+        }
+
+        return violations
+    }
+
+    private fun toStringKeyMap(raw: Map<*, *>): Map<String, Any?> {
+        val result = linkedMapOf<String, Any?>()
+        for ((k, v) in raw) {
+            result[k.toString()] = v
+        }
+        return result
+    }
+
+    private fun asStringMap(raw: Any?): Map<String, Any?>? = (raw as? Map<*, *>)?.let(::toStringKeyMap)
+
+    private fun asListOfMaps(raw: Any?): List<Map<String, Any?>> = (raw as? List<*>)?.mapNotNull(::asStringMap) ?: emptyList()
+
+    private fun asStringList(raw: Any?): List<String> = (raw as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+
+    private fun asIntOrNull(raw: Any?): Int? =
+        when (raw) {
+            is Int -> raw
+            is Long -> raw.toInt()
+            is String -> raw.toIntOrNull()
+            else -> null
+        }
+
+    private fun stepsByName(rawJob: Any?): Map<String, Map<String, Any?>> {
+        val job = asStringMap(rawJob) ?: return emptyMap()
+        val result = linkedMapOf<String, Map<String, Any?>>()
+        for ((idx, step) in asListOfMaps(job["steps"]).withIndex()) {
+            val name = step["name"] as? String ?: "step[$idx]"
+            result[name] = step
+        }
+        return result
+    }
+}

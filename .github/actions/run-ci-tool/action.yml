@@ -1,0 +1,71 @@
+name: Run Mazewall CI Tool
+description: Downloads, SHA-256 verifies, and runs the compiled mazewall-ci executable JAR without Gradle startup.
+
+inputs:
+    command:
+        description: Subcommand to execute (route or security-check)
+        required: true
+    scope:
+        description: Routing scope when command is route (native-go, mutation, or confined)
+        required: false
+        default: ""
+    expected-sha256:
+        description: Expected SHA-256 digest of mazewall-ci.jar from prepare-ci-tool
+        required: true
+
+outputs:
+    run:
+        description: Whether the gated job should execute (mutation or confined)
+        value: ${{ steps.exec.outputs.run }}
+    tasks:
+        description: Space-separated PIT tasks when command is route --scope mutation
+        value: ${{ steps.exec.outputs.tasks }}
+    native:
+        description: Whether native C++ checks should run
+        value: ${{ steps.exec.outputs.native }}
+    go:
+        description: Whether HotSpot agentless Go checks should run
+        value: ${{ steps.exec.outputs.go }}
+
+runs:
+    using: composite
+    steps:
+        - name: Download Verified CI Tool
+          uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+          with:
+              name: mazewall-ci
+              path: ${{ runner.temp }}/mazewall-ci-tool
+        - name: Execute Mazewall CI Tool
+          id: exec
+          shell: bash
+          env:
+              CI_COMMAND: ${{ inputs.command }}
+              CI_SCOPE: ${{ inputs.scope }}
+              EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
+              EVENT_NAME: ${{ github.event_name }}
+              PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+              PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              PUSH_BEFORE_SHA: ${{ github.event.before }}
+          run: |
+              set -euo pipefail
+              command -v java >/dev/null || { echo "ERROR: java runtime missing on runner" >&2; exit 1; }
+              if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+                  echo "ERROR: Invalid expected SHA-256 digest" >&2
+                  exit 1
+              fi
+              tool_dir="${RUNNER_TEMP}/mazewall-ci-tool"
+              printf '%s  %s\n' "$EXPECTED_SHA256" "${tool_dir}/mazewall-ci.jar" | sha256sum -c -
+              (cd "$tool_dir" && sha256sum -c mazewall-ci.jar.sha256)
+              case "$CI_COMMAND" in
+                  route|security-check) ;;
+                  *)
+                      echo "ERROR: Unsupported mazewall-ci command: $CI_COMMAND" >&2
+                      exit 2
+                      ;;
+              esac
+              args=("$CI_COMMAND")
+              if [[ -n "$CI_SCOPE" ]]; then
+                  args+=(--scope "$CI_SCOPE")
+              fi
+              exec java -Xms32m -Xmx128m -XX:TieredStopAtLevel=1 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+                  -jar "${tool_dir}/mazewall-ci.jar" "${args[@]}"
