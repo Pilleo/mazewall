@@ -33,6 +33,7 @@ class SyscallTest {
         expectedMappings.putAll(getFsOpsMappings(arch))
         expectedMappings.putAll(getMemoryMappings(arch))
         expectedMappings.putAll(getOtherMappings(arch))
+        expectedMappings.putAll(getSubprocessMappings(arch))
 
         for (syscall in Syscall.entries) {
             val expected = expectedMappings[syscall] ?: throw IllegalStateException("Missing test mapping for $syscall")
@@ -178,6 +179,44 @@ class SyscallTest {
         Syscall.FINIT_MODULE to arch.finitModule,
     )
 
+    private fun getSubprocessMappings(arch: Arch) =
+        mapOf(
+            Syscall.KILL to arch.kill,
+            Syscall.TGKILL to arch.tgkill,
+            Syscall.TKILL to arch.tkill,
+            Syscall.PIDFD_SEND_SIGNAL to arch.pidfdSendSignal,
+            Syscall.RT_SIGQUEUEINFO to arch.rtSigqueueinfo,
+            Syscall.RT_TGSIGQUEUEINFO to arch.rtTgsigqueueinfo,
+            Syscall.KCMP to arch.kcmp,
+            Syscall.PROCESS_MADVISE to arch.processMadvise,
+            Syscall.PROCESS_MRELEASE to arch.processMrelease,
+            Syscall.MOVE_PAGES to arch.movePages,
+            Syscall.MIGRATE_PAGES to arch.migratePages,
+            Syscall.GET_MEMPOLICY to arch.getMempolicy,
+            Syscall.SHMGET to arch.shmget,
+            Syscall.SHMAT to arch.shmat,
+            Syscall.SHMCTL to arch.shmctl,
+            Syscall.PRLIMIT64 to arch.prlimit64,
+            Syscall.SETPRIORITY to arch.setpriority,
+            Syscall.IOPRIO_SET to arch.ioprioSet,
+            Syscall.SCHED_SETSCHEDULER to arch.schedSetscheduler,
+            Syscall.SCHED_SETPARAM to arch.schedSetparam,
+            Syscall.SCHED_SETATTR to arch.schedSetattr,
+            Syscall.SCHED_SETAFFINITY to arch.schedSetaffinity,
+            Syscall.MEMFD_SECRET to arch.memfdSecret,
+            Syscall.IO_URING_REGISTER to arch.ioUringRegister,
+            Syscall.PERF_EVENT_OPEN to arch.perfEventOpen,
+            Syscall.KEYCTL to arch.keyctl,
+            Syscall.ADD_KEY to arch.addKey,
+            Syscall.REQUEST_KEY to arch.requestKey,
+            Syscall.MOVE_MOUNT to arch.moveMount,
+            Syscall.FSOPEN to arch.fsopen,
+            Syscall.OPEN_TREE to arch.openTree,
+            Syscall.SOCKETPAIR to arch.socketpair,
+            Syscall.SETSID to arch.setsid,
+            Syscall.SETPGID to arch.setpgid,
+        )
+
     @Test
     fun `numberFor works for all entries on current arch without throwing`() {
         val currentArch =
@@ -229,5 +268,50 @@ class SyscallTest {
         assertEquals(264, Syscall.RENAMEAT.numberFor(Arch.AMD64))
         assertEquals(316, Arch.AMD64.renameat2)
         assertEquals(316, Syscall.RENAMEAT2.numberFor(Arch.AMD64))
+    }
+
+    @Test
+    fun `subprocess hardening syscall numbers match Linux UAPI on AMD64 and AARCH64`() {
+        val expectedPairs =
+            listOf(
+                Triple(Syscall.KILL, 62, 129),
+                Triple(Syscall.TGKILL, 234, 131),
+                Triple(Syscall.TKILL, 200, 130),
+                Triple(Syscall.PIDFD_SEND_SIGNAL, 424, 424),
+                Triple(Syscall.RT_SIGQUEUEINFO, 129, 138),
+                Triple(Syscall.RT_TGSIGQUEUEINFO, 297, 240),
+                Triple(Syscall.KCMP, 312, 272),
+                Triple(Syscall.PROCESS_MADVISE, 440, 440),
+                Triple(Syscall.PROCESS_MRELEASE, 448, 448),
+                Triple(Syscall.MOVE_PAGES, 279, 239),
+                Triple(Syscall.MIGRATE_PAGES, 256, 238),
+                Triple(Syscall.GET_MEMPOLICY, 239, 236),
+                Triple(Syscall.SHMGET, 29, 194),
+                Triple(Syscall.SHMAT, 30, 196),
+                Triple(Syscall.SHMCTL, 31, 195),
+                Triple(Syscall.PRLIMIT64, 302, 261),
+                Triple(Syscall.SETPRIORITY, 141, 140),
+                Triple(Syscall.IOPRIO_SET, 251, 30),
+                Triple(Syscall.SCHED_SETSCHEDULER, 144, 119),
+                Triple(Syscall.SCHED_SETPARAM, 142, 118),
+                Triple(Syscall.SCHED_SETATTR, 314, 274),
+                Triple(Syscall.SCHED_SETAFFINITY, 203, 122),
+                Triple(Syscall.MEMFD_SECRET, 447, 447),
+                Triple(Syscall.IO_URING_REGISTER, 427, 427),
+                Triple(Syscall.PERF_EVENT_OPEN, 298, 241),
+                Triple(Syscall.KEYCTL, 250, 219),
+                Triple(Syscall.ADD_KEY, 248, 217),
+                Triple(Syscall.REQUEST_KEY, 249, 218),
+                Triple(Syscall.MOVE_MOUNT, 429, 429),
+                Triple(Syscall.FSOPEN, 430, 430),
+                Triple(Syscall.OPEN_TREE, 428, 428),
+                Triple(Syscall.SOCKETPAIR, 53, 199),
+                Triple(Syscall.SETSID, 112, 157),
+                Triple(Syscall.SETPGID, 109, 154),
+            )
+        for ((syscall, amd64Nr, aarch64Nr) in expectedPairs) {
+            assertEquals(amd64Nr, syscall.numberFor(Arch.AMD64), "AMD64 mismatch for $syscall")
+            assertEquals(aarch64Nr, syscall.numberFor(Arch.AARCH64), "AARCH64 mismatch for $syscall")
+        }
     }
 }

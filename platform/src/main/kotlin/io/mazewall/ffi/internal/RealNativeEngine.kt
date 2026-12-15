@@ -42,6 +42,7 @@ internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeSta
     override val networking: NativeNetworking = RealNativeNetworking
     override val process: NativeProcess = RealNativeProcess
     override val memory: NativeMemory = RealNativeMemory
+    override val subprocess: NativeSubprocess = RealNativeSubprocess
     override val raw: RawSyscallOperations get() = this
 
     private val SYSCALL: MethodHandle =

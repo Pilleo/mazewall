@@ -66,6 +66,7 @@ internal object RawNativeTransfer {
             if (x86) 47L else 212L -> a.bytes(1, Layouts.MSGHDR.byteSize(), writable = true) // recvmsg
             if (x86) 53L else 199L -> a.bytes(3, 8, writable = true) // socketpair
             arch.bpf.toLong() -> a.bytes(1, a.number(2), writable = true)
+            arch.pidfdSendSignal.toLong() -> a.bytes(2, Layouts.SIGINFO_T_SIZE)
             NativeConstants.LANDLOCK_CREATE_RULESET_NR -> a.bytes(0, a.number(1))
             NativeConstants.LANDLOCK_ADD_RULE_NR -> when (a.number(1)) {
                 1L -> a.bytes(2, Layouts.LANDLOCK_PATH_BENEATH_ATTR.byteSize())

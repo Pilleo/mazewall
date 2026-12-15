@@ -21,6 +21,8 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.seccomp.BpfInstruction
 
 /**
@@ -35,6 +37,7 @@ internal open class MockNativeEngine(
     override val networking: MockNativeNetworking = MockNativeNetworking(),
     override val process: MockNativeProcess = MockNativeProcess(),
     override val memory: MockNativeMemory = MockNativeMemory(),
+    override val subprocess: MockNativeSubprocess = MockNativeSubprocess(),
 ) : NativeEngine, RawSyscallOperations {
     override val raw: RawSyscallOperations get() = this
 
@@ -267,6 +270,9 @@ internal open class MockNativeProcess : NativeProcess {
     }
     public var onPidfdOpen: (pid: Int, flags: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
     public var onPidfdGetFd: (pidfd: FileDescriptor<*, FdState.Open, FdOwnership>, targetFd: Int, flags: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onKill: (pidOrNegPgid: Int, signal: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onGetpgid: (pid: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(1000L) }
+    public var onGetpgrp: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(1000L) }
 
     public var archPrctlLongResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
     public var archPrctlAddrResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
@@ -303,6 +309,131 @@ internal open class MockNativeProcess : NativeProcess {
         lastArchPrctlAddr = addr
         return archPrctlAddrResult
     }
+
+    override fun kill(pidOrNegPgid: Int, signal: Int) = onKill(pidOrNegPgid, signal)
+
+    override fun getpgid(pid: Int) = onGetpgid(pid)
+
+    override fun getpgrp() = onGetpgrp()
+}
+
+internal open class MockNativeSubprocess : NativeSubprocess {
+    public var capabilities: SpawnCapabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
+    public var spawnedPid: Int = 4242
+    public var onPosixSpawnAttrInit: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnAttrDestroy: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnAttrSetFlags: (ManagedSegment, Short) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnAttrSetPgroup: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnAttrSetSigmask: (ManagedSegment, ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnAttrSetSigdefault: (ManagedSegment, ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsInit: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsDestroy: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsAddDup2: (ManagedSegment, Int, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsAddClose: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsAddChdirNp: (ManagedSegment, ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawnFileActionsAddCloseFromNp: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPosixSpawn: (ManagedSegment, ManagedSegment, ManagedSegment, ManagedSegment, ManagedSegment, ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        { pidOut, _, _, _, _, _ ->
+            pidOut.writeInt(0L, spawnedPid)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+    public var onSigEmptySet: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
+    public var onSigAddSet: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPipe2: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { fdsOut, _ ->
+        fdsOut.writeInt(0L, 110)
+        fdsOut.writeInt(Int.SIZE_BYTES.toLong(), 111)
+        LinuxNative.SyscallResult.Success(0L)
+    }
+    public var onEpollCreate1: (Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(120L) }
+    public var onEpollCtl: (FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>, Int, Int, ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onEpollWait: (FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>, ManagedSegment, Int, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onWaitidPidfd: (FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>, ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onPidfdSendSignal: (FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>, Int, ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onCloseRange: (Int, Int, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+    public var onEventfd: (Int, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(121L) }
+
+    override fun spawnCapabilities(): SpawnCapabilities = capabilities
+
+    override fun posixSpawnAttrInit(attr: ManagedSegment) = onPosixSpawnAttrInit(attr)
+
+    override fun posixSpawnAttrDestroy(attr: ManagedSegment) = onPosixSpawnAttrDestroy(attr)
+
+    override fun posixSpawnAttrSetFlags(attr: ManagedSegment, flags: Short) = onPosixSpawnAttrSetFlags(attr, flags)
+
+    override fun posixSpawnAttrSetPgroup(attr: ManagedSegment, pgroup: Int) = onPosixSpawnAttrSetPgroup(attr, pgroup)
+
+    override fun posixSpawnAttrSetSigmask(attr: ManagedSegment, sigmask: ManagedSegment) = onPosixSpawnAttrSetSigmask(attr, sigmask)
+
+    override fun posixSpawnAttrSetSigdefault(attr: ManagedSegment, sigdefault: ManagedSegment) = onPosixSpawnAttrSetSigdefault(attr, sigdefault)
+
+    override fun posixSpawnFileActionsInit(actions: ManagedSegment) = onPosixSpawnFileActionsInit(actions)
+
+    override fun posixSpawnFileActionsDestroy(actions: ManagedSegment) = onPosixSpawnFileActionsDestroy(actions)
+
+    override fun posixSpawnFileActionsAddDup2(actions: ManagedSegment, fildes: Int, newfildes: Int) = onPosixSpawnFileActionsAddDup2(actions, fildes, newfildes)
+
+    override fun posixSpawnFileActionsAddClose(actions: ManagedSegment, fildes: Int) = onPosixSpawnFileActionsAddClose(actions, fildes)
+
+    override fun posixSpawnFileActionsAddChdirNp(actions: ManagedSegment, path: ManagedSegment) = onPosixSpawnFileActionsAddChdirNp(actions, path)
+
+    override fun posixSpawnFileActionsAddCloseFromNp(actions: ManagedSegment, fromFd: Int) = onPosixSpawnFileActionsAddCloseFromNp(actions, fromFd)
+
+    override fun posixSpawn(
+        pidOut: ManagedSegment,
+        executablePath: ManagedSegment,
+        fileActions: ManagedSegment,
+        attrp: ManagedSegment,
+        argv: ManagedSegment,
+        envp: ManagedSegment,
+    ) = onPosixSpawn(pidOut, executablePath, fileActions, attrp, argv, envp)
+
+    override fun sigEmptySet(set: ManagedSegment) = onSigEmptySet(set)
+
+    override fun sigAddSet(set: ManagedSegment, signum: Int) = onSigAddSet(set, signum)
+
+    override fun pipe2(fdsOut: ManagedSegment, flags: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        val result = onPipe2(fdsOut, flags)
+        if (result is LinuxNative.SyscallResult.Success) {
+            result.descriptorReceipts = listOf(
+                NativeDescriptorReceipt.acquired(fdsOut.readInt(0L)),
+                NativeDescriptorReceipt.acquired(fdsOut.readInt(Int.SIZE_BYTES.toLong())),
+            )
+        }
+        return result
+    }
+
+    override fun epollCreate1(flags: Int) = onEpollCreate1(flags).testAcquisition()
+
+    override fun epollCtl(
+        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
+        op: Int,
+        targetFd: Int,
+        event: ManagedSegment,
+    ) = epfd.ebadfUnlessLive() ?: onEpollCtl(epfd, op, targetFd, event)
+
+    override fun epollWait(
+        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
+        events: ManagedSegment,
+        maxEvents: Int,
+        timeoutMillis: Int,
+    ) = epfd.ebadfUnlessLive() ?: onEpollWait(epfd, events, maxEvents, timeoutMillis)
+
+    override fun waitidPidfd(
+        pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
+        siginfo: ManagedSegment,
+        options: Int,
+    ) = pidfd.ebadfUnlessLive() ?: onWaitidPidfd(pidfd, siginfo, options)
+
+    override fun pidfdSendSignal(
+        pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
+        signal: Int,
+        info: ManagedSegment,
+        flags: Int,
+    ) = pidfd.ebadfUnlessLive() ?: onPidfdSendSignal(pidfd, signal, info, flags)
+
+    override fun closeRange(first: Int, last: Int, flags: Int) = onCloseRange(first, last, flags)
+
+    override fun eventfd(initval: Int, flags: Int) = onEventfd(initval, flags).testAcquisition()
 }
 
 internal open class MockNativeMemory : NativeMemory {

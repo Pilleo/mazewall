@@ -31,6 +31,27 @@ class CAbiLayoutOracleTest {
             assertEquals(expected, actual[key], "C ABI mismatch for $key")
         }
         assertLandlockRulesetPrefix(actual)
+        assertSubprocessOracleContracts(actual)
+    }
+
+    private fun assertSubprocessOracleContracts(actual: Map<String, Long>) {
+        actual["size.landlock_net_port_attr"]?.let { size ->
+            assertEquals(Layouts.LANDLOCK_NET_PORT_ATTR_SIZE, size, "landlock_net_port_attr size mismatch")
+            assertEquals(Layouts.LANDLOCK_NET_PORT_ATTR_ACCESS_OFFSET, actual.getValue("offset.landlock_net_port_attr.allowed_access"))
+            assertEquals(Layouts.LANDLOCK_NET_PORT_ATTR_PORT_OFFSET, actual.getValue("offset.landlock_net_port_attr.port"))
+        }
+
+        val spawnAttrSize = actual.getValue("size.posix_spawnattr_t")
+        assertTrue(spawnAttrSize <= Layouts.POSIX_SPAWNATTR_SIZE, "posix_spawnattr_t ($spawnAttrSize) exceeds buffer")
+        assertTrue(actual.getValue("align.posix_spawnattr_t") <= Layouts.OPAQUE_BUFFER_ALIGNMENT)
+
+        val fileActionsSize = actual.getValue("size.posix_spawn_file_actions_t")
+        assertTrue(fileActionsSize <= Layouts.POSIX_SPAWN_FILE_ACTIONS_SIZE, "posix_spawn_file_actions_t ($fileActionsSize) exceeds buffer")
+        assertTrue(actual.getValue("align.posix_spawn_file_actions_t") <= Layouts.OPAQUE_BUFFER_ALIGNMENT)
+
+        val sigsetSize = actual.getValue("size.sigset_t")
+        assertTrue(sigsetSize <= Layouts.SIGSET_SIZE, "sigset_t ($sigsetSize) exceeds buffer")
+        assertTrue(actual.getValue("align.sigset_t") <= Layouts.OPAQUE_BUFFER_ALIGNMENT)
     }
 
     private fun assertLandlockRulesetPrefix(actual: Map<String, Long>) {
@@ -128,5 +149,47 @@ class CAbiLayoutOracleTest {
         "offset.open_how.flags" to Layouts.OPEN_HOW_FLAGS_OFFSET,
         "offset.open_how.mode" to Layouts.OPEN_HOW_MODE_OFFSET,
         "offset.open_how.resolve" to Layouts.OPEN_HOW_RESOLVE_OFFSET,
+        "size.siginfo_t" to Layouts.SIGINFO_T_SIZE,
+        "align.siginfo_t" to Layouts.SIGINFO_T.byteAlignment(),
+        "offset.siginfo_t.si_signo" to Layouts.SIGINFO_T_SI_SIGNO_OFFSET,
+        "offset.siginfo_t.si_errno" to Layouts.SIGINFO_T_SI_ERRNO_OFFSET,
+        "offset.siginfo_t.si_code" to Layouts.SIGINFO_T_SI_CODE_OFFSET,
+        "offset.siginfo_t.si_pid" to Layouts.SIGINFO_T_SI_PID_OFFSET,
+        "offset.siginfo_t.si_uid" to Layouts.SIGINFO_T_SI_UID_OFFSET,
+        "offset.siginfo_t.si_status" to Layouts.SIGINFO_T_SI_STATUS_OFFSET,
+        "size.epoll_event" to Layouts.EPOLL_EVENT_SIZE,
+        "align.epoll_event" to Layouts.EPOLL_EVENT.byteAlignment(),
+        "offset.epoll_event.events" to Layouts.EPOLL_EVENT_EVENTS_OFFSET,
+        "offset.epoll_event.data" to Layouts.EPOLL_EVENT_DATA_OFFSET,
+        "const.POSIX_SPAWN_RESETIDS" to NativeConstants.POSIX_SPAWN_RESETIDS.toLong(),
+        "const.POSIX_SPAWN_SETPGROUP" to NativeConstants.POSIX_SPAWN_SETPGROUP.toLong(),
+        "const.POSIX_SPAWN_SETSIGDEF" to NativeConstants.POSIX_SPAWN_SETSIGDEF.toLong(),
+        "const.POSIX_SPAWN_SETSIGMASK" to NativeConstants.POSIX_SPAWN_SETSIGMASK.toLong(),
+        "const.POSIX_SPAWN_USEVFORK" to NativeConstants.POSIX_SPAWN_USEVFORK.toLong(),
+        "const.POSIX_SPAWN_SETSID" to NativeConstants.POSIX_SPAWN_SETSID.toLong(),
+        "const.EPOLL_CLOEXEC" to NativeConstants.EPOLL_CLOEXEC.toLong(),
+        "const.EPOLL_CTL_ADD" to NativeConstants.EPOLL_CTL_ADD.toLong(),
+        "const.EPOLL_CTL_DEL" to NativeConstants.EPOLL_CTL_DEL.toLong(),
+        "const.EPOLL_CTL_MOD" to NativeConstants.EPOLL_CTL_MOD.toLong(),
+        "const.EPOLLIN" to NativeConstants.EPOLLIN.toLong(),
+        "const.EPOLLOUT" to NativeConstants.EPOLLOUT.toLong(),
+        "const.EPOLLERR" to NativeConstants.EPOLLERR.toLong(),
+        "const.EPOLLHUP" to NativeConstants.EPOLLHUP.toLong(),
+        "const.EPOLLRDHUP" to NativeConstants.EPOLLRDHUP.toLong(),
+        "const.EPOLLONESHOT" to NativeConstants.EPOLLONESHOT.toLong(),
+        "const.P_PID" to NativeConstants.P_PID.toLong(),
+        "const.P_PGID" to NativeConstants.P_PGID.toLong(),
+        "const.P_PIDFD" to NativeConstants.P_PIDFD.toLong(),
+        "const.WEXITED" to NativeConstants.WEXITED.toLong(),
+        "const.WNOHANG" to NativeConstants.WNOHANG.toLong(),
+        "const.CLD_EXITED" to NativeConstants.CLD_EXITED.toLong(),
+        "const.CLD_KILLED" to NativeConstants.CLD_KILLED.toLong(),
+        "const.CLD_DUMPED" to NativeConstants.CLD_DUMPED.toLong(),
+        "const.SIGPIPE" to NativeConstants.SIGPIPE.toLong(),
+        "const.EPIPE" to NativeConstants.EPIPE.toLong(),
+        "const.ECHILD" to NativeConstants.ECHILD.toLong(),
+        "const.EEXIST" to NativeConstants.EEXIST.toLong(),
+        "const.EFD_NONBLOCK" to NativeConstants.EFD_NONBLOCK.toLong(),
+        "const.EFD_CLOEXEC" to NativeConstants.EFD_CLOEXEC.toLong(),
     )
 }

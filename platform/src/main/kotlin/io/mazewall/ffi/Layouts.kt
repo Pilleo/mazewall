@@ -1,5 +1,6 @@
 package io.mazewall.ffi
 
+import io.mazewall.platform.syscall.Arch
 import java.lang.foreign.Linker
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.StructLayout
@@ -257,4 +258,70 @@ internal object Layouts {
     val OPEN_HOW_MODE_OFFSET: Long = OPEN_HOW.byteOffset(MemoryLayout.PathElement.groupElement("mode"))
     val OPEN_HOW_RESOLVE_OFFSET: Long = OPEN_HOW.byteOffset(MemoryLayout.PathElement.groupElement("resolve"))
     const val OPEN_HOW_SIZE: Long = 24L
+
+    /**
+     * Corresponds to `struct landlock_net_port_attr` in `<linux/landlock.h>`.
+     */
+    val LANDLOCK_NET_PORT_ATTR: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("allowed_access"),
+        NATIVE_LONG.withName("port"),
+    )
+    val LANDLOCK_NET_PORT_ATTR_SIZE: Long = LANDLOCK_NET_PORT_ATTR.byteSize()
+    val LANDLOCK_NET_PORT_ATTR_ACCESS_OFFSET: Long =
+        LANDLOCK_NET_PORT_ATTR.byteOffset(MemoryLayout.PathElement.groupElement("allowed_access"))
+    val LANDLOCK_NET_PORT_ATTR_PORT_OFFSET: Long =
+        LANDLOCK_NET_PORT_ATTR.byteOffset(MemoryLayout.PathElement.groupElement("port"))
+
+    /**
+     * Corresponds to `siginfo_t` in `<signal.h>` (`_sifields._sigchld` prefix up to `si_status`).
+     */
+    val SIGINFO_T: StructLayout = MemoryLayout.structLayout(
+        NATIVE_INT.withName("si_signo"),
+        NATIVE_INT.withName("si_errno"),
+        NATIVE_INT.withName("si_code"),
+        MemoryLayout.paddingLayout(4),
+        NATIVE_INT.withName("si_pid"),
+        NATIVE_INT.withName("si_uid"),
+        NATIVE_INT.withName("si_status"),
+        MemoryLayout.paddingLayout(4),
+        MemoryLayout.sequenceLayout(12, NATIVE_LONG).withName("_pad"),
+    )
+    val SIGINFO_T_SIZE: Long = SIGINFO_T.byteSize()
+    val SIGINFO_T_SI_SIGNO_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_signo"))
+    val SIGINFO_T_SI_ERRNO_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_errno"))
+    val SIGINFO_T_SI_CODE_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_code"))
+    val SIGINFO_T_SI_PID_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_pid"))
+    val SIGINFO_T_SI_UID_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_uid"))
+    val SIGINFO_T_SI_STATUS_OFFSET: Long = SIGINFO_T.byteOffset(MemoryLayout.PathElement.groupElement("si_status"))
+
+    /**
+     * Architecture-specific `struct epoll_event` (`__attribute__((packed))` on x86_64 vs. 8-byte aligned on aarch64).
+     */
+    val EPOLL_EVENT_X86_64: StructLayout = MemoryLayout.structLayout(
+        NATIVE_INT.withByteAlignment(1).withName("events"),
+        NATIVE_LONG.withByteAlignment(1).withName("data"),
+    )
+    val EPOLL_EVENT_AARCH64: StructLayout = MemoryLayout.structLayout(
+        NATIVE_INT.withName("events"),
+        MemoryLayout.paddingLayout(4),
+        NATIVE_LONG.withName("data"),
+    )
+
+    fun epollEventLayoutFor(arch: Arch): StructLayout =
+        when (arch) {
+            Arch.AMD64 -> EPOLL_EVENT_X86_64
+            Arch.AARCH64 -> EPOLL_EVENT_AARCH64
+            else -> throw UnsupportedOperationException("epoll_event layout is unavailable for ${arch.name}")
+        }
+
+    val EPOLL_EVENT: StructLayout by lazy { epollEventLayoutFor(Arch.current()) }
+    val EPOLL_EVENT_SIZE: Long by lazy { EPOLL_EVENT.byteSize() }
+    val EPOLL_EVENT_EVENTS_OFFSET: Long by lazy { EPOLL_EVENT.byteOffset(MemoryLayout.PathElement.groupElement("events")) }
+    val EPOLL_EVENT_DATA_OFFSET: Long by lazy { EPOLL_EVENT.byteOffset(MemoryLayout.PathElement.groupElement("data")) }
+
+    // Oversized opaque buffer bounds for libc structs (verified <= in layout_oracle.c).
+    const val POSIX_SPAWNATTR_SIZE: Long = 512L
+    const val POSIX_SPAWN_FILE_ACTIONS_SIZE: Long = 256L
+    const val SIGSET_SIZE: Long = 128L
+    const val OPAQUE_BUFFER_ALIGNMENT: Long = 8L
 }

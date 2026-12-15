@@ -45,4 +45,7 @@ module io.mazewall.platform {
     exports io.mazewall.platform.seccomp.daemon to
         io.mazewall.enforcer,
         io.mazewall.profiler;
+    exports io.mazewall.platform.subprocess to
+        io.mazewall.enforcer,
+        io.mazewall.profiler;
 }

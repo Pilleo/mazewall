@@ -142,5 +142,48 @@ internal object NativeConstants {
 
     // POSIX signals
     const val SIGKILL = 9
+    const val SIGPIPE = 13
     const val SIGTERM = 15
+
+    // Additional errno constants
+    const val ECHILD = 10
+    const val EEXIST = 17
+    const val EPIPE = 32
+
+    // posix_spawn(3) attribute flags
+    const val POSIX_SPAWN_RESETIDS: Short = 0x01
+    const val POSIX_SPAWN_SETPGROUP: Short = 0x02
+    const val POSIX_SPAWN_SETSIGDEF: Short = 0x04
+    const val POSIX_SPAWN_SETSIGMASK: Short = 0x08
+    const val POSIX_SPAWN_USEVFORK: Short = 0x40
+    const val POSIX_SPAWN_SETSID: Short = 0x80
+
+    // epoll(7) constants
+    const val EPOLL_CLOEXEC = 0x80000
+    const val EPOLL_CTL_ADD = 1
+    const val EPOLL_CTL_DEL = 2
+    const val EPOLL_CTL_MOD = 3
+    const val EPOLLIN = 0x1
+    const val EPOLLOUT = 0x4
+    const val EPOLLERR = 0x8
+    const val EPOLLHUP = 0x10
+    const val EPOLLRDHUP = 0x2000
+    const val EPOLLONESHOT = 1 shl 30
+
+    // waitid(2) and siginfo_t constants
+    const val P_PID = 1
+    const val P_PGID = 2
+    const val P_PIDFD = 3
+    const val WNOHANG = 1
+    const val WEXITED = 4
+    const val CLD_EXITED = 1
+    const val CLD_KILLED = 2
+    const val CLD_DUMPED = 3
+
+    // eventfd(2) and close_range(2) constants
+    const val EFD_NONBLOCK = 0x800
+    const val EFD_CLOEXEC = 0x80000
+    const val CLOSE_RANGE_UNSHARE = 2
+    const val CLOSE_RANGE_CLOEXEC = 4
+    const val SYS_CLOSE_RANGE = 436L
 }

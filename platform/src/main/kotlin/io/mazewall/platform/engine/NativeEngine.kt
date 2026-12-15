@@ -34,6 +34,7 @@ internal interface NativeEngine {
     public val memory: NativeMemory
     public val raw: RawSyscallOperations
     public val bpf: NativeBpf get() = raw.asBpf()
+    public val subprocess: NativeSubprocess get() = UnsupportedNativeSubprocess
 }
 
 /**

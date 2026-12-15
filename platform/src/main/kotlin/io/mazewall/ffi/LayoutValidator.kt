@@ -99,7 +99,67 @@ internal object LayoutValidator {
             assertOffset("mode", 8)
             assertOffset("resolve", 16)
         }
+
+        validateSubprocessLayouts()
     }
+
+    private fun validateSubprocessLayouts() {
+        validateLayout(
+            Layouts.LANDLOCK_NET_PORT_ATTR,
+            expectedSize = LANDLOCK_NET_PORT_ATTR_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("allowed_access", OFFSET_ZERO)
+            assertOffset("port", LANDLOCK_NET_PORT_OFFSET)
+        }
+
+        validateLayout(
+            Layouts.SIGINFO_T,
+            expectedSize = SIGINFO_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("si_signo", OFFSET_ZERO)
+            assertOffset("si_errno", SIGINFO_ERRNO_OFFSET)
+            assertOffset("si_code", SIGINFO_CODE_OFFSET)
+            assertOffset("si_pid", SIGINFO_PID_OFFSET)
+            assertOffset("si_uid", SIGINFO_UID_OFFSET)
+            assertOffset("si_status", SIGINFO_STATUS_OFFSET)
+        }
+
+        validateLayout(
+            Layouts.EPOLL_EVENT_X86_64,
+            expectedSize = EPOLL_EVENT_X86_64_BYTES,
+            expectedAlignment = ALIGN_1,
+        ) {
+            assertOffset("events", OFFSET_ZERO)
+            assertOffset("data", EPOLL_EVENT_X86_64_DATA_OFFSET)
+        }
+
+        validateLayout(
+            Layouts.EPOLL_EVENT_AARCH64,
+            expectedSize = EPOLL_EVENT_AARCH64_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("events", OFFSET_ZERO)
+            assertOffset("data", EPOLL_EVENT_AARCH64_DATA_OFFSET)
+        }
+    }
+
+    private const val OFFSET_ZERO: Long = 0L
+    private const val ALIGN_1: Long = 1L
+    private const val ALIGN_8: Long = 8L
+    private const val LANDLOCK_NET_PORT_ATTR_BYTES: Long = 16L
+    private const val LANDLOCK_NET_PORT_OFFSET: Long = 8L
+    private const val SIGINFO_BYTES: Long = 128L
+    private const val SIGINFO_ERRNO_OFFSET: Long = 4L
+    private const val SIGINFO_CODE_OFFSET: Long = 8L
+    private const val SIGINFO_PID_OFFSET: Long = 16L
+    private const val SIGINFO_UID_OFFSET: Long = 20L
+    private const val SIGINFO_STATUS_OFFSET: Long = 24L
+    private const val EPOLL_EVENT_X86_64_BYTES: Long = 12L
+    private const val EPOLL_EVENT_X86_64_DATA_OFFSET: Long = 4L
+    private const val EPOLL_EVENT_AARCH64_BYTES: Long = 16L
+    private const val EPOLL_EVENT_AARCH64_DATA_OFFSET: Long = 8L
 
     internal fun validateLayout(
         layout: StructLayout,
