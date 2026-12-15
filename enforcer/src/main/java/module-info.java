@@ -4,6 +4,7 @@ module io.mazewall.enforcer {
     requires transitive kotlinx.serialization.core;
     requires transitive kotlinx.serialization.json;
     requires static kotlinx.coroutines.core;
+    requires static org.jetbrains.annotations;
     requires java.logging;
     requires java.management;
 

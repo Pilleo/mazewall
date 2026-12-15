@@ -129,6 +129,36 @@ internal fun isHostFdOpen(
     fdNum: Int,
 ): Boolean = engine.raw.fcntl(FileDescriptor.generic(fdNum), NativeConstants.F_GETFD, 0L).isSuccess()
 
+/** Probes whether [fdNum] is currently open in this process without `FD_CLOEXEC`. */
+internal fun isFdMissingCloseOnExec(
+    engine: NativeEngine,
+    fdNum: Int,
+): Boolean {
+    val res = engine.raw.fcntl(FileDescriptor.generic(fdNum), NativeConstants.F_GETFD, 0L)
+    return res is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success &&
+        (res.value and NativeConstants.FD_CLOEXEC.toLong()) == 0L
+}
+
+/** Duplicates [hostFd] into an owned descriptor with `FD_CLOEXEC` at slot `>= MIN_SAFE_CHILD_FD`. */
+internal fun duplicateHostFdToSafeSlot(
+    engine: NativeEngine,
+    hostFd: Int,
+): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
+    engine.raw
+        .fcntl(FileDescriptor.generic(hostFd), NativeConstants.F_DUPFD_CLOEXEC, MIN_SAFE_CHILD_FD.toLong())
+        .getFdOrThrow("fcntl($hostFd, F_DUPFD_CLOEXEC)", FileDescriptorRole.Generic)
+
+/** Marks a parent pipe end `O_NONBLOCK` for Loom-safe `epoll` I/O. */
+internal fun configureNonBlockingPipeFd(
+    engine: NativeEngine,
+    pipeFd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,
+) {
+    val flags = engine.raw.fcntl(pipeFd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
+    engine.raw
+        .fcntl(pipeFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK)
+        .getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+}
+
 /**
  * Configures `posix_spawnattr_t` for a sandboxed subprocess:
  * - puts child in its own process group (`pgroup = 0`)
@@ -159,6 +189,15 @@ internal fun configureDefaultSpawnAttr(
     subprocess.posixSpawnAttrSetSigdefault(attr, sigdefault).getOrThrow("posix_spawnattr_setsigdefault")
 }
 
+/** Parameters for launching one child via [SubprocessSpawnHelper]. */
+internal data class SubprocessSpawnRequest(
+    val engine: NativeEngine,
+    val executablePath: String,
+    val argvStrings: List<String>,
+    val envpStrings: List<String>,
+    val fileActionsPlan: SubprocessFileActionsPlan,
+)
+
 /** Thread-confined native `posix_spawn` invocation helper. */
 internal object SubprocessSpawnHelper {
     private const val PID_BYTES = 4L
@@ -169,8 +208,17 @@ internal object SubprocessSpawnHelper {
         argvStrings: List<String>,
         envpStrings: List<String>,
         fileActionsPlan: SubprocessFileActionsPlan,
+    ): Int =
+        spawn(
+            SubprocessSpawnRequest(engine, executablePath, argvStrings, envpStrings, fileActionsPlan),
+        )
+
+    fun spawn(
+        request: SubprocessSpawnRequest,
+        beforeSpawn: () -> Unit = {},
     ): Int {
-        require(argvStrings.isNotEmpty()) { "argvStrings must include argv[0]" }
+        require(request.argvStrings.isNotEmpty()) { "argvStrings must include argv[0]" }
+        val engine = request.engine
         NativeArena.ofConfined().use { arena ->
             val subprocess = engine.subprocess
             val attr = arena.allocate(Layouts.POSIX_SPAWNATTR_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
@@ -184,20 +232,22 @@ internal object SubprocessSpawnHelper {
 
                 subprocess.posixSpawnFileActionsInit(actions).getOrThrow("posix_spawn_file_actions_init")
                 actionsInitialized = true
-                fileActionsPlan.applyTo(engine, arena, actions)
+                request.fileActionsPlan.applyTo(engine, arena, actions)
 
                 val pidOut = arena.allocate(PID_BYTES, PID_BYTES)
-                val pathSeg = arena.allocateFrom(executablePath)
-                val argvSegs = argvStrings.map(arena::allocateFrom)
-                val envpSegs = envpStrings.map(arena::allocateFrom)
+                val pathSeg = arena.allocateFrom(request.executablePath)
+                val argvSegs = request.argvStrings.map(arena::allocateFrom)
+                val envpSegs = request.envpStrings.map(arena::allocateFrom)
                 val argvPtrs = arena.allocatePointerArray(argvSegs)
                 val envpPtrs = arena.allocatePointerArray(envpSegs)
+
+                beforeSpawn()
 
                 when (val result = subprocess.posixSpawn(pidOut, pathSeg, actions, attr, argvPtrs, envpPtrs)) {
                     is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> return pidOut.readInt(0L)
                     is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> {
                         val symbol = ErrnoMapping.getSymbolicName(result.errno)?.let { " ($it)" }.orEmpty()
-                        throw IOException("posix_spawn($executablePath) failed with errno=${result.errno}$symbol")
+                        throw IOException("posix_spawn(${request.executablePath}) failed with errno=${result.errno}$symbol")
                     }
                 }
             } finally {

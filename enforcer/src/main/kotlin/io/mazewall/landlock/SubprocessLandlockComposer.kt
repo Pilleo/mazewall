@@ -1,0 +1,384 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.landlock
+
+import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.ProcAccess
+import io.mazewall.enforcer.api.ProcessDegradedPolicy
+import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.enforcer.api.ProcessSandboxSpec
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.LandlockNetPortAttrSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.openPath
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.subprocess.ElfLinkage
+import io.mazewall.platform.syscall.NativeArg
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.util.logging.Logger
+
+internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
+    data object Skipped : SubprocessLandlockRuleset {
+        override fun close() = Unit
+    }
+
+    class Prepared internal constructor(
+        internal val ruleset: LandlockRuleset<RulesetState.Building>,
+        internal val abi: Int,
+        internal val netRestricted: Boolean,
+        internal val ipcScoped: Boolean,
+    ) : SubprocessLandlockRuleset {
+        fun enforce(): LandlockApplyResult =
+            when (val outcome = Landlock.tryEnforceRuleset(ruleset, processWide = false)) {
+                is LandlockRestrictOutcome.Ok -> LandlockApplyResult.Applied
+                is LandlockRestrictOutcome.Err ->
+                    Landlock.classifyLandlockErrno(
+                        op = "landlock_restrict_self",
+                        errno = outcome.errno,
+                        fallback = Platform.FallbackBehavior.FAIL,
+                    )
+            }
+
+        override fun close() {
+            if (ruleset.fd.isLiveForIo()) {
+                ruleset.fd.close(ruleset.native.fileSystem)
+            }
+        }
+    }
+}
+
+/**
+ * Discovers system TLS CA trust roots and resolves symlink target ancestors so
+ * Landlock `O_NOFOLLOW` rules cover both `/etc/ssl/certs` and RPM `/etc/pki/ca-trust` layouts.
+ */
+internal object SystemTlsCertDiscovery {
+    private const val MAX_CERT_WALK_DEPTH = 2
+
+    private val DEFAULT_CERT_ROOTS: List<Path> =
+        listOf(
+            "/etc/ssl/certs",
+            "/etc/ca-certificates",
+            "/usr/share/ca-certificates",
+            "/etc/pki/tls/certs",
+            "/etc/pki/ca-trust",
+        ).map(Path::of)
+
+    internal fun discoverTrustPaths(roots: List<Path> = DEFAULT_CERT_ROOTS): Set<Path> {
+        val discovered = LinkedHashSet<Path>()
+        for (root in roots) {
+            if (!Files.exists(root)) continue
+            val realRoot = root.toRealPath()
+            discovered.add(realRoot)
+            collectSymlinkTargetRoots(root, discovered)
+        }
+        check(discovered.isNotEmpty()) {
+            "No system TLS CA trust roots were found under: ${roots.joinToString()}"
+        }
+        return discovered
+    }
+
+    private fun collectSymlinkTargetRoots(
+        root: Path,
+        discovered: MutableSet<Path>,
+    ) {
+        if (!Files.isDirectory(root)) return
+        Files.walk(root, MAX_CERT_WALK_DEPTH).use { entries ->
+            val iterator = entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (!Files.isSymbolicLink(entry)) continue
+                resolveSymlinkTargetRoot(entry)?.let(discovered::add)
+            }
+        }
+    }
+
+    private fun resolveSymlinkTargetRoot(link: Path): Path? =
+        try {
+            val resolved = link.toRealPath()
+            if (Files.isDirectory(resolved)) resolved else resolved.parent?.toRealPath()
+        } catch (_: IOException) {
+            null
+        }
+}
+
+/**
+ * Builds per-subprocess Landlock rulesets with single-binary `PT_INTERP` pinning,
+ * `ProcAccess`, ABI-negotiated L4 TCP port scoping, and ABI v6 signal/abstract-UNIX scoping.
+ */
+internal object SubprocessLandlockComposer {
+    private const val ABI_MIN_LANDLOCK = 1
+    private const val ABI_REFER = 2
+    private const val ABI_TRUNCATE = 3
+    private const val ABI_NET = 4
+    private const val ABI_IPC_SCOPING = 6
+
+    private val SYSTEM_LIB_DIRS = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
+    private val LD_SO_CACHE = Path.of("/etc/ld.so.cache")
+    private val SAFE_CHAR_DEVICES = listOf("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random").map(Path::of)
+    private val PROC_SYSINFO_FILES = listOf("/proc/cpuinfo", "/proc/meminfo").map(Path::of)
+
+    private val logger = Logger.getLogger(SubprocessLandlockComposer::class.java.name)
+
+    fun prepare(
+        spec: ProcessSandboxSpec,
+        executableLinkages: Map<Path, ElfLinkage>,
+        abi: Int,
+        native: NativeEngine,
+    ): SubprocessLandlockRuleset {
+        if (abi < ABI_MIN_LANDLOCK) {
+            return handleMissingLandlock(spec.degradedPolicy)
+        }
+        val netPorts = resolveAllowedTcpPorts(spec.networkPolicy, abi, spec.degradedPolicy)
+        val accessFs = Landlock.getFullAccessMask(abi)
+        val accessNet = netAccessMask(netPorts)
+        val ipcScope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS_AND_ABSTRACT_UNIX else LandlockIpcScope.NONE
+        val pathGrants = collectPathGrants(spec, executableLinkages, abi)
+
+        return NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val ruleset = createBuildingRuleset(accessFs, accessNet, abi, ipcScope, native)
+                ResourceRetirement.runWithRollback(
+                    action = {
+                        addPathGrants(ruleset, pathGrants)
+                        addNetPortGrants(ruleset, netPorts)
+                        SubprocessLandlockRuleset.Prepared(
+                            ruleset = ruleset,
+                            abi = abi,
+                            netRestricted = netPorts != null,
+                            ipcScoped = ipcScope != LandlockIpcScope.NONE,
+                        )
+                    },
+                    rollback = { ruleset.fd.close(native.fileSystem) },
+                )
+            }
+        }
+    }
+
+    private fun handleMissingLandlock(degradedPolicy: ProcessDegradedPolicy): SubprocessLandlockRuleset {
+        val message = "Landlock LSM is unavailable on this kernel (ABI < $ABI_MIN_LANDLOCK)"
+        return when (degradedPolicy) {
+            ProcessDegradedPolicy.STRICT -> throw UnsupportedKernelFeatureException(message)
+            ProcessDegradedPolicy.BEST_EFFORT_LINUX -> {
+                logger.warning("$message; continuing with Seccomp-BPF only under BEST_EFFORT_LINUX")
+                SubprocessLandlockRuleset.Skipped
+            }
+        }
+    }
+
+    private fun resolveAllowedTcpPorts(
+        networkPolicy: ProcessNetworkPolicy,
+        abi: Int,
+        degradedPolicy: ProcessDegradedPolicy,
+    ): Set<Int>? {
+        if (networkPolicy !is ProcessNetworkPolicy.AllowTcpConnect) return null
+        if (abi >= ABI_NET) return networkPolicy.ports
+        val message = "AllowTcpConnect requires Landlock ABI v$ABI_NET+ (Linux 6.7+); current ABI is v$abi"
+        when (degradedPolicy) {
+            ProcessDegradedPolicy.STRICT -> throw UnsupportedKernelFeatureException(message)
+            ProcessDegradedPolicy.BEST_EFFORT_LINUX ->
+                logger.warning("$message; omitting TCP port filtering under BEST_EFFORT_LINUX")
+        }
+        return null
+    }
+
+    private fun netAccessMask(netPorts: Set<Int>?): Long =
+        if (netPorts == null) {
+            0L
+        } else {
+            Landlock.LANDLOCK_ACCESS_NET_BIND_TCP or Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP
+        }
+
+    context(arena: NativeArena)
+    private fun createBuildingRuleset(
+        accessFs: Long,
+        accessNet: Long,
+        abi: Int,
+        ipcScope: LandlockIpcScope,
+        native: NativeEngine,
+    ): LandlockRuleset<RulesetState.Building> =
+        when (val created = Landlock.tryCreateRuleset(accessFs, accessNet, abi, native, ipcScope)) {
+            is LandlockFdOutcome.Ok -> LandlockRuleset(created.fd, native)
+            is LandlockFdOutcome.Err ->
+                error("landlock_create_ruleset failed for subprocess with errno=${created.errno}")
+        }
+
+    private fun collectPathGrants(
+        spec: ProcessSandboxSpec,
+        executableLinkages: Map<Path, ElfLinkage>,
+        abi: Int,
+    ): Map<Path, Long> {
+        val grants = LinkedHashMap<Path, Long>()
+        addExecutableGrants(spec, executableLinkages, grants)
+        if (spec.includeSystemLibraries) {
+            addSystemLibraryGrants(grants)
+        }
+        addCharDeviceGrants(abi, grants)
+        addProcGrants(spec.procAccess, grants)
+        addReadOnlyGrants(spec.readOnlyPaths, grants)
+        addReadWriteGrants(spec.readWritePaths, abi, grants)
+        return grants
+    }
+
+    private fun addExecutableGrants(
+        spec: ProcessSandboxSpec,
+        executableLinkages: Map<Path, ElfLinkage>,
+        grants: MutableMap<Path, Long>,
+    ) {
+        val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+        executableLinkages.forEach { (resolvedExec, linkage) ->
+            mergeGrant(grants, resolvedExec, execAccess)
+            if (spec.includeSystemLibraries && linkage is ElfLinkage.Dynamic) {
+                mergeGrant(grants, linkage.resolvedInterpreter, execAccess)
+            }
+        }
+    }
+
+    private fun addSystemLibraryGrants(grants: MutableMap<Path, Long>) {
+        val libDirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
+        SYSTEM_LIB_DIRS.forEach { dir ->
+            if (Files.exists(dir)) {
+                mergeGrant(grants, dir.toRealPath(), libDirAccess)
+            }
+        }
+        if (Files.exists(LD_SO_CACHE)) {
+            mergeGrant(grants, LD_SO_CACHE.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
+        }
+    }
+
+    private fun addCharDeviceGrants(
+        abi: Int,
+        grants: MutableMap<Path, Long>,
+    ) {
+        val access =
+            Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
+                if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
+        SAFE_CHAR_DEVICES.forEach { dev ->
+            if (Files.exists(dev)) {
+                mergeGrant(grants, dev.toRealPath(), access)
+            }
+        }
+    }
+
+    private fun addProcGrants(
+        procAccess: ProcAccess,
+        grants: MutableMap<Path, Long>,
+    ) {
+        when (procAccess) {
+            ProcAccess.NONE -> Unit
+            ProcAccess.BASIC_SYSINFO ->
+                PROC_SYSINFO_FILES.forEach { file ->
+                    if (Files.exists(file)) {
+                        mergeGrant(grants, file, Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
+                    }
+                }
+        }
+    }
+
+    private fun addReadOnlyGrants(
+        paths: Set<Path>,
+        grants: MutableMap<Path, Long>,
+    ) {
+        val dirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
+        paths.forEach { raw ->
+            val resolved = raw.toRealPath()
+            val access = if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) dirAccess else Landlock.LANDLOCK_ACCESS_FS_READ_FILE
+            mergeGrant(grants, resolved, access)
+        }
+    }
+
+    private fun addReadWriteGrants(
+        paths: Set<Path>,
+        abi: Int,
+        grants: MutableMap<Path, Long>,
+    ) {
+        val fileRw =
+            Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
+                if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
+        val dirRw =
+            fileRw or
+                Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
+                Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
+                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_FIFO or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM or
+                if (abi >= ABI_REFER) Landlock.LANDLOCK_ACCESS_FS_REFER else 0L
+
+        paths.forEach { raw ->
+            if (Files.exists(raw)) {
+                val resolved = raw.toRealPath()
+                val access = if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) dirRw else fileRw
+                mergeGrant(grants, resolved, access)
+            } else {
+                val parent = raw.parent?.takeIf { Files.exists(it) }?.toRealPath()
+                    ?: error("Read-write path and parent directory do not exist: $raw")
+                mergeGrant(grants, parent, dirRw)
+            }
+        }
+    }
+
+    private fun mergeGrant(
+        grants: MutableMap<Path, Long>,
+        path: Path,
+        access: Long,
+    ) {
+        grants[path] = (grants[path] ?: 0L) or access
+    }
+
+    context(arena: NativeArena)
+    private fun addPathGrants(
+        ruleset: LandlockRuleset<RulesetState.Building>,
+        grants: Map<Path, Long>,
+    ) {
+        val openFlags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
+        grants.forEach { (path, access) ->
+            val opened = openPath(path.toString(), openFlags, ruleset.native)
+            val pathFd = opened.getFdOrThrow("open Landlock path $path", FileDescriptorRole.OPath)
+            pathFd.use(ruleset.native.fileSystem) { fd ->
+                when (val added = Landlock.addRuleToRuleset(ruleset, fd, access)) {
+                    is Landlock.AddRuleResult.Success -> Unit
+                    is Landlock.AddRuleResult.Error ->
+                        error("landlock_add_rule failed for $path (access=$access) with errno=${added.errno}")
+                }
+            }
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun addNetPortGrants(
+        ruleset: LandlockRuleset<RulesetState.Building>,
+        netPorts: Set<Int>?,
+    ) {
+        if (netPorts == null) return
+        netPorts.sorted().forEach { port ->
+            val portAttr = LandlockNetPortAttrSegment.allocate()
+            portAttr.setAllowedAccess(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP)
+            portAttr.setPort(port.toLong())
+            val res =
+                ruleset.native.raw.syscall(
+                    NativeConstants.LANDLOCK_ADD_RULE_NR,
+                    NativeArg.FdArg(ruleset.fd),
+                    NativeArg.LongArg(NativeConstants.LANDLOCK_RULE_NET_PORT.toLong()),
+                    NativeArg.MemoryArg(portAttr.managed),
+                    NativeArg.IntArg(0),
+                )
+            if (res is LinuxNative.SyscallResult.Error) {
+                error("landlock_add_rule(NET_PORT=$port) failed with errno=${res.errno}")
+            }
+        }
+    }
+}

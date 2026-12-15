@@ -221,6 +221,7 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
 
 dependencies {
     api(project(":platform"))
+    compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.kotlinxCoroutines)
     api(libs.kotlinxSerialization)
     testImplementation(project(":test-support:shared"))

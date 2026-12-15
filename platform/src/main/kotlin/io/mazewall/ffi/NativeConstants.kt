@@ -16,6 +16,7 @@ internal object NativeConstants {
     const val LANDLOCK_ADD_RULE_NR = 445L
     const val LANDLOCK_RESTRICT_SELF_NR = 446L
     const val LANDLOCK_RULE_PATH_BENEATH = 1
+    const val LANDLOCK_RULE_NET_PORT = 2
     const val LANDLOCK_CREATE_RULESET_VERSION = (1L shl 0)
 
     // prctl options
@@ -97,6 +98,11 @@ internal object NativeConstants {
     const val O_CLOEXEC = 0x00080000
     const val O_NOFOLLOW = 0x00020000
     const val O_RDONLY = 0
+    const val O_WRONLY = 1
+    const val O_CREAT = 0x40
+    const val O_TRUNC = 0x200
+    const val O_APPEND = 0x400
+    const val DEFAULT_FILE_CREATE_MODE = 438 // 0666 octal
     const val O_DIRECTORY = 0x00010000
 
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */
@@ -138,7 +144,20 @@ internal object NativeConstants {
     const val USER_REGS_X86_64_ORIG_RAX = 120L
 
     // Socket options
+    const val AF_UNIX = 1
+    const val AF_INET = 2
+    const val AF_INET6 = 10
+    const val AF_NETLINK = 16
+    const val SOCK_STREAM = 1
+    const val SOCK_DGRAM = 2
+    const val SOCK_RAW = 3
+    const val SOCK_NONBLOCK = 0x800
     const val SOCK_CLOEXEC = 0x00080000
+    const val IPPROTO_TCP = 6
+
+    // Scheduler / priority / clone flags
+    const val PRIO_PROCESS = 0
+    const val CLONE_NEW_MASK = 0x7E020000
 
     // POSIX signals
     const val SIGKILL = 9

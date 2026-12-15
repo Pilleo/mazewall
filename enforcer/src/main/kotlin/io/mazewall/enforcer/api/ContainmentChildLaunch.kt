@@ -30,7 +30,7 @@ public object ContainmentChildLaunch {
         child: String,
         start: () -> Process,
     ): Process =
-        synchronized(ContainmentStateRegistry.processInstallationLock) {
+        ContainmentStateRegistry.withProcessReadLock {
             requireUnfiltered(child)
             start()
         }

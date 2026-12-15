@@ -71,7 +71,6 @@ import java.util.logging.Logger
  */
 public object ContainedExecutors {
     private val logger = Logger.getLogger(ContainedExecutors::class.java.name)
-    private val processLock = ContainmentStateRegistry.processInstallationLock
 
     init {
         // Pre-load exception-related classes to avoid NoClassDefFoundError when classloading under active seccomp
@@ -181,7 +180,7 @@ public object ContainedExecutors {
      */
     public fun installOnProcess(vararg policies: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): io.mazewall.enforcer.api.InstallationReceipt {
         val combined = acceptedProcessDefinition(policies.map { it.definition })
-        return synchronized(processLock) { installInternal(true, combined) }
+        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, combined) }
     }
 
     internal fun installOnProcess(
@@ -189,7 +188,7 @@ public object ContainedExecutors {
         environment: InstallationEnvironment,
     ): InstallationReceipt {
         policy.claimProcessScope()
-        return synchronized(processLock) { installInternal(true, policy, environment = environment) }
+        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, policy, environment = environment) }
     }
 
     /**
@@ -220,7 +219,7 @@ public object ContainedExecutors {
         check(!combined.enforceLandlock || environment.platform.capabilities.matrix.landlockTsyncSupported) {
             "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
         }
-        val receipt = synchronized(processLock) {
+        val receipt = ContainmentStateRegistry.withProcessWriteLock {
             check(ipcScope == LandlockIpcScope.NONE || ContainmentStateRegistry.processState.landlockPolicy == null) {
                 "Dedicated process signal scoping requires a fresh Landlock installation"
             }
@@ -520,7 +519,7 @@ public object ContainedExecutors {
             )
         }
 
-        synchronized(processLock) {
+        ContainmentStateRegistry.withProcessWriteLock {
             val state = installationState(processWide)
             val session =
                 when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {
@@ -593,7 +592,7 @@ public object ContainedExecutors {
     ): LandlockStep {
         if (!policy.enforceLandlock) return LandlockStep.Unchanged
 
-        synchronized(processLock) {
+        ContainmentStateRegistry.withProcessWriteLock {
             val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
             val landlockPolicy = state.landlockPolicy
 
