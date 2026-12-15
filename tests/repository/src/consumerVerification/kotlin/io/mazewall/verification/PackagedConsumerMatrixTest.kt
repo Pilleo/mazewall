@@ -95,12 +95,16 @@ internal fun packagedConsumerArguments(
         addAll(
             listOf(
                 ":java-api:clean",
+                ":java-jpms:clean",
                 ":kotlin-api:clean",
                 ":java-api:consumerEnvironment",
                 ":java-api:run",
                 ":java-api:verifyCallableEntry",
                 ":java-api:verifyScopeBoundaries",
                 ":java-api:verifyRejectedApi",
+                ":java-jpms:consumerEnvironment",
+                ":java-jpms:verifyJpmsEncapsulation",
+                ":java-jpms:runJpmsEnforcer",
                 ":kotlin-api:consumerEnvironment",
                 ":kotlin-api:run",
                 ":kotlin-api:verifyRejectedApi",

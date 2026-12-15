@@ -39,6 +39,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Algebraic policy composition (`Semigroup`/`Monoid`)** — Explore formalizing policy combination laws (`issue-012` at `archive/pre-doc-prune`).
 - **Phantom types for sandboxed thread-pool constraints** — Compile-time separation of thread containment tokens (`issue-028` at `archive/pre-doc-prune`).
 - **Context parameters for memory & engine scopes** — Re-evaluate once Kotlin `-Xcontext-parameters` stabilizes without hurting Java 22 interop (`issue-071` at `archive/pre-doc-prune`).
+- **Modular experimental artifacts & JPMS split (needs dedicated deeper investigation before releasing)** — Currently `@MazewallExperimental` enforces a compile-time error in Kotlin (`@RequiresOptIn(ERROR)`) while `@ApiStatus.Experimental` only emits IDE/static-analysis warnings in Java (`javac` compiles calls without failing). Investigate splitting experimental surfaces (e.g., subprocess launcher, managed workers, stacktrace supervision) into granular experimental modules/artifacts (with clean JPMS boundaries) so releases can be atomic, users pull only what they need without carrying unrelated internals, and experimental opt-in is enforced cleanly across **all** JVM languages (`Java`, `Kotlin`, etc.) without adding excessive maintenance overhead.
 
 ## Deferred Tooling, Static Analysis & Architecture Visualization
 

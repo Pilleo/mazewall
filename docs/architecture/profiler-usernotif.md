@@ -33,6 +33,8 @@ last_verified: 2026-12-15
 
 `profiler/hotspot-agentless/` implements the canonical out-of-process collector (Track 4.1, Go + eBPF) distinct from JVM `BobYamlExporter`:
 
+- **Collection philosophy (Kubescape SBoB accumulation):** `hotspot-agentless` is not designed to guarantee 100% single-run syscall capture; its primary goal is integration with Kubescape to accumulate a complete SBoB incrementally over cluster lifetime, with future work prioritizing capturing **rarer calls and stacktraces** over time.
+
 - **Upstream disposition (`local-only`)**: Both external upstream submissions opened during agentless profiler development are closed and archived:
   - `kubescape/storage#455`: closed `not planned`.
   - `golang/vulndb#6827`: closed as `superseded`.

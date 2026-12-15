@@ -21,7 +21,8 @@ def probes = [
     CachedFactory: ['rejected-api', 'UNRESOLVED_REFERENCE', 'newCachedThreadPool'],
     ExecutorType: ['rejected-api', 'UNRESOLVED_REFERENCE', 'ContainedExecutor'],
     ProcessFilesystem: ['scope', 'UNRESOLVED_REFERENCE', 'allowFsRead'],
-    WorkerAsProcess: ['scope', 'ARGUMENT_TYPE_MISMATCH', 'ProcessWideSafe']
+    WorkerAsProcess: ['scope', 'ARGUMENT_TYPE_MISMATCH', 'ProcessWideSafe'],
+    ExperimentalSubprocessWithoutOptIn: ['rejected-api', 'OPT_IN_USAGE_ERROR', 'MazewallProcess']
 ]
 probes.each { name, expected ->
     tasks.register("verify${name}", JavaExec) {

@@ -17,7 +17,7 @@ plugins {
 }
 
 rootProject.name = 'mazewall-packaged-consumers'
-include 'java-api', 'kotlin-api'
+include 'java-api', 'java-jpms', 'kotlin-api'
 if (providers.gradleProperty('includeProfilerApi').getOrElse('false').toBoolean()) {
     include 'profiler-api'
 }

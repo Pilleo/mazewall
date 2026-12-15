@@ -42,3 +42,13 @@ tasks.register<JavaExec>("runWorkspaceExample") {
     mainClass.set("demo.WorkspaceExample")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
+
+tasks.register<JavaExec>("runSubprocessWedgeExample") {
+    group = "application"
+    description = "Confine an external OS binary with MazewallProcess without CLONE_NEWUSER."
+    dependsOn(tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
+    mainClass.set("demo.SubprocessWedgeExample")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}

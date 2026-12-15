@@ -13,6 +13,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | What the operation needs | Use |
 |---|---|
 | A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare a domain with the required policy and limits, then invoke it through `Mazewall.callContained`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
+| You need to run an untrusted or external native CLI binary / `stdio` tool (without `CLONE_NEWUSER`) with restricted filesystem, `/proc`, environment, and L4 TCP ports. | Use [`MazewallProcess`](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) (`@MazewallExperimental`). Confines the child on an unrestricted ephemeral spawner without contaminating host threads; mutually exclusive with Tier 1 `NO_EXEC_HOTSPOT`. |
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 
@@ -55,6 +56,59 @@ already-running child processes, and open descriptors in place. See the
 [threat model](docs/architecture/security-model.md). Inside Kubernetes or hardened
 container runtimes, `RuntimeDefault` may block nested `seccomp`/`landlock_*` setup;
 use an explicit `Localhost` seccomp profile permitting them (see [threat model](docs/architecture/security-model.md)).
+
+## Quickstart: Confine an external subprocess (`MazewallProcess`, experimental)
+
+Confine an external OS binary under Landlock (filesystem + TCP port rules),
+a Seccomp denylist, and a scrubbed environment, even inside unprivileged containers
+where `CLONE_NEWUSER` is disabled. Enable native access with
+`--enable-native-access=ALL-UNNAMED` (classpath) or
+`--enable-native-access=io.mazewall.platform` (`--module-path`).
+
+```java
+import io.mazewall.enforcer.api.MazewallProcess;
+import io.mazewall.enforcer.api.ProcAccess;
+import io.mazewall.enforcer.api.ProcessNetworkPolicy;
+import java.nio.file.Path;
+import java.time.Duration;
+
+var process = MazewallProcess.builder(Path.of("/bin/cat"), "/work/input.txt")
+    .allowReadOnly(Path.of("/work"))
+    .networkPolicy(ProcessNetworkPolicy.denyAll())
+    .procAccess(ProcAccess.NONE)
+    .start();
+int exitCode = process.runAndWait(Duration.ofSeconds(5));
+```
+
+In Kotlin, opt in explicitly with `@OptIn(MazewallExperimental::class)`:
+
+```kotlin
+@OptIn(MazewallExperimental::class)
+fun runTool(workspace: Path): Int {
+    val process = MazewallProcess.builder(Path.of("/bin/cat"), "$workspace/input.txt")
+        .allowReadOnly(workspace)
+        .networkPolicy(ProcessNetworkPolicy.DenyAll)
+        .procAccess(ProcAccess.NONE)
+        .start()
+    return process.runAndWait(Duration.ofSeconds(5))
+}
+```
+
+Try it end-to-end with:
+
+```bash
+./gradlew :demos:cli-demo:runSubprocessWedgeExample --console=plain
+```
+
+### Explicit v1 limitations of `MazewallProcess`
+
+| Boundary / Constraint | Current behavior |
+|---|---|
+| **Tier 1 `NO_EXEC_HOTSPOT` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
+| **No `prlimit64` / `setrlimit` resource quotas** | Linux `rlimits` share/affect same-UID state (`RLIMIT_NPROC`) or break runtimes (`RLIMIT_AS`); use outer container/VM limits or delegated cgroup v2. |
+| **L4 port rules only (no L7 SSRF filtering)** | `AllowTcpConnect(ports)` filters TCP ports on Landlock ABI v4+ (Linux 6.7+) and blocks UDP DNS. It does not inspect hostnames or IPs (localhost/IMDS); pair `DenyAll` or an external egress proxy for L7 control. |
+| **Linux / glibc / static `PT_INTERP` bounds** | Linux `x86_64` qualified; `STRICT` requires `glibc >= 2.34` (`posix_spawn_file_actions_addclosefrom_np`) and outer container profiles allowing `close_range`. `#!` shebang scripts are rejected. |
+| **Threat scope (OS vs. application layer)** | Enforces OS syscall/VFS blast-radius bounds, not prompt injection, RAG/cache leaks, or authorized API misuse. See [AI agent threat coverage](docs/internals/research/ai-agent-threat-coverage-and-strategy.md). |
 
 ## Quickstart: Profile a workload in tests
 
@@ -319,7 +373,7 @@ mazewall combines two Linux kernel features with different histories and deploym
 
 The difference: Docker applies these at the *container* (process) level. mazewall applies them at the *thread* (executor) level, from inside the JVM, without root privileges and without a native C dependency.
 
-Implementation uses the JDK **Foreign Function & Memory API** (JDK 22+) to make the `prctl`/`seccomp` syscalls directly from Kotlin.
+Implementation uses the JDK **Foreign Function & Memory API** (JDK 25) to make the `prctl`/`seccomp` syscalls directly from Kotlin.
 
 Elasticsearch pioneered a process-wide variant of this pattern in the JVM since 2015 (originally configured via `bootstrap.system_call_filter`, now a mandatory, non-configurable startup check). mazewall brings that approach to per-thread granularity, composable with standard Java executor infrastructure.
 
