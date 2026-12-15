@@ -30,7 +30,7 @@ tasks.register("test") {
 tasks.register("integrationTest") {
     group = "verification"
     description = "Runs process-portal integration tests"
-    dependsOn(":portals:runtime:integrationTest")
+    dependsOn(":portals:runtime:integrationTest", ":portals:worker:integrationTest")
 }
 
 tasks.named("build") {

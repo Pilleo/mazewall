@@ -585,6 +585,15 @@ tasks.register<Delete>("cleanAllTestResults") {
 
 if (findProject(":platform") != null && findProject(":enforcer") != null) {
     val rootKernelLane = resolveKernelLane()
+    val kernelExecIncludes =
+        buildList {
+            add("integrationTest.exec")
+            add("freshJvmTest.exec")
+            add("rootfulContainerTest.exec")
+            if (rootKernelLane != "BASELINE") {
+                add("confinedIntegrationTest.exec")
+            }
+        }
     val platformMainClasses =
         files(
             fileTree(layout.projectDirectory.dir("platform/build/classes/kotlin/main")),
@@ -598,16 +607,22 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
     val platformCombinedExec =
         files(
             fileTree(layout.projectDirectory.dir("platform/build/jacoco")) {
-                include("test.exec", "integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
-            },
-            fileTree(layout.projectDirectory.dir("platform/build/jacoco/unit-children")) {
-                include("*.exec")
+                include(listOf("test.exec") + kernelExecIncludes)
             },
             fileTree(layout.projectDirectory.dir("enforcer/build/jacoco")) {
-                include("test.exec", "integrationTest.exec", "freshJvmTest.exec", "confinedIntegrationTest.exec", "rootfulContainerTest.exec")
+                include(listOf("test.exec") + kernelExecIncludes)
             },
             fileTree(layout.projectDirectory.dir("enforcer/build/jacoco/unit-children")) {
                 include("*.exec")
+            },
+        )
+    val platformKernelExec =
+        files(
+            fileTree(layout.projectDirectory.dir("platform/build/jacoco")) {
+                include(listOf("test.exec") + kernelExecIncludes)
+            },
+            fileTree(layout.projectDirectory.dir("enforcer/build/jacoco")) {
+                include(kernelExecIncludes)
             },
         )
     val jacocoPlatformCombinedReport =
@@ -631,15 +646,35 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
             classDirectories.setFrom(platformMainClasses)
             executionData.setFrom(platformCombinedExec)
         }
+    val jacocoPlatformKernelReport =
+        tasks.register<JacocoReport>("jacocoPlatformKernelReport") {
+            group = "verification"
+            description = "Generates cross-module :platform unit and kernel coverage for kernelCheck."
+            dependsOn(
+                ":platform:classes",
+                ":platform:processResources",
+                ":platform:test",
+                ":platform:integrationTest",
+                ":enforcer:integrationTest",
+                ":enforcer:freshJvmTest",
+            )
+            if (rootKernelLane != "BASELINE") {
+                dependsOn(":enforcer:confinedIntegrationTest")
+            }
+            additionalSourceDirs.setFrom(platformMainSources)
+            sourceDirectories.setFrom(platformMainSources)
+            classDirectories.setFrom(platformMainClasses)
+            executionData.setFrom(platformKernelExec)
+        }
     val jacocoPlatformKernelCoverageVerification =
         tasks.register<JacocoCoverageVerification>("jacocoPlatformKernelCoverageVerification") {
             group = "verification"
             description = "Verifies cross-module :platform + :enforcer native contract coverage."
-            dependsOn(jacocoPlatformCombinedReport)
-            mustRunAfter(jacocoPlatformCombinedReport)
+            dependsOn(jacocoPlatformKernelReport)
+            mustRunAfter(jacocoPlatformKernelReport)
             dependsOn(":platform:classes")
             classDirectories.setFrom(platformMainClasses)
-            executionData.setFrom(platformCombinedExec)
+            executionData.setFrom(platformKernelExec)
             violationRules {
                 rule {
                     element = "CLASS"
@@ -673,7 +708,7 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
         dependsOn(jacocoPlatformKernelCoverageVerification)
     }
     tasks.named("check") {
-        dependsOn(jacocoPlatformKernelCoverageVerification)
+        dependsOn(jacocoPlatformCombinedReport, jacocoPlatformKernelCoverageVerification)
     }
 }
 

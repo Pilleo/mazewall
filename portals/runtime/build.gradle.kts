@@ -84,19 +84,20 @@ val portalWorkerClasspath =
 val portalWorkerCpFiles: FileCollection = portalWorkerClasspath
 
 /**
- * Carries the worker classpath as a JVM arg; @Classpath gives implicit producer deps and
- * CC-compatible fingerprinting. Resolution happens at execution time.
+ * Carries the worker classpath as a JVM arg; public @Classpath gives implicit producer deps
+ * (:portals:worker:jar) and CC-compatible fingerprinting. Resolution happens at execution time.
  */
-abstract class PortalWorkerClasspathArgProvider
-    @javax.inject.Inject
-    constructor(
-        @get:Classpath private val workerCp: FileCollection,
-    ) : CommandLineArgumentProvider {
-        override fun asArguments(): Iterable<String> = listOf("-Dio.mazewall.portal.worker.classpath=" + workerCp.asPath)
-    }
+abstract class PortalWorkerClasspathArgProvider : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val workerCp: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> = listOf("-Dio.mazewall.portal.worker.classpath=" + workerCp.asPath)
+}
 
 val portalWorkerCpArgProvider =
-    objects.newInstance(PortalWorkerClasspathArgProvider::class.java, portalWorkerCpFiles)
+    objects.newInstance(PortalWorkerClasspathArgProvider::class.java).apply {
+        workerCp.from(portalWorkerCpFiles)
+    }
 
 configurations.named("integrationTestImplementation") {
     extendsFrom(configurations.testImplementation.get())

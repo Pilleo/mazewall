@@ -31,14 +31,31 @@ kotlin {
     }
 }
 
+sourceSets {
+    create("integrationTest") {
+        compileClasspath += main.get().output + test.get().output
+        runtimeClasspath += main.get().output + test.get().output
+    }
+}
+
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
 val profileDiagnostics = sourceSets.create("profileDiagnostics")
 kotlinCompilations.named(profileDiagnostics.name) {
     associateWith(kotlinCompilations.getByName("main"))
 }
-grantFriendAccess(setOf("main", "test"), ":platform", ":portals:runtime")
-grantFriendAccess(setOf("test"), ":test-support:native-fixtures")
+kotlinCompilations.named("integrationTest") {
+    associateWith(kotlinCompilations.getByName("main"))
+    associateWith(kotlinCompilations.getByName("test"))
+}
+configurations.named("integrationTestImplementation") {
+    extendsFrom(configurations.testImplementation.get())
+}
+configurations.named("integrationTestRuntimeOnly") {
+    extendsFrom(configurations.testRuntimeOnly.get())
+}
+grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform", ":portals:runtime")
+grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
 
 dependencies {
     api(project(":portals:runtime"))
@@ -55,6 +72,16 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.register<Test>("integrationTest") {
+    group = "verification"
+    description = "Runs Linux Landlock and Seccomp worker isolation kernel tests."
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    forkEvery = 0
+    maxParallelForks = 1
 }
 
 val profileDiagnosticsJar =

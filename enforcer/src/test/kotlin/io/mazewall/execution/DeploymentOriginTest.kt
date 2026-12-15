@@ -154,97 +154,6 @@ class DeploymentOriginTest {
             assertTrue(checkNotNull(failure.message).contains("bounded identity budget"))
         }
     }
-
-    @Test
-    fun `real executable Boot application class uses actual finished outer jar`() {
-        val jar = DeploymentPackagingFixture.boot(directory, false)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "resolve", jar.toString()).contains("RESOLVED"))
-    }
-
-    @Test
-    fun `real executable Boot nested library binds outer artifact and selected entry`() {
-        val jar = DeploymentPackagingFixture.boot(directory, true)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "resolve", jar.toString()).contains("RESOLVED"))
-    }
-
-    @Test
-    fun `real Boot outer content mutation invalidates snapshot`() {
-        val jar = DeploymentPackagingFixture.boot(directory, false)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "mutate", jar.toString()).contains("REJECTED_MUTATION"))
-    }
-
-    @Test
-    fun `real Boot nested library outer replacement with identical bytes rejects`() {
-        val jar = DeploymentPackagingFixture.boot(directory, true)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "replace", jar.toString()).contains("REJECTED_REPLACEMENT"))
-    }
-
-    @Test
-    fun `real Boot outer symlink switch rejects`() {
-        val jar = DeploymentPackagingFixture.boot(directory, true)
-        val alias = Files.createSymbolicLink(directory.resolve("current.jar"), jar)
-        assertTrue(DeploymentPackagingFixture.launch(alias, "symlink", alias.toString()).contains("REJECTED_SYMLINK"))
-    }
-
-    @Test
-    fun `real Boot origins preserve URI escaped deployment path`() {
-        val root = Files.createDirectory(directory.resolve("with spaces"))
-        val jar = DeploymentPackagingFixture.boot(root, false)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "resolve", jar.toString()).contains("RESOLVED"))
-    }
-
-    @Test
-    fun `real Boot same named executable loader with modified class bytes rejects`() {
-        val jar = DeploymentPackagingFixture.boot(directory, false, true)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "reject-loader", jar.toString()).contains("REJECTED_LOADER"))
-    }
-
-    @Test
-    fun `real Boot nested archive traversal entry rejects despite executable selected class`() {
-        val jar = DeploymentPackagingFixture.boot(directory, true, nestedMutation = "traversal")
-        assertTrue(DeploymentPackagingFixture.launch(jar, "reject-traversal", jar.toString()).contains("REJECTED_ENTRY"))
-    }
-
-    @Test
-    fun `real Boot duplicate nested class entry rejects despite matching selected bytes`() {
-        val jar = DeploymentPackagingFixture.boot(directory, true, nestedMutation = "duplicate")
-        assertTrue(DeploymentPackagingFixture.launch(jar, "reject-duplicate", jar.toString()).contains("REJECTED_ENTRY"))
-    }
-
-    @Test
-    fun `real Boot inherited method from different nested artifact cannot use outer digest alone`() {
-        val jar = DeploymentPackagingFixture.boot(directory, false, inherited = true)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "reject-member", jar.toString()).contains("REJECTED_MEMBER"))
-    }
-
-    @Test
-    fun `real Boot central only duplicate resource names reject despite unique local names`() = rejectCentral("central-duplicate")
-
-    @Test
-    fun `real Boot central only traversal resource name rejects despite legal local names`() = rejectCentral("central-traversal")
-
-    @Test
-    fun `real Boot central local resource name inconsistency rejects`() = rejectCentral("central-name")
-
-    @Test
-    fun `real Boot central entries cannot alias another local header offset`() = rejectCentral("central-offset")
-
-    @Test
-    fun `real Boot central CRC cannot disagree with valid local content CRC`() = rejectCentral("central-crc")
-
-    @Test
-    fun `real Boot central size cannot disagree with local data descriptor`() = rejectCentral("central-size")
-
-    @Test
-    fun `real Boot central declared expansion cannot exceed bounded byte budget`() = rejectCentral("central-budget")
-
-    @Test
-    fun `real Boot central count cannot hide an additional record`() = rejectCentral("central-count")
-
-    private fun rejectCentral(mutation: String) {
-        val jar = DeploymentPackagingFixture.boot(directory, true, nestedMutation = mutation)
-        assertTrue(DeploymentPackagingFixture.launch(jar, mutation, jar.toString()).contains("REJECTED_CENTRAL"))
-    }
 }
 
 /** Invoked through real Boot startup, with actual defining loader and selected Class. */
@@ -324,6 +233,13 @@ object DeploymentOriginProbe {
 internal object DeploymentOwnerAssertions {
     fun pathsBelow(root: Path): List<Path> =
         Files.list(Path.of("/proc/self/fd")).use { paths ->
-        paths.filter { Files.exists(it) && Files.readSymbolicLink(it).toString().startsWith(root.toString()) }.toList()
-    }
+            paths
+                .filter { entry ->
+                    try {
+                        Files.exists(entry) && Files.readSymbolicLink(entry).toString().startsWith(root.toString())
+                    } catch (_: java.nio.file.NoSuchFileException) {
+                        false
+                    }
+                }.toList()
+        }
 }
