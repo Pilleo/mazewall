@@ -18,7 +18,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.LockSupport
 
 /**
- * Descendant `strace -f` collector. Emits [ProfileObservation]s only.
+ * Descendant `strace -ff` collector. Emits [ProfileObservation]s only.
  *
  * Parent-child ptrace is allowed under Yama `ptrace_scope=1`. This is not an
  * `io_uring` tracer.
@@ -27,9 +27,53 @@ internal class StraceCollector(
     private val workloadClass: Class<out TraceableWorkload>? = null,
     private val recordedLog: Path? = null,
 ) : ProfileCollector {
-    private companion object {
+    internal companion object {
+        private const val TRACE_FILE_PREFIX = "trace"
         const val WORKLOAD_TIMEOUT_SECONDS = 60L
         val workloadTimeout: Duration = Duration.ofSeconds(WORKLOAD_TIMEOUT_SECONDS)
+
+        /** Reconstructs single-log `<tid> <syscall>` lines from `strace -ff` per-thread files. */
+        internal fun readPerThreadTraceLogs(
+            logDir: Path,
+            prefix: String = TRACE_FILE_PREFIX,
+        ): String {
+            if (!Files.isDirectory(logDir)) return ""
+            val filePrefix = "$prefix."
+            val threadFiles =
+                Files.list(logDir).use { entries ->
+                    entries
+                        .toList()
+                        .mapNotNull { path ->
+                            if (!Files.isRegularFile(path)) return@mapNotNull null
+                            val name = path.fileName.toString()
+                            if (!name.startsWith(filePrefix)) return@mapNotNull null
+                            val tid = name.removePrefix(filePrefix).toIntOrNull() ?: return@mapNotNull null
+                            tid to path
+                        }.sortedBy { it.first }
+                }
+            return buildString {
+                for ((tid, file) in threadFiles) {
+                    for (line in Files.readAllLines(file)) {
+                        val trimmed = line.trim()
+                        if (trimmed.isEmpty()) continue
+                        if (trimmed.startsWith("+++") || trimmed.startsWith("---")) {
+                            append(trimmed).append('\n')
+                        } else {
+                            append(tid).append(' ').append(trimmed).append('\n')
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun deleteDirectoryTree(dir: Path) {
+            if (!Files.exists(dir)) return
+            Files.walk(dir).use { walk ->
+                for (path in walk.sorted(java.util.Comparator.reverseOrder())) {
+                    Files.deleteIfExists(path)
+                }
+            }
+        }
     }
 
     override val source: ObservationSource = ObservationSource.STRACE
@@ -70,22 +114,22 @@ internal class StraceCollector(
 
     @Suppress("ThrowingExceptionFromFinally", "TooGenericExceptionCaught")
     private fun spawnAndRead(workloadClass: Class<out TraceableWorkload>): String {
-        var tempLog: Path? = null
+        var tempLogDir: Path? = null
         var tempOut: Path? = null
         var tempErr: Path? = null
         var ownedProcess: OwnedStraceProcess? = null
         var primary: Throwable? = null
         try {
-            tempLog = Files.createTempFile("strace_prof_", ".log")
+            tempLogDir = Files.createTempDirectory("strace_prof_")
             tempOut = Files.createTempFile("strace_prof_", ".out")
             tempErr = Files.createTempFile("strace_prof_", ".err")
             val cmd = listOf(
                 "strace",
-                "-f",
+                "-ff",
                 "-e",
                 "trace=file,network",
                 "-o",
-                checkNotNull(tempLog).toAbsolutePath().toString(),
+                checkNotNull(tempLogDir).resolve(TRACE_FILE_PREFIX).toAbsolutePath().toString(),
                 System.getProperty("java.home") + "/bin/java",
                 "-cp",
                 System.getProperty("java.class.path"),
@@ -100,14 +144,18 @@ internal class StraceCollector(
                     "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(checkNotNull(tempOut))}, Stderr: ${Files.readString(checkNotNull(tempErr))}",
                 )
             }
-            return checkNotNull(tempLog).let { log -> if (Files.exists(log)) Files.readString(log) else "" }
+            return readPerThreadTraceLogs(checkNotNull(tempLogDir))
         } catch (failure: Throwable) {
             primary = failure
             throw failure
         } finally {
             runCatching { ownedProcess?.let(StraceProcessTree::terminate) }
                 .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
-            listOfNotNull(tempLog, tempOut, tempErr).forEach { file ->
+            tempLogDir?.let { dir ->
+                runCatching { deleteDirectoryTree(dir) }
+                    .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
+            }
+            listOfNotNull(tempOut, tempErr).forEach { file ->
                 runCatching { Files.deleteIfExists(file) }
                     .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
             }
