@@ -97,13 +97,28 @@ public object TierESourceFingerprint {
         }
     }
 
+    public fun configureIsolatedGitEnvironment(
+        environment: MutableMap<String, String>,
+        repositoryRoot: Path,
+    ) {
+        environment.keys.removeIf { it.startsWith("GIT_") }
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        repositoryRoot.parent?.let { parent ->
+            environment["GIT_CEILING_DIRECTORIES"] = parent.toString()
+        }
+    }
+
     private fun git(
         root: Path,
         vararg args: String,
     ): ByteArray {
         val output = Files.createTempFile("tier-e-git-", ".out")
         try {
-            val process = ProcessBuilder(listOf("git", "-C", root.toString()) + args.toList())
+            val builder = ProcessBuilder(listOf("git", "-C", root.toString()) + args.toList())
+            configureIsolatedGitEnvironment(builder.environment(), root)
+            val process = builder
                 .redirectErrorStream(true)
                 .redirectOutput(output.toFile())
                 .start()

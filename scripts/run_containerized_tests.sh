@@ -61,6 +61,8 @@ OUTPUT_DIRS=(
     "${PROJECT_ROOT}/demos/agent-sandbox-demo/build"
     "${PROJECT_ROOT}/integrations/spring/mazewall-spring-boot/build"
     "${PROJECT_ROOT}/integrations/spring/mazewall-spring-boot-starter/build"
+    "${PROJECT_ROOT}/.gradle"
+    "${PROJECT_ROOT}/build-logic/.gradle"
 )
 
 verify_caller_owned_outputs() {

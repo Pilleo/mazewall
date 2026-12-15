@@ -9,7 +9,7 @@ scope: strategy
 # Mazewall Master Strategy & OpenSpec Roadmap
 
 > [!NOTE]
-> **2026-12-14 Revision:** Pared back around Maven Central distribution and `MazewallProcess` enforcement core first, locking **JDK 25+ (`--release 25`)** as the explicit runtime floor, reconciling already-completed `:lockdown` / `:integrations:koog` removals, and deferring AI-framework adapters and profiler sprawl behind real external adoption. See [ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md) for the full OWASP Agentic (2026) / LLM (2025) and competitive analysis.
+> **2026-12-15 Revision:** Hold Maven Central publishing until core `:platform`/`:enforcer` APIs and `MazewallProcess` architecture are stable (keep GitHub Packages snapshots for preview/internal evaluation); lock **JDK 25+ (`--release 25`)** as the explicit runtime floor, reconcile already-completed `:lockdown` / `:integrations:koog` removals, and defer AI-framework adapters and profiler sprawl behind real external adoption. See [ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md) for the full OWASP Agentic (2026) / LLM (2025) and competitive analysis.
 
 This roadmap consolidates Mazewall's active tracks grounded in the actual repository state (`io.mazewall.*`, **JDK 25+ / `--release 25` / `-Xjdk-release=25`**, Linux `x86_64` qualified today with `aarch64` tracked under `issue-768`, `:platform` owning all FFM code, `explicitApi()`, `checkKotlinAbi`, `verifySupportedApiSurface`, and `verifyPackageTopology`).
 
@@ -21,7 +21,7 @@ Ship in **focused order** so external users can resolve `:enforcer` from Maven C
 
 | Track | Primary Focus | Target Release / Gate | Why This Order |
 | --- | --- | --- | --- |
-| **Track 0** | **Maven Central publishing**, leftover `lockdown/` & `integrations/koog/` cleanup, JPMS + `sbob.schema.json` + doc drift fixes, CI/Gradle speedup | `0.2.0-SNAPSHOT` → Maven Central `0.1.x` / `0.2.0` prerelease | Today evaluators must `git clone`, install JDK 25 + Clang BPF, and `publishToMavenLocal` (or supply `GITHUB_TOKEN` for GitHub Packages). Publishing `:platform` + `:enforcer` cleanly unblocks all external adoption. |
+| **Track 0** | **GitHub Packages preview hardening**, leftover `lockdown/` & `integrations/koog/` cleanup, JPMS + `sbob.schema.json` + doc drift fixes, CI/Gradle speedup | `0.2.0-SNAPSHOT` (GitHub Packages) → hold Maven Central until core APIs/architecture stabilize | Stabilizes package structure, JPMS metadata, and developer preview consumption on GitHub Packages before locking immutable Maven Central coordinates. |
 | **Track 1** | **`MazewallProcess` enforcement core (Phases 1–4 only)** + zero-profiling presets + honest README/OWASP/K8s proof | `0.2.0-alpha.1` (Preview) | Delivers immediate sub-ms, `CLONE_NEWUSER`-free OS confinement for CLI binaries and offline `stdio` MCP tools without framework churn or profiler bloat. |
 | **Track 2 (Demand-Gated)** | **High-leverage kernel upgrades & lean AI wedge** (`SealedProcessSpawner`, Pre-Exec Landlock `RawPortal`, Subprocess Substrate Profiling) — adapters only if pulled by users | `0.2.0-beta.1` → `0.2.0` | Avoids repeating `:integrations:koog` churn while fixing the real structural gaps (`NO_EXEC` coexistence, Linux 7.0+ Portal gate, static substrate discovery). |
 | **Track 3 (Frozen)** | Deterministic Static Spring Boot Fat-JAR Capability-Ceiling SBoB | `0.3.0-alpha.1` (Deferred) | Multi-engineer SAST surface; frozen until Maven Central + `MazewallProcess` have real external users. |
@@ -29,11 +29,11 @@ Ship in **focused order** so external users can resolve `:enforcer` from Maven C
 
 ---
 
-## Track 0: Maven Central First, Cleanup, Release Tiers & CI Speedup
+## Track 0: Core Stabilization, Cleanup, Release Tiers & CI Speedup
 
-### 0.1 Unblock External Consumers (Maven Central #1 Priority)
+### 0.1 Hold Maven Central Until Core APIs Stabilize
 
-* **Publish `:platform` and `:enforcer` (plus `:profiler`) to Maven Central:** Complete Sonatype Central namespace verification (`issue-20261120-122430-554`) and `SECURITY.md` disclosure routing so developers can add `io.mazewall:enforcer` with **zero `git clone`, zero `GITHUB_TOKEN`, and zero Clang BPF toolchain**.
+* **Hold Maven Central publication until `:platform`, `:enforcer`, and `MazewallProcess` APIs are stable:** Keep `0.2.0-SNAPSHOT` and `-alpha` developer preview publishing on GitHub Packages in the meantime, while completing `SECURITY.md` disclosure routing and tracking Sonatype Central namespace readiness (`issue-20261120-122430-554` / `IDEAS.md`) for when core packages freeze.
 * **Reconcile already-completed `:lockdown` and `:integrations:koog` removals:** Repo inspection confirmed `:lockdown` and `:integrations:koog` are already removed from [settings.gradle.kts](../../settings.gradle.kts) and [.github/workflows/ci.yml](../../.github/workflows/ci.yml), `ProcessLockdown` already lives in [ProcessLockdown.kt](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/ProcessLockdown.kt), and `Publish Verified Packages` already targets `:platform`, `:enforcer`, and `:profiler`. Clean up the residual untracked/stale `lockdown/build/` and `integrations/koog/build/` directories, remove lingering `:lockdown` / Koog doc references, and pivot `README.md` cleanly to `:enforcer`.
 * **Quarantine experimental features and fix doc drift:**
   * Remove experimental **Stacktrace-Enforced Scoping** (`vfork` / `Thread.getStackTrace()` and unimplemented live-stack hooks) from the `README.md` front door so evaluators do not mistake it for a supported boundary.

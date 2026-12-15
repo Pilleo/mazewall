@@ -330,7 +330,35 @@ jobs:
             - name: Checkout Code
               uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
+                  fetch-depth: 0
                   persist-credentials: false
+            - name: Reject Fixture Commit Authors
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  PUSH_BEFORE_SHA: ${{ github.event.before }}
+              run: |
+                  set -euo pipefail
+                  # Last pre-fix Tier E Fixture commit on fix/review-hardening before local .git/config cleanup.
+                  LEGACY_FIXTURE_CUTOFF="f860c115354ac6d5d9b5ec3ec939a92ab570254c"
+                  args=()
+                  if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]]; then
+                      args+=("${PR_BASE_SHA}..${PR_HEAD_SHA}")
+                  elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+                      args+=("${PUSH_BEFORE_SHA}..${GITHUB_SHA}")
+                  else
+                      args+=(-n 1 "$GITHUB_SHA")
+                  fi
+                  if git cat-file -e "${LEGACY_FIXTURE_CUTOFF}^{commit}" 2>/dev/null; then
+                      args+=("^${LEGACY_FIXTURE_CUTOFF}")
+                  fi
+                  bad=$(git log --format='%H %an <%ae> | %cn <%ce>' "${args[@]}" | grep -E 'Tier E Fixture|tier-e-test@example\.invalid|\bTest User\b' || true)
+                  if [[ -n "$bad" ]]; then
+                      echo "ERROR: Fixture author/committer identity found in commits:" >&2
+                      echo "$bad" >&2
+                      exit 1
+                  fi
             - name: Set up JDK 25
               uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:

@@ -18,6 +18,15 @@ echo "==> Auditing codebase changes for security exceptions and bypasses..."
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 ALLOWLIST_FILE="$ROOT_DIR/.agents/security-audit-allowlist.txt"
 
+# 0. Reject poisoned test-fixture Git identities before any audit or Gradle run
+AUTHOR_IDENT="$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)"
+COMMITTER_IDENT="$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)"
+if grep -Eq 'Tier E Fixture|tier-e-test@example\.invalid|\bTest User\b' <<< "${AUTHOR_IDENT}"$'\n'"${COMMITTER_IDENT}"; then
+  echo "ERROR: Refusing commit with test fixture Git identity (${AUTHOR_IDENT} / ${COMMITTER_IDENT})." >&2
+  echo "       Unset poisoned local config: git config --local --unset user.name && git config --local --unset user.email" >&2
+  exit 1
+fi
+
 # 1. Check for unauthorized seccomp/bypass modifications in source files
 FORBIDDEN_PATTERNS=(
   "FallbackBehavior.WARN_AND_BYPASS"
@@ -68,10 +77,10 @@ git diff --cached --name-status --find-renames --diff-filter=ACMR -z | while IFS
     done
 done
 
-# 2. Check for modifications to the core filter engine
-CORE_FILES=$(git diff --cached --name-only | grep -E 'BpfFilter\.kt|LinuxNative\.kt' || true)
+# 2. Check for modifications to core Zone 0 security / native / architecture files
+CORE_FILES=$(git diff --cached --name-only | grep -E '(platform|enforcer)/src/main/.*/(ffi|seccomp|landlock|supervisor)/|profiler/native/|BpfFilter\.kt|LinuxNative\.kt|ArchitectureTest\.kt|detekt-rules/' || true)
 if [ -n "$CORE_FILES" ]; then
-  echo "WARNING: Modifications to core security engine files detected: $CORE_FILES"
+  echo "WARNING: Modifications to core Zone 0 security/native files detected: $CORE_FILES"
   echo "Please ensure these changes are fully validated through './gradlew build'."
 fi
 

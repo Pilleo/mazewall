@@ -8,27 +8,46 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Locale
 
 class TierESourceFingerprintTest {
+    private fun runIsolatedGit(
+        repo: Path,
+        vararg args: String,
+        hostileEnv: Map<String, String> = emptyMap(),
+    ): String {
+        val builder = ProcessBuilder(listOf("git", "-C", repo.toString()) + args.toList())
+            .redirectErrorStream(true)
+        builder.environment().putAll(hostileEnv)
+        TierESourceFingerprint.configureIsolatedGitEnvironment(builder.environment(), repo)
+        val process = builder.start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), output)
+        return output
+    }
+
     @Test
     fun `tracked source drift is detectable without touching the operator repository`() {
         val repo = Files.createTempDirectory("tier-e-source-state-")
         try {
             fun git(vararg args: String) {
-                val process = ProcessBuilder(listOf("git", "-C", repo.toString()) + args.toList())
-                    .redirectErrorStream(true)
-                    .start()
-                val output = process.inputStream.bufferedReader().readText()
-                assertEquals(0, process.waitFor(), output)
+                runIsolatedGit(repo, *args)
             }
             git("init", "-q")
-            git("config", "user.email", "tier-e-test@example.invalid")
-            git("config", "user.name", "Tier E Fixture")
             Files.writeString(repo.resolve("build.gradle.kts"), "// frozen source\n")
             git("add", "build.gradle.kts")
-            git("commit", "-q", "-m", "source baseline")
+            git(
+                "-c",
+                "user.name=Tier E Fixture",
+                "-c",
+                "user.email=tier-e-test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "source baseline",
+            )
 
             val frozen = TierESourceFingerprint.read(repo)
             assertEquals(
@@ -73,6 +92,46 @@ class TierESourceFingerprintTest {
             )
         } finally {
             repo.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `hostile GIT_DIR does not redirect writes or identity reads to decoy repo`() {
+        val repo = Files.createTempDirectory("tier-e-isolated-repo-")
+        val decoy = Files.createTempDirectory("tier-e-decoy-repo-")
+        try {
+            runIsolatedGit(decoy, "init", "-q")
+            val decoyConfigBefore = Files.readString(decoy.resolve(".git/config"))
+
+            val hostileEnv =
+                mapOf(
+                    "GIT_DIR" to decoy.resolve(".git").toString(),
+                    "GIT_WORK_TREE" to decoy.toString(),
+                    "GIT_CONFIG_GLOBAL" to "/tmp/nonexistent-gitconfig",
+                )
+            runIsolatedGit(repo, "init", "-q", hostileEnv = hostileEnv)
+            Files.writeString(repo.resolve("build.gradle.kts"), "// isolated\n")
+            runIsolatedGit(repo, "add", "build.gradle.kts", hostileEnv = hostileEnv)
+            runIsolatedGit(
+                repo,
+                "-c",
+                "user.name=Tier E Fixture",
+                "-c",
+                "user.email=tier-e-test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "isolated commit",
+                hostileEnv = hostileEnv,
+            )
+
+            val resolvedGitDir = runIsolatedGit(repo, "rev-parse", "--absolute-git-dir", hostileEnv = hostileEnv).trim()
+            assertEquals(repo.toRealPath().resolve(".git").toString(), resolvedGitDir)
+            assertEquals(decoyConfigBefore, Files.readString(decoy.resolve(".git/config")))
+            assertFalse(Files.readString(repo.resolve(".git/config")).contains("Tier E Fixture"))
+        } finally {
+            repo.toFile().deleteRecursively()
+            decoy.toFile().deleteRecursively()
         }
     }
 }

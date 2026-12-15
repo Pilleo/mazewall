@@ -124,8 +124,12 @@ fi
 exec "$real_find" "$@"
 STUB
 chmod +x "$fixture/bin/find"
-for module in portals portals/runtime portals/codegen portals/worker demos/agent-sandbox-demo; do
-    foreign_output="$checkout/$module/build"
+for module in portals portals/runtime portals/codegen portals/worker demos/agent-sandbox-demo .gradle build-logic/.gradle; do
+    if [[ $module == *.gradle ]]; then
+        foreign_output="$checkout/$module"
+    else
+        foreign_output="$checkout/$module/build"
+    fi
     mkdir -p "$foreign_output"
     : > "$RUNNER_TRACE"
     status=0
