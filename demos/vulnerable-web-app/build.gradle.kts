@@ -2,43 +2,30 @@ plugins {
     id("mazewall.quality-conventions")
     id("mazewall.demo-conventions")
     alias(libs.plugins.kotlinPluginSpring)
-    alias(libs.plugins.springBoot)
+    // Pinned to 3.5.6: 3.5.7+ SpringBootPropertySource breaks binary compatibility with intentional vulnerableLog4j 2.14.1
+    id("org.springframework.boot") version "3.5.6"
 }
+
+// Intentionally vulnerable / demo-only pins kept out of root gradle/libs.versions.toml so Dependabot excludes demos/**
+val demoSpringBootVersion = "3.5.6"
+val demoH2Version = "2.4.240"
+val vulnerableLog4jVersion = "2.14.1"
+val vulnerableXstreamVersion = "1.4.17"
 
 configurations.all {
     exclude(group = "org.springframework.boot", module = "spring-boot-starter-logging")
     resolutionStrategy {
-        force(
-            libs.vulnerable.log4j.api
-                .get()
-                .toString(),
-        )
-        force(
-            libs.vulnerable.log4j.core
-                .get()
-                .toString(),
-        )
-        force(
-            libs.vulnerable.log4j.jul
-                .get()
-                .toString(),
-        )
-        force(
-            libs.vulnerable.log4j.slf4j
-                .get()
-                .toString(),
-        )
-        force(
-            libs.vulnerable.xstream
-                .get()
-                .toString(),
-        )
+        force("org.apache.logging.log4j:log4j-api:$vulnerableLog4jVersion")
+        force("org.apache.logging.log4j:log4j-core:$vulnerableLog4jVersion")
+        force("org.apache.logging.log4j:log4j-jul:$vulnerableLog4jVersion")
+        force("org.apache.logging.log4j:log4j-slf4j-impl:$vulnerableLog4jVersion")
+        force("com.thoughtworks.xstream:xstream:$vulnerableXstreamVersion")
     }
 }
 
 dependencies {
     // Import Spring Boot BOM to resolve Starter versions
-    implementation(platform(libs.spring.boot.bom))
+    implementation(platform("org.springframework.boot:spring-boot-dependencies:$demoSpringBootVersion"))
 
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
@@ -49,18 +36,18 @@ dependencies {
 
     // Database & SQL Injection
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
-    implementation(libs.h2)
+    implementation("com.h2database:h2:$demoH2Version")
 
     // Log4Shell (vulnerable Log4j 2.14.1)
-    implementation(libs.vulnerable.log4j.api)
-    implementation(libs.vulnerable.log4j.core)
-    implementation(libs.vulnerable.log4j.slf4j)
+    implementation("org.apache.logging.log4j:log4j-api:$vulnerableLog4jVersion")
+    implementation("org.apache.logging.log4j:log4j-core:$vulnerableLog4jVersion")
+    implementation("org.apache.logging.log4j:log4j-slf4j-impl:$vulnerableLog4jVersion")
 
     // SnakeYAML for CVE-2022-1471 (Explicitly added for YamlImportService)
     implementation("org.yaml:snakeyaml")
 
     // XStream 1.4.17 for CVE-2021-39144
-    implementation(libs.vulnerable.xstream)
+    implementation("com.thoughtworks.xstream:xstream:$vulnerableXstreamVersion")
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:enforcer-fixtures"))

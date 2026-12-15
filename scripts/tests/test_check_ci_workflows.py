@@ -121,6 +121,29 @@ class CheckCiWorkflowsTest(unittest.TestCase):
             "steps.changes.outputs.go == 'true'",
         )
 
+    def test_dependabot_excludes_demos_and_groups_updates(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        self.assertEqual(doc["version"], 2)
+        updates = doc["updates"]
+        self.assertTrue(all(entry.get("directory") != "/build-logic" for entry in updates))
+        self.assertTrue(all(entry.get("open-pull-requests-limit") == 1 for entry in updates))
+
+        gradle_root = next(
+            entry for entry in updates if entry.get("package-ecosystem") == "gradle" and entry.get("directory") == "/"
+        )
+        self.assertIn("demos/**", gradle_root["exclude-paths"])
+        self.assertIn("tests/consumers/**", gradle_root["exclude-paths"])
+        self.assertIn("gradle-dependencies", gradle_root["groups"])
+        ignored = {item["dependency-name"] for item in gradle_root["ignore"]}
+        for expected in (
+            "org.apache.logging.log4j:*",
+            "com.thoughtworks.xstream:*",
+            "org.yaml:snakeyaml",
+            "dev.langchain4j:*",
+            "org.springframework.boot:org.springframework.boot.gradle.plugin",
+        ):
+            self.assertIn(expected, ignored)
+
 
 if __name__ == "__main__":
     unittest.main()
