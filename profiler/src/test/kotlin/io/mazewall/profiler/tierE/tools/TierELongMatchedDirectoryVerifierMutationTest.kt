@@ -18,8 +18,8 @@ import java.nio.file.StandardCopyOption
 
 class TierELongMatchedDirectoryVerifierMutationTest {
     private val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .first { Files.exists(it.resolve("docs/internals/evidence/tier-e-long-matched-controls/fork-results.jsonl")) }
-    private val evidence = root.resolve("docs/internals/evidence/tier-e-long-matched-controls")
+        .first { Files.exists(it.resolve("profiler/src/test/resources/tier-e-long-matched-controls/fork-results.jsonl")) }
+    private val evidence = root.resolve("profiler/src/test/resources/tier-e-long-matched-controls")
 
     private fun fixture(): Path {
         val dir = Files.createTempDirectory("tier-e-kotlin-artifacts-")

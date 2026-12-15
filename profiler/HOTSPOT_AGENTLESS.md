@@ -91,7 +91,7 @@ Its test-only identity discovery requires host `/proc` and the target's cgroupv2
 membership to be visible at `/sys/fs/cgroup`; no identity is guessed on mismatch.
 Native selection disables Gradle test-result caching/reuse. Scratch is retained,
 and a pending collector prevents target release. The first authorized
-[2026-10-23 native attempt](../docs/internals/reviews/2026-10-23-hotspot-public-native-attempt.md)
+2026-10-23 native attempt (review note archived at `archive/pre-doc-prune`)
 **failed before collector readiness** with `mapped JVM file identity changed`.
 Gradle exited1; the target exited0 with no pending ownership reported. Docker
 helpers only set/removed the private collector's capabilities; the test stayed

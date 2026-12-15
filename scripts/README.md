@@ -6,8 +6,8 @@
 | Release | [Staged Maven upload](upload_staged_maven.py) |
 | Backlog and checkout maintenance | [ADK](adkw), [structural search](sg.sh), [Git hooks](hooks/), and [script regression tests](tests/) |
 
-Use `./scripts/adkw` for local backlog work.
-Run `./scripts/adkw check-backlog` (which delegates to `./gradlew validateBacklogIndex`) after adjusting issue files or their index.
+Use `./scripts/adkw` for local hot-backlog work (`./scripts/adkw backlog` and `./scripts/adkw new-issue`).
+Run `./scripts/adkw check-backlog` (which delegates to `./gradlew validateBacklog`) after creating or removing issue files.
 The ADK compile and test commands invoke Gradle for a selected module. For shell
 and Python changes, run the owning regression from [the script tests](tests/).
 The [supervisor ACK repeat script](repeat_supervisor_ack.init.gradle) owns its

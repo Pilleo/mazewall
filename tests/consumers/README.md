@@ -134,8 +134,7 @@ checks both compile and runtime classpaths. Both checks require the staged Maven
 The checked-in candidate locks under
 `locks/0.1.0-candidate.39cd5ce0/kotlin-2.4.20/` correspond to committed producer
 revision `39cd5ce060a5310ec64b42de56873bb85ac6b6e6`. Both JDK rows passed with stable
-Kotlin 2.4.20. See the [compatibility manifest](../../docs/internals/reviews/integration-compatibility-manifest.md)
-for exact artifacts, commands and limitations.
+Kotlin 2.4.20 (historical compatibility manifest archived at `archive/pre-doc-prune`).
 
 The original `gradle.lockfile` files preserve the historical
 `0.1.0-baseline.ea0a8276`/prerelease-compiler baseline unchanged. New candidates and

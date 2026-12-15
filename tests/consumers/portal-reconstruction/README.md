@@ -24,7 +24,7 @@ Hostile-reply checks stay with their existing owner.
 
 The same `Person` cases run with Micronaut Serde 2.15.1 directly and through
 the generated Portal client and packaged worker. The fixture uses a local bean
-matching the three properties of the [pinned corpus case](../../../docs/internals/reviews/2026-12-03-portal-micronaut-json-corpus.md).
+matching the three properties of the pinned 2026-12-03 Micronaut JSON corpus case (archived at `archive/pre-doc-prune`).
 The tests compare omitted age, explicit age, and the parser error type.
 The packaged host has neither the Serde mapper nor the guest implementation
 on its classpath. The worker starts under the required baseline, receives a

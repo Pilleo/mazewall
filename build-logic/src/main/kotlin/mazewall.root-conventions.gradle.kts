@@ -1,6 +1,5 @@
 import io.mazewall.build.DetektWarningRatchetAction
-import io.mazewall.build.RefreshBacklogTotalsAction
-import io.mazewall.build.ValidateBacklogIndexAction
+import io.mazewall.build.ValidateBacklogAction
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.WriteStampAction
 import io.mazewall.build.resolveKernelLane
@@ -56,7 +55,7 @@ tasks.register("unitCheck") {
                             "ktlintCheck",
                             "detektMain",
                             "detektWarningRatchet",
-                            "validateBacklogIndex",
+                            "validateBacklog",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
                         )
@@ -370,27 +369,18 @@ val verifyPackageTopology =
         }
     }
 
-val validateBacklogIndex =
-    tasks.register("validateBacklogIndex") {
+val validateBacklog =
+    tasks.register("validateBacklog") {
         group = "verification"
-        description = "Ensures the backlog index has one authoritative summary line"
-        mustRunAfter("refreshBacklogTotals")
-        val index = layout.projectDirectory.file("docs/internals/backlog/README.md").asFile
-        val issues = fileTree(layout.projectDirectory.dir("docs/internals/backlog")) { include("**/issue-*.md") }
-        val stamp = layout.buildDirectory.file("verification-stamps/validate-backlog-index.stamp")
-        inputs.file(index).withPropertyName("backlogIndex").withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs.files(issues).withPropertyName("backlogIssues").withPathSensitivity(PathSensitivity.RELATIVE)
+        description = "Validates hot-only backlog issues (open/blocked frontmatter, unique IDs, no retired indexes)"
+        val backlogDir = layout.projectDirectory.dir("docs/internals/backlog").asFile
+        val issues = fileTree(layout.projectDirectory.dir("docs/internals/backlog"))
+        val stamp = layout.buildDirectory.file("verification-stamps/validate-backlog.stamp")
+        inputs.files(issues).withPropertyName("backlogEntries").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
-        doLast(ValidateBacklogIndexAction(index))
+        doLast(ValidateBacklogAction(backlogDir))
         doLast(WriteStampAction(stamp.get().asFile))
     }
-
-tasks.register("refreshBacklogTotals") {
-    group = "documentation"
-    description = "Updates the canonical totals after the backlog inventory and index rows change"
-    val index = layout.projectDirectory.file("docs/internals/backlog/README.md").asFile
-    doLast(RefreshBacklogTotalsAction(index))
-}
 
 val refactorFirstVersion = "0.10.0"
 val refactorFirstSourceRoots =
@@ -554,7 +544,7 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
 tasks.named("check") {
     dependsOn(
         detektWarningRatchet,
-        validateBacklogIndex,
+        validateBacklog,
         verifySupportedApiSurface,
         verifyPackageTopology,
         ":platform:checkKotlinAbi",

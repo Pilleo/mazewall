@@ -15,9 +15,9 @@ root `cgroup.procs`, then write `+cpu +memory +pids` to **that root's**
 `cgroup.subtree_control`. Export that root as the variable above. Never configure a
 shared user-manager/app.slice root or move existing processes into this service.
 
-The owning controller holds the shared verification lock across unit acquisition,
+The owning controller holds an explicit verification lock across unit acquisition,
 root setup, Gradle/native commands and final unit retirement. Acquire it in the
-controller with `exec 9>/home/leanid/Documents/code/java/jseccomp/.superpowers/sdd/2026-10-06-mazewall-integration-foundation-plan/verification.lock`
+controller with `exec 9>build/scratch/verification.lock`
 and `flock -w 600 9`, retaining that descriptor until cleanup finishes. Do not
 reacquire it inside the service payload.
 

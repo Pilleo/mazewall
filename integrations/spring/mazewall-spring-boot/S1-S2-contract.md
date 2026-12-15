@@ -147,7 +147,7 @@ ordinary-JAR native adoption proof. Its optional Security native variant and
 executable Boot/exploded acceptance remains open. Unsupported nested/exploded/custom-loader origins reject
 through core; task8's extension is not copied or assumed reviewed here.
 
-[TASK5-ADOPTION-PLAN.md](TASK5-ADOPTION-PLAN.md) specifies the exact follow-up,
+Historical `TASK5-ADOPTION-PLAN.md` (archived at tag `archive/pre-doc-prune`) specified the follow-up,
 transfer/cleanup, selected-Class/common-origin limits and coordinator/root update.
 Its initial review dependency is integrated in the supplied task9 baseline; remaining
 combined-release gates are explicit.
