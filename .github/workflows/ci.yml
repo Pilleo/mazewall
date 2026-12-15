@@ -21,7 +21,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Set up JDK 25
@@ -51,7 +51,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Set up JDK 25
@@ -98,7 +98,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Run Native Stack Agent CMake and CTest
@@ -126,7 +126,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Compute Container Gradle Cache Key
@@ -195,7 +195,7 @@ jobs:
             CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe02ec39f572c652cacfd3
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Validate Confined Helper Controls
@@ -297,7 +297,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Set up JDK 25
@@ -328,7 +328,7 @@ jobs:
             pull-requests: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
                   persist-credentials: false
@@ -402,7 +402,7 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Require Verification Success
@@ -424,7 +424,7 @@ jobs:
             packages: write
         steps:
             - name: Checkout Code
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Set up JDK 25
@@ -463,7 +463,7 @@ jobs:
         outputs:
             version: ${{ steps.release.outputs.version }}
         steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
                   persist-credentials: false
@@ -523,7 +523,7 @@ jobs:
             contents: read
             packages: read
         steps:
-            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
