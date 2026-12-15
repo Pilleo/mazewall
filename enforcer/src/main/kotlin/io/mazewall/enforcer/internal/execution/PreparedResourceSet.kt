@@ -2,9 +2,9 @@ package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.frozenCopy
-import io.mazewall.ffi.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
-import io.mazewall.platform.native.NativeEngine
 import java.io.File
 import java.nio.file.Path
 import java.security.MessageDigest

@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.RuntimeSnapshot
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.seccomp.InstallSelfVerifier
 
 /** Immutable authority selection reusable by an explicitly owned prepared runtime. */

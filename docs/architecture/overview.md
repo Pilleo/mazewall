@@ -10,23 +10,23 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 
 ## Module Topology
 
-| Module | Responsibility | Isolation Level |
-|---|---|---|
-| `:platform` | Linux UAPI FFM layouts, `NativeEngine` downcalls, `FileDescriptor` lifecycle/epoch tokens, `PrivateUnixEndpoint`, `JvmChildProcess`, `SeccompNotifLoop` | Internal ABI boundary (`io.mazewall.ffi` quarantined by `ArchitectureTest`) |
-| `:enforcer` | Policy DSL, Seccomp-BPF compiler, Landlock ABI builder, `ContainedExecutors` (Tier 1 & Tier 2), `ManagedRuntime` / `PreparedOperationResources`, experimental `USER_NOTIF` supervisor | Production enforcement |
-| `:profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, frozen Tier E (eBPF + JVMTI) engine, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
-| `:portals:runtime` | `ProcessBroker`, `PortalRuntime`, framed `AF_UNIX` RPC, one-way `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 & host reply accounting | Experimental OS-process worker isolation |
-| `:portals:worker` | Isolated child JVM entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install, `PortalDispatcherTable` | Child JVM runtime |
-| `:portals:codegen` | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
-| `integrations/spring` | Spring Boot starter, runtime lifecycle bridge, bean advisor integration | Optional framework adapter |
-| `demos/` | End-to-end sample applications and deployment contract fixtures | Non-library demos |
+| Module | JPMS Module | Responsibility | Isolation Level |
+|---|---|---|---|
+| `:platform` | `io.mazewall.platform` | Linux UAPI FFM layouts, `NativeEngine` downcalls, `FileDescriptor` lifecycle/epoch tokens, `PrivateUnixEndpoint`, `JvmChildProcess`, `SeccompNotifLoop` | Internal ABI boundary (`io.mazewall.ffi` & `io.mazewall.platform.engine` qualified-exported only to first-party modules and quarantined by `ArchitectureTest`) |
+| `:enforcer` | `io.mazewall.enforcer` | Policy DSL, Seccomp-BPF compiler, Landlock ABI builder, `ContainedExecutors` (Tier 1 & Tier 2), `ManagedRuntime` / `PreparedOperationResources`, experimental `USER_NOTIF` supervisor | Production enforcement |
+| `:profiler` | `io.mazewall.profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, frozen Tier E (eBPF + JVMTI) engine, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
+| `:portals:runtime` | `io.mazewall.portal.runtime` | `ProcessBroker`, `PortalRuntime`, framed `AF_UNIX` RPC, one-way `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 & host reply accounting | Experimental OS-process worker isolation |
+| `:portals:worker` | `io.mazewall.portal.worker` | Isolated child JVM entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install, `PortalDispatcherTable` | Child JVM runtime |
+| `:portals:codegen` | `io.mazewall.portal.codegen` (automatic) | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
+| `integrations/spring` | `io.mazewall.spring.*` (automatic) | Spring Boot starter, runtime lifecycle bridge, bean advisor integration | Optional framework adapter |
+| `demos/` | — | End-to-end sample applications and deployment contract fixtures | Non-library demos |
 
 ## Public API & Package Boundary
 
 - **Enforcer (`io.mazewall.enforcer.api`, `.execution`, `.policy`)**: `ContainedExecutors` installs permanent process-wide Tier 1 baselines and thread-scoped Tier 2 policies; `ManagedRuntime` / `PreparedOperationResources` bind reviewed artifacts (`ByteArray`/`JAR`/`Boot 4.1.1`/exploded roots) and `O_PATH` descriptors; `PolicyPresets` (`NO_EXEC_HOTSPOT`, `NO_NETWORK`, `PURE_COMPUTE`, `READ_ONLY`, `NO_EXEC`) express closed-set rules.
 - **Profiler (`io.mazewall.profiler.api`)**: `Profiler.profile` records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement).
 - **Portals (`io.mazewall.portal`)**: `PortalRuntime` and generated stubs isolate untrusted first-party JVM components in child processes with strict payload/FD budgets.
-- **FFM Boundary**: Raw `java.lang.foreign` and `io.mazewall.ffi.*` access stays inside `:platform` and guarded `:enforcer` FFM adapters; `ArchitectureTest` rejects FFM imports from public API or application packages.
+- **FFM & JPMS Boundary**: Raw `java.lang.foreign`, `io.mazewall.ffi.*`, and `io.mazewall.platform.engine` stay encapsulated inside `:platform` and guarded `:enforcer` adapters (`io.mazewall.ffi.enforcer.*`) via qualified `module-info.java` exports; `ArchitectureTest` rejects FFM imports from public API or application packages, and modular applications grant native FFM access explicitly with `--enable-native-access=io.mazewall.platform`.
 
 ## OS Process & Trust-Boundary Topology
 

@@ -1,6 +1,6 @@
 package io.mazewall.profiler.collector
 import io.mazewall.enforcer.api.MockNativeEngine
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract

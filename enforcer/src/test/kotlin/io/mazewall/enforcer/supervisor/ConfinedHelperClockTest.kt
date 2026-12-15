@@ -1,12 +1,12 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.MockNativeEngine
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.memory.writeLong
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Test

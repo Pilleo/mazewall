@@ -1,8 +1,8 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*

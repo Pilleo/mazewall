@@ -2,6 +2,7 @@ import io.mazewall.build.ConfinedLaneFingerprintTask
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
 import io.mazewall.build.MapFilesAccessCheckAction
+import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
@@ -22,11 +23,7 @@ kotlin {
     abiValidation()
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.enforcer")
-    }
-}
+configureJpmsModule("io.mazewall.enforcer")
 
 sourceSets {
     create("integrationTest") {

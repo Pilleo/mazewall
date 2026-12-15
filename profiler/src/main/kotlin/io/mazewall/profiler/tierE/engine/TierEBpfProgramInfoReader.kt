@@ -1,9 +1,9 @@
 package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
-import io.mazewall.platform.native.bpf
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.engine.bpf
 import java.lang.foreign.Arena
 import java.lang.foreign.ValueLayout
 

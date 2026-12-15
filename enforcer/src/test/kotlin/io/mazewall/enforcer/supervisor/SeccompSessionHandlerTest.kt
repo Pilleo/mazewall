@@ -9,6 +9,8 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeByte
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -16,8 +18,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.TestFileDescriptors
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.daemon.LoopAction
 import io.mazewall.platform.seccomp.daemon.NotifResult

@@ -1,6 +1,6 @@
 package io.mazewall.profiler.internal
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
@@ -177,8 +177,8 @@ class TraceEventDecoderTest {
     @Test
     fun `preserves a native command-write errno as a typed outcome`() {
         val outcome = TraceCommandWriteResult.from(
-            io.mazewall.platform.native.LinuxNative.SyscallResult
-            .Error<io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled>(32, -1L),
+            io.mazewall.platform.engine.LinuxNative.SyscallResult
+            .Error<io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled>(32, -1L),
         )
 
         assertEquals(32, assertInstanceOf(TraceCommandWriteResult.NativeFailure::class.java, outcome).errno)

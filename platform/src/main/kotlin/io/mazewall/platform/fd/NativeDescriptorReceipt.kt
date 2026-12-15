@@ -1,6 +1,6 @@
 package io.mazewall.platform.fd
 
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single-use evidence attached by the native boundary to a descriptor acquisition result. */

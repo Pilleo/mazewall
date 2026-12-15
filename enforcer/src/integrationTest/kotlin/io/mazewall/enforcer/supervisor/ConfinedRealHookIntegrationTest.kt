@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.process.JvmChildProcess
 import java.io.File
 import java.nio.file.Files
@@ -312,7 +312,7 @@ internal class ConfinedRealHookIntegrationTest {
             "io/mazewall/enforcer/internal/supervisor/ConfinedRealHookChild.class",
             "io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.class",
             "io/mazewall/enforcer/internal/supervisor/SocketHelperMain.class",
-            "io/mazewall/platform/native/LinuxNative.class",
+            "io/mazewall/platform/engine/LinuxNative.class",
             "kotlin/Unit.class",
         )
         critical.forEach { name ->

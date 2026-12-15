@@ -5,17 +5,17 @@ import io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict
 import io.mazewall.enforcer.internal.supervisor.LiveObservationProtocol
 import io.mazewall.enforcer.internal.supervisor.LiveObservationRequest
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.engine.LiveArgumentMatch
+import io.mazewall.platform.engine.LiveBinding
+import io.mazewall.platform.engine.LiveMatchArguments
+import io.mazewall.platform.engine.LiveSnapshot
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.TaskLease
+import io.mazewall.platform.engine.matchLiveArguments
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LiveArgumentMatch
-import io.mazewall.platform.native.LiveBinding
-import io.mazewall.platform.native.LiveMatchArguments
-import io.mazewall.platform.native.LiveSnapshot
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.TaskLease
-import io.mazewall.platform.native.matchLiveArguments
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 

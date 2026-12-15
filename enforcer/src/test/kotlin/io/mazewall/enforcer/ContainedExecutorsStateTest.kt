@@ -8,9 +8,9 @@ import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
@@ -41,8 +41,8 @@ class ContainedExecutorsStateTest {
 
             override fun hasKernelSeccompSupport(): Boolean = true
 
-            override fun checkSeccompSanity(): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> =
-                io.mazewall.platform.native.LinuxNative.SyscallResult
+            override fun checkSeccompSanity(): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> =
+                io.mazewall.platform.engine.LinuxNative.SyscallResult
                 .Error(22, -1)
         }
         Platform.setProvider(mockProvider)
@@ -69,8 +69,8 @@ class ContainedExecutorsStateTest {
 
             override fun hasKernelSeccompSupport(): Boolean = seccompSupported
 
-            override fun checkSeccompSanity(): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> =
-                io.mazewall.platform.native.LinuxNative.SyscallResult
+            override fun checkSeccompSanity(): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> =
+                io.mazewall.platform.engine.LinuxNative.SyscallResult
                 .Error(22, -1)
         }
         Platform.setProvider(mockProvider)
@@ -133,8 +133,8 @@ class ContainedExecutorsStateTest {
 
             override fun hasKernelSeccompSupport(): Boolean = true
 
-            override fun checkSeccompSanity(): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> =
-                io.mazewall.platform.native.LinuxNative.SyscallResult
+            override fun checkSeccompSanity(): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> =
+                io.mazewall.platform.engine.LinuxNative.SyscallResult
                 .Error(22, -1)
         }
         Platform.setProvider(mockProvider)
@@ -200,7 +200,7 @@ class ContainedExecutorsStateTest {
             val expected = policy.syscallActions[Syscall.CONNECT] ?: policy.defaultAction
             assertEquals(expected, actual.syscallActions[Syscall.CONNECT] ?: actual.defaultAction)
             val filter = BpfFilter.build(Arch.AMD64, actual)
-            val action = io.mazewall.seccomp.BpfSimulator
+            val action = io.mazewall.platform.seccomp.BpfSimulator
                 .simulate(filter.instructions, Syscall.CONNECT.numberFor(Arch.AMD64), Arch.AMD64)
             assertEquals(NativeConstants.SECCOMP_RET_ERRNO or (expected as SeccompAction.ACT_ERRNO).errno, action)
         }
@@ -230,7 +230,7 @@ class ContainedExecutorsStateTest {
             val program = BpfFilter.build(Arch.AMD64, actual).instructions
             assertEquals(
                 native,
-                io.mazewall.seccomp.BpfSimulator
+                io.mazewall.platform.seccomp.BpfSimulator
                 .simulate(program, Syscall.CONNECT.numberFor(Arch.AMD64), Arch.AMD64),
             )
             assertEquals(policy.argumentRules, actual.argumentRules)

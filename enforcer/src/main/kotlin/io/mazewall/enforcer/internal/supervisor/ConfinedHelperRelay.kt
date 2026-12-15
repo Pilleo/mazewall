@@ -1,8 +1,8 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
-import io.mazewall.ffi.networking.ConfinedDeadline
-import io.mazewall.ffi.networking.ConfinedHelperChannel
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import java.util.concurrent.CompletableFuture
 
 internal sealed interface ConfinedRelayEvent {

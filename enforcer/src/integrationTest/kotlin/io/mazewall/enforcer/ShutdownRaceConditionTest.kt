@@ -7,9 +7,9 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

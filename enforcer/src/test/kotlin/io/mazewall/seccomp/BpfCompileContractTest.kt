@@ -1,5 +1,6 @@
 package io.mazewall.seccomp
 
+import io.mazewall.platform.seccomp.BpfInstruction
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -50,6 +51,7 @@ class BpfCompileContractTest {
                 """
                 import io.mazewall.seccomp.*;
                 import io.mazewall.platform.syscall.*;
+                import io.mazewall.platform.seccomp.BpfInstruction;
                 class BpfContract { void exercise() { $body } }
             """.trimIndent()
         }

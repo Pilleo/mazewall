@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState

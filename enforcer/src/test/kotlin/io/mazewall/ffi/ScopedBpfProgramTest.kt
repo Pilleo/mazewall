@@ -1,8 +1,9 @@
 package io.mazewall.ffi
 
+import io.mazewall.ffi.enforcer.ScopedBpfProgram
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.native
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStaticVerifier

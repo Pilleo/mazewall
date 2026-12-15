@@ -1,6 +1,7 @@
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.GenerateInvocationStateBtf
+import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -21,11 +22,7 @@ kotlin {
     abiValidation()
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.profiler")
-    }
-}
+configureJpmsModule("io.mazewall.profiler")
 
 application {
     mainClass.set("io.mazewall.profiler.tierE.daemon.TierEKotlinDaemonMain")

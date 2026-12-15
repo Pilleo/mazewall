@@ -4,8 +4,8 @@ package io.mazewall.platform.lifecycle
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.*
 
 /** Test-only native acquisition simulation. Never shipped in the production platform artifact. */

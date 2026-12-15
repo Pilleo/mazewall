@@ -9,6 +9,8 @@ import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -16,8 +18,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 
 /**
  * States representing the configuration and application of a Landlock ruleset.

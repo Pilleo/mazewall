@@ -11,13 +11,13 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
-import io.mazewall.ffi.internal.DeploymentOrigin
-import io.mazewall.ffi.internal.ExplodedArtifact
-import io.mazewall.ffi.internal.ImplementationArtifact
-import io.mazewall.ffi.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.DeploymentOrigin
+import io.mazewall.ffi.enforcer.internal.ExplodedArtifact
+import io.mazewall.ffi.enforcer.internal.ImplementationArtifact
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import java.io.File
 import java.lang.invoke.MethodType
 import java.nio.file.Path
@@ -182,7 +182,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         runtime: ManagedRuntime,
         permit: Any,
         result: PreparedOperationResources,
-        engine: io.mazewall.platform.native.RuntimeSnapshot,
+        engine: io.mazewall.platform.engine.RuntimeSnapshot,
     ): Boolean =
         synchronized(gate) {
             if (phase != Phase.RETAINED ||
@@ -268,7 +268,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         result: PreparedOperationResources,
         binding: OperationBinding,
         policy: CanonicalPolicyArtifact.Worker,
-        engine: io.mazewall.platform.native.RuntimeSnapshot,
+        engine: io.mazewall.platform.engine.RuntimeSnapshot,
         abi: Int,
     ) {
         check(runtime.beginDirectValidation(permit, result, binding, policy, engine, abi))

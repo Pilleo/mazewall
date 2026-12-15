@@ -1,6 +1,7 @@
 package io.mazewall.seccomp
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.seccomp.BpfInstruction
 
 /** Checks every instruction, including unreachable code, as the kernel verifier does. */
 internal object BpfStaticVerifier {

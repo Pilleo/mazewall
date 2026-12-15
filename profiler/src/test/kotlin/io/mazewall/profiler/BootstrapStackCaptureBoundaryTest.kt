@@ -2,7 +2,7 @@ package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.ffi.networking.ListenerStartupReporter
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor

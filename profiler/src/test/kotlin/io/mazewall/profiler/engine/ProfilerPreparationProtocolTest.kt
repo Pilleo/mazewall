@@ -1,6 +1,6 @@
 package io.mazewall.profiler.internal.engine
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*

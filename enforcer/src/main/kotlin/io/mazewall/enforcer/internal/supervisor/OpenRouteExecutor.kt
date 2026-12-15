@@ -3,11 +3,11 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.NativeEngine
 
 /** Prepares an owned file for injection, preserving the tracee's open ABI and dirfd context. */
 internal class OpenRouteExecutor(

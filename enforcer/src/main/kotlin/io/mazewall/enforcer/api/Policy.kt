@@ -7,10 +7,10 @@ import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.*
 import io.mazewall.platform.lifecycle.SandboxedPath
+import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.seccomp.BpfInstruction
 import io.mazewall.seccomp.DefaultSyscallInspectionPipeline
 import io.mazewall.seccomp.SyscallInspectionPipeline
 

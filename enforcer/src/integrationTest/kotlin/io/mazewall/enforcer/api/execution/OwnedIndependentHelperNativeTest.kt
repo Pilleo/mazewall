@@ -10,7 +10,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.AccessDeniedException

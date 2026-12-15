@@ -2,7 +2,7 @@ package io.mazewall.profiler.triage
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract

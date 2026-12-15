@@ -3,9 +3,9 @@ package io.mazewall.landlock
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

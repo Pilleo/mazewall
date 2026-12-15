@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.Arch
 import java.nio.ByteBuffer

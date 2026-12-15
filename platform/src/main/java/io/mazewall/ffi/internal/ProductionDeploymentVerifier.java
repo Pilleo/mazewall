@@ -94,7 +94,7 @@ final class ProductionDeploymentVerifier {
         var witnesses = List.of(
                 "io.mazewall.ffi.internal.LiveStackBootstrap", "io.mazewall.ffi.internal.ProductionDeploymentVerifier",
                 "io.mazewall.ffi.internal.RealNativeStackContexts",
-                "io.mazewall.ffi.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.internal.OwnedStackScopingBootstrapKt",
+                "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt",
                 "kotlin.jvm.internal.Intrinsics", "kotlinx.serialization.KSerializer", "kotlinx.serialization.json.Json",
                 "org.jetbrains.annotations.NotNull", "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture",
                 "io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge", "io.mazewall.ffi.internal.OwnedStackScopingPackagedWorkload");

@@ -32,8 +32,8 @@ import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.fd.CleanupFailures
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue
@@ -109,7 +109,7 @@ public class ManagedRuntime private constructor(
         var checkedClaimed = false
         var checkedAttachPhase = CheckedAttachPhase.Awaiting
 
-        @Volatile var checkedRawOwner: io.mazewall.platform.native.InstallationOwner? = null
+        @Volatile var checkedRawOwner: io.mazewall.platform.engine.InstallationOwner? = null
 
         @Volatile var checkedRawFailure: Throwable? = null
 
@@ -612,9 +612,9 @@ public class ManagedRuntime private constructor(
     }
 
     internal class CanonicalAcquisition(
-        private val checkedRequest: io.mazewall.ffi.internal.CheckedBootstrapRequest? = null,
+        private val checkedRequest: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest? = null,
     ) {
-        private var originalAssociation: io.mazewall.ffi.internal.CheckedBootstrapAssociation? = null
+        private var originalAssociation: io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation? = null
         private var helperManager: io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager? = null
         private var helperStarted = false
         private var startedHelperContext: SupervisorContext? = null
@@ -702,14 +702,14 @@ public class ManagedRuntime private constructor(
         }
 
         fun requireHelperContext(
-            association: io.mazewall.ffi.internal.CheckedBootstrapAssociation,
+            association: io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation,
             context: SupervisorContext,
         ) {
             check(Thread.holdsLock(gate) && state == State.STARTING && startActor === Thread.currentThread() && original == null)
             check(originalAssociation === association && helperManager != null && helperStarted && startedHelperContext === context)
         }
 
-        fun checkedAssociation(candidatePermit: Any): io.mazewall.ffi.internal.CheckedBootstrapAssociation? {
+        fun checkedAssociation(candidatePermit: Any): io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation? {
             if (checkedRequest == null) return null
             return synchronized(gate) {
                 check(candidatePermit === canonicalPermit && state == State.STARTING && startActor === Thread.currentThread() && original == null)
@@ -1109,7 +1109,7 @@ public class ManagedRuntime private constructor(
 
         internal fun newCanonicalAcquisition(): CanonicalAcquisition = CanonicalAcquisition()
 
-        internal fun newCanonicalAcquisition(request: io.mazewall.ffi.internal.CheckedBootstrapRequest?): CanonicalAcquisition = CanonicalAcquisition(request)
+        internal fun newCanonicalAcquisition(request: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest?): CanonicalAcquisition = CanonicalAcquisition(request)
 
         /** Open during trusted platform-thread bootstrap, before entering a narrower worker domain. */
         @JvmStatic
@@ -1178,17 +1178,17 @@ public class ManagedRuntime private constructor(
     }
 
     internal sealed interface CheckedOperations {
-        fun helperAdmission(): io.mazewall.ffi.internal.TrustedHelperAdmission?
+        fun helperAdmission(): io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission?
 
         fun helperContext(): io.mazewall.enforcer.internal.supervisor.SupervisorContext?
 
         fun reserve(
             preparation: ScopingPreparation,
-            request: io.mazewall.ffi.internal.CheckedBootstrapRequest,
-            capacity: io.mazewall.platform.native.WorkerCapacity,
+            request: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest,
+            capacity: io.mazewall.platform.engine.WorkerCapacity,
             beforeClaim: () -> Unit,
             afterClaim: () -> Unit,
-        ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner>
+        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner>
 
         fun abandon(
             preparation: ScopingPreparation,
@@ -1200,14 +1200,14 @@ public class ManagedRuntime private constructor(
     private class CheckedOperationsImpl(
         private val owner: ManagedRuntime,
         private val shared: RuntimeState,
-        private val association: io.mazewall.ffi.internal.CheckedBootstrapAssociation,
+        private val association: io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation,
         private val permit: Any,
     ) : CheckedOperations {
         init {
             check(owner.matchesOriginalState(shared, null, permit))
         }
 
-    override fun helperAdmission(): io.mazewall.ffi.internal.TrustedHelperAdmission? = association.helperAdmission
+    override fun helperAdmission(): io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission? = association.helperAdmission
 
     override fun helperContext(): io.mazewall.enforcer.internal.supervisor.SupervisorContext? = association.helperContext
 
@@ -1229,15 +1229,15 @@ public class ManagedRuntime private constructor(
 
     override fun reserve(
         preparation: ScopingPreparation,
-        request: io.mazewall.ffi.internal.CheckedBootstrapRequest,
-        capacity: io.mazewall.platform.native.WorkerCapacity,
+        request: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest,
+        capacity: io.mazewall.platform.engine.WorkerCapacity,
         beforeClaim: () -> Unit,
         afterClaim: () -> Unit,
-    ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner> {
+    ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> {
         if (!synchronized(shared.lock) { mayStartChecked(preparation) }) return checkedShutdownRefusal()
         return when (val checked = association.revalidate(request, preparation.environment.native)) {
-            is io.mazewall.platform.native.LiveSetup.Refused -> checked
-            is io.mazewall.platform.native.LiveSetup.Ready -> {
+            is io.mazewall.platform.engine.LiveSetup.Refused -> checked
+            is io.mazewall.platform.engine.LiveSetup.Ready -> {
                 beforeClaim()
                 val claimed = synchronized(shared.lock) {
                     if (mayStartChecked(preparation) && checkedAwaiting()) {
@@ -1261,20 +1261,20 @@ public class ManagedRuntime private constructor(
         }
     }
 
-    private fun checkedShutdownRefusal(): io.mazewall.platform.native.LiveSetup.Refused =
-        io.mazewall.platform.native.LiveSetup.Refused(
-            io.mazewall.platform.native.LiveFailure(
-                io.mazewall.platform.native.LiveFailureStatus.Stale,
-                io.mazewall.platform.native.LiveFailureReason.Shutdown,
+    private fun checkedShutdownRefusal(): io.mazewall.platform.engine.LiveSetup.Refused =
+        io.mazewall.platform.engine.LiveSetup.Refused(
+            io.mazewall.platform.engine.LiveFailure(
+                io.mazewall.platform.engine.LiveFailureStatus.Stale,
+                io.mazewall.platform.engine.LiveFailureReason.Shutdown,
             ),
         )
 
     @Suppress("TooGenericExceptionCaught") // An ambiguous Reserve is retained and never replayed.
     private fun reserveCheckedOwner(
         preparation: ScopingPreparation,
-        contexts: io.mazewall.platform.native.NativeStackContexts,
-        capacity: io.mazewall.platform.native.WorkerCapacity,
-    ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner> {
+        contexts: io.mazewall.platform.engine.NativeStackContexts,
+        capacity: io.mazewall.platform.engine.WorkerCapacity,
+    ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> {
         val state = shared
         val result = try {
             contexts.reserve(capacity)
@@ -1292,7 +1292,7 @@ public class ManagedRuntime private constructor(
             }
             throw failure
         }
-        if (result is io.mazewall.platform.native.LiveSetup.Ready) {
+        if (result is io.mazewall.platform.engine.LiveSetup.Ready) {
             val owner = result.value
             state.checkedRawOwner = owner
             validatePublishedOwner(preparation, owner, contexts)
@@ -1301,7 +1301,7 @@ public class ManagedRuntime private constructor(
     }
 
     @Suppress("TooGenericExceptionCaught") // Preserve the exact post-publication attachment failure.
-    private fun validatePublishedOwner(preparation: ScopingPreparation, owner: io.mazewall.platform.native.InstallationOwner, contexts: io.mazewall.platform.native.NativeStackContexts) {
+    private fun validatePublishedOwner(preparation: ScopingPreparation, owner: io.mazewall.platform.engine.InstallationOwner, contexts: io.mazewall.platform.engine.NativeStackContexts) {
         synchronized(shared.lock) {
             shared.checkedAttachPhase = CheckedAttachPhase.RawRetained
             try {
@@ -1354,7 +1354,7 @@ public class ManagedRuntime private constructor(
     @Suppress("TooGenericExceptionCaught") // Retain uncertain attachment failures before rethrowing.
     internal fun attachScopingOwner(
         preparation: ScopingPreparation,
-        owner: io.mazewall.platform.native.InstallationOwner,
+        owner: io.mazewall.platform.engine.InstallationOwner,
     ) {
         synchronized(lock) {
             if (shared.checkedPreparation !== preparation) {
@@ -1381,7 +1381,7 @@ public class ManagedRuntime private constructor(
     internal interface LiveWorkerAdmission {
         fun reserve(
             preparation: ScopingPreparation,
-            bootstrap: io.mazewall.ffi.internal.OwnedStackScopingBootstrap,
+            bootstrap: io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap,
             domain: OwnedDomain,
             slot: io.mazewall.enforcer.internal.execution.LiveWorkerSlot,
         )
@@ -1392,7 +1392,7 @@ public class ManagedRuntime private constructor(
     ) : LiveWorkerAdmission {
         override fun reserve(
             preparation: ScopingPreparation,
-            bootstrap: io.mazewall.ffi.internal.OwnedStackScopingBootstrap,
+            bootstrap: io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap,
             domain: OwnedDomain,
             slot: io.mazewall.enforcer.internal.execution.LiveWorkerSlot,
         ) {
@@ -1405,7 +1405,7 @@ public class ManagedRuntime private constructor(
 
         private fun requireLiveWorkerAdmission(
             preparation: ScopingPreparation,
-            bootstrap: io.mazewall.ffi.internal.OwnedStackScopingBootstrap,
+            bootstrap: io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap,
             domain: OwnedDomain,
         ) {
             check(state.phase == Phase.OPEN && state.scopingPreparation === preparation) { "Live worker registration was not admitted" }
@@ -1421,23 +1421,23 @@ public class ManagedRuntime private constructor(
 
     internal fun attachScopingEnrollment(
         preparation: ScopingPreparation,
-        enrollment: io.mazewall.platform.native.Enrollment,
+        enrollment: io.mazewall.platform.engine.Enrollment,
     ) {
         synchronized(lock) { transitionScoping(scopingPreparation, preparation, ScopingPreparation.Event.Enrolled(enrollment)) }
     }
 
     internal fun attachSealedScopingOwner(
         preparation: ScopingPreparation,
-        owner: io.mazewall.platform.native.InstallationOwner,
+        owner: io.mazewall.platform.engine.InstallationOwner,
     ) {
         synchronized(lock) { transitionScoping(scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner)) }
     }
 
     internal fun attachScopingCapture(
         preparation: ScopingPreparation,
-        owner: io.mazewall.platform.native.InstallationOwner,
+        owner: io.mazewall.platform.engine.InstallationOwner,
         frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
-        result: io.mazewall.platform.native.LiveSetup.Ready<PreparedStackScoping>,
+        result: io.mazewall.platform.engine.LiveSetup.Ready<PreparedStackScoping>,
     ) {
         synchronized(lock) { transitionScoping(scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner, frozen, result)) }
     }
@@ -1673,7 +1673,7 @@ public class ManagedRuntime private constructor(
         private fun captureLiveHelper(
             preparation: ScopingPreparation,
             carrier: ScopingPreparation.ClaimProgress,
-            bootstrap: io.mazewall.ffi.internal.OwnedStackScopingBootstrap,
+            bootstrap: io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap,
             worker: CanonicalPolicyArtifact.Worker,
         ) {
                 val helperAdmission = checkNotNull(bootstrap.helperAdmission) { "Reviewed helper support is unavailable" }
@@ -2873,7 +2873,7 @@ private class DirectClaimPermit(
         candidateOperation: PreparedOperationResources,
         binding: OperationBinding,
         policy: CanonicalPolicyArtifact.Worker,
-        engine: io.mazewall.platform.native.RuntimeSnapshot,
+        engine: io.mazewall.platform.engine.RuntimeSnapshot,
         candidateAbi: Int,
     ): Boolean =
         synchronized(gate) {
@@ -2888,7 +2888,7 @@ private class DirectClaimPermit(
         candidateOperation: PreparedOperationResources,
         binding: OperationBinding,
         policy: CanonicalPolicyArtifact.Worker,
-        engine: io.mazewall.platform.native.RuntimeSnapshot,
+        engine: io.mazewall.platform.engine.RuntimeSnapshot,
         candidateAbi: Int,
     ): Boolean =
         synchronized(gate) {
@@ -2957,7 +2957,7 @@ internal fun ManagedRuntime.matchesDirectClaim(
     operation: PreparedOperationResources,
     binding: OperationBinding,
     policy: CanonicalPolicyArtifact.Worker,
-    engine: io.mazewall.platform.native.RuntimeSnapshot,
+    engine: io.mazewall.platform.engine.RuntimeSnapshot,
     abi: Int,
 ): Boolean = permit is DirectClaimPermit && permit.matchesClaim(this, operation, binding, policy, engine, abi)
 
@@ -2966,7 +2966,7 @@ internal fun ManagedRuntime.beginDirectValidation(
     operation: PreparedOperationResources,
     binding: OperationBinding,
     policy: CanonicalPolicyArtifact.Worker,
-    engine: io.mazewall.platform.native.RuntimeSnapshot,
+    engine: io.mazewall.platform.engine.RuntimeSnapshot,
     abi: Int,
 ): Boolean = permit is DirectClaimPermit && permit.beginValidation(this, operation, binding, policy, engine, abi)
 
@@ -3009,7 +3009,7 @@ internal fun matchesManagedPath(
     record: Any,
     capture: Any,
     slot: Any?,
-    native: io.mazewall.platform.native.NativeEngine,
+    native: io.mazewall.platform.engine.NativeEngine,
     cleanup: Boolean,
 ): Boolean =
     record is LegacyAcquisition &&
@@ -3139,7 +3139,7 @@ private class LegacyAcquisition(
         candidateRuntime: ManagedRuntime,
         candidateKey: Any,
         candidate: Any,
-        native: io.mazewall.platform.native.NativeEngine,
+        native: io.mazewall.platform.engine.NativeEngine,
         cleanup: Boolean,
     ): Boolean =
         candidateRuntime === runtime &&
@@ -3577,12 +3577,12 @@ private fun mayStopConfinedManager(
 
 private fun observeScopingInvalidation(
     progress: ScopingPreparation.Retained,
-    outcome: io.mazewall.platform.native.LiveCompletion,
+    outcome: io.mazewall.platform.engine.LiveCompletion,
 ): ScopingPreparation.Retained =
     when (outcome) {
-        io.mazewall.platform.native.LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RETIRE, nativeOutcome = null)
-        is io.mazewall.platform.native.LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
-        is io.mazewall.platform.native.LiveCompletion.Refused -> progress.copy(
+        io.mazewall.platform.engine.LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RETIRE, nativeOutcome = null)
+        is io.mazewall.platform.engine.LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
+        is io.mazewall.platform.engine.LiveCompletion.Refused -> progress.copy(
             step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
             nativeOutcome = outcome,
             failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native invalidation refused: ${outcome.failure}", outcome.failure.cause)),
@@ -3591,12 +3591,12 @@ private fun observeScopingInvalidation(
 
 private fun observeScopingRetirement(
     progress: ScopingPreparation.Retained,
-    outcome: io.mazewall.platform.native.LiveCompletion,
+    outcome: io.mazewall.platform.engine.LiveCompletion,
 ): ScopingPreparation.Retained =
     when (outcome) {
-        io.mazewall.platform.native.LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RESOURCES, nativeOutcome = null)
-        is io.mazewall.platform.native.LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
-        is io.mazewall.platform.native.LiveCompletion.Refused -> progress.copy(
+        io.mazewall.platform.engine.LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RESOURCES, nativeOutcome = null)
+        is io.mazewall.platform.engine.LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
+        is io.mazewall.platform.engine.LiveCompletion.Refused -> progress.copy(
             step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
             nativeOutcome = outcome,
             failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native retirement refused: ${outcome.failure}", outcome.failure.cause)),

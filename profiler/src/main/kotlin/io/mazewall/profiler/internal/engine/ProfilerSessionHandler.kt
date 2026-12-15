@@ -12,6 +12,10 @@ import io.mazewall.ffi.memory.readShort
 import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeShort
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.map
+import io.mazewall.platform.engine.onSuccess
+import io.mazewall.platform.engine.recover
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -19,10 +23,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.map
-import io.mazewall.platform.native.onSuccess
-import io.mazewall.platform.native.recover
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange

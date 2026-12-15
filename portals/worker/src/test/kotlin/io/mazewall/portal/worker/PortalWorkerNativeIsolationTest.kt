@@ -5,8 +5,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.unwrap
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Test

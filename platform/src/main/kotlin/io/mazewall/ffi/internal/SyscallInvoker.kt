@@ -2,11 +2,11 @@ package io.mazewall.ffi.internal
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ErrnoSegment
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
 import java.lang.foreign.MemorySegment
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodType

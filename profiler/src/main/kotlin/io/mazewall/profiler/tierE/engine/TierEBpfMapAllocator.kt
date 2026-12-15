@@ -1,14 +1,14 @@
 package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
+import io.mazewall.platform.engine.BpfDescriptorCommand
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.engine.asBpf
+import io.mazewall.platform.engine.openDescriptor
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.BpfDescriptorCommand
-import io.mazewall.platform.native.RawSyscallOperations
-import io.mazewall.platform.native.asBpf
-import io.mazewall.platform.native.openDescriptor
 import java.lang.foreign.Arena
 import java.lang.foreign.ValueLayout
 

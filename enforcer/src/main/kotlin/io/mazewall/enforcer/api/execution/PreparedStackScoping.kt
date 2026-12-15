@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
-import io.mazewall.ffi.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 
 public class PreparedStackScoping internal constructor(
     private val bootstrap: OwnedStackScopingBootstrap,

@@ -11,6 +11,8 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.memory.*
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -19,8 +21,6 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

@@ -17,6 +17,12 @@ import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.engine.onFailure
+import io.mazewall.platform.engine.onSuccess
+import io.mazewall.platform.engine.recover
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -24,12 +30,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.SandboxedPath
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.getFdOrThrow
-import io.mazewall.platform.native.onFailure
-import io.mazewall.platform.native.onSuccess
-import io.mazewall.platform.native.recover
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import java.io.File

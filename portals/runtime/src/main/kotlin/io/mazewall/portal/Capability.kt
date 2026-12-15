@@ -3,14 +3,14 @@ package io.mazewall.portal
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -87,7 +87,7 @@ public class Capability private constructor() {
             check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
             if (!retired) {
                 closed = true
-                val result = io.mazewall.platform.native.LinuxNative.fileSystem
+                val result = io.mazewall.platform.engine.LinuxNative.fileSystem
                     .close(fd)
                 retired = true // Native result is terminal, even errno: its integer may already be reused.
                 result.getOrThrow("close portal capability")

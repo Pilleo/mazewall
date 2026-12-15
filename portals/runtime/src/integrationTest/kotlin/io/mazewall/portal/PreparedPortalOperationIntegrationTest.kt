@@ -4,10 +4,10 @@ import io.mazewall.enforcer.api.execution.CancellationDisposition
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import org.junit.jupiter.api.Test
@@ -121,8 +121,8 @@ class PreparedPortalOperationIntegrationTest {
         val requestProgress = CountDownLatch(1)
         val replyWait = CountDownLatch(1)
         val invokingThread = AtomicReference<Thread>()
-        LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by snapshot {
-            override val raw = object : io.mazewall.platform.native.RawSyscallOperations by snapshot.raw {
+        LinuxNative.setEngine(object : io.mazewall.platform.engine.NativeEngine by snapshot {
+            override val raw = object : io.mazewall.platform.engine.RawSyscallOperations by snapshot.raw {
                 override fun poll(
                     fds: io.mazewall.ffi.memory.ManagedSegment,
                     nfds: Long,
@@ -138,7 +138,7 @@ class PreparedPortalOperationIntegrationTest {
                         }
                     }
             }
-            override val memory = object : io.mazewall.platform.native.NativeMemory by snapshot.memory {
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by snapshot.memory {
             override fun write(
                 fd: FileDescriptor<*, FdState.Open, FdOwnership>,
                 buf: io.mazewall.ffi.memory.ManagedSegment,

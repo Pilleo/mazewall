@@ -3,7 +3,7 @@ package io.mazewall.seccomp
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.SeccompAction

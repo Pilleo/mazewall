@@ -18,9 +18,9 @@ public final class NativeCleanupFault implements AutoCloseable {
     public volatile boolean failClose;
 
     public NativeCleanupFault() throws Throwable {
-        Class<?> facadeClass = Class.forName("io.mazewall.platform.native.LinuxNative");
-        Class<?> engineClass = Class.forName("io.mazewall.platform.native.NativeEngine");
-        Class<?> fsClass = Class.forName("io.mazewall.platform.native.NativeFileSystem");
+        Class<?> facadeClass = Class.forName("io.mazewall.platform.engine.LinuxNative");
+        Class<?> engineClass = Class.forName("io.mazewall.platform.engine.NativeEngine");
+        Class<?> fsClass = Class.forName("io.mazewall.platform.engine.NativeFileSystem");
         facade = facadeClass.getField("INSTANCE").get(null);
         original = invoke(facade, facadeClass.getMethod("getEngineIdentity"), null);
         originalFs = invoke(original, engineClass.getMethod("getFileSystem"), null);

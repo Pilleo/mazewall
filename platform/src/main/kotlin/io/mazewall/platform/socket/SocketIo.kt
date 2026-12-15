@@ -2,10 +2,10 @@ package io.mazewall.platform.socket
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMemory
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeMemory
 
 /**
  * Wait until a stream socket is readable, bounded by [timeoutMs].

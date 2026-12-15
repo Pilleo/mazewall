@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.execution.HelperBinding
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.lifecycle.Pid
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream

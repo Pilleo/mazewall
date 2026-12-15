@@ -90,10 +90,12 @@ dependencies {
 }
 ```
 
-Use `--enable-native-access=ALL-UNNAMED` when running a classpath application that
-installs containment (or declare `Enable-Native-Access: ALL-UNNAMED` in
-`META-INF/MANIFEST.MF` for executable JARs launched with `java -jar`). Installing the dependency alone does not apply any policy;
-continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown) or the owned-worker evaluation below.
+Use `--enable-native-access=io.mazewall.platform` when running on the JPMS module
+path, or `--enable-native-access=ALL-UNNAMED` when running a classpath
+application that installs containment (or declare
+`Enable-Native-Access: ALL-UNNAMED` in `META-INF/MANIFEST.MF` for executable
+JARs launched with `java -jar`). Installing the dependency alone does not apply
+any policy; continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown) or the owned-worker evaluation below.
 
 ### Option 2: JitPack (on-demand builds)
 

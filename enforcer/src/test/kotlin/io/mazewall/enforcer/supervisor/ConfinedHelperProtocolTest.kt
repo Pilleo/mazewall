@@ -7,7 +7,7 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperTestData.deadline
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperTestData.manifest
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperTestData.owner
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperTestData.zero
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.lifecycle.Pid
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer

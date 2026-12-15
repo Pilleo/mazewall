@@ -5,11 +5,11 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ControlTa
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
-import io.mazewall.ffi.internal.PreparedPath
-import io.mazewall.ffi.internal.duplicateHelperResource
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.duplicateHelperResource
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest

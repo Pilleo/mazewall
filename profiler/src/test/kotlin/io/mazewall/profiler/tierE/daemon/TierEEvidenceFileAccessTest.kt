@@ -2,8 +2,8 @@ package io.mazewall.profiler.tierE.daemon
 
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeFileSystem
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeFileSystem
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

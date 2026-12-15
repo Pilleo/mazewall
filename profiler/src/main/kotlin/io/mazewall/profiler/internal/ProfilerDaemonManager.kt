@@ -1,8 +1,8 @@
 package io.mazewall.profiler.internal
 
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.getFdOrThrow
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.process.ChildProcessResources
 import io.mazewall.platform.process.ChildStartupTransaction
 import io.mazewall.platform.process.DaemonPtracer

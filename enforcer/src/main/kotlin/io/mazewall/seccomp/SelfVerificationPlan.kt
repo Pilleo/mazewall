@@ -3,6 +3,9 @@ package io.mazewall.seccomp
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfSimulator
+import io.mazewall.platform.seccomp.SyscallProbeMatrix
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 

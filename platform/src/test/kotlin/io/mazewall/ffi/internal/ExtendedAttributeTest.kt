@@ -2,7 +2,7 @@ package io.mazewall.ffi.internal
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS

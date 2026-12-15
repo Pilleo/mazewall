@@ -8,7 +8,7 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.PrctlCommand
 import java.time.Duration
 

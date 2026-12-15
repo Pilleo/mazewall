@@ -4,12 +4,12 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.lifecycle.isUnder
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.SupervisedKind
 import io.mazewall.platform.syscall.Arch

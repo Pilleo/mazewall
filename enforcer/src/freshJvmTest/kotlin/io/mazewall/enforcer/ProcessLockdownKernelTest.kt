@@ -7,7 +7,7 @@ import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals

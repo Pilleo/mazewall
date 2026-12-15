@@ -2,16 +2,16 @@ package io.mazewall.ffi.memory
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.NativeMemory
+import io.mazewall.platform.engine.map
+import io.mazewall.platform.engine.onFailure
+import io.mazewall.platform.engine.onSuccess
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
-import io.mazewall.platform.native.NativeMemory
-import io.mazewall.platform.native.map
-import io.mazewall.platform.native.onFailure
-import io.mazewall.platform.native.onSuccess
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout

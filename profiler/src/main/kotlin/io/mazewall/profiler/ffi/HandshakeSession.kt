@@ -2,13 +2,13 @@ package io.mazewall.profiler.ffi
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.profiler.internal.engine.ACK_BUF_SIZE
 import io.mazewall.profiler.internal.engine.POLLFD_REVENTS_OFF
 import io.mazewall.profiler.internal.engine.POLL_ACK_TIMEOUT_MS

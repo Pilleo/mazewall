@@ -26,7 +26,11 @@ import io.mazewall.enforcer.internal.supervisor.TraceeDescriptorImporter
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake
+import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.assertActualCaptureFreezesInputs
@@ -40,11 +44,26 @@ import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
-import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperControlTest
-import io.mazewall.ffi.networking.SeccompInstallHandshake
-import io.mazewall.ffi.networking.SeccompInstallationGate
-import io.mazewall.ffi.networking.SupervisorSeccompNotifInstaller
+import io.mazewall.platform.engine.InvocationId
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.LiveAbsentReason
+import io.mazewall.platform.engine.LiveFailure
+import io.mazewall.platform.engine.LiveFailureReason
+import io.mazewall.platform.engine.LiveFailureStatus
+import io.mazewall.platform.engine.LiveIncompleteReason
+import io.mazewall.platform.engine.LiveRead
+import io.mazewall.platform.engine.LiveSetup
+import io.mazewall.platform.engine.LiveStaleReason
+import io.mazewall.platform.engine.LiveUnsupportedReason
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeProcess
+import io.mazewall.platform.engine.PublicationId
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.engine.TaskId
+import io.mazewall.platform.engine.TaskLease
+import io.mazewall.platform.engine.WorkerOwner
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -53,25 +72,6 @@ import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.InvocationId
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.LiveAbsentReason
-import io.mazewall.platform.native.LiveFailure
-import io.mazewall.platform.native.LiveFailureReason
-import io.mazewall.platform.native.LiveFailureStatus
-import io.mazewall.platform.native.LiveIncompleteReason
-import io.mazewall.platform.native.LiveRead
-import io.mazewall.platform.native.LiveSetup
-import io.mazewall.platform.native.LiveStaleReason
-import io.mazewall.platform.native.LiveUnsupportedReason
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeProcess
-import io.mazewall.platform.native.PublicationId
-import io.mazewall.platform.native.RawSyscallOperations
-import io.mazewall.platform.native.TaskId
-import io.mazewall.platform.native.TaskLease
-import io.mazewall.platform.native.WorkerOwner
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
@@ -198,7 +198,7 @@ class ConfinedHelperRuntimeDrainTest {
         }
         LinuxNative.setEngine(object : NativeEngine by real {
             override val raw = raw
-            override val networking = object : io.mazewall.platform.native.NativeNetworking by real.networking {
+            override val networking = object : io.mazewall.platform.engine.NativeNetworking by real.networking {
                 override fun connect(
                     sockfd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
                     addr: ManagedSegment,
@@ -208,7 +208,7 @@ class ConfinedHelperRuntimeDrainTest {
                     return real.networking.connect(sockfd, addr, addrlen)
                 }
             }
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by real.fileSystem {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by real.fileSystem {
                 override fun open(
                     path: ManagedSegment,
                     flags: OpenFlags,
@@ -800,7 +800,7 @@ class ConfinedHelperRuntimeDrainTest {
                                     .apply { isAccessible = true }
                                     .newInstance(worker, fixture.relay.native, receipt)
                                 val receiverReady = CountDownLatch(1)
-                                val channel = io.mazewall.ffi.networking
+                                val channel = io.mazewall.ffi.enforcer.networking
                                     .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
                                 try {
                                     invoke(lifetime, "start")
@@ -1076,7 +1076,7 @@ class ConfinedHelperRuntimeDrainTest {
                                 }
                                 val closes = AtomicInteger()
                                 val native = object : NativeEngine by fixture.relay.native {
-                                    override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by fixture.relay.native.fileSystem {
+                                    override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by fixture.relay.native.fileSystem {
                                         override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                                             if (fd === socket) closes.incrementAndGet()
                                             return fixture.relay.native.fileSystem
@@ -1132,7 +1132,7 @@ class ConfinedHelperRuntimeDrainTest {
         val shortRead = CountDownLatch(1)
         val receiverNative = if (mode == "b6_handshake_frame_short" || mode == "b6_handshake_frame_slow") {
             object : NativeEngine by native {
-                override val networking = object : io.mazewall.platform.native.NativeNetworking by native.networking {
+                override val networking = object : io.mazewall.platform.engine.NativeNetworking by native.networking {
                     override fun recvmsg(
                         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
                         msg: ManagedSegment,
@@ -1165,7 +1165,7 @@ class ConfinedHelperRuntimeDrainTest {
             invoke("start")
             val ready = CountDownLatch(1)
             invoke("attach", socket, ready)
-            val channel = io.mazewall.ffi.networking
+            val channel = io.mazewall.ffi.enforcer.networking
                 .ConfinedHelperChannel(native, accepted, { false }, { true })
             val deadline = ConfinedDeadline.mint(native) { 5_000_000_000 }
             channel.send(byteArrayOf(0xac.toByte()), deadline)
@@ -1335,7 +1335,7 @@ class ConfinedHelperRuntimeDrainTest {
                 return result
             }
         }
-        val networking = object : io.mazewall.platform.native.NativeNetworking by fixture.relay.native.networking {
+        val networking = object : io.mazewall.platform.engine.NativeNetworking by fixture.relay.native.networking {
             override fun sendmsg(
                 sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
                 msg: ManagedSegment,
@@ -1584,7 +1584,7 @@ class ConfinedHelperRuntimeDrainTest {
                                 val shortRead = CountDownLatch(1)
                                 val lifetimeNative = if (mode == "b6_handshake_frame_short" || mode == "b6_handshake_frame_slow") {
                                     object : NativeEngine by fixture.relay.native {
-                                        override val networking = object : io.mazewall.platform.native.NativeNetworking by fixture.relay.native.networking {
+                                        override val networking = object : io.mazewall.platform.engine.NativeNetworking by fixture.relay.native.networking {
                                             override fun recvmsg(
                                                 sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
                                                 msg: ManagedSegment,
@@ -1620,7 +1620,7 @@ class ConfinedHelperRuntimeDrainTest {
                                     .apply { isAccessible = true }
                                     .invoke(lifetime, *values)
                                 val ready = CountDownLatch(1)
-                                val channel = io.mazewall.ffi.networking
+                                val channel = io.mazewall.ffi.enforcer.networking
                                     .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
                                 val poisonedFrame = mode.startsWith("b6_handshake_frame_") &&
                                     mode != "b6_handshake_frame_short" &&
@@ -1746,20 +1746,20 @@ class ConfinedHelperRuntimeDrainTest {
                                             .get(inputs) as List<List<java.lang.reflect.Executable>>
                                         val corridor = corridors.first()
                                         val actualBinding = if (corridor.first().name == "open0") {
-                                            io.mazewall.platform.native.LiveBinding.Open0
+                                            io.mazewall.platform.engine.LiveBinding.Open0
                                         } else {
-                                            io.mazewall.platform.native.LiveBinding.Openat0
+                                            io.mazewall.platform.engine.LiveBinding.Openat0
                                         }
                                         val binding = if (mode == "b6_handshake_observe_task_wrong_binding") {
                                             when (actualBinding) {
-                                                io.mazewall.platform.native.LiveBinding.Open0 -> io.mazewall.platform.native.LiveBinding.Openat0
-                                                io.mazewall.platform.native.LiveBinding.Openat0 -> io.mazewall.platform.native.LiveBinding.Open0
+                                                io.mazewall.platform.engine.LiveBinding.Open0 -> io.mazewall.platform.engine.LiveBinding.Openat0
+                                                io.mazewall.platform.engine.LiveBinding.Openat0 -> io.mazewall.platform.engine.LiveBinding.Open0
                                             }
                                         } else {
                                             actualBinding
                                         }
                                         val frames = corridor.map { method ->
-                                            io.mazewall.platform.native.LiveFrame(
+                                            io.mazewall.platform.engine.LiveFrame(
                                                 frozen.bootstrap.enrollment.methods
                                                     .single { it.identity == method }
                                                     .token,
@@ -1781,8 +1781,8 @@ class ConfinedHelperRuntimeDrainTest {
                                                 "b6_handshake_observe_task_unsupported" -> LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
                                                 else -> null
                                             }
-                                            unavailable ?: io.mazewall.platform.native.LiveRead.Available(
-                                                io.mazewall.platform.native.LiveSnapshot(
+                                            unavailable ?: io.mazewall.platform.engine.LiveRead.Available(
+                                                io.mazewall.platform.engine.LiveSnapshot(
                                                     if (mode == "b6_handshake_observe_task_foreign") TaskLease(lease.worker, TaskId(lease.task.value + 1)) else lease,
                                                     InvocationId(if (expected != null && mode == "b6_handshake_observe_task_changed_invocation") 2 else 1),
                                                     PublicationId(if (expected != null && mode == "b6_handshake_observe_task_changed_publication") 2 else 1),
@@ -2244,8 +2244,8 @@ class ConfinedHelperRuntimeDrainTest {
                 .apply { isAccessible = true }
                 .get(domain)
             val bodyEntries = AtomicInteger()
-            val firstLease = AtomicReference<io.mazewall.platform.native.TaskLease>()
-            val secondLease = AtomicReference<io.mazewall.platform.native.TaskLease>()
+            val firstLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
+            val secondLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
             val callbackCalls = AtomicInteger()
             val callbackEntered = CountDownLatch(1)
             val releaseCallback = CountDownLatch(1)
@@ -2372,7 +2372,7 @@ class ConfinedHelperRuntimeDrainTest {
                 try {
                     val owner = frozen.bootstrap.sealed
                     val receipt = recording.contexts.prepareWorkerReceipt(owner)
-                    val registered = assertIs<LiveSetup.Ready<io.mazewall.platform.native.WorkerOwner>>(
+                    val registered = assertIs<LiveSetup.Ready<io.mazewall.platform.engine.WorkerOwner>>(
                         recording.contexts.registerCurrent(owner, receipt),
                     ).value
                     val slots = field(domain, "liveWorkers").get(domain)
@@ -2894,8 +2894,8 @@ class ConfinedHelperRuntimeDrainTest {
             val recording = RecordingCapture(completeCapture = true)
             recording.workerRetirement.set(
                 if (mode == "worker_retire_pending") {
-                    io.mazewall.platform.native.LiveCompletion
-                        .Pending(io.mazewall.platform.native.LivePendingReason.NotPhysicallyRetired)
+                    io.mazewall.platform.engine.LiveCompletion
+                        .Pending(io.mazewall.platform.engine.LivePendingReason.NotPhysicallyRetired)
                 } else {
                     recording.refusedOutcome
                 },
@@ -3606,7 +3606,7 @@ class ConfinedHelperRuntimeDrainTest {
 
     private fun assertRetainedNativeOutcome(
         fixture: RuntimeFixture,
-        expected: io.mazewall.platform.native.LiveCompletion,
+        expected: io.mazewall.platform.engine.LiveCompletion,
     ) {
         val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
             it.isAccessible = true
@@ -4041,11 +4041,11 @@ class ConfinedHelperRuntimeDrainTest {
                     .instructions
 
                 fun verdict(
-                    program: List<io.mazewall.seccomp.BpfInstruction>,
+                    program: List<io.mazewall.platform.seccomp.BpfInstruction>,
                     syscall: Syscall,
                     args: LongArray = LongArray(6),
                 ): Int? =
-                    io.mazewall.seccomp.BpfSimulator
+                    io.mazewall.platform.seccomp.BpfSimulator
                     .simulate(program, syscall.numberFor(arch), arch.audit, args)
                 assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(filter, Syscall.OPEN))
                 assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, verdict(filter, Syscall.OPENAT))
@@ -4101,7 +4101,7 @@ class ConfinedHelperRuntimeDrainTest {
                     .instructions
 
                 fun verdict(syscall: Syscall) =
-                    io.mazewall.seccomp.BpfSimulator
+                    io.mazewall.platform.seccomp.BpfSimulator
                     .simulate(program, syscall.numberFor(Arch.AMD64), Arch.AMD64)
                 assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(Syscall.OPENAT))
                 assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, verdict(Syscall.OPEN))
@@ -4121,9 +4121,9 @@ class ConfinedHelperRuntimeDrainTest {
                 )) {
                     val nr = syscall.numberFor(Arch.AMD64)
                     assertEquals(
-                        io.mazewall.seccomp.BpfSimulator
+                        io.mazewall.platform.seccomp.BpfSimulator
                             .simulate(baseProgram, nr, Arch.AMD64.audit, args),
-                        io.mazewall.seccomp.BpfSimulator
+                        io.mazewall.platform.seccomp.BpfSimulator
                             .simulate(program, nr, Arch.AMD64.audit, args),
                     )
                 }
@@ -4193,7 +4193,7 @@ class ConfinedHelperRuntimeDrainTest {
             fun verdict(
                 syscall: Syscall,
                 args: LongArray,
-            ) = io.mazewall.seccomp.BpfSimulator
+            ) = io.mazewall.platform.seccomp.BpfSimulator
                 .simulate(program, syscall.numberFor(Arch.AMD64), Arch.AMD64.audit, args)
             val denied = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
             assertEquals(denied, verdict(Syscall.MMAP, longArrayOf(0, 0, 4, 0, 0, 0)))
@@ -4666,13 +4666,13 @@ class ConfinedHelperRuntimeDrainTest {
             assertSame(if (rulesetFailure) closeFailure else nativeFailure, first.cleanupFailure)
             val calls = recording.retireCalls.get()
             val closeCalls = rulesetCloseCalls.get()
-            val replacements = mutableListOf<io.mazewall.ffi.internal.PreparedPath>()
-            var reused: io.mazewall.ffi.internal.PreparedPath? = null
+            val replacements = mutableListOf<io.mazewall.ffi.enforcer.internal.PreparedPath>()
+            var reused: io.mazewall.ffi.enforcer.internal.PreparedPath? = null
             if (rulesetFailure) {
                 val originalFd = targetRuleset.get() as io.mazewall.platform.fd.FileDescriptor<*, *, *>
                 repeat(128) {
                     if (reused == null) {
-                        val replacement = io.mazewall.ffi.internal.PreparedPath
+                        val replacement = io.mazewall.ffi.enforcer.internal.PreparedPath
                             .open(fixture.relay.roots[0].requested, LinuxNative.snapshot())
                         replacements.add(replacement)
                         if (replacement.descriptor.value == originalFd.value) reused = replacement

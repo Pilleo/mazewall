@@ -1,8 +1,8 @@
 package io.mazewall.platform.process
 
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeProcess
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeProcess
 import io.mazewall.platform.syscall.PrctlCommand
 import java.util.WeakHashMap
 

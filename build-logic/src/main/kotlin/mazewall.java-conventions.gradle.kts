@@ -20,6 +20,9 @@ java {
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(BuildPolicy.RELEASE_VERSION)
     options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:unchecked"))
+    if (name != "compileJava") {
+        modularity.inferModulePath.set(false)
+    }
 }
 
 tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
@@ -58,6 +61,7 @@ val isJitpack = providers.environmentVariable("JITPACK").orNull == "true"
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    modularity.inferModulePath.set(false)
     providers.gradleProperty("mazewall.test.runtimeJdk").orNull?.let { targetJdk ->
         javaLauncher.set(
             javaToolchains.launcherFor {

@@ -21,10 +21,10 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorRouteDispatcher
 import io.mazewall.enforcer.internal.supervisor.SupervisorRouteExecutor
 import io.mazewall.enforcer.internal.supervisor.SupervisorRoutePreparation
 import io.mazewall.enforcer.internal.supervisor.TraceeAuthorityExecution
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.socket.*
@@ -214,7 +214,9 @@ class ArchitectureTest {
                 "io.mazewall.landlock..",
                 "io.mazewall.enforcer.internal.supervisor..",
                 "io.mazewall.enforcer.internal.ffi..",
+                "io.mazewall.ffi.enforcer.networking..",
                 "io.mazewall.ffi.networking..",
+                "io.mazewall.ffi.enforcer.internal..",
                 "io.mazewall.ffi.internal..",
                 "io.mazewall", // RealNativeEngine and RealPlatformProvider are in the root package
                 "io.mazewall.profiler.internal.engine..",
@@ -424,24 +426,24 @@ class ArchitectureTest {
             .doNotHaveFullyQualifiedName("io.mazewall.enforcer.internal.execution.PreparedResourceSet\$Companion")
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.PreparedPath\$Companion")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.PreparedPath\$Companion")
             // Exact-object reopen rolls back its readable acquisition and rethrows the original
             // metadata failure; OwnedProcFdReopenProbeTest checks the retained close failure.
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.OwnedProcFdReopen")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.OwnedProcFdReopen")
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.ImplementationArtifact\$Companion")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.ImplementationArtifact\$Companion")
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.ImplementationArtifact")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.ImplementationArtifact")
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.ExplodedArtifact")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.ExplodedArtifact")
             .and()
             .areDeclaredInClassesThat()
-            .doNotHaveFullyQualifiedName("io.mazewall.ffi.internal.ExplodedArtifact\$Companion")
+            .doNotHaveFullyQualifiedName("io.mazewall.ffi.enforcer.internal.ExplodedArtifact\$Companion")
             .and()
             .areDeclaredInClassesThat()
             .doNotHaveFullyQualifiedName("io.mazewall.landlock.PreparedLandlock")
@@ -455,6 +457,8 @@ class ArchitectureTest {
                 "io.mazewall.platform.seccomp.daemon..",
                 "io.mazewall.ffi.networking..",
                 "io.mazewall.ffi.memory..",
+                "io.mazewall.ffi.enforcer.networking..",
+                "io.mazewall.ffi.enforcer.memory..",
             ).should(object : com.tngtech.archunit.lang.ArchCondition<com.tngtech.archunit.core.domain.JavaMethod>("not catch generic exceptions") {
                 override fun check(
                     item: com.tngtech.archunit.core.domain.JavaMethod,
@@ -470,22 +474,22 @@ class ArchitectureTest {
                     }
                     // This exact close boundary records the original uncertain typed owner and
                     // Throwable before its caller reports the failure, including fatal JVM errors.
-                    if (item.owner.name == "io.mazewall.ffi.internal.PreparedPath\$HelperSlot" &&
+                    if (item.owner.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$HelperSlot" &&
                         item.name == "closeOwned" &&
                         item.rawParameterTypes.isEmpty() &&
-                        item.rawReturnType.name == "io.mazewall.ffi.internal.PreparedPath\$HelperSlot\$CloseFailure"
+                        item.rawReturnType.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$HelperSlot\$CloseFailure"
                     ) {
                         return
                     }
                     // This exact construction boundary attaches the retained staging owner before
                     // quiescence and rethrows the original Throwable, including allocation failure.
-                    if (item.owner.name == "io.mazewall.ffi.internal.OwnedStackScopingBootstrap\$Companion" &&
+                    if (item.owner.name == "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap\$Companion" &&
                         item.name == "captureAdmitted" &&
                         item.rawParameterTypes.map { it.name } == listOf(
                             "io.mazewall.enforcer.api.execution.ManagedRuntime",
                             "io.mazewall.enforcer.internal.execution.ScopingPreparation",
-                            "io.mazewall.ffi.internal.CaptureInputs",
-                            "io.mazewall.platform.native.NativeStackContexts",
+                            "io.mazewall.ffi.enforcer.internal.CaptureInputs",
+                            "io.mazewall.platform.engine.NativeStackContexts",
                             "kotlin.jvm.functions.Function1",
                             "kotlin.jvm.functions.Function1",
                         )
@@ -493,16 +497,16 @@ class ArchitectureTest {
                         return
                     }
                     // The reviewed-input boundary records pre-delegation failure before rethrowing it.
-                    if (item.owner.name == "io.mazewall.ffi.internal.OwnedStackScopingBootstrap\$Companion" &&
+                    if (item.owner.name == "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap\$Companion" &&
                         item.name == "prepare\$io_mazewall_enforcer" &&
-                        item.rawReturnType.name == "io.mazewall.platform.native.LiveSetup" &&
+                        item.rawReturnType.name == "io.mazewall.platform.engine.LiveSetup" &&
                         item.rawParameterTypes.map { it.name } == listOf(
                             "io.mazewall.enforcer.api.execution.ManagedRuntime",
                             "io.mazewall.enforcer.api.ReviewedOperationArtifact",
                             "io.mazewall.enforcer.api.execution.DomainLimits",
                             "io.mazewall.enforcer.api.execution.PreparedOperationResources",
                             "java.nio.file.Path",
-                            "io.mazewall.ffi.internal.LiveStackBootstrap\$LiveDeploymentIdentity",
+                            "io.mazewall.ffi.internal.LiveDeploymentHandle",
                             "java.util.List",
                             "java.util.List",
                             "java.util.List",
@@ -512,41 +516,41 @@ class ArchitectureTest {
                         return
                     }
                     // Checked construction retains its original owner and preserves fatal cleanup failures.
-                    if (item.owner.name == "io.mazewall.ffi.internal.OwnedStackScopingBootstrap\$Companion") {
+                    if (item.owner.name == "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap\$Companion") {
                         val parameters = item.rawParameterTypes.map { it.name }
                         val exact = when (item.name) {
                             "prepareChecked" ->
-                                item.rawReturnType.name == "io.mazewall.platform.native.LiveSetup" &&
+                                item.rawReturnType.name == "io.mazewall.platform.engine.LiveSetup" &&
                                 parameters == listOf(
                                 "io.mazewall.enforcer.api.execution.ManagedRuntime",
                                 "io.mazewall.enforcer.api.ReviewedOperationArtifact",
                                 "io.mazewall.enforcer.api.execution.DomainLimits",
                                 "io.mazewall.enforcer.api.execution.PreparedOperationResources",
-                                "io.mazewall.ffi.internal.CheckedBootstrapRequest",
+                                "io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest",
                                 "java.util.List",
                                 "java.util.List",
                                 "java.util.List",
                                 "io.mazewall.enforcer.api.StacktraceScopingPolicy",
-                                "io.mazewall.ffi.internal.CheckedObservations",
+                                "io.mazewall.ffi.enforcer.internal.CheckedObservations",
                             )
                             "retainUnpublishedChecked" ->
                                 item.rawReturnType.name == "java.lang.Throwable" &&
                                     parameters == listOf(
                                         "io.mazewall.enforcer.api.execution.ManagedRuntime",
                                         "io.mazewall.enforcer.internal.execution.ScopingPreparation",
-                                        "io.mazewall.platform.native.InstallationOwner",
+                                        "io.mazewall.platform.engine.InstallationOwner",
                                         "boolean",
                                         "boolean",
                                         "java.lang.Throwable",
                                         "kotlin.jvm.functions.Function0",
                                     )
                             "captureCheckedAdmitted" ->
-                                item.rawReturnType.name == "io.mazewall.platform.native.LiveSetup" &&
+                                item.rawReturnType.name == "io.mazewall.platform.engine.LiveSetup" &&
                                 parameters == listOf(
                                 "io.mazewall.enforcer.api.execution.ManagedRuntime",
                                 "io.mazewall.enforcer.internal.execution.ScopingPreparation",
-                                "io.mazewall.ffi.internal.CaptureInputs",
-                                "io.mazewall.platform.native.LiveSetup",
+                                "io.mazewall.ffi.enforcer.internal.CaptureInputs",
+                                "io.mazewall.platform.engine.LiveSetup",
                                 "kotlin.jvm.functions.Function0",
                                 "kotlin.jvm.functions.Function0",
                             )
@@ -558,19 +562,19 @@ class ArchitectureTest {
                     if (item.owner.name == "io.mazewall.enforcer.api.execution.ManagedRuntime\$CheckedOperationsImpl") {
                         val parameters = item.rawParameterTypes.map { it.name }
                         val exact = when (item.name) {
-                            "reserveCheckedOwner-S1DHTnA" ->
-                                item.rawReturnType.name == "io.mazewall.platform.native.LiveSetup" &&
+                            "reserveCheckedOwner-Hr5KOCc" ->
+                                item.rawReturnType.name == "io.mazewall.platform.engine.LiveSetup" &&
                                     parameters == listOf(
                                         "io.mazewall.enforcer.internal.execution.ScopingPreparation",
-                                        "io.mazewall.platform.native.NativeStackContexts",
+                                        "io.mazewall.platform.engine.NativeStackContexts",
                                         "int",
                                     )
                             "validatePublishedOwner" ->
                                 item.rawReturnType.name == "void" &&
                                     parameters == listOf(
                                         "io.mazewall.enforcer.internal.execution.ScopingPreparation",
-                                        "io.mazewall.platform.native.InstallationOwner",
-                                        "io.mazewall.platform.native.NativeStackContexts",
+                                        "io.mazewall.platform.engine.InstallationOwner",
+                                        "io.mazewall.platform.engine.NativeStackContexts",
                                     )
                             "abandon" ->
                                 item.rawReturnType.name == "void" &&
@@ -754,7 +758,7 @@ class ArchitectureTest {
     fun bigEndianMemoryWritesMustOnlyBeCalledByNetworkOrderBuffer(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         noClasses()
             .that()
-            .resideOutsideOfPackages("io.mazewall.ffi.networking..")
+            .resideOutsideOfPackages("io.mazewall.ffi.enforcer.networking..", "io.mazewall.ffi.networking..")
             .should()
             .callMethodWhere(object : DescribedPredicate<JavaMethodCall>("calls to Big Endian write helpers") {
                 override fun test(input: JavaMethodCall): Boolean {
@@ -1046,33 +1050,33 @@ class ArchitectureTest {
             "io.mazewall.enforcer.api.execution.ManagedRuntime\$CheckedOperations" to setOf(
                 "io.mazewall.enforcer.api.execution.ManagedRuntime\$CheckedOperationsImpl",
             ),
-            "io.mazewall.platform.native.InstallationState" to setOf(
-                "io.mazewall.platform.native.InstallationState\$Staging",
-                "io.mazewall.platform.native.InstallationState\$Sealed",
+            "io.mazewall.platform.engine.InstallationState" to setOf(
+                "io.mazewall.platform.engine.InstallationState\$Staging",
+                "io.mazewall.platform.engine.InstallationState\$Sealed",
             ),
-            "io.mazewall.platform.native.LiveRead" to setOf(
-                "io.mazewall.platform.native.LiveRead\$Available",
-                "io.mazewall.platform.native.LiveRead\$Absent",
-                "io.mazewall.platform.native.LiveRead\$Incomplete",
-                "io.mazewall.platform.native.LiveRead\$Busy",
-                "io.mazewall.platform.native.LiveRead\$Stale",
-                "io.mazewall.platform.native.LiveRead\$Unsupported",
+            "io.mazewall.platform.engine.LiveRead" to setOf(
+                "io.mazewall.platform.engine.LiveRead\$Available",
+                "io.mazewall.platform.engine.LiveRead\$Absent",
+                "io.mazewall.platform.engine.LiveRead\$Incomplete",
+                "io.mazewall.platform.engine.LiveRead\$Busy",
+                "io.mazewall.platform.engine.LiveRead\$Stale",
+                "io.mazewall.platform.engine.LiveRead\$Unsupported",
             ),
-            "io.mazewall.platform.native.LiveSetup" to setOf(
-                "io.mazewall.platform.native.LiveSetup\$Ready",
-                "io.mazewall.platform.native.LiveSetup\$Refused",
+            "io.mazewall.platform.engine.LiveSetup" to setOf(
+                "io.mazewall.platform.engine.LiveSetup\$Ready",
+                "io.mazewall.platform.engine.LiveSetup\$Refused",
             ),
-            "io.mazewall.platform.native.LiveCompletion" to setOf(
-                "io.mazewall.platform.native.LiveCompletion\$Complete",
-                "io.mazewall.platform.native.LiveCompletion\$Pending",
-                "io.mazewall.platform.native.LiveCompletion\$Refused",
+            "io.mazewall.platform.engine.LiveCompletion" to setOf(
+                "io.mazewall.platform.engine.LiveCompletion\$Complete",
+                "io.mazewall.platform.engine.LiveCompletion\$Pending",
+                "io.mazewall.platform.engine.LiveCompletion\$Refused",
             ),
-            "io.mazewall.seccomp.BpfInstruction" to setOf(
-                "io.mazewall.seccomp.BpfInstruction\$Ld",
-                "io.mazewall.seccomp.BpfInstruction\$Alu",
-                "io.mazewall.seccomp.BpfInstruction\$Ret",
-                "io.mazewall.seccomp.BpfInstruction\$Jmp",
-                "io.mazewall.seccomp.BpfInstruction\$Ja",
+            "io.mazewall.platform.seccomp.BpfInstruction" to setOf(
+                "io.mazewall.platform.seccomp.BpfInstruction\$Ld",
+                "io.mazewall.platform.seccomp.BpfInstruction\$Alu",
+                "io.mazewall.platform.seccomp.BpfInstruction\$Ret",
+                "io.mazewall.platform.seccomp.BpfInstruction\$Jmp",
+                "io.mazewall.platform.seccomp.BpfInstruction\$Ja",
             ),
             "io.mazewall.seccomp.BpfStatus" to setOf(
                 "io.mazewall.seccomp.BpfStatus\$Unverified",
@@ -1225,17 +1229,17 @@ class ArchitectureTest {
                 "io.mazewall.enforcer.internal.supervisor.ConfinedHelperEffect\$Stop",
                 "io.mazewall.enforcer.internal.supervisor.ConfinedHelperEffect\$Abort",
             ),
-            "io.mazewall.ffi.networking.SeccompInstallState" to setOf(
-                "io.mazewall.ffi.networking.SeccompInstallState\$Pending",
-                "io.mazewall.ffi.networking.SeccompInstallState\$Failed",
+            "io.mazewall.ffi.enforcer.networking.SeccompInstallState" to setOf(
+                "io.mazewall.ffi.enforcer.networking.SeccompInstallState\$Pending",
+                "io.mazewall.ffi.enforcer.networking.SeccompInstallState\$Failed",
             ),
-            "io.mazewall.ffi.networking.SeccompInstallEvent" to setOf(
-                "io.mazewall.ffi.networking.SeccompInstallEvent\$Advanced",
-                "io.mazewall.ffi.networking.SeccompInstallEvent\$Failed",
+            "io.mazewall.ffi.enforcer.networking.SeccompInstallEvent" to setOf(
+                "io.mazewall.ffi.enforcer.networking.SeccompInstallEvent\$Advanced",
+                "io.mazewall.ffi.enforcer.networking.SeccompInstallEvent\$Failed",
             ),
-            "io.mazewall.ffi.networking.SeccompListenerStartup" to setOf(
-                "io.mazewall.ffi.networking.SeccompListenerStartup\$Ready",
-                "io.mazewall.ffi.networking.SeccompListenerStartup\$Failed",
+            "io.mazewall.ffi.enforcer.networking.SeccompListenerStartup" to setOf(
+                "io.mazewall.ffi.enforcer.networking.SeccompListenerStartup\$Ready",
+                "io.mazewall.ffi.enforcer.networking.SeccompListenerStartup\$Failed",
             ),
             "io.mazewall.platform.seccomp.daemon.NotificationProgress" to setOf(
                 "io.mazewall.platform.seccomp.daemon.NotificationProgress\$Await",

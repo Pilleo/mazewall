@@ -32,6 +32,8 @@ plugins.withId("java") {
     }
     tasks.withType<Javadoc>().configureEach {
         exclude("io/mazewall/ffi/internal/**")
+        exclude("module-info.java")
+        modularity.inferModulePath.set(false)
         (options as? StandardJavadocDocletOptions)?.addStringOption("Xdoclint:none", "-quiet")
     }
 }

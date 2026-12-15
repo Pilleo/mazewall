@@ -18,11 +18,12 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.landlock.Landlock
 import io.mazewall.landlock.LandlockIpcScope
 import io.mazewall.landlock.toFailure
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.lifecycle.isUnderAny
 import io.mazewall.platform.lifecycle.resolveReal
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.seccomp.SyscallProbeMatrix
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.PureJavaBpfEngine
@@ -92,8 +93,8 @@ public object ContainedExecutors {
             // denied and manifests as NoClassDefFoundError (issue-20260823-172003).
             io.mazewall.seccomp.InstallSelfVerifier::class.java,
             io.mazewall.seccomp.InstallSelfVerifier.SelfVerificationException::class.java,
-            io.mazewall.seccomp.BpfSimulator::class.java,
-            io.mazewall.seccomp.SyscallProbeMatrix::class.java,
+            io.mazewall.platform.seccomp.BpfSimulator::class.java,
+            io.mazewall.platform.seccomp.SyscallProbeMatrix::class.java,
             // Self-verification result emission touches the diagnostics SPI post-install.
             io.mazewall.enforcer.diagnostics.MazewallEvents::class.java,
             io.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult::class.java,

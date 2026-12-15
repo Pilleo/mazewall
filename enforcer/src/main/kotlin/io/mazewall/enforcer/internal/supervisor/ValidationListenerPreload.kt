@@ -3,7 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
-import io.mazewall.ffi.networking.SupervisorValidationChannel
+import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 
 /**
  * Loads every type the JVM validation ACK path needs **before** seccomp is installed.

@@ -2,9 +2,9 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.seccomp.daemon.NotificationWork

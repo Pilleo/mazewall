@@ -5,7 +5,9 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.seccomp.BpfSimulator
+import io.mazewall.platform.seccomp.SyscallProbeMatrix
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
@@ -13,8 +15,6 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
-import io.mazewall.seccomp.BpfSimulator
-import io.mazewall.seccomp.SyscallProbeMatrix
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

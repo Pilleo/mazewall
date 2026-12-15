@@ -2,9 +2,9 @@ package io.mazewall.ffi.internal
 
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeStackContexts
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -1210,7 +1210,7 @@ class RealNativeStackContextsTest {
 
             LinuxNative.setEngine(
                 MockNativeEngine().let { mock ->
-                    object : io.mazewall.platform.native.NativeEngine by mock, NativeStackContextProvider {
+                    object : io.mazewall.platform.engine.NativeEngine by mock, NativeStackContextProvider {
                         override val stackContexts: NativeStackContexts = UnsupportedNativeStackContexts
                     }
                 },

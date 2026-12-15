@@ -1,10 +1,10 @@
 package io.mazewall.profiler.compiler
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.seccomp.BpfInstruction
-import io.mazewall.seccomp.BpfSimulator
 
 /**
  * Audits that the installed profiling filter actually TRAPS filesystem-mutation syscalls

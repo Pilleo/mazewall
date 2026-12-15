@@ -2,19 +2,19 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.networking.NetworkOrderBuffer
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.native
 import io.mazewall.ffi.memory.readByte
-import io.mazewall.ffi.networking.NetworkOrderBuffer
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.socket.SocketIo
 
 /** Preserves the parent-side 48-byte rewrite request and one-byte acknowledgement protocol. */

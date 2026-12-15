@@ -9,10 +9,10 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.LinuxNative.SyscallHandledState
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import java.util.logging.Logger
 import kotlin.contracts.ExperimentalContracts

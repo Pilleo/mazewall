@@ -11,9 +11,9 @@ import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentRegistryEffect
 import io.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.RuntimeSnapshot
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.SeccompAction

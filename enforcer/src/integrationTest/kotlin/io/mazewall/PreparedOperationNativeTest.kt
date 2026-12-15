@@ -9,13 +9,13 @@ import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedResolutionOwner
 import io.mazewall.enforcer.api.execution.PreparedResolutionRetirement
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
-import io.mazewall.platform.native.RawSyscallOperations
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Test

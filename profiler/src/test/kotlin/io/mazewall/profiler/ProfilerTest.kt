@@ -2,14 +2,14 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.ffi.networking.ListenerStartupReporter
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.*

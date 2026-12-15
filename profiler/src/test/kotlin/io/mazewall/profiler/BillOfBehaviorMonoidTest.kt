@@ -1,5 +1,5 @@
 package io.mazewall.profiler.api
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*

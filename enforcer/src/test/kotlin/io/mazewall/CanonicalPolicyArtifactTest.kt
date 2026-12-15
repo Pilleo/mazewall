@@ -1,10 +1,10 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
+import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.seccomp.BpfSimulator
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

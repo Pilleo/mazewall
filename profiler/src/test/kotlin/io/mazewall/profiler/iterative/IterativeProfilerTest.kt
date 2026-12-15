@@ -5,7 +5,7 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*

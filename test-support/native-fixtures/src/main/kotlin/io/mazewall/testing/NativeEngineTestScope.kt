@@ -1,7 +1,7 @@
 package io.mazewall.testing
 
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 
 /**
  * Runs [block] with [engine] installed and always restores the production native engine.

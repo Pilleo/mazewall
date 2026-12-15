@@ -6,6 +6,8 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.SegmentPool
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -13,8 +15,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.*
@@ -47,7 +47,7 @@ class ProfilerDaemonBenchmarkTest {
         TraceEventPublisher,
         NativeIoOperations,
         SocketLifecycleManager {
-        override val raw = object : io.mazewall.platform.native.RawSyscallOperations {
+        override val raw = object : io.mazewall.platform.engine.RawSyscallOperations {
             override fun poll(
                 fds: ManagedSegment,
                 nfds: Long,

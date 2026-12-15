@@ -1,9 +1,9 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Test
 import java.nio.file.Files

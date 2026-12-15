@@ -23,7 +23,7 @@ class AllProductionModuleLocations : LocationProvider {
         val representatives =
             listOf(
                 "io.mazewall.enforcer.api.ContainedExecutors",
-                "io.mazewall.platform.native.LinuxNative",
+                "io.mazewall.platform.engine.LinuxNative",
                 "io.mazewall.profiler.api.Profiler",
                 "io.mazewall.portal.ProcessBroker",
                 "io.mazewall.portal.worker.PortalWorkerMain",
@@ -51,7 +51,7 @@ class SingletonProviderArchitectureTest {
     fun singletonScanIncludesEveryProductionModule(allClasses: JavaClasses) {
         val representatives = mapOf(
             "enforcer" to "io.mazewall.enforcer.api.ContainedExecutors",
-            "platform" to "io.mazewall.platform.native.LinuxNative",
+            "platform" to "io.mazewall.platform.engine.LinuxNative",
             "profiler" to "io.mazewall.profiler.api.Profiler",
             "portal" to "io.mazewall.portal.ProcessBroker",
             "portal-worker" to "io.mazewall.portal.worker.PortalWorkerMain",

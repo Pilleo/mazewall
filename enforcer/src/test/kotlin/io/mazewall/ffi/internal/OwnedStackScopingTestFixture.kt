@@ -4,13 +4,19 @@ import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.LiveCompletion
-import io.mazewall.platform.native.LiveSetup
-import io.mazewall.platform.native.TaskId
-import io.mazewall.platform.native.TaskLease
-import io.mazewall.platform.native.WorkerId
-import io.mazewall.platform.native.WorkerOwner
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
+import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
+import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
+import io.mazewall.ffi.internal.LiveDeploymentHandle
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.LiveCompletion
+import io.mazewall.platform.engine.LiveSetup
+import io.mazewall.platform.engine.TaskId
+import io.mazewall.platform.engine.TaskLease
+import io.mazewall.platform.engine.WorkerId
+import io.mazewall.platform.engine.WorkerOwner
 import java.nio.file.Path
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,7 +52,7 @@ internal fun captureWithMissingAgent(
         DomainLimits(1, 1),
         resources,
         Path.of("/no-such-live-agent.so"),
-        identity,
+        LiveDeploymentHandle.fromRaw(identity),
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
         if (omitCorridor) emptyList() else listOf(listOf(boundary, entry)),
@@ -70,7 +76,7 @@ internal class RecordingCapture(
     var beforeSeal: () -> Unit = {}
     var beforeInvalidate: () -> Unit = {}
     val reserved = java.util.concurrent.atomic
-        .AtomicReference<io.mazewall.platform.native.InstallationOwner>()
+        .AtomicReference<io.mazewall.platform.engine.InstallationOwner>()
     val retireCalls = java.util.concurrent.atomic
         .AtomicInteger()
     var beforeRegister: () -> Unit = {}
@@ -88,23 +94,23 @@ internal class RecordingCapture(
 
     val copyCalls = AtomicInteger()
 
-    @Volatile var copyResult: (io.mazewall.platform.native.TaskLease, io.mazewall.platform.native.InvocationId?) -> io.mazewall.platform.native.LiveRead =
+    @Volatile var copyResult: (io.mazewall.platform.engine.TaskLease, io.mazewall.platform.engine.InvocationId?) -> io.mazewall.platform.engine.LiveRead =
         { task, expected ->
-            io.mazewall.platform.native.UnsupportedNativeStackContexts
+            io.mazewall.platform.engine.UnsupportedNativeStackContexts
                 .copy(task, expected)
         }
     val endCalls = AtomicInteger()
     val taskBeginFailure = AtomicReference<Throwable?>()
-    val taskBeginRefusal = AtomicReference<io.mazewall.platform.native.LiveFailure?>()
+    val taskBeginRefusal = AtomicReference<io.mazewall.platform.engine.LiveFailure?>()
     val taskRecoveryFailure = AtomicReference<Throwable?>()
     val taskRecoveryCalls = AtomicInteger()
     val taskEndFailure = AtomicReference<Throwable?>()
     val foreignTaskWorker = AtomicBoolean()
     val taskEndResult = AtomicReference<LiveCompletion>(LiveCompletion.Complete)
     val nextTaskId = AtomicLong()
-    val workerRetirement = AtomicReference<io.mazewall.platform.native.LiveCompletion>(io.mazewall.platform.native.LiveCompletion.Complete)
+    val workerRetirement = AtomicReference<io.mazewall.platform.engine.LiveCompletion>(io.mazewall.platform.engine.LiveCompletion.Complete)
     val workerThread = AtomicReference<Thread>()
-    val workerOwner = AtomicReference<io.mazewall.platform.native.WorkerOwner>()
+    val workerOwner = AtomicReference<io.mazewall.platform.engine.WorkerOwner>()
     val lifecycle = java.util.concurrent.CopyOnWriteArrayList<String>()
     val invalidateFailure = java.util.concurrent.atomic
         .AtomicReference<Throwable?>()
@@ -112,53 +118,53 @@ internal class RecordingCapture(
         .AtomicInteger()
     val pendingInvalidate = java.util.concurrent.atomic
         .AtomicInteger()
-    val pendingInvalidateOutcome = io.mazewall.platform.native.LiveCompletion
-        .Pending(io.mazewall.platform.native.LivePendingReason.SlotContended)
-    val pendingRetireOutcome = io.mazewall.platform.native.LiveCompletion
-        .Pending(io.mazewall.platform.native.LivePendingReason.NotPhysicallyRetired)
-    val refusedOutcome = io.mazewall.platform.native.LiveCompletion.Refused(
-        io.mazewall.platform.native
-            .LiveFailure(io.mazewall.platform.native.LiveFailureStatus.Stale, io.mazewall.platform.native.LiveFailureReason.IdentityMismatch),
+    val pendingInvalidateOutcome = io.mazewall.platform.engine.LiveCompletion
+        .Pending(io.mazewall.platform.engine.LivePendingReason.SlotContended)
+    val pendingRetireOutcome = io.mazewall.platform.engine.LiveCompletion
+        .Pending(io.mazewall.platform.engine.LivePendingReason.NotPhysicallyRetired)
+    val refusedOutcome = io.mazewall.platform.engine.LiveCompletion.Refused(
+        io.mazewall.platform.engine
+            .LiveFailure(io.mazewall.platform.engine.LiveFailureStatus.Stale, io.mazewall.platform.engine.LiveFailureReason.IdentityMismatch),
     )
     val refuseInvalidate = java.util.concurrent.atomic
         .AtomicBoolean()
     val retiredOwner = java.util.concurrent.atomic
-        .AtomicReference<io.mazewall.platform.native.InstallationOwner>()
-    private val otherCapability = object : io.mazewall.platform.native.NativeStackContexts by io.mazewall.platform.native.UnsupportedNativeStackContexts {
-        override fun invalidate(owner: io.mazewall.platform.native.InstallationOwner): io.mazewall.platform.native.LiveCompletion {
+        .AtomicReference<io.mazewall.platform.engine.InstallationOwner>()
+    private val otherCapability = object : io.mazewall.platform.engine.NativeStackContexts by io.mazewall.platform.engine.UnsupportedNativeStackContexts {
+        override fun invalidate(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.LiveCompletion {
             beforeInvalidate()
             retiredOwner.set(owner)
             retireCalls.incrementAndGet()
-            return io.mazewall.platform.native.LiveCompletion.Complete
+            return io.mazewall.platform.engine.LiveCompletion.Complete
         }
 
-        override fun retireInstallation(owner: io.mazewall.platform.native.InstallationOwner): io.mazewall.platform.native.LiveCompletion {
+        override fun retireInstallation(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.LiveCompletion {
             retiredOwner.set(owner)
             retireCalls.incrementAndGet()
-            return io.mazewall.platform.native.LiveCompletion.Complete
+            return io.mazewall.platform.engine.LiveCompletion.Complete
         }
     }
 
     @Volatile var matchArgumentsResult: (
         (
-            io.mazewall.platform.native.TaskLease,
-            io.mazewall.platform.native.LiveSnapshot,
-            io.mazewall.platform.native.LiveMatchArguments,
-        ) -> io.mazewall.platform.native.LiveArgumentMatch
+            io.mazewall.platform.engine.TaskLease,
+            io.mazewall.platform.engine.LiveSnapshot,
+            io.mazewall.platform.engine.LiveMatchArguments,
+        ) -> io.mazewall.platform.engine.LiveArgumentMatch
     )? = null
 
-    val contexts: io.mazewall.platform.native.NativeStackContexts = object :
-        io.mazewall.platform.native.NativeStackContexts by io.mazewall.platform.native.UnsupportedNativeStackContexts,
-        io.mazewall.platform.native.NativeStackArgumentMatcher {
+    val contexts: io.mazewall.platform.engine.NativeStackContexts = object :
+        io.mazewall.platform.engine.NativeStackContexts by io.mazewall.platform.engine.UnsupportedNativeStackContexts,
+        io.mazewall.platform.engine.NativeStackArgumentMatcher {
         override fun matchArguments(
-            task: io.mazewall.platform.native.TaskLease,
-            snapshot: io.mazewall.platform.native.LiveSnapshot,
-            arguments: io.mazewall.platform.native.LiveMatchArguments,
-        ): io.mazewall.platform.native.LiveArgumentMatch =
+            task: io.mazewall.platform.engine.TaskLease,
+            snapshot: io.mazewall.platform.engine.LiveSnapshot,
+            arguments: io.mazewall.platform.engine.LiveMatchArguments,
+        ): io.mazewall.platform.engine.LiveArgumentMatch =
             matchArgumentsResult?.invoke(task, snapshot, arguments)
-                ?: io.mazewall.platform.native.LiveArgumentMatch.Unavailable
+                ?: io.mazewall.platform.engine.LiveArgumentMatch.Unavailable
 
-        override fun reserve(capacity: io.mazewall.platform.native.WorkerCapacity): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner> {
+        override fun reserve(capacity: io.mazewall.platform.engine.WorkerCapacity): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> {
             val actualPid = io.mazewall.platform.lifecycle
                 .Pid(Math.toIntExact(ProcessHandle.current().pid()))
             val actualProcess = HelperSecurityObservation()
@@ -168,53 +174,53 @@ internal class RecordingCapture(
                     .Tid(actualPid.value),
                 HelperSecurityObservation.Lineage.Bootstrap,
             ).identity
-            val owner = io.mazewall.platform.native.InstallationOwner(
+            val owner = io.mazewall.platform.engine.InstallationOwner(
                 if (wrongOwner) otherCapability else this,
-                io.mazewall.platform.native
+                io.mazewall.platform.engine
                     .ProcessIdentity(
                         io.mazewall.platform.lifecycle
                         .Pid(actualPid.value),
-                            io.mazewall.platform.native
+                            io.mazewall.platform.engine
                             .ProcessCookie(1uL),
-                                io.mazewall.platform.native
+                                io.mazewall.platform.engine
                                 .ProcessStartTicks(actualProcess.startTimeTicks.toULong()),
                     ),
-                io.mazewall.platform.native
+                io.mazewall.platform.engine
                     .InstallationId(1),
                 if (wrongCapacity) {
-                    io.mazewall.platform.native
+                    io.mazewall.platform.engine
                     .WorkerCapacity(2)
                 } else {
                     capacity
                 },
             )
             reserved.set(owner)
-            return io.mazewall.platform.native.LiveSetup
+            return io.mazewall.platform.engine.LiveSetup
                 .Ready(owner)
         }
 
         override fun enroll(
-            owner: io.mazewall.platform.native.InstallationOwner,
+            owner: io.mazewall.platform.engine.InstallationOwner,
             owners: List<Class<*>>,
             methods: List<java.lang.reflect.Executable>,
-        ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.Enrollment> {
+        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.Enrollment> {
             beforeEnroll()
             if (!completeCapture) {
-                return io.mazewall.platform.native.UnsupportedNativeStackContexts
+                return io.mazewall.platform.engine.UnsupportedNativeStackContexts
                 .enroll(owner, owners, methods)
             }
             val classes = owners.mapIndexed { index, type ->
-                io.mazewall.platform.native
+                io.mazewall.platform.engine
                 .EnrolledClass(
-                    io.mazewall.platform.native
+                    io.mazewall.platform.engine
                     .ClassToken(index.toLong() + 1),
                         type,
                 )
             }
             val enrolledMethods = methods.mapIndexed { index, method ->
-                io.mazewall.platform.native
+                io.mazewall.platform.engine
                     .EnrolledMethod(
-                        io.mazewall.platform.native
+                        io.mazewall.platform.engine
                         .MethodToken(index.toLong() + 1),
                             method,
                         method.name,
@@ -227,25 +233,25 @@ internal class RecordingCapture(
                     )
             }
             val enrolledOwner = if (wrongEnrollment) {
-                io.mazewall.platform.native
+                io.mazewall.platform.engine
                 .InstallationOwner(owner.capability, owner.process, owner.installation, owner.capacity)
             } else {
                 owner
             }
-            return io.mazewall.platform.native.LiveSetup
+            return io.mazewall.platform.engine.LiveSetup
                 .Ready(
-                    io.mazewall.platform.native
+                    io.mazewall.platform.engine
                     .Enrollment(
                         enrolledOwner,
-                        io.mazewall.platform.native
+                        io.mazewall.platform.engine
                         .CodeGeneration(1),
                             if (wrongMembership) {
                                 classes.take(1)
                             } else if (extraClass) {
                                 classes +
-                                io.mazewall.platform.native
+                                io.mazewall.platform.engine
                                     .EnrolledClass(
-                                        io.mazewall.platform.native
+                                        io.mazewall.platform.engine
                                         .ClassToken(999),
                                             String::class.java,
                                     )
@@ -264,29 +270,29 @@ internal class RecordingCapture(
         }
 
         override fun seal(
-            owner: io.mazewall.platform.native.InstallationOwner,
-            enrollment: io.mazewall.platform.native.Enrollment,
-        ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.InstallationOwner> {
+            owner: io.mazewall.platform.engine.InstallationOwner,
+            enrollment: io.mazewall.platform.engine.Enrollment,
+        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> {
             beforeSeal()
             return if (completeCapture) {
                 val sealed = if (wrongSealed || wrongSealedProcess || wrongSealedCapacity) {
-                    val constructor = io.mazewall.platform.native.InstallationOwner::class.java
+                    val constructor = io.mazewall.platform.engine.InstallationOwner::class.java
                         .getDeclaredConstructor(
-                        io.mazewall.platform.native.NativeStackContexts::class.java,
-                        io.mazewall.platform.native.ProcessIdentity::class.java,
+                        io.mazewall.platform.engine.NativeStackContexts::class.java,
+                        io.mazewall.platform.engine.ProcessIdentity::class.java,
                         Long::class.javaPrimitiveType,
                         Int::class.javaPrimitiveType,
-                        io.mazewall.platform.native.InstallationState::class.java,
+                        io.mazewall.platform.engine.InstallationState::class.java,
                     ).apply { isAccessible = true }
                     constructor.newInstance(
                         owner.capability,
                         if (wrongSealedProcess) {
-                            io.mazewall.platform.native.ProcessIdentity(
+                            io.mazewall.platform.engine.ProcessIdentity(
                                 io.mazewall.platform.lifecycle
                                     .Pid(42),
-                                io.mazewall.platform.native
+                                io.mazewall.platform.engine
                                     .ProcessCookie(1uL),
-                                io.mazewall.platform.native
+                                io.mazewall.platform.engine
                                     .ProcessStartTicks(1uL),
                             )
                         } else {
@@ -294,27 +300,27 @@ internal class RecordingCapture(
                         },
                         if (wrongSealed) 2L else owner.installation.value,
                         if (wrongSealedCapacity) 2 else owner.capacity.value,
-                        io.mazewall.platform.native.InstallationState
+                        io.mazewall.platform.engine.InstallationState
                         .Sealed(enrollment),
                     )
                 } else {
                     owner.sealed(enrollment)
                 }
-                io.mazewall.platform.native.LiveSetup
+                io.mazewall.platform.engine.LiveSetup
                     .Ready(sealed)
             } else {
-                io.mazewall.platform.native.UnsupportedNativeStackContexts
+                io.mazewall.platform.engine.UnsupportedNativeStackContexts
                     .seal(owner, enrollment)
             }
         }
 
-        override fun prepareWorkerReceipt(owner: io.mazewall.platform.native.InstallationOwner): io.mazewall.platform.native.WorkerRegistrationReceipt =
+        override fun prepareWorkerReceipt(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.WorkerRegistrationReceipt =
             RecordingWorkerReceipt(owner, Thread.currentThread())
 
         override fun registerCurrent(
-            owner: io.mazewall.platform.native.InstallationOwner,
-            receipt: io.mazewall.platform.native.WorkerRegistrationReceipt,
-        ): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.WorkerOwner> {
+            owner: io.mazewall.platform.engine.InstallationOwner,
+            receipt: io.mazewall.platform.engine.WorkerRegistrationReceipt,
+        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.WorkerOwner> {
             val original = receipt as RecordingWorkerReceipt
             check(original.owner === owner && original.thread === Thread.currentThread() && original.worker == null)
             registerCalls.incrementAndGet()
@@ -326,7 +332,7 @@ internal class RecordingCapture(
                 .snapshot()
                 .process
                 .gettid()
-            val worker = io.mazewall.platform.native.WorkerOwner(
+            val worker = io.mazewall.platform.engine.WorkerOwner(
                 owner,
                 WorkerId(1),
                 if (wrongWorkerTid.get()) {
@@ -342,23 +348,23 @@ internal class RecordingCapture(
             return LiveSetup.Ready(worker)
         }
 
-        override fun recoverWorker(receipt: io.mazewall.platform.native.WorkerRegistrationReceipt): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.WorkerOwner> {
+        override fun recoverWorker(receipt: io.mazewall.platform.engine.WorkerRegistrationReceipt): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.WorkerOwner> {
             recoverWorkerCalls.incrementAndGet()
             return LiveSetup.Ready(checkNotNull((receipt as RecordingWorkerReceipt).worker))
         }
 
-        override fun beginCurrent(worker: io.mazewall.platform.native.WorkerOwner): io.mazewall.platform.native.LiveSetup<io.mazewall.platform.native.TaskLease> {
+        override fun beginCurrent(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.TaskLease> {
             beginCalls.incrementAndGet()
-            return io.mazewall.platform.native.UnsupportedNativeStackContexts
+            return io.mazewall.platform.engine.UnsupportedNativeStackContexts
                 .beginCurrent(worker)
         }
 
-        override fun prepareTaskReceipt(worker: io.mazewall.platform.native.WorkerOwner): io.mazewall.platform.native.TaskBeginReceipt = RecordingTaskReceipt(worker, Thread.currentThread())
+        override fun prepareTaskReceipt(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.TaskBeginReceipt = RecordingTaskReceipt(worker, Thread.currentThread())
 
         override fun beginCurrent(
-            worker: io.mazewall.platform.native.WorkerOwner,
-            receipt: io.mazewall.platform.native.TaskBeginReceipt,
-        ): LiveSetup<io.mazewall.platform.native.TaskLease> {
+            worker: io.mazewall.platform.engine.WorkerOwner,
+            receipt: io.mazewall.platform.engine.TaskBeginReceipt,
+        ): LiveSetup<io.mazewall.platform.engine.TaskLease> {
             val original = receipt as RecordingTaskReceipt
             check(original.worker === worker && original.thread === Thread.currentThread() && original.task == null)
             beginCalls.incrementAndGet()
@@ -375,7 +381,7 @@ internal class RecordingCapture(
             return LiveSetup.Ready(task)
         }
 
-        override fun recoverTask(receipt: io.mazewall.platform.native.TaskBeginReceipt): LiveSetup<io.mazewall.platform.native.TaskLease> {
+        override fun recoverTask(receipt: io.mazewall.platform.engine.TaskBeginReceipt): LiveSetup<io.mazewall.platform.engine.TaskLease> {
             val original = receipt as RecordingTaskReceipt
             check(original.thread === Thread.currentThread())
             taskRecoveryCalls.incrementAndGet()
@@ -383,7 +389,7 @@ internal class RecordingCapture(
             return LiveSetup.Ready(checkNotNull(original.task))
         }
 
-        override fun endCurrent(task: io.mazewall.platform.native.TaskLease): io.mazewall.platform.native.LiveCompletion {
+        override fun endCurrent(task: io.mazewall.platform.engine.TaskLease): io.mazewall.platform.engine.LiveCompletion {
             check(task.worker === workerOwner.get() && workerThread.get() === Thread.currentThread())
             endCalls.incrementAndGet()
             duringTaskEnd()
@@ -392,55 +398,55 @@ internal class RecordingCapture(
         }
 
         override fun copy(
-            task: io.mazewall.platform.native.TaskLease,
-            expectedInvocation: io.mazewall.platform.native.InvocationId?,
-        ): io.mazewall.platform.native.LiveRead {
+            task: io.mazewall.platform.engine.TaskLease,
+            expectedInvocation: io.mazewall.platform.engine.InvocationId?,
+        ): io.mazewall.platform.engine.LiveRead {
             copyCalls.incrementAndGet()
             return copyResult(task, expectedInvocation)
         }
 
-        override fun retireWorker(worker: io.mazewall.platform.native.WorkerOwner): io.mazewall.platform.native.LiveCompletion {
+        override fun retireWorker(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.LiveCompletion {
             check(worker === workerOwner.get() && !workerThread.get().isAlive)
             workerRetireCalls.incrementAndGet()
             lifecycle.add("worker")
             return workerRetirement.get()
         }
 
-        override fun invalidate(owner: io.mazewall.platform.native.InstallationOwner): io.mazewall.platform.native.LiveCompletion {
+        override fun invalidate(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.LiveCompletion {
             beforeInvalidate()
             retiredOwner.set(owner)
             retireCalls.incrementAndGet()
             invalidateFailure.getAndSet(null)?.let { throw it }
             if (refuseInvalidate.get()) return refusedOutcome
             if (pendingInvalidate.getAndUpdate { value -> if (value > 0) value - 1 else 0 } > 0) return pendingInvalidateOutcome
-            return io.mazewall.platform.native.LiveCompletion.Complete
+            return io.mazewall.platform.engine.LiveCompletion.Complete
         }
 
-        override fun retireInstallation(owner: io.mazewall.platform.native.InstallationOwner): io.mazewall.platform.native.LiveCompletion {
+        override fun retireInstallation(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.LiveCompletion {
             lifecycle.add("installation")
             retiredOwner.set(owner)
             retireCalls.incrementAndGet()
             return if (pendingRetire.getAndUpdate { value -> if (value > 0) value - 1 else 0 } > 0) {
                 pendingRetireOutcome
             } else {
-                io.mazewall.platform.native.LiveCompletion.Complete
+                io.mazewall.platform.engine.LiveCompletion.Complete
             }
         }
     }
 }
 
 private class RecordingWorkerReceipt(
-    val owner: io.mazewall.platform.native.InstallationOwner,
+    val owner: io.mazewall.platform.engine.InstallationOwner,
     val thread: Thread,
-) : io.mazewall.platform.native.WorkerRegistrationReceipt {
-    var worker: io.mazewall.platform.native.WorkerOwner? = null
+) : io.mazewall.platform.engine.WorkerRegistrationReceipt {
+    var worker: io.mazewall.platform.engine.WorkerOwner? = null
 }
 
 private class RecordingTaskReceipt(
-    val worker: io.mazewall.platform.native.WorkerOwner,
+    val worker: io.mazewall.platform.engine.WorkerOwner,
     val thread: Thread,
-) : io.mazewall.platform.native.TaskBeginReceipt {
-    var task: io.mazewall.platform.native.TaskLease? = null
+) : io.mazewall.platform.engine.TaskBeginReceipt {
+    var task: io.mazewall.platform.engine.TaskLease? = null
 }
 
 internal fun captureSynthetic(
@@ -449,7 +455,7 @@ internal fun captureSynthetic(
     resources: PreparedOperationResources,
     recording: RecordingCapture,
     beforePublish: (Any) -> Unit = {},
-    afterReserve: (io.mazewall.platform.native.InstallationOwner) -> Unit,
+    afterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit,
 ): Any = captureSyntheticWithSupport(runtime, reviewed, resources, recording, beforePublish, afterReserve = afterReserve)
 
 internal fun captureSyntheticWithSupport(
@@ -461,7 +467,7 @@ internal fun captureSyntheticWithSupport(
     omitHelperAuthority: Boolean = false,
     helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>? = null,
     helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = null,
-    afterReserve: (io.mazewall.platform.native.InstallationOwner) -> Unit,
+    afterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit,
 ): Any {
     val entry = resources.implementationClass.getMethod("call")
     val boundary = Class.forName("sun.nio.fs.UnixNativeDispatcher").getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
@@ -478,10 +484,10 @@ internal fun captureSyntheticWithSupport(
         listOf(2),
         Optional.empty(),
     )
-    val inputsClass = Class.forName("io.mazewall.ffi.internal.CaptureInputs")
+    val inputsClass = Class.forName("io.mazewall.ffi.enforcer.internal.CaptureInputs")
     val constructor = inputsClass.declaredConstructors.single().apply { isAccessible = true }
     val inputs = constructor.newInstance(
-        identity,
+        LiveDeploymentHandle.fromRaw(identity),
         reviewed,
         DomainLimits(1, 1),
         resources,
@@ -559,7 +565,7 @@ internal fun captureSyntheticWithSupport(
         ManagedRuntime::class.java,
         io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
         inputsClass,
-        io.mazewall.platform.native.NativeStackContexts::class.java,
+        io.mazewall.platform.engine.NativeStackContexts::class.java,
         kotlin.jvm.functions.Function1::class.java,
         kotlin.jvm.functions.Function1::class.java,
     ).apply { isAccessible = true }
@@ -611,7 +617,7 @@ internal fun assertActualCaptureFreezesInputs(
     val method = companion.javaClass
         .getDeclaredMethod(
         "captureInputs",
-        LiveStackBootstrap.LiveDeploymentIdentity::class.java,
+        LiveDeploymentHandle::class.java,
         ReviewedOperationArtifact::class.java,
         DomainLimits::class.java,
         PreparedOperationResources::class.java,
@@ -621,7 +627,7 @@ internal fun assertActualCaptureFreezesInputs(
         io.mazewall.enforcer.api.StacktraceScopingPolicy::class.java,
     ).apply { isAccessible = true }
     val captured = try {
-        method.invoke(companion, identity, reviewed, DomainLimits(1, 1), resources, owners, methods, corridors, policy)
+        method.invoke(companion, LiveDeploymentHandle.fromRaw(identity), reviewed, DomainLimits(1, 1), resources, owners, methods, corridors, policy)
     } catch (failure: java.lang.reflect.InvocationTargetException) {
         throw failure.targetException
     }
@@ -636,7 +642,9 @@ internal fun assertActualCaptureFreezesInputs(
         it.isAccessible = true
         it.get(captured)
     }
-    kotlin.test.assertSame(identity, field("identity"))
+    kotlin.test.assertTrue(
+        (field("identity") as LiveDeploymentHandle).isSameRawIdentity(LiveDeploymentHandle.fromRaw(identity)),
+    )
     kotlin.test.assertEquals(listOf(entry.declaringClass, boundary.declaringClass), field("owners"))
     kotlin.test.assertEquals(listOf(boundary, entry), field("methods"))
     kotlin.test.assertEquals(listOf(listOf(boundary, entry)), field("corridors"))
@@ -655,7 +663,7 @@ internal fun captureSyntheticStage2(
     runtime: ManagedRuntime,
     reviewed: ReviewedOperationArtifact,
     resources: PreparedOperationResources,
-    contexts: io.mazewall.platform.native.NativeStackContexts,
+    contexts: io.mazewall.platform.engine.NativeStackContexts,
     useOpenatBinding: Boolean,
     handlers: Map<io.mazewall.platform.syscall.Syscall, io.mazewall.enforcer.api.ScopingHandler>,
     helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>,
@@ -681,10 +689,10 @@ internal fun captureSyntheticStage2(
         listOf(2, 257),
         Optional.empty(),
     )
-    val inputsClass = Class.forName("io.mazewall.ffi.internal.CaptureInputs")
+    val inputsClass = Class.forName("io.mazewall.ffi.enforcer.internal.CaptureInputs")
     val constructor = inputsClass.declaredConstructors.single().apply { isAccessible = true }
     val inputs = constructor.newInstance(
-        identity,
+        LiveDeploymentHandle.fromRaw(identity),
         reviewed,
         DomainLimits(1, 1),
         resources,
@@ -745,7 +753,7 @@ internal fun captureSyntheticStage2(
             ManagedRuntime::class.java,
             io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
             inputsClass,
-            io.mazewall.platform.native.NativeStackContexts::class.java,
+            io.mazewall.platform.engine.NativeStackContexts::class.java,
             kotlin.jvm.functions.Function1::class.java,
             kotlin.jvm.functions.Function1::class.java,
         ).apply { isAccessible = true }

@@ -10,10 +10,13 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.compile
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
+import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfSimulator
+import io.mazewall.platform.seccomp.SyscallProbeMatrix
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.SeccompAction
@@ -136,7 +139,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
         nr: Int,
         args: LongArray,
     ): Boolean {
-        val res = io.mazewall.platform.native.LinuxNative.raw.syscall(
+        val res = io.mazewall.platform.engine.LinuxNative.raw.syscall(
             nr.toLong(),
             io.mazewall.platform.syscall.NativeArg
                 .LongArg(args.getOrElse(0) { 0 }),
@@ -151,7 +154,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             io.mazewall.platform.syscall.NativeArg
                 .LongArg(args.getOrElse(5) { 0 }),
         )
-        return res is io.mazewall.platform.native.LinuxNative.SyscallResult.Error &&
+        return res is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error &&
             res.errno == NativeConstants.EPERM
     }
 

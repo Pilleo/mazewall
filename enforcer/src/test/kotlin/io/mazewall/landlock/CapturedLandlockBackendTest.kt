@@ -2,7 +2,7 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.PrctlCommand
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test

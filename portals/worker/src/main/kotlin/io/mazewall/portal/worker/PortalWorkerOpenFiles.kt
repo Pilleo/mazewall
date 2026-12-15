@@ -1,6 +1,6 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.portal.PortalOpenFileLimit
 
 internal object PortalWorkerOpenFiles {

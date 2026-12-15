@@ -3,8 +3,8 @@ package io.mazewall.profiler.internal.attribution
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 

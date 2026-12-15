@@ -3,12 +3,12 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeProcess
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeProcess
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.SupervisedKind

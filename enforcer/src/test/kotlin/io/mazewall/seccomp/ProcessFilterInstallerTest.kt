@@ -10,8 +10,8 @@ import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.SandboxedPath
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand

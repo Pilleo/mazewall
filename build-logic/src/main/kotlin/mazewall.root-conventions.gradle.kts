@@ -1,6 +1,8 @@
+import io.mazewall.build.BuildPolicy
 import io.mazewall.build.DetektWarningRatchetAction
 import io.mazewall.build.ValidateBacklogAction
 import io.mazewall.build.VerifyDependencyState
+import io.mazewall.build.VerifyJpmsModules
 import io.mazewall.build.WriteStampAction
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
@@ -59,6 +61,7 @@ tasks.register("unitCheck") {
                             "validateDocRefs",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
+                            "verifyJpmsModules",
                         )
                 }.map(tasks::named)
         },
@@ -279,6 +282,7 @@ val verifySupportedApiSurface =
         val platformForbiddenSymbols =
             listOf(
                 "io/mazewall/ffi/",
+                "io/mazewall/platform/engine/",
                 "io/mazewall/platform/native/",
                 "io/mazewall/seccomp/",
                 "java/lang/foreign/",
@@ -324,16 +328,16 @@ val verifySupportedApiSurface =
 val verifyPackageTopology =
     tasks.register("verifyPackageTopology") {
         group = "verification"
-        description = "Rejects retired flat production package namespaces"
-        val sourceRoots =
-            listOf(
-                "platform/src/main/kotlin",
-                "enforcer/src/main/kotlin",
-                "profiler/src/main/kotlin",
-                "portals/runtime/src/main/kotlin",
-                "portals/codegen/src/main/kotlin",
-                "portals/worker/src/main/kotlin",
-            ).map(::file)
+        description = "Rejects retired flat packages, split packages across published modules, and Java keywords"
+        val moduleRoots =
+            linkedMapOf(
+                ":platform" to listOf("platform/src/main/kotlin", "platform/src/main/java").map(::file),
+                ":enforcer" to listOf("enforcer/src/main/kotlin", "enforcer/src/main/java").map(::file),
+                ":profiler" to listOf("profiler/src/main/kotlin", "profiler/src/main/java").map(::file),
+                ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java").map(::file),
+                ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java").map(::file),
+                ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java").map(::file),
+            )
         val repositoryRoot = layout.projectDirectory.asFile
         val retiredPackages =
             setOf(
@@ -344,30 +348,124 @@ val verifyPackageTopology =
                 "io.mazewall.profiler.engine",
                 "io.mazewall.profiler.attribution",
             )
+        val javaKeywords =
+            setOf(
+                "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+                "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
+                "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
+                "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
+                "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
+                "volatile", "while", "true", "false", "null", "_",
+            )
         val stamp = layout.buildDirectory.file("verification-stamps/package-topology.stamp")
         val stampFile = stamp.get().asFile
-        inputs.files(sourceRoots).withPropertyName("productionSourceRoots").withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs
+            .files(moduleRoots.values.flatten())
+            .withPropertyName("productionSourceRoots")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
         doLast {
-            val packagePattern = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*$")
-            val violations =
-                sourceRoots.flatMap { root ->
+            val packagePattern = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*;?\\s*$")
+            val packageOwners = linkedMapOf<String, LinkedHashSet<String>>()
+            val violations = mutableListOf<String>()
+            for ((modulePath, roots) in moduleRoots) {
+                for (root in roots) {
+                    if (!root.exists()) continue
                     root
                         .walkTopDown()
-                        .filter { it.isFile && it.extension == "kt" }
-                        .mapNotNull { source ->
+                        .filter { it.isFile && (it.extension == "kt" || it.extension == "java") && it.name != "module-info.java" }
+                        .forEach { source ->
                             val packageName = packagePattern.find(source.readText())?.groupValues?.get(1)
-                            packageName?.takeIf(retiredPackages::contains)?.let {
-                                "${source.relativeTo(repositoryRoot)} declares retired package $it"
+                                ?: return@forEach
+                            val rel = source.relativeTo(repositoryRoot)
+                            if (packageName in retiredPackages) {
+                                violations += "$rel declares retired package $packageName"
                             }
-                        }.toList()
+                            val badSegments = packageName.split('.').filter(javaKeywords::contains)
+                            if (badSegments.isNotEmpty()) {
+                                violations += "$rel declares package '$packageName' containing Java keyword(s): $badSegments"
+                            }
+                            packageOwners.getOrPut(packageName) { linkedSetOf() }.add(modulePath)
+                        }
                 }
+            }
+            for ((pkg, owners) in packageOwners) {
+                if (owners.size > 1) {
+                    violations += "Split package '$pkg' across published modules ${owners.sorted()}"
+                }
+            }
             check(violations.isEmpty()) {
-                "Domain-first package topology violations:\n${violations.joinToString("\n")}"
+                "Package topology violations:\n${violations.joinToString("\n")}"
             }
             stampFile.parentFile.mkdirs()
             stampFile.writeText("ok\n")
         }
+    }
+
+val jpmsModulePaths = setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
+val verifyJpmsModules =
+    tasks.register<VerifyJpmsModules>("verifyJpmsModules") {
+        group = "verification"
+        description = "Verifies JPMS module-info descriptors, exports, and modular JDK 25 consumer resolution"
+        val runtimeConfig = configurations.getByName("testRuntimeClasspath")
+        val jarElement = objects.named(org.gradle.api.attributes.LibraryElements::class.java, org.gradle.api.attributes.LibraryElements.JAR)
+        libraryJars.from(
+            runtimeConfig.incoming
+                .artifactView {
+                    attributes.attribute(org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, jarElement)
+                    componentFilter { id ->
+                        id is org.gradle.api.artifacts.component.ProjectComponentIdentifier &&
+                            id.projectPath in jpmsModulePaths
+                    }
+                }.files,
+        )
+        runtimeDependencies.from(
+            runtimeConfig.incoming
+                .artifactView {
+                    attributes.attribute(org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, jarElement)
+                    componentFilter { id ->
+                        (id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath in jpmsModulePaths) ||
+                            (
+                                id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                                    id.group in setOf("org.jetbrains.kotlin", "org.jetbrains.kotlinx", "org.jetbrains")
+                            )
+                    }
+                }.files,
+        )
+        expectedPublicExports.set(
+            mapOf(
+                "io.mazewall.platform" to
+                    setOf(
+                        "io.mazewall.platform.fd",
+                        "io.mazewall.platform.lifecycle",
+                        "io.mazewall.platform.process",
+                        "io.mazewall.platform.syscall",
+                    ),
+                "io.mazewall.enforcer" to
+                    setOf(
+                        "io.mazewall.enforcer",
+                        "io.mazewall.enforcer.api",
+                        "io.mazewall.enforcer.api.execution",
+                        "io.mazewall.enforcer.diagnostics",
+                        "io.mazewall.sbob",
+                    ),
+                "io.mazewall.profiler" to
+                    setOf(
+                        "io.mazewall.profiler.api",
+                        "io.mazewall.profiler.tierE.daemon",
+                    ),
+                "io.mazewall.portal.runtime" to setOf("io.mazewall.portal"),
+                "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
+            ),
+        )
+        javaHome.set(
+            javaToolchains
+                .launcherFor {
+                    languageVersion.set(JavaLanguageVersion.of(BuildPolicy.TOOLCHAIN_VERSION))
+                }.map { it.metadata.installationPath.asFile.absolutePath },
+        )
+        workDir.set(layout.buildDirectory.dir("jpms-verification"))
+        stampFile.set(layout.buildDirectory.file("verification-stamps/jpms-modules.stamp"))
     }
 
 val validateBacklog =
@@ -545,7 +643,7 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
             violationRules {
                 rule {
                     element = "CLASS"
-                    includes = listOf("io.mazewall.platform.native.LinuxNative")
+                    includes = listOf("io.mazewall.platform.engine.LinuxNative")
                     limit {
                         counter = "INSTRUCTION"
                         value = "COVEREDRATIO"
@@ -586,6 +684,7 @@ tasks.named("check") {
         validateDocRefs,
         verifySupportedApiSurface,
         verifyPackageTopology,
+        verifyJpmsModules,
         ":platform:checkKotlinAbi",
         ":enforcer:checkKotlinAbi",
         ":profiler:checkKotlinAbi",

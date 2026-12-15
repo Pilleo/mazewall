@@ -3,8 +3,8 @@ package io.mazewall.profiler.tierE.engine
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.profiler.internal.attribution.TierEEventReadiness
 import java.lang.reflect.Proxy
 import kotlin.test.Test
@@ -46,5 +46,5 @@ class TierERingReadinessPollerTest {
         result
     } as RawSyscallOperations
 
-    private fun success(value: Long): SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> = SyscallResult.Success(value)
+    private fun success(value: Long): SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> = SyscallResult.Success(value)
 }

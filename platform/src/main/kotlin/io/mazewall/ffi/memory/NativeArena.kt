@@ -45,16 +45,16 @@ context(arena: NativeArena)
 internal fun openPath(
     path: String,
     flags: io.mazewall.platform.lifecycle.OpenFlags,
-    native: io.mazewall.platform.native.NativeEngine = io.mazewall.platform.native.LinuxNative
+    native: io.mazewall.platform.engine.NativeEngine = io.mazewall.platform.engine.LinuxNative
         .snapshot(),
-): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, *> {
+): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, *> {
     val segment = arena.allocateFrom(path)
     return native.fileSystem
         .open(segment, flags)
 }
 
 context(arena: NativeArena)
-internal fun allocateBpfProgram(filters: List<io.mazewall.seccomp.BpfInstruction>): ManagedSegment {
-    return io.mazewall.platform.native.LinuxNative.memory
+internal fun allocateBpfProgram(filters: List<io.mazewall.platform.seccomp.BpfInstruction>): ManagedSegment {
+    return io.mazewall.platform.engine.LinuxNative.memory
         .newSockFProg(filters)
 }

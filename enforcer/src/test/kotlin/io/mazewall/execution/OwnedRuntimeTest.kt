@@ -6,7 +6,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.enforcer.internal.supervisor.SupervisorPrewarmBudget
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.AfterEach
@@ -147,8 +147,8 @@ class OwnedRuntimeTest {
             .AtomicBoolean()
         val swapped = java.util.concurrent.atomic
             .AtomicBoolean()
-        val foreign = object : io.mazewall.platform.native.NativeEngine by real {
-            override val raw = object : io.mazewall.platform.native.RawSyscallOperations by real.raw {
+        val foreign = object : io.mazewall.platform.engine.NativeEngine by real {
+            override val raw = object : io.mazewall.platform.engine.RawSyscallOperations by real.raw {
                 override fun syscall(
                     nr: Long,
                     a1: io.mazewall.platform.syscall.NativeArg,
@@ -189,7 +189,7 @@ class OwnedRuntimeTest {
                     return real.raw.syscall4(nr, a1, a2, a3, a4)
                 }
             }
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by real.fileSystem {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by real.fileSystem {
                 override fun open(
                     path: io.mazewall.ffi.memory.ManagedSegment,
                     flags: io.mazewall.platform.lifecycle.OpenFlags,
@@ -255,14 +255,14 @@ class OwnedRuntimeTest {
                     return real.fileSystem.close(fd)
                 }
             }
-            override val process = object : io.mazewall.platform.native.NativeProcess by real.process {
+            override val process = object : io.mazewall.platform.engine.NativeProcess by real.process {
                 override fun prctl(command: PrctlCommand): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                     foreignCalls.incrementAndGet()
                     return LinuxNative.SyscallResult.Error(1, -1L)
                 }
             }
         }
-        val raw = object : io.mazewall.platform.native.RawSyscallOperations by real.raw {
+        val raw = object : io.mazewall.platform.engine.RawSyscallOperations by real.raw {
             override fun syscall(
                 nr: Long,
                 a1: io.mazewall.platform.syscall.NativeArg,
@@ -333,12 +333,12 @@ class OwnedRuntimeTest {
                     .LongArg(0),
             )
         }
-        LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by real {
+        LinuxNative.setEngine(object : io.mazewall.platform.engine.NativeEngine by real {
             override val raw = raw
-            override val process = object : io.mazewall.platform.native.NativeProcess by real.process {
+            override val process = object : io.mazewall.platform.engine.NativeProcess by real.process {
                 override fun prctl(command: PrctlCommand) = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
             }
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by real.fileSystem {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by real.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -405,7 +405,7 @@ class OwnedRuntimeTest {
                     capture.javaClass
                     .getDeclaredField("root")
                     .apply { isAccessible = true }
-                    .get(capture) as io.mazewall.ffi.internal.PreparedPath
+                    .get(capture) as io.mazewall.ffi.enforcer.internal.PreparedPath
                 ).descriptor
                 val runtime = open()
                 activeRuntime.set(runtime)
@@ -423,7 +423,7 @@ class OwnedRuntimeTest {
                         raceCapture.javaClass
                         .getDeclaredField("root")
                         .apply { isAccessible = true }
-                        .get(raceCapture) as io.mazewall.ffi.internal.PreparedPath
+                        .get(raceCapture) as io.mazewall.ffi.enforcer.internal.PreparedPath
                     ).descriptor
                     val raceConstructor = ManagedRuntime::class.java
                         .getDeclaredConstructor(

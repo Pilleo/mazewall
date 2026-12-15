@@ -5,13 +5,13 @@ import io.mazewall.ffi.IoctlCommand
 import io.mazewall.ffi.IoctlPayload
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.typed
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.GuardProcessDescriptors
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
