@@ -167,13 +167,13 @@ jobs:
                   test -s .cache/podman-image/mazewall-test-runner.tar
             - name: Save Cached Podman Image
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
-              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
             - name: Save Container Gradle Cache
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
-              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ~/.cache/mazewall/container-gradle
                   key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
@@ -262,13 +262,13 @@ jobs:
               run: bash scripts/confined_ci_image.sh export "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE" "$CONFINED_IMAGE_ID"
             - name: Save Confined Runner Image
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_image_export.outcome == 'success'
-              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
                   key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
             - name: Save Confined Gradle Dependencies
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_gradle_dependencies.outputs.cache-hit != 'true'
-              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
@@ -277,7 +277,7 @@ jobs:
                   key: confined-dependencies-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.dependencies }}
             - name: Save Confined Gradle Task Outputs
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_gradle_outputs.outputs.cache-hit != 'true'
-              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
                   key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
