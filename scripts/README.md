@@ -2,7 +2,7 @@
 
 | Owner | Entry points |
 |---|---|
-| Build and CI | [Containerized tests](run_containerized_tests.sh), [confined tests](run_confined_helper_tests.sh), [CI cache identity](ci_cache_key.sh), [CI resource receipts](ci_resource_probe.py), [CI workflow check](check_ci_workflows.py), and [dependency lock sync](sync_dependency_locks.sh) |
+| Build and CI | [Containerized tests](run_containerized_tests.sh), [confined tests](run_confined_helper_tests.sh), [CI cache identity](ci_cache_key.sh), [CI required gate](ci_required_gate.py), and [dependency lock sync](sync_dependency_locks.sh) |
 | Release | [Staged Maven upload](upload_staged_maven.py) |
 | Backlog and checkout maintenance | [ADK](adkw), [structural search](sg.sh), [Git hooks](hooks/), and [script regression tests](tests/) |
 

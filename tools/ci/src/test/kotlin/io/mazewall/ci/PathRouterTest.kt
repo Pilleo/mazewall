@@ -1,0 +1,212 @@
+package io.mazewall.ci
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class PathRouterTest {
+    @Test
+    fun `non-pit and safe-skip paths skip mutation and confined cleanly`() {
+        val safePaths = listOf(
+            "docs/architecture/testing-strategy.md",
+            "README.md",
+            "GETTING_STARTED.md",
+            "SECURITY.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "CONTRIBUTING.md",
+            "LICENSE",
+            ".github/dependabot.yml",
+            ".github/workflows/_publish-preview.yml",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            ".agents/CODE_QUALITY.md",
+            "demos/vulnerable-web-app/build.gradle.kts",
+            "integrations/spring/mazewall-spring-boot/build.gradle.kts",
+            "detekt-rules/src/main/kotlin/Rule.kt",
+            "config/detekt/detekt.yml",
+            "tests/repository/src/test/kotlin/RepoTest.kt",
+            "portals/codegen/src/main/kotlin/Gen.kt",
+            "portals/worker/src/main/kotlin/Worker.kt",
+            "test-support/containers/build.gradle.kts",
+        )
+        val decision = PathRouter.classifyPaths(safePaths)
+        assertFalse(decision.runNative)
+        assertFalse(decision.runGo)
+        assertFalse(decision.runConfined)
+        // test-support/containers triggers PROFILER pitest while skipping confined.
+        assertEquals(listOf(PitModule.PROFILER), decision.mutationTasks)
+
+        val emptyDecision = PathRouter.classifyPaths(emptyList())
+        assertFalse(emptyDecision.runNative)
+        assertFalse(emptyDecision.runGo)
+        assertFalse(emptyDecision.runConfined)
+        assertEquals(emptyList<PitModule>(), emptyDecision.mutationTasks)
+    }
+
+    @Test
+    fun `mutation skips scripts and native-src while confined runs on scripts and infra`() {
+        val noPitPaths = listOf(
+            "docs/architecture/testing-strategy.md",
+            "README.md",
+            ".github/dependabot.yml",
+            ".github/workflows/_publish-preview.yml",
+            "demos/vulnerable-web-app/build.gradle.kts",
+            "integrations/spring/mazewall-spring-boot/build.gradle.kts",
+            "detekt-rules/src/main/kotlin/Rule.kt",
+            "config/detekt/detekt.yml",
+            "infra/dev/Containerfile",
+            "tests/repository/src/test/kotlin/RepoTest.kt",
+            "portals/codegen/src/main/kotlin/Gen.kt",
+            "portals/worker/src/main/kotlin/Worker.kt",
+            "profiler/hotspot-agentless/main.go",
+            "profiler/native/src/agent.cpp",
+            "scripts/test_ci_required_gate.py",
+        )
+        val noPit = PathRouter.classifyPaths(noPitPaths)
+        assertEquals(emptyList<PitModule>(), noPit.mutationTasks)
+        assertTrue(noPit.runNative)
+        assertTrue(noPit.runGo)
+        assertTrue(noPit.runConfined) // infra/ and scripts/ must trigger confined
+
+        val confinedSkipWithNativeAndGo = PathRouter.classifyPaths(
+            listOf(
+                "portals/build.gradle.kts",
+                "portals/runtime/src/main/kotlin/Codec.kt",
+                "profiler/src/main/kotlin/Daemon.kt",
+                "profiler/hotspot-agentless/main.go",
+                "profiler/native/src/agent.cpp",
+                "test-support/containers/build.gradle.kts",
+            ),
+        )
+        assertFalse(confinedSkipWithNativeAndGo.runConfined)
+        assertTrue(confinedSkipWithNativeAndGo.runNative)
+        assertTrue(confinedSkipWithNativeAndGo.runGo)
+        assertEquals(listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME), confinedSkipWithNativeAndGo.mutationTasks)
+    }
+
+    @Test
+    fun `global ci and malformed paths fail closed across all three scopes`() {
+        val failClosedEverywhere = listOf(
+            "tools/ci/src/main/kotlin/io/mazewall/ci/CiMain.kt",
+            ".github/actions/setup-jdk-gradle/action.yml",
+            ".github/workflows/ci.yml",
+            "docs/../enforcer/Foo.kt",
+            "../escape",
+            "/absolute/path",
+            "",
+        )
+        for (path in failClosedEverywhere) {
+            val d = PathRouter.classifyPaths(listOf(path))
+            assertTrue(d.runNative, "Expected native=true for $path")
+            assertTrue(d.runGo, "Expected go=true for $path")
+            assertTrue(d.runConfined, "Expected confined=true for $path")
+            assertEquals(PitModule.entries, d.mutationTasks, "Expected all PIT tasks for $path")
+        }
+
+        val platformAndGlobal = listOf(
+            "platform/src/main/kotlin/Foo.kt",
+            "test-support/shared/src/main/kotlin/Helper.kt",
+            "test-support/native-fixtures/src/main/kotlin/Fixture.kt",
+            "profiler/native/include/live_stack_context_abi.h",
+            "build-logic/src/main/kotlin/mazewall.pitest-conventions.gradle.kts",
+            "gradle/libs.versions.toml",
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "gradle.properties",
+            "gradle.lockfile",
+            "settings-gradle.lockfile",
+            "new-module/src/main/kotlin/Unexpected.kt",
+            "unknown-root-file.txt",
+        )
+        for (path in platformAndGlobal) {
+            val d = PathRouter.classifyPaths(listOf(path))
+            assertTrue(d.runConfined, "Expected confined=true for $path")
+            assertEquals(PitModule.entries, d.mutationTasks, "Expected all PIT tasks for $path")
+        }
+        assertTrue(PathRouter.classifyPaths(listOf("profiler/native/include/abi.h")).runNative)
+        assertTrue(PathRouter.classifyPaths(listOf("platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")).runNative)
+        assertTrue(PathRouter.classifyPaths(listOf("platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")).runNative)
+        assertFalse(PathRouter.classifyPaths(listOf("platform/src/main/kotlin/Foo.kt")).runNative)
+    }
+
+    @Test
+    fun `enforcer profiler and portals runtime closures preserve canonical ordering`() {
+        val enforcerExpected = listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME)
+        assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt")).mutationTasks)
+        assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("test-support/enforcer-fixtures/src/main/kotlin/F.kt")).mutationTasks)
+        assertTrue(PathRouter.classifyPaths(listOf("enforcer/src/confinedIntegrationTest/kotlin/ConfinedTest.kt")).runConfined)
+
+        val d = PathRouter.classifyPaths(listOf("portals/runtime/Codec.kt", "profiler/src/main/kotlin/Profiler.kt"))
+        assertEquals(listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME), d.mutationTasks)
+        assertFalse(d.runConfined)
+    }
+
+    @Test
+    fun `strict utf8 helper rejects invalid byte sequences and handles empty input`() {
+        assertEquals(emptyList<String>(), splitNullDelimitedStrictUtf8(ByteArray(0)).getOrThrow())
+        assertEquals(listOf("a.kt", "spacy café.kt"), splitNullDelimitedStrictUtf8("a.kt\u0000spacy café.kt\u0000".toByteArray(Charsets.UTF_8)).getOrThrow())
+        assertTrue(splitNullDelimitedStrictUtf8(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00)).isFailure)
+    }
+
+    @Test
+    fun `git merge diff fails closed on non-pr wrong sha single parent and handles renames and unicode`(
+        @TempDir tempDir: Path,
+    ) {
+        val repo = TestGitRepo.create(tempDir.resolve("repo"), mapOf("docs/a.md" to "hello\n", "enforcer/Foo.kt" to "class Foo\n"))
+        val prHeadDocs = repo.commitOnBranch("pr-docs") {
+            Files.writeString(it.resolve("docs/a.md"), "updated\n")
+            Files.createDirectories(it.resolve("portals/runtime"))
+            Files.writeString(it.resolve("portals/runtime/Codec.kt"), "class Codec\n")
+        }
+        repo.mergeNoFf("pr-docs")
+
+        // Docs + portals/runtime verified merge skips confined, native, go, triggers only :portals:runtime:pitest.
+        val docsDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, repo.root))
+        assertFalse(docsDecision.runConfined)
+        assertFalse(docsDecision.runNative)
+        assertFalse(docsDecision.runGo)
+        assertEquals(listOf(PitModule.PORTALS_RUNTIME), docsDecision.mutationTasks)
+
+        // Non-PR push, wrong SHA, empty SHA, missing repo fail closed.
+        for (diff in listOf(
+            GitDiff.resolvePrMergeDiff("push", prHeadDocs, repo.root),
+            GitDiff.resolvePrMergeDiff("pull_request", "deadbeef", repo.root),
+            GitDiff.resolvePrMergeDiff("pull_request", "", repo.root),
+            GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, tempDir.resolve("missing")),
+        )) {
+            assertTrue(diff is PrDiffResult.FailClosed)
+            val d = PathRouter.classify(diff)
+            assertTrue(d.runNative && d.runGo && d.runConfined)
+            assertEquals(PitModule.entries, d.mutationTasks)
+        }
+
+        // Empty diff (merge commit with identical tree) produces empty Verified paths.
+        val emptyPrHead = repo.commitEmptyOnBranch("pr-empty")
+        repo.mergeNoFf("pr-empty")
+        val emptyDiff = GitDiff.resolvePrMergeDiff("pull_request", emptyPrHead, repo.root)
+        assertEquals(PrDiffResult.Verified(emptyList()), emptyDiff)
+        val emptyDecision = PathRouter.classify(emptyDiff)
+        assertFalse(emptyDecision.runNative || emptyDecision.runGo || emptyDecision.runConfined)
+        assertEquals(emptyList<PitModule>(), emptyDecision.mutationTasks)
+
+        // Rename out of enforcer triggers enforcer closure; Unicode+space path triggers confined & enforcer closure.
+        val renamePrHead = repo.commitOnBranch("pr-rename") { r ->
+            Files.move(r.resolve("enforcer/Foo.kt"), r.resolve("docs/Foo.md"))
+            Files.writeString(r.resolve("enforcer/spacy café.kt"), "class Spacy\n")
+        }
+        repo.mergeNoFf("pr-rename")
+        val renameDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", renamePrHead, repo.root))
+        assertTrue(renameDecision.runConfined)
+        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME), renameDecision.mutationTasks)
+
+        // Single-parent HEAD fails closed.
+        repo.git("checkout", prHeadDocs)
+        assertTrue(GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, repo.root) is PrDiffResult.FailClosed)
+    }
+}

@@ -9,6 +9,8 @@ MANAGED_LOCKFILES=(
     "settings-gradle.lockfile"
     "build-logic/gradle.lockfile"
     "build-logic/settings-gradle.lockfile"
+    "tools/ci/gradle.lockfile"
+    "tools/ci/settings-gradle.lockfile"
     "platform/gradle.lockfile"
     "detekt-rules/gradle.lockfile"
     "enforcer/gradle.lockfile"
@@ -86,13 +88,18 @@ rm -f "${MANAGED_LOCKFILES[@]}"
 
 ./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
+./gradlew -p tools/ci -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-locks --dependency-verification=off --no-configuration-cache --console=plain
 ./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
 
 reset_verification_metadata "build-logic/gradle/verification-metadata.xml"
+reset_verification_metadata "tools/ci/gradle/verification-metadata.xml"
 reset_verification_metadata "gradle/verification-metadata.xml"
 
 ./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
+./gradlew -p tools/ci -I "$INIT_SCRIPT" resolveVerificationArtifacts check fatJar \
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
 ./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain

@@ -19,6 +19,7 @@ git ls-files --cached --deduplicate -z > "$temporary/tracked"
 : > "$temporary/manifest"
 while IFS= read -r -d '' path; do
     case "$path" in
+        tools/ci/*) continue ;;
         *.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|gradle.lockfile|*/gradle.lockfile|\
         gradle/libs.versions.toml|gradle/verification-metadata.xml|*/gradle/verification-metadata.xml|\
         gradlew|gradlew.bat|build-logic/src/main/*|\

@@ -1,0 +1,85 @@
+package io.mazewall.ci
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class WorkflowValidatorTest {
+    private val repoRoot: Path by lazy {
+        val cwd = Path.of("").toAbsolutePath().normalize()
+        if (Files.isDirectory(cwd.resolve(".github"))) cwd else cwd.parent.parent
+    }
+
+    @Test
+    fun `actual repository workflows composite actions and policy pass`() {
+        val (count, yamlViolations) = WorkflowValidator.validateWorkflowFiles(repoRoot)
+        assertTrue(count >= 4, "Expected at least 4 workflow/action files, found $count")
+        assertEquals(emptyList<String>(), yamlViolations)
+        assertEquals(emptyList<String>(), WorkflowValidator.validateRepoPolicy(repoRoot))
+    }
+
+    @Test
+    fun `unpinned step job composite docker duplicate-key and secret references fail`(
+        @TempDir tempDir: Path,
+    ) {
+        val unpinnedStep = tempDir.resolve("unpinned-step.yml")
+        Files.writeString(
+            unpinnedStep,
+            "name: test\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n",
+        )
+        val (_, stepErr) = WorkflowValidator.validateWorkflowFiles(tempDir, listOf(unpinnedStep))
+        assertTrue(stepErr.single().contains("actions/checkout@v6"))
+
+        val unpinnedJob = tempDir.resolve("unpinned-job.yml")
+        Files.writeString(
+            unpinnedJob,
+            "name: test\non: push\njobs:\n  reusable:\n    uses: org/repo/.github/workflows/ci.yml@main\n",
+        )
+        val (_, jobErr) = WorkflowValidator.validateWorkflowFiles(tempDir, listOf(unpinnedJob))
+        assertTrue(jobErr.single().contains("org/repo/.github/workflows/ci.yml@main"))
+
+        val dockerTag = tempDir.resolve("docker-tag.yml")
+        Files.writeString(
+            dockerTag,
+            "name: test\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker://alpine:latest\n",
+        )
+        assertFalse(WorkflowValidator.validateWorkflowFiles(tempDir, listOf(dockerTag)).second.isEmpty())
+
+        val dockerSha = tempDir.resolve("docker-sha.yml")
+        Files.writeString(
+            dockerSha,
+            "name: test\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker://alpine@sha256:${"0".repeat(64)}\n",
+        )
+        assertEquals(emptyList<String>(), WorkflowValidator.validateWorkflowFiles(tempDir, listOf(dockerSha)).second)
+
+        val dupKeys = tempDir.resolve("dup.yml")
+        Files.writeString(dupKeys, "name: a\nname: b\n")
+        assertFalse(WorkflowValidator.validateWorkflowFiles(tempDir, listOf(dupKeys)).second.isEmpty())
+
+        val multiDoc = tempDir.resolve("multi.yml")
+        Files.writeString(multiDoc, "---\na: 1\n---\nb: 2\n")
+        assertFalse(WorkflowValidator.validateWorkflowFiles(tempDir, listOf(multiDoc)).second.isEmpty())
+
+        // Composite action referencing secrets or unpinned step or missing local action fails in repo discovery.
+        val badRepo = tempDir.resolve("bad-repo")
+        Files.createDirectories(badRepo.resolve(".github/workflows"))
+        Files.createDirectories(badRepo.resolve(".github/actions/bad"))
+        Files.writeString(
+            badRepo.resolve(".github/workflows/ci.yml"),
+            "name: ci\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./../escape\n      - uses: ./.github/actions/missing\n",
+        )
+        Files.writeString(
+            badRepo.resolve(".github/actions/bad/action.yml"),
+            "name: bad\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v6\n    - shell: bash\n      run: echo \${{ secrets.NOPE }}\n",
+        )
+        val (_, discoveredErrors) = WorkflowValidator.validateWorkflowFiles(badRepo)
+        assertTrue(discoveredErrors.any { "traversal" in it })
+        assertTrue(discoveredErrors.any { "missing local action" in it })
+        assertTrue(discoveredErrors.any { "actions/checkout@v6" in it })
+        assertTrue(discoveredErrors.any { "secrets" in it })
+    }
+}
