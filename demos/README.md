@@ -12,6 +12,7 @@ These examples create owned synthetic fixtures, not arbitrary operator files.
 | Example | Start with | What to copy |
 |---|---|---|
 | Core, no framework | `./gradlew :demos:cli-demo:runWorkspaceExample --console=plain` | [WorkspaceExample](cli-demo/src/main/kotlin/demo/WorkspaceExample.kt): explicit baseline, fixed workspace grant and synchronous owned call |
+| Subprocess sandbox (experimental) | `./gradlew :demos:cli-demo:runSubprocessWedgeExample --console=plain` | [SubprocessWedgeExample](cli-demo/src/main/kotlin/demo/SubprocessWedgeExample.kt): `MazewallProcess` confining an external binary without `CLONE_NEWUSER` or host `NO_EXEC` |
 | Agent compartments | `./gradlew :demos:agent-sandbox-demo:presentationTest --console=plain` | [Agent guide](agent-sandbox-demo/README.md): synthetic `MockAttackLlm` calls blocked by Landlock, Seccomp, and `USER_NOTIF` stack checks |
 | Spring, no agent | [Independent Spring quickstart](spring-boot-sandbox/README.md#start-here-ordinary-report-generation) | Ordinary report code, retained transaction advice and explicitly approved finished-JAR binding |
 | Spring HTTP API | [Reviewed report HTTP API](spring-report-api/README.md) | Spring Security, H2 JDBC rollback/commit, owned platform workers, and Process Portal boundaries |

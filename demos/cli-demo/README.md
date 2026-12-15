@@ -66,6 +66,30 @@ For executable assertions in an IDE, run
 Missing-file failures are checked separately from real denied opens. Continue with
 the profiling and lifecycle lessons in the [feature tour](../README.md).
 
+## Experimental: external CLI confinement (`MazewallProcess`)
+
+Run the standalone `MazewallProcess` example in a fresh JVM (requires Linux
+Seccomp + Landlock; works without `CLONE_NEWUSER` or installing a process-wide
+`NO_EXEC` baseline on the host JVM):
+
+```bash
+./gradlew :demos:cli-demo:runSubprocessWedgeExample --console=plain
+```
+
+[SubprocessWedgeExample.kt](src/main/kotlin/demo/SubprocessWedgeExample.kt) proves
+three kernel boundaries against a real child binary under `@OptIn(MazewallExperimental::class)`:
+
+- **Allowed read**: `/bin/cat` reads `workspace/input.txt` inside the declared
+  `allowReadOnly(workspace)` root.
+- **Denied sibling traversal**: `/bin/cat` fails with `Permission denied` on
+  `sibling.txt` outside the workspace while the host JVM still reads it.
+- **Denied unlisted binary / shell-out**: `/bin/sh -c` fails to execute `/bin/cat`
+  because only the declared `executable` (and explicit `extraExecutables`) receive
+  Landlock `EXECUTE` rights.
+
+For executable JUnit assertions, run
+[SubprocessWedgeExampleTest](src/test/kotlin/demo/SubprocessWedgeExampleTest.kt).
+
 ## Modes
 
 - `unsafe` expects the simulated JNDI exploit to create a marker inside an owned private temporary directory.

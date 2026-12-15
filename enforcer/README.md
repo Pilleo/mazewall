@@ -2,7 +2,7 @@
 
 **Core runtime engine for thread-scoped and process-wide syscall sandboxing.**
 
-This subproject implements unprivileged sandboxing using Linux **Seccomp-BPF** and **Landlock LSM** through the JDK **Foreign Function & Memory (FFM) API** (JDK 22+). It is designed to be a zero-dependency security layer for production JVM services.
+This subproject implements unprivileged sandboxing using Linux **Seccomp-BPF** and **Landlock LSM** through the JDK **Foreign Function & Memory (FFM) API** (JDK 25+). It is designed to be a zero-dependency security layer for production JVM services.
 
 > [!WARNING]
 > **Security boundary: read this before deploying.**
@@ -95,10 +95,8 @@ and syscall metadata live in [Platform](../platform).
 
 ## Installation
 
-Follow [Getting Started: Installation](../GETTING_STARTED.md#installation) and the [Qualified Platform Envelopes Matrix](../STABILITY.md#qualified-platform-envelopes-matrix) to build
-and consume `io.mazewall:enforcer:0.1.0-SNAPSHOT` locally with JDK 25, or configure
-one of the optional package repositories. The guide distinguishes the build JDK
-from the JDK 22+ application runtime requirement.
+To try `MazewallProcess` locally on JDK 25, see the
+[Qualified Platform Envelopes Matrix](../STABILITY.md#qualified-platform-envelopes-matrix) and [Getting Started: Installation](../GETTING_STARTED.md#installation). The source build and consumer artifacts target JDK 25 (`--release 25`).
 
 ---
 
@@ -126,6 +124,26 @@ The `MAZEWALL` preset denies execution of external programs, so finish any
 required child-process startup before installing it. Installation is irreversible,
 requires kernel thread synchronization, and throws on refusal or failure.
 If installation throws, abort startup because a filter may already be active.
+
+### Confining external subprocesses (`MazewallProcess`, experimental)
+
+`MazewallProcess` launches an external OS executable from an unfiltered host JVM,
+installing child-only Landlock rules (filesystem, `PT_INTERP` pinning, optional
+TCP port rules) and a Seccomp-BPF denylist (`memfd_create`/`execveat(AT_EMPTY_PATH)`
+fileless exec, `clone3`/`clone` namespace escapes, same-UID signal/memory/SHM
+access) on an ephemeral unrestricted platform thread immediately before
+`posix_spawn`. Calling from a Virtual Thread is safe because blocking I/O and
+process reaping use non-pinning `epoll`/`pidfd` channels.
+
+- **Dual opt-in markers:** Every public `MazewallProcess` API type carries
+  `@MazewallExperimental` (`@RequiresOptIn(ERROR)`, hard compiler error in Kotlin)
+  and `@ApiStatus.Experimental` (`compileOnly` class-retention metadata surfaced
+  by Java IDEs and static-analysis tools; `javac` itself still compiles calls).
+- **Mutually exclusive with Tier 1 `NO_EXEC`:** `MazewallProcess.start` fails
+  closed once any Mazewall Seccomp filter is installed on the host JVM.
+- **Explicit limits:** No `prlimit64` quotas in v1, L4-only `AllowTcpConnect(ports)`
+  (UDP DNS blocked), `#!` shebangs rejected, and `STRICT` requires `glibc >= 2.34`
+  with an outer seccomp policy permitting `close_range`.
 
 ### Managed workers and manual installation
 

@@ -6,6 +6,8 @@ All notable changes to the supported public release artifacts of Mazewall are do
 
 ### Added
 
+- Added experimental `MazewallProcess` subprocess confinement APIs (`io.mazewall.enforcer.api.MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, `ProcessDegradedPolicy`) guarded by `@MazewallExperimental` + `@ApiStatus.Experimental`.
+- Added explicit JPMS `module-info.java` descriptors (`io.mazewall.platform`, `io.mazewall.enforcer`, `io.mazewall.profiler`, `io.mazewall.portal.runtime`, `io.mazewall.portal.worker`) and eliminated split packages across modules.
 - Added the Enforcer process-lockdown entry point with four curated presets, an explicit runtime profile, and an installation result.
 - Added JDK 25 consumer checks for Profiler's published API dependencies and its test-only use beside Enforcer.
 - Documented [the preview compatibility policy](STABILITY.md) and [the two quickstarts](README.md#quickstart-process-wide-lockdown).
