@@ -51,7 +51,30 @@ import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Logger
 
 internal object SupervisorInstaller {
+    private const val EXEC_REWRITE_REQUEST_WORDS = 6
     private val logger = Logger.getLogger(SupervisorInstaller::class.java.name)
+
+    internal fun completeParentExecRewrite(
+        dis: DataInputStream,
+        channel: SupervisorValidationChannel,
+        targetLogger: Logger = logger,
+    ) {
+        try {
+            repeat(EXEC_REWRITE_REQUEST_WORDS) { dis.readLong() }
+        } catch (expectedRewriteFailure: Exception) {
+            targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message}")
+        }
+        // Do not ptrace a task blocked in USER_NOTIF (deadlocks). CONTINUE uses the
+        // original execve pathname; the parent-supplied path was opened and ADDFD'd
+        // for identity. Register rewrite is not yet implemented (issue-20260817-033800),
+        // so always deny exec rewrite requests.
+        try {
+            channel.sendExecRewriteAck(false)
+        } catch (expectedDenyAckTransportFailure: Exception) {
+            targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message}")
+        }
+    }
+
     private val installations = ThreadLocal.withInitial { mutableListOf<SupervisorInstallationLifetime>() }
     private val liveInstallations = ThreadLocal.withInitial { mutableListOf<LiveInstallationLifetime>() }
 
@@ -1011,32 +1034,7 @@ internal class JVMValidationListener(
         }
         channel.sendResponse(id, verdict, execPath)
         if (isAllowed && (nr == traceeArch.execve || nr == traceeArch.execveat)) {
-            completeParentExecRewrite(dis, channel)
-        }
-    }
-
-    private fun completeParentExecRewrite(
-        dis: DataInputStream,
-        channel: SupervisorValidationChannel,
-    ) {
-        try {
-            dis.readLong()
-            dis.readLong()
-            dis.readLong()
-            dis.readLong()
-            dis.readLong()
-            dis.readLong()
-            // Do not ptrace a task blocked in USER_NOTIF (deadlocks). CONTINUE uses the
-            // original execve pathname; the parent-supplied path was opened and ADDFD'd
-            // for identity. Register rewrite is not yet implemented (issue-20260817-033800),
-            // so always deny exec rewrite requests.
-            channel.sendExecRewriteAck(false)
-        } catch (expectedRewriteFailure: Exception) {
-            logger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message}")
-            try {
-                channel.sendExecRewriteAck(false)
-            } catch (expectedDenyAckTransportFailure: Exception) {
-            }
+            SupervisorInstaller.completeParentExecRewrite(dis, channel, logger)
         }
     }
 

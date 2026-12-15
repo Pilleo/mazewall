@@ -178,8 +178,12 @@ internal object LandlockInstall {
             )
         }
 
-        LandlockInstallEvent.Bypassed ->
+        LandlockInstallEvent.Bypassed -> {
+            require(state == LandlockState.Uninitialized) {
+                "Landlock bypass can only occur from Uninitialized"
+            }
             LandlockInstallTransition(LandlockState.Applied, emptyList())
+        }
 
         is LandlockInstallEvent.Failed ->
             LandlockInstallTransition(

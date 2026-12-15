@@ -23,12 +23,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val MAX_LINUX_ERRNO = 4095
 
+internal interface LiveNotificationAdmission {
+    fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long?
+
+    fun finish(
+        serial: Long,
+        success: Boolean,
+    ): Boolean
+
+    fun beginLiveRead(
+        serial: Long,
+        purpose: HelperPurpose,
+        index: Int,
+        suffix: String,
+        deadline: ConfinedDeadline,
+    ): ConfinedReadExchange?
+}
+
 /** Until Live authorization is installed, every notification is denied. */
 internal class LiveListenerHandler(
     private val listener: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     private val replies: SupervisorReplyInterpreter,
     private val native: NativeEngine? = null,
-    private val admission: ConfinedHelperControl.LiveAdmission? = null,
+    private val admission: LiveNotificationAdmission? = null,
     private val authorizeEffects: Boolean = false,
 ) : SeccompNotifHandler {
     context(arena: NativeArena)
@@ -85,7 +102,7 @@ private class LiveNotificationWork(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val deadline: Deadline,
     private val native: NativeEngine,
-    private val admission: ConfinedHelperControl.LiveAdmission,
+    private val admission: LiveNotificationAdmission,
     private val serial: Long,
     private val replies: SupervisorReplyInterpreter,
     private val authorizeEffects: Boolean,
@@ -330,14 +347,11 @@ private class LiveNotificationWork(
         }
         (authorizationState as? AuthorizationState.AwaitHelperRead)?.exchange?.let { read ->
             if (descriptorHandedOff.compareAndSet(false, true)) {
-                read.result.cancel(false)
-                read.result.whenComplete { result, _ ->
-                    if (result is SupervisorDescriptorResult.Opened) {
-                        try {
-                            result.descriptor.close()
-                        } catch (_: SupervisorCloseFailure) {
-                        } catch (_: java.io.IOException) {
-                        }
+                val cancelled = read.result.cancel(false)
+                if (!cancelled && !read.result.isCancelled && !read.result.isCompletedExceptionally) {
+                    val outcome = read.result.getNow(null)
+                    if (outcome is SupervisorDescriptorResult.Opened) {
+                        cleanup.attempt(outcome.descriptor::close)
                     }
                 }
             }

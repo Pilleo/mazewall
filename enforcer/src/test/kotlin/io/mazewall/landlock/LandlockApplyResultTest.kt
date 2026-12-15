@@ -111,6 +111,27 @@ class LandlockApplyResultTest {
     }
 
     @Test
+    fun `bypassed evaluates to applied only from uninitialized and refuses phases holding descriptors or failure`() {
+        val uninit = LandlockInstall.evaluate(LandlockState.Uninitialized, LandlockInstallEvent.Bypassed)
+        assertEquals(LandlockState.Applied, uninit.state)
+        assertEquals(emptyList<LandlockInstallEffect>(), uninit.effects)
+
+        val ruleset = LandlockRuleset<RulesetState.Building>(TestFileDescriptors.replace(42))
+        assertFailsWith<IllegalArgumentException> {
+            LandlockInstall.evaluate(LandlockState.ConfiguringRuleset(ruleset.fd, 6), LandlockInstallEvent.Bypassed)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LandlockInstall.evaluate(LandlockState.Enforcing(ruleset.fd), LandlockInstallEvent.Bypassed)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LandlockInstall.evaluate(
+                LandlockState.Failed(IllegalStateException("boom"), LandlockState.Enforcing(ruleset.fd)),
+                LandlockInstallEvent.Bypassed,
+            )
+        }
+    }
+
+    @Test
     fun `tryCreateRuleset returns Error on ENOSYS without throwing`() {
         LinuxNative.setEngine(object : MockNativeEngine() {
             override fun syscall(

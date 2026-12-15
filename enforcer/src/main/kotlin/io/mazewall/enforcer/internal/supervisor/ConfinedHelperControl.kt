@@ -71,7 +71,8 @@ internal class ConfinedHelperControl(
 
     internal inner class LiveAdmission(
         private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    ) : LiveListenerAdmission {
+    ) : LiveListenerAdmission,
+        LiveNotificationAdmission {
         private var active = true
         private var attached = false
         private var inFlight = false
@@ -84,7 +85,7 @@ internal class ConfinedHelperControl(
             }
         }
 
-        fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long? =
+        override fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long? =
             synchronized(gate) {
                 val sessionCurrent = active && attached && setupReady && reason.get() == null
                 if (!sessionCurrent || socket !== candidate || inFlight || sequence == Long.MAX_VALUE) {
@@ -95,7 +96,7 @@ internal class ConfinedHelperControl(
                 ++sequence
             }
 
-        fun finish(
+        override fun finish(
             serial: Long,
             success: Boolean,
         ): Boolean =
@@ -110,7 +111,7 @@ internal class ConfinedHelperControl(
                 accepted
             }
 
-        fun beginLiveRead(
+        override fun beginLiveRead(
             serial: Long,
             purpose: HelperPurpose,
             index: Int,
