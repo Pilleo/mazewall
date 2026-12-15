@@ -37,7 +37,7 @@ jobs:
               run: ./gradlew :unitCheck :verifyGradleReproducibility --build-cache --configuration-cache --no-daemon --console=plain
             - name: Upload JUnit Results on Failure
               if: failure()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: core-quality-junit
                   path: '**/build/test-results/**/*.xml'
@@ -84,7 +84,7 @@ jobs:
                   rm -rf tests/consumers/locks/0.1.0-ci
             - name: Upload JUnit Results on Failure
               if: failure()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: integrations-and-consumers-junit
                   path: '**/build/test-results/**/*.xml'
@@ -179,7 +179,7 @@ jobs:
                   key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
               if: failure()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: baseline-kernel-junit
                   path: '**/build/test-results/**/*.xml'
@@ -283,7 +283,7 @@ jobs:
                   key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Upload Confined Helper Evidence
               if: always()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: confined-helper-kernel-evidence
                   path: build/reports/confined-helper-*
@@ -313,7 +313,7 @@ jobs:
               run: ./gradlew :platform:pitest :enforcer:pitest :profiler:pitest :portals:runtime:pitest --build-cache --no-daemon --console=plain
             - name: Upload PIT Reports on Failure
               if: failure()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: mutation-reports
                   path: '**/build/reports/pitest/**'
