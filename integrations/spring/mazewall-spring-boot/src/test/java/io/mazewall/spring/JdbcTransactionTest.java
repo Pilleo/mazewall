@@ -86,7 +86,7 @@ class JdbcTransactionTest {
         public String checked() throws Exception { insert("checked"); throw checkedBusiness; }
     }
 
-    enum Fault { NONE, COMMIT_FAILURE, NO_SAVEPOINTS, EQUAL_DATA_SOURCE, SAVEPOINT_ROLLBACK_FAILURE, SAVEPOINT_AND_COMMIT_FAILURE }
+    enum Fault { NONE, COMMIT_FAILURE, ROLLBACK_FAILURE, NO_SAVEPOINTS, EQUAL_DATA_SOURCE, SAVEPOINT_ROLLBACK_FAILURE, SAVEPOINT_AND_COMMIT_FAILURE }
 
     static final class Fixture implements AutoCloseable {
         final AdvisorPlacementTest.HostDispatch dispatch = new AdvisorPlacementTest.HostDispatch(new ArrayList<>());
@@ -155,6 +155,11 @@ class JdbcTransactionTest {
                     if ((fault == Fault.SAVEPOINT_ROLLBACK_FAILURE || fault == Fault.SAVEPOINT_AND_COMMIT_FAILURE)
                             && method.getName().equals("rollback") && arguments != null && arguments.length == 1) {
                         throw new java.sql.SQLException("driver rollback to savepoint failed");
+                    }
+                    if (fault == Fault.ROLLBACK_FAILURE
+                            && method.getName().equals("rollback")
+                            && (arguments == null || arguments.length == 0)) {
+                        throw new java.sql.SQLException("driver rollback failed");
                     }
                     try {
                         Object value = method.invoke(connection, arguments);
@@ -506,5 +511,100 @@ class JdbcTransactionTest {
             assertTrue(fixture.effects.lastCompletion().transactions().stream()
                     .allMatch(effect -> effect.outcome() == SpringTransactionEffects.Outcome.ROLLED_BACK));
         }
+    }
+
+    @Test void rawFatalErrorPreservesIdentityWhenJdbcRollbackFails() throws Exception {
+        try (var fixture = new Fixture(false, false, Fault.ROLLBACK_FAILURE)) {
+            var fatal = new LinkageError("fatal body failure");
+            fixture.bean.outerBody = () -> { throw fatal; };
+            var thrown = assertThrows(LinkageError.class, fixture.proxy::outer);
+            assertSame(fatal, thrown);
+            assertSame(fatal, fixture.dispatchFailure.get());
+            assertTrue(List.of(fatal.getSuppressed()).stream().anyMatch(
+                    suppressed -> suppressed instanceof org.springframework.transaction.TransactionSystemException));
+            assertSame(fatal, fixture.effects.lastCompletion().executionFailure());
+            assertEquals(List.of(SpringTransactionEffects.Outcome.UNKNOWN),
+                    fixture.effects.lastCompletion().transactions().stream()
+                            .map(SpringTransactionEffects.TransactionEffect::outcome).toList());
+        }
+    }
+
+    @Test void diagnosedFatalErrorPreservesIdentityWhenJdbcRollbackFails() throws Exception {
+        try (var fixture = new Fixture(false, false, Fault.ROLLBACK_FAILURE)) {
+            var fatal = new LinkageError("diagnosed fatal failure");
+            fatal.initCause(fixture.bean.denial);
+            fixture.bean.outerBody = () -> { throw fatal; };
+            var thrown = assertThrows(LinkageError.class, fixture.proxy::outer);
+            assertSame(fatal, thrown);
+            assertSame(fatal, fixture.dispatchFailure.get());
+            assertTrue(List.of(fatal.getSuppressed()).stream().anyMatch(
+                    suppressed -> suppressed instanceof org.springframework.transaction.TransactionSystemException));
+            assertSame(fatal, fixture.effects.lastCompletion().executionFailure());
+            assertEquals(List.of(SpringTransactionEffects.Outcome.UNKNOWN),
+                    fixture.effects.lastCompletion().transactions().stream()
+                            .map(SpringTransactionEffects.TransactionEffect::outcome).toList());
+        }
+    }
+
+    @Test void ordinaryRuntimeExceptionThrowsRollbackExceptionWhenJdbcRollbackFails() throws Exception {
+        try (var fixture = new Fixture(false, false, Fault.ROLLBACK_FAILURE)) {
+            var business = new IllegalArgumentException("ordinary business failure");
+            fixture.bean.outerBody = () -> { throw business; };
+            var thrown = assertThrows(org.springframework.transaction.TransactionSystemException.class, fixture.proxy::outer);
+            assertSame(business, thrown.getApplicationException());
+            assertInstanceOf(java.sql.SQLException.class, thrown.getCause());
+        }
+    }
+
+    @Test void ownedRuntimeQuarantinesGenerationWhenFatalErrorFacesRollbackFailure() throws Exception {
+        io.mazewall.testing.MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var dataSource = new JdbcDataSource();
+            dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+            javax.sql.DataSource failingRollback = new org.springframework.jdbc.datasource.AbstractDataSource() {
+                @Override public java.sql.Connection getConnection() throws java.sql.SQLException {
+                    return faultConnection(dataSource.getConnection(), Fault.ROLLBACK_FAILURE);
+                }
+                @Override public java.sql.Connection getConnection(String username, String password) throws java.sql.SQLException {
+                    return faultConnection(dataSource.getConnection(username, password), Fault.ROLLBACK_FAILURE);
+                }
+            };
+            var jdbc = new JdbcTemplate(failingRollback);
+            jdbc.execute("create table effects(name varchar(40))");
+            var beans = new DefaultListableBeanFactory();
+            beans.registerSingleton("jdbc", new DataSourceTransactionManager(failingRollback));
+            var effects = new SpringTransactionEffects();
+            var guard = new SpringTransactionGuard(beans, "jdbc", effects);
+            var policy = io.mazewall.enforcer.api.WorkerPolicyBuilder
+                    .denyList(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT)
+                    .build();
+            var domain = runtime.prepare(policy, new io.mazewall.enforcer.api.execution.DomainLimits(1, 2));
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain);
+            var boundary = new BoundInvocationInterceptor(dispatcher, guard);
+            var bean = new Bean(jdbc);
+            var fatal = new LinkageError("fatal generation failure");
+            bean.outerBody = () -> { throw fatal; };
+            var approved = java.util.Arrays.stream(Operations.class.getMethods())
+                    .filter(method -> !method.getName().equals("incompatible"))
+                    .toList();
+            try {
+                var proxy = (Operations) boundary.createProxy(
+                        bean,
+                        guard.transactionAdvisor(),
+                        guard.diagnosisAdvisor(),
+                        new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed()),
+                        approved);
+                assertSame(fatal, assertThrows(LinkageError.class, proxy::outer));
+                assertSame(fatal, effects.lastCompletion().executionFailure());
+                assertTrue(List.of(fatal.getSuppressed()).stream().anyMatch(
+                        suppressed -> suppressed instanceof org.springframework.transaction.TransactionSystemException));
+                bean.outerBody = () -> {};
+                assertThrows(RuntimeException.class, proxy::outer);
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            } finally {
+                jdbc.execute("shutdown");
+            }
+            return null;
+        });
     }
 }

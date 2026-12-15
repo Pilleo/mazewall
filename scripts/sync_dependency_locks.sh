@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+MANAGED_LOCKFILES=(
+    "gradle.lockfile"
+    "settings-gradle.lockfile"
+    "build-logic/gradle.lockfile"
+    "build-logic/settings-gradle.lockfile"
+    "platform/gradle.lockfile"
+    "detekt-rules/gradle.lockfile"
+    "enforcer/gradle.lockfile"
+    "profiler/gradle.lockfile"
+    "portals/gradle.lockfile"
+    "portals/runtime/gradle.lockfile"
+    "portals/codegen/gradle.lockfile"
+    "portals/worker/gradle.lockfile"
+    "test-support/containers/gradle.lockfile"
+    "test-support/shared/gradle.lockfile"
+    "test-support/native-fixtures/gradle.lockfile"
+    "test-support/enforcer-fixtures/gradle.lockfile"
+    "demos/cli-demo/gradle.lockfile"
+    "demos/vulnerable-web-app/gradle.lockfile"
+    "demos/agent-sandbox-demo/gradle.lockfile"
+    "integrations/spring/mazewall-spring-boot/gradle.lockfile"
+    "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile"
+)
+
+RESOLVE_TASKS=(
+    resolveVerificationArtifacts
+    :platform:resolveVerificationArtifacts
+    :detekt-rules:resolveVerificationArtifacts
+    :enforcer:resolveVerificationArtifacts
+    :profiler:resolveVerificationArtifacts
+    :portals:resolveVerificationArtifacts
+    :portals:runtime:resolveVerificationArtifacts
+    :portals:codegen:resolveVerificationArtifacts
+    :portals:worker:resolveVerificationArtifacts
+    :test-support:containers:resolveVerificationArtifacts
+    :test-support:shared:resolveVerificationArtifacts
+    :test-support:native-fixtures:resolveVerificationArtifacts
+    :test-support:enforcer-fixtures:resolveVerificationArtifacts
+    :demos:cli-demo:resolveVerificationArtifacts
+    :demos:vulnerable-web-app:resolveVerificationArtifacts
+    :demos:agent-sandbox-demo:resolveVerificationArtifacts
+    :integrations:spring:mazewall-spring-boot:resolveVerificationArtifacts
+    :integrations:spring:mazewall-spring-boot-starter:resolveVerificationArtifacts
+)
+
+reset_verification_metadata() {
+    local target=$1
+    cat > "$target" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.4.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+   </configuration>
+   <components/>
+</verification-metadata>
+XML
+}
+
+INIT_SCRIPT="$(mktemp --suffix=.gradle.kts)"
+trap 'rm -f "$INIT_SCRIPT"' EXIT
+
+cat > "$INIT_SCRIPT" <<'GRADLE'
+allprojects {
+    val proj = this
+    tasks.register("resolveVerificationArtifacts") {
+        doLast {
+            proj.buildscript.configurations
+                .filter { it.isCanBeResolved }
+                .forEach { cfg -> cfg.resolve() }
+            proj.configurations
+                .filter { it.isCanBeResolved }
+                .forEach { cfg -> cfg.resolve() }
+        }
+    }
+}
+GRADLE
+
+rm -f "${MANAGED_LOCKFILES[@]}"
+
+./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-locks --dependency-verification=off --no-configuration-cache --console=plain
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
+    --write-locks --dependency-verification=off --no-configuration-cache --console=plain
+
+reset_verification_metadata "build-logic/gradle/verification-metadata.xml"
+reset_verification_metadata "gradle/verification-metadata.xml"
+
+./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
+    --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true "${RESOLVE_TASKS[@]}" \
+    --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
+
+./gradlew :verifyGradleReproducibility --console=plain

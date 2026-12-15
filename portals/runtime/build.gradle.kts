@@ -1,6 +1,13 @@
+import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.grantFriendAccess
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
+import java.math.BigDecimal
+
 plugins {
     id("mazewall.quality-conventions")
-    `maven-publish`
+    id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
 }
 
 publishing {
@@ -46,19 +53,14 @@ sourceSets {
 
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
-val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-kotlinCompilations.matching { it.name in setOf("main", "test", "integrationTest") }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(platformJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(platformJar)
-    }
-}
+grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform")
+grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
+
 kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("main"))
     associateWith(kotlinCompilations.getByName("test"))
 }
 
-evaluationDependsOn(":portals:worker")
 /**
  * Full runtime classpath for spawned portal workers (issue: worker JVM must load
  * PortalWorkerMain + :portals:runtime/:platform/:enforcer). Referencing the FileCollection directly
@@ -70,6 +72,8 @@ val portalWorkerClasspath =
     configurations.create("portalWorkerClasspath") {
         isCanBeConsumed = false
         isCanBeResolved = true
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
     }
 
 // Plain FileCollection view so task doFirst blocks don't capture the script object
@@ -99,49 +103,47 @@ configurations.named("integrationTestRuntimeOnly") {
     extendsFrom(configurations.testRuntimeOnly.get())
 }
 
-configurations.named("integrationTestCompileClasspath") {
-    attributes.attribute(
-        org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-        objects.named(org.gradle.api.attributes.LibraryElements.JAR),
+fun Test.configurePortalIntegrationSuite() {
+    group = "verification"
+    description = "Process-portal kernel tests (spawn worker JVM)"
+    val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
+    inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
+    delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
+    val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
+    inputs.property("ioTestDevice", ioTestDevice.orElse(""))
+    ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
+    val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
+    inputs.property("supervisorQualification", supervisorQualification)
+    environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
+    outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
+    outputs.upToDateWhen { supervisorQualification != "1" }
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+    }
+    jvmArgs(
+        "--enable-native-access=ALL-UNNAMED",
+        "-Xmx256m",
+        "-Dfile.encoding=UTF-8",
     )
+    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
+    forkEvery = 1
+    maxParallelForks = 1
+    jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }
 
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        group = "verification"
-        description = "Process-portal kernel tests (spawn worker JVM)"
-        val delegatedCgroupRoot = providers.environmentVariable("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT")
-        inputs.property("delegatedCgroupRoot", delegatedCgroupRoot.orElse(""))
-        delegatedCgroupRoot.orNull?.let { environment("MAZEWALL_TEST_DELEGATED_CGROUP_ROOT", it) }
-        val ioTestDevice = providers.environmentVariable("MAZEWALL_TEST_BLOCK_IO_DEVICE")
-        inputs.property("ioTestDevice", ioTestDevice.orElse(""))
-        ioTestDevice.orNull?.let { environment("MAZEWALL_TEST_BLOCK_IO_DEVICE", it) }
-        val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
-        inputs.property("supervisorQualification", supervisorQualification)
-        environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
-        outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
-        outputs.upToDateWhen { supervisorQualification != "1" }
-        testClassesDirs = sourceSets["integrationTest"].output.classesDirs
-        classpath = sourceSets["integrationTest"].runtimeClasspath
-        useJUnitPlatform()
-        filter {
-            excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
-        }
-        jvmArgs(
-            "--enable-native-access=ALL-UNNAMED",
-            "-Xmx256m",
-            "-Dfile.encoding=UTF-8",
-        )
-        systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
-        forkEvery = 1
-        maxParallelForks = 1
-        doFirst(io.mazewall.build.JUnitTestClassFilterAction())
-        // Worker classpath resolution happens at EXECUTION time (Gradle 9 forbids eager
-        // configuration-time resolution), so the producer must be built explicitly or the
-        // resolved path is missing worker classes -> ClassNotFoundException in the worker JVM.
-        dependsOn(":portals:worker:jar")
-        jvmArgumentProviders.add(portalWorkerCpArgProvider)
+        configurePortalIntegrationSuite()
     }
+
+if (FocusedTestTasks.requested(gradle.startParameter)) {
+    tasks.register<Test>("integrationTestFocused") {
+        configurePortalIntegrationSuite()
+    }
+}
 
 tasks.register<Test>("isolatedLauncherQualification") {
     group = "verification"
@@ -168,7 +170,6 @@ tasks.register<Test>("isolatedLauncherQualification") {
         "-Dfile.encoding=UTF-8",
     )
     systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
-    dependsOn(":portals:worker:jar")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }
@@ -176,9 +177,8 @@ tasks.register<Test>("isolatedLauncherQualification") {
 
 tasks.test {
     useJUnitPlatform()
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xmx256m")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
     systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
-    dependsOn(":portals:worker:jar")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }
 
@@ -186,6 +186,9 @@ dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
     portalWorkerClasspath(project(":portals:worker"))
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -195,4 +198,32 @@ dependencies {
     add("integrationTestImplementation", kotlin("test"))
     add("integrationTestImplementation", libs.junit.jupiter.api)
     add("integrationTestRuntimeOnly", libs.junit.jupiter.engine)
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "io.mazewall.portal.PortalFrame*",
+            "io.mazewall.portal.PortalKind*",
+            "io.mazewall.portal.PortalMethod*",
+            "io.mazewall.portal.PortalCodec*",
+            "io.mazewall.portal.PortalBrokerCallMachine*",
+            "io.mazewall.portal.PortalIsolatedLauncherSessionMachine*",
+            "io.mazewall.portal.ProcessBrokerLifecycle*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.portal.PortalFrameTest",
+            "io.mazewall.portal.PortalCodecTest",
+            "io.mazewall.portal.PortalBrokerCallMachineTest",
+            "io.mazewall.portal.PortalIsolatedLauncherSessionMachineTest",
+            "io.mazewall.portal.ProcessBrokerLifecycleMachineTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(85)
+    mutationThreshold.set(60)
+    testStrengthThreshold.set(75)
 }

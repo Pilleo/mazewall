@@ -113,7 +113,7 @@ void mazewall::profiler::capture_yield_test::precheck_checkpoint() { checkpoint(
 
 int main(int argc, char** argv) {
     assert(argc == 2 || argc == 3);
-    char path[] = "/tmp/opencode/a4-yield-002-fixture-XXXXXX";
+    char path[] = "/tmp/mazewall-yield-002-fixture-XXXXXX";
     const char* directory = ::mkdtemp(path);
     assert(directory != nullptr);
     std::cerr << "retained-fixture=" << directory << '\n';

@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 
 /** Fresh native timing acquisition without the unrelated Gradle/kernel test matrix. */
@@ -22,7 +23,7 @@ public object TierERootfulPhaseProbe {
         java: String,
     ): String {
         val bytes = listOf("tier-e-native-debug-v1", source, image, compiler, java).joinToString("\u0000").toByteArray()
-        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(Locale.ROOT, it) }
     }
 
     public fun run(
@@ -191,7 +192,7 @@ public object TierERootfulPhaseProbe {
                     .substringBefore(' ')
                 val workloadClass = docker("exec", owner.runner, "sha256sum", "$build/agent-test-classes/AgentWorkload.class")
                     .substringBefore(' ')
-                require(verifiedPackage == null || identity == verifiedPackage.agentSha256 && workloadClass == verifiedPackage.workloadClassSha256) {
+                require(verifiedPackage == null || (identity == verifiedPackage.agentSha256 && workloadClass == verifiedPackage.workloadClassSha256)) {
                     "Native cached bytes changed during phase staging"
                 }
                 Files.writeString(
@@ -249,12 +250,20 @@ public object TierERootfulPhaseProbe {
                 check(acquisitionFailures.isEmpty() && replay.isSuccess) {
                     "Native phase incomplete: $acquisitionFailures ${replay.exceptionOrNull()?.message.orEmpty()}"
                 }
-            } catch (failure: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                failure: Throwable,
+            ) {
+                // Container/volume owner rollback must preserve any Throwable, including Error.
                 primary = failure
             } finally {
                 try {
                     owner.finish(primary == null)
-                } catch (cleanup: Throwable) {
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    cleanup: Throwable,
+                ) {
+                    // Merge container retirement/recovery Throwable without losing primary failure.
                     primary = CleanupFailures.merge(primary, cleanup)
                 }
             }

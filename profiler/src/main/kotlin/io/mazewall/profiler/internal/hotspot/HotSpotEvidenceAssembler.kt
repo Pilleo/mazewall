@@ -8,17 +8,31 @@ import java.io.InputStream
 internal class HotSpotEvidenceAssembler(
     private val limits: HotSpotReplayLimits = HotSpotReplayLimits(),
     private val expectation: HotSpotCaptureExpectation? = null,
+    private val expectedTarget: Pair<Int, ULong>? = null,
 ) {
     fun read(input: InputStream): StructuredProfileEvidence {
         val replay = begin()
-        val receipt = HotSpotWireReader(limits).read(input, replay::accept)
+        val receipt = HotSpotWireReader(limits, expectation?.schema ?: 1uL).read(input, replay::accept)
         return replay.finish(receipt)
     }
 
     fun begin(): Accumulator = Accumulator()
 
+    private sealed interface OccurrenceState {
+        data object Legacy : OccurrenceState
+
+        data class AwaitingTerminal(
+            val identity: NegotiatedOccurrenceIdentity,
+        ) : OccurrenceState
+
+        data class Paired(
+            val identity: NegotiatedOccurrenceIdentity,
+        ) : OccurrenceState
+    }
+
     private class Tracked(
         val retain: Boolean,
+        var state: OccurrenceState = OccurrenceState.Legacy,
     ) {
         var event: HotSpotEvent? = null
         var evidence: HotSpotStackEvidence? = null
@@ -65,7 +79,7 @@ internal class HotSpotEvidenceAssembler(
                 "enrichment" -> acceptTerminal(row)
                 "recovery" -> {
                     if (++recoveryCount > limits.maxTrackedOccurrences) throw HotSpotProtocolException("recovery record limit exceeded")
-                    if (expectation is HotSpotCaptureExpectation.Observed) {
+                    if (expectation != null) {
                         acceptRecovery(row)
                     } else {
                         row.objectValue.objectField("recovery")
@@ -80,12 +94,22 @@ internal class HotSpotEvidenceAssembler(
                         bytes = nextBytes
                     }
                 }
-                "session_summary" -> {
-                    if (expectation is HotSpotCaptureExpectation.Observed) HotSpotObservedWire.summary(row, expectation.target)
-                    summary = mapper.summary(row)
-                }
+                "session_summary" -> acceptSummary(row)
                 else -> throw HotSpotProtocolException("unsupported collector record kind ${row.kind}")
             }
+        }
+
+        private fun acceptSummary(row: HotSpotWireRecord) {
+            if (expectation != null) {
+                val expectedPid = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.pid?.value
+                    ?: expectedTarget?.first
+                    ?: target?.first
+                val expectedStartTicks = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.processStartTicks
+                    ?: expectedTarget?.second
+                    ?: target?.second
+                HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)
+            }
+            summary = mapper.summary(row)
         }
 
         private fun occurrence(row: HotSpotWireRecord): Tracked {
@@ -219,10 +243,19 @@ internal class HotSpotEvidenceAssembler(
             val record = occurrence(row)
             checkHotSpotProtocol(!record.seenEvent, "duplicate occurrence event")
             val event = mapper.event(row)
-            if (expectation is HotSpotCaptureExpectation.Observed) {
-                HotSpotObservedWire.event(row, expectation.target)
-                record.cpu = row.objectValue.objectField("event").uint("cpu")
-                record.correlationId = event.correlationId
+            if (expectation != null) {
+                val negotiated = HotSpotNegotiatedWire.validateEventOccurrence(
+                    row,
+                    row.objectValue.objectField("event"),
+                    event,
+                    expectation,
+                )
+                if (expectation is HotSpotCaptureExpectation.Observed) {
+                    HotSpotObservedWire.event(row, expectation.target)
+                }
+                record.state = OccurrenceState.AwaitingTerminal(negotiated)
+                record.cpu = negotiated.cpu
+                record.correlationId = negotiated.correlationId
             }
             val identity = event.pid.value to event.processStartTicks
             checkHotSpotProtocol(target == null || target == identity, "target/process generation changed")
@@ -233,13 +266,29 @@ internal class HotSpotEvidenceAssembler(
             if (record.retained) record.event = event
         }
 
+        private fun terminalRecord(row: HotSpotWireRecord): Tracked {
+            val id = row.eventId ?: throw HotSpotProtocolException("occurrence record lacks event ID")
+            return if (expectation != null) {
+                tracked[id] ?: throw HotSpotProtocolException("terminal preceded original event")
+            } else {
+                occurrence(row)
+            }
+        }
+
         private fun acceptTerminal(row: HotSpotWireRecord) {
-            val record = occurrence(row)
-            if (record.seenTerminal) throw HotSpotProtocolException("duplicate occurrence terminal")
+            val record = terminalRecord(row)
+            checkHotSpotProtocol(!record.seenTerminal, "duplicate occurrence terminal")
             val evidence = mapper.evidence(row)
-            if (expectation is HotSpotCaptureExpectation.Observed) {
-                checkHotSpotProtocol(record.seenEvent, "observed terminal preceded event")
-                checkHotSpotProtocol(evidence.attribution != "event_correlated" || record.correlationId > 0uL, "resolved evidence lacks correlation")
+            if (expectation != null) {
+                val awaiting = record.state as? OccurrenceState.AwaitingTerminal
+                    ?: throw HotSpotProtocolException("terminal preceded original event")
+                HotSpotNegotiatedWire.validateTerminalOccurrence(
+                    row.objectValue.objectField("evidence"),
+                    evidence,
+                    awaiting.identity,
+                    expectation,
+                )
+                record.state = OccurrenceState.Paired(awaiting.identity)
             }
             when (evidence.attribution) {
                 "event_correlated" -> resolved++
@@ -263,7 +312,7 @@ internal class HotSpotEvidenceAssembler(
             ) {
                     throw HotSpotProtocolException("summary terminal counters do not match delivered records")
                 }
-            if (expectation is HotSpotCaptureExpectation.Observed) validateObservedFinal(final)
+            if (expectation != null) validateNegotiatedFinal(final)
             return build(final, true, receipt)
         }
 
@@ -283,7 +332,7 @@ internal class HotSpotEvidenceAssembler(
             if (!value.optionalText("error").isNullOrEmpty()) recoveryErrors++
         }
 
-        private fun validateObservedFinal(final: HotSpotReplaySummary) {
+        private fun validateNegotiatedFinal(final: HotSpotReplaySummary) {
             val value = Json.parseToJsonElement(final.rawJson) as JsonObject
             val stats = value.objectField("enrichment")
             checkHotSpotProtocol(

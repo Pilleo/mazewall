@@ -45,10 +45,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
@@ -65,6 +67,7 @@ class PortalCodegenFunctionalTest {
     @TempDir
     lateinit var projectDir: Path
 
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
     @Test
     fun `independent fixture copies reuse compilation while changed guest bytes rebuild the bundle`() {
         val home = System.getProperty("mazewall.test.gradleUserHome")
@@ -584,7 +587,7 @@ class PortalCodegenFunctionalTest {
             }
             """.trimIndent(),
         )
-        val failed = runner("generatePortalStubs", "--rerun-tasks").buildAndFail()
+        val failed = runner("generatePortalStubs", "--rerun").buildAndFail()
 
         assertTrue(failed.output.contains("portal generated output directories must not overlap"), failed.output)
         assertEquals(before, generatedContents())
@@ -1217,11 +1220,11 @@ class PortalCodegenFunctionalTest {
         assertGeneratedServices(setOf("A", "B"))
 
         writeFixture(apiJar, listOf("fixture.A"))
-        runner("generatePortalStubs", "--rerun-tasks").build()
+        runner("generatePortalStubs", "--rerun").build()
         assertGeneratedServices(setOf("A"))
 
         writeFixture(apiJar, emptyList())
-        runner("generatePortalStubs", "--rerun-tasks").build()
+        runner("generatePortalStubs", "--rerun").build()
         assertGeneratedServices(emptySet())
     }
 
@@ -1233,7 +1236,7 @@ class PortalCodegenFunctionalTest {
         val before = generatedContents()
 
         writeFixture(apiJar, listOf("fixture.A", "fixture.Missing"))
-        runner("generatePortalStubs", "--rerun-tasks").buildAndFail()
+        runner("generatePortalStubs", "--rerun").buildAndFail()
 
         assertEquals(before, generatedContents())
     }
@@ -1246,13 +1249,13 @@ class PortalCodegenFunctionalTest {
         val before = generatedContents()
 
         writeFixture(apiJar, listOf("fixture.A", io.mazewall.portal.codegen.testapi.AbstractDtoService::class.java.name))
-        val abstractResult = runner("generatePortalStubs", "--rerun-tasks").buildAndFail()
+        val abstractResult = runner("generatePortalStubs", "--rerun").buildAndFail()
         assertTrue(abstractResult.output.contains("abstract DTO io.mazewall.portal.codegen.testapi.AbstractDto is not constructible"), abstractResult.output)
         assertTrue(abstractResult.output.contains("AbstractDtoService.echo parameter dto"), abstractResult.output)
         assertEquals(before, generatedContents())
 
         writeFixture(apiJar, listOf("fixture.A", io.mazewall.portal.codegen.testapi.NullableMemberDtoService::class.java.name))
-        val nullableResult = runner("generatePortalStubs", "--rerun-tasks").buildAndFail()
+        val nullableResult = runner("generatePortalStubs", "--rerun").buildAndFail()
         assertTrue(nullableResult.output.contains("nullable DTO components are not supported"), nullableResult.output)
         assertTrue(nullableResult.output.contains("NullableMemberDtoService.echo parameter dto field name"), nullableResult.output)
         assertEquals(before, generatedContents())
@@ -1459,7 +1462,7 @@ class PortalCodegenFunctionalTest {
         projectDir.resolve("build.gradle.kts").writeText(
             """
             plugins {
-                ${if (applyKotlinPlugin) "kotlin(\"jvm\") version \"2.4.21\"" else "java"}
+                ${if (applyKotlinPlugin) "id(\"org.jetbrains.kotlin.jvm\")" else "java"}
                 id("io.mazewall.portal.codegen")
             }
             repositories { mavenCentral() }
@@ -1670,165 +1673,9 @@ class PortalCodegenFunctionalTest {
     }
 
     private fun compileApiJar(root: Path): Path {
-        val sources = root.resolve("api-src/fixture").createDirectories()
-        sources.resolve("A.java").writeText(
-            """
-            package fixture;
-            public interface A extends Base, DiamondLeft, DiamondRight {
-                @Override int overridden(int value);
-                String payload(String payload, String reader, String result, String impl, String method, String granted, String broker);
-                int ping(int value);
-                String PING(String value);
-                SamplePojo echoPojo(SamplePojo value);
-                NestedDtos.NestedRecord echoNestedRecord(NestedDtos.NestedRecord value);
-                NestedDtos.NestedPojo echoNestedPojo(NestedDtos.NestedPojo value);
-                java.util.Map<String, Integer> countValues(java.util.List<String> values);
-            }
-            """.trimIndent(),
-        )
-        sources.resolve("DiamondLeft.java").writeText(
-            "package fixture; public interface DiamondLeft { String diamond(String value); }",
-        )
-        sources.resolve("DiamondRight.java").writeText(
-            "package fixture; public interface DiamondRight { String diamond(String value); }",
-        )
-        sources.resolve("B.java").writeText(
-            "package fixture; public interface B extends A {}",
-        )
-        sources.resolve("GenericCollection.java").writeText(
-            "package fixture; public interface GenericCollection<T> { java.util.Map<String, T> transform(java.util.List<T> values); }",
-        )
-        sources.resolve("StringCollection.java").writeText(
-            "package fixture; public interface StringCollection extends GenericCollection<String> {}",
-        )
-        sources.resolve("Base.java").writeText(
-            "package fixture; public interface Base { String inherited(String value); int overridden(int value); }",
-        )
-        sources.resolve("SamplePojo.java").writeText(
-            """
-            package fixture;
-            public final class SamplePojo {
-                private final String name;
-                private final int count;
-                public SamplePojo(String name, int count) { this.name = name; this.count = count; }
-                public String getName() { return name; }
-                public int count() { return count; }
-            }
-            """.trimIndent(),
-        )
-        sources.resolve("BooleanPojo.java").writeText(
-            """
-            package fixture;
-            public final class BooleanPojo {
-                private final boolean primitiveEnabled;
-                private final Boolean boxedEnabled;
-                public BooleanPojo(boolean primitiveEnabled, Boolean boxedEnabled) {
-                    this.primitiveEnabled = primitiveEnabled;
-                    this.boxedEnabled = boxedEnabled;
-                }
-                public boolean isPrimitiveEnabled() { return primitiveEnabled; }
-                public Boolean isBoxedEnabled() { return boxedEnabled; }
-            }
-            """.trimIndent(),
-        )
-        sources.resolve("BooleanPojoService.java").writeText(
-            "package fixture; public interface BooleanPojoService { BooleanPojo invert(BooleanPojo value); }",
-        )
-        sources.resolve("ArrayAndListService.java").writeText(
-            "package fixture; public interface ArrayAndListService { byte[] echo(byte[] value); java.util.List<Integer> many(); }",
-        )
-        sources.resolve("NestedDtos.java").writeText(
-            """
-            package fixture;
-            public final class NestedDtos {
-                private NestedDtos() {}
-                public record NestedRecord(String name, int count) {}
-                public static final class NestedPojo {
-                    private final String name;
-                    private final int count;
-                    public NestedPojo(String name, int count) { this.name = name; this.count = count; }
-                    public String getName() { return name; }
-                    public int count() { return count; }
-                }
-            }
-            """.trimIndent(),
-        )
-        sources.resolve("CollisionOuter.java").writeText(
-            "package fixture; public final class CollisionOuter { public interface Service { String echo(String value); } }",
-        )
-        sources.resolve("Nested_14_CollisionOuter_7_Service.java").writeText(
-            "package fixture; public interface Nested_14_CollisionOuter_7_Service { String echo(String value); }",
-        )
-        sources.resolve("ThrowingGetterPojo.java").writeText(
-            """
-            package fixture;
-            public final class ThrowingGetterPojo {
-                private final String name;
-                private final boolean failOnRead;
-                public ThrowingGetterPojo(String name, boolean failOnRead) {
-                    this.name = name;
-                    this.failOnRead = failOnRead;
-                }
-                public String getName() {
-                    if (failOnRead) throw new IllegalStateException("user getter exploded");
-                    return name;
-                }
-                public boolean isFailOnRead() { return failOnRead; }
-            }
-            """.trimIndent(),
-        )
-        sources.resolve("BoundedEncodeService.java").writeText(
-            """
-            package fixture;
-            public interface BoundedEncodeService {
-                java.util.List<Integer> listInts(java.util.List<Integer> values);
-                String echoString(String value);
-                java.util.List<String> echoStrings(java.util.List<String> values);
-                int sendLists(java.util.List<String> values);
-                int sendThrowingPojo(ThrowingGetterPojo value);
-            }
-            """.trimIndent(),
-        )
-        val classes = root.resolve("api-classes").createDirectories()
-        val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler())
-        val exit =
-            compiler.run(
-                null,
-                null,
-                null,
-                "-parameters",
-                "-d",
-                classes.toString(),
-                sources.resolve("A.java").toString(),
-                sources.resolve("B.java").toString(),
-                sources.resolve("GenericCollection.java").toString(),
-                sources.resolve("StringCollection.java").toString(),
-                sources.resolve("Base.java").toString(),
-                sources.resolve("DiamondLeft.java").toString(),
-                sources.resolve("DiamondRight.java").toString(),
-                sources.resolve("SamplePojo.java").toString(),
-                sources.resolve("BooleanPojo.java").toString(),
-                sources.resolve("BooleanPojoService.java").toString(),
-                sources.resolve("ArrayAndListService.java").toString(),
-                sources.resolve("NestedDtos.java").toString(),
-                sources.resolve("CollisionOuter.java").toString(),
-                sources.resolve("Nested_14_CollisionOuter_7_Service.java").toString(),
-                sources.resolve("ThrowingGetterPojo.java").toString(),
-                sources.resolve("BoundedEncodeService.java").toString(),
-            )
-        assertEquals(0, exit)
-        val jar = root.resolve("api.jar")
-        JarOutputStream(Files.newOutputStream(jar)).use { output ->
-            Files.walk(classes).use { paths ->
-                paths.filter(Files::isRegularFile).sorted().forEach { file ->
-                    val entry = classes.relativize(file).toString().replace('\\', '/')
-                    output.putNextEntry(JarEntry(entry).apply { time = 0 })
-                    Files.copy(file, output)
-                    output.closeEntry()
-                }
-            }
-        }
-        return jar
+        val target = root.resolve("api.jar")
+        Files.copy(getOrBuildSharedApiJar(), target, StandardCopyOption.REPLACE_EXISTING)
+        return target
     }
 
     private fun sha256(file: Path): String =
@@ -1872,10 +1719,200 @@ class PortalCodegenFunctionalTest {
         assertTrue(result.task(task)?.outcome in setOf(TaskOutcome.SUCCESS, TaskOutcome.FROM_CACHE), result.output)
     }
 
-    private fun runner(vararg arguments: String): GradleRunner =
-        GradleRunner
+    private fun runner(vararg arguments: String): GradleRunner {
+        val testKitDir = System.getProperty("org.gradle.testkit.dir")?.let(Path::of)
+        val offlineReady =
+            testKitDir != null &&
+                Files.isDirectory(testKitDir.resolve("caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")) &&
+                Files.isDirectory(testKitDir.resolve("caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable"))
+        val args =
+            buildList {
+                add("--stacktrace")
+                add("--build-cache")
+                if (offlineReady) add("--offline")
+                add("--max-workers=1")
+                addAll(arguments)
+            }
+        return GradleRunner
             .create()
             .withProjectDir(projectDir.toFile())
             .withPluginClasspath()
-            .withArguments(*arrayOf("--stacktrace", "--build-cache", "--max-workers=1", *arguments))
+            .withArguments(args)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var sharedApiDir: Path
+
+        private val apiJarLock = Any()
+        private var cachedApiJar: Path? = null
+
+        private fun getOrBuildSharedApiJar(): Path =
+            synchronized(apiJarLock) {
+                cachedApiJar ?: buildSharedApiJar(sharedApiDir).also { cachedApiJar = it }
+            }
+
+        private fun buildSharedApiJar(root: Path): Path {
+            val sources = root.resolve("api-src/fixture").createDirectories()
+            sources.resolve("A.java").writeText(
+                """
+                package fixture;
+                public interface A extends Base, DiamondLeft, DiamondRight {
+                    @Override int overridden(int value);
+                    String payload(String payload, String reader, String result, String impl, String method, String granted, String broker);
+                    int ping(int value);
+                    String PING(String value);
+                    SamplePojo echoPojo(SamplePojo value);
+                    NestedDtos.NestedRecord echoNestedRecord(NestedDtos.NestedRecord value);
+                    NestedDtos.NestedPojo echoNestedPojo(NestedDtos.NestedPojo value);
+                    java.util.Map<String, Integer> countValues(java.util.List<String> values);
+                }
+                """.trimIndent(),
+            )
+            sources.resolve("DiamondLeft.java").writeText(
+                "package fixture; public interface DiamondLeft { String diamond(String value); }",
+            )
+            sources.resolve("DiamondRight.java").writeText(
+                "package fixture; public interface DiamondRight { String diamond(String value); }",
+            )
+            sources.resolve("B.java").writeText(
+                "package fixture; public interface B extends A {}",
+            )
+            sources.resolve("GenericCollection.java").writeText(
+                "package fixture; public interface GenericCollection<T> { java.util.Map<String, T> transform(java.util.List<T> values); }",
+            )
+            sources.resolve("StringCollection.java").writeText(
+                "package fixture; public interface StringCollection extends GenericCollection<String> {}",
+            )
+            sources.resolve("Base.java").writeText(
+                "package fixture; public interface Base { String inherited(String value); int overridden(int value); }",
+            )
+            sources.resolve("SamplePojo.java").writeText(
+                """
+                package fixture;
+                public final class SamplePojo {
+                    private final String name;
+                    private final int count;
+                    public SamplePojo(String name, int count) { this.name = name; this.count = count; }
+                    public String getName() { return name; }
+                    public int count() { return count; }
+                }
+                """.trimIndent(),
+            )
+            sources.resolve("BooleanPojo.java").writeText(
+                """
+                package fixture;
+                public final class BooleanPojo {
+                    private final boolean primitiveEnabled;
+                    private final Boolean boxedEnabled;
+                    public BooleanPojo(boolean primitiveEnabled, Boolean boxedEnabled) {
+                        this.primitiveEnabled = primitiveEnabled;
+                        this.boxedEnabled = boxedEnabled;
+                    }
+                    public boolean isPrimitiveEnabled() { return primitiveEnabled; }
+                    public Boolean isBoxedEnabled() { return boxedEnabled; }
+                }
+                """.trimIndent(),
+            )
+            sources.resolve("BooleanPojoService.java").writeText(
+                "package fixture; public interface BooleanPojoService { BooleanPojo invert(BooleanPojo value); }",
+            )
+            sources.resolve("ArrayAndListService.java").writeText(
+                "package fixture; public interface ArrayAndListService { byte[] echo(byte[] value); java.util.List<Integer> many(); }",
+            )
+            sources.resolve("NestedDtos.java").writeText(
+                """
+                package fixture;
+                public final class NestedDtos {
+                    private NestedDtos() {}
+                    public record NestedRecord(String name, int count) {}
+                    public static final class NestedPojo {
+                        private final String name;
+                        private final int count;
+                        public NestedPojo(String name, int count) { this.name = name; this.count = count; }
+                        public String getName() { return name; }
+                        public int count() { return count; }
+                    }
+                }
+                """.trimIndent(),
+            )
+            sources.resolve("CollisionOuter.java").writeText(
+                "package fixture; public final class CollisionOuter { public interface Service { String echo(String value); } }",
+            )
+            sources.resolve("Nested_14_CollisionOuter_7_Service.java").writeText(
+                "package fixture; public interface Nested_14_CollisionOuter_7_Service { String echo(String value); }",
+            )
+            sources.resolve("ThrowingGetterPojo.java").writeText(
+                """
+                package fixture;
+                public final class ThrowingGetterPojo {
+                    private final String name;
+                    private final boolean failOnRead;
+                    public ThrowingGetterPojo(String name, boolean failOnRead) {
+                        this.name = name;
+                        this.failOnRead = failOnRead;
+                    }
+                    public String getName() {
+                        if (failOnRead) throw new IllegalStateException("user getter exploded");
+                        return name;
+                    }
+                    public boolean isFailOnRead() { return failOnRead; }
+                }
+                """.trimIndent(),
+            )
+            sources.resolve("BoundedEncodeService.java").writeText(
+                """
+                package fixture;
+                public interface BoundedEncodeService {
+                    java.util.List<Integer> listInts(java.util.List<Integer> values);
+                    String echoString(String value);
+                    java.util.List<String> echoStrings(java.util.List<String> values);
+                    int sendLists(java.util.List<String> values);
+                    int sendThrowingPojo(ThrowingGetterPojo value);
+                }
+                """.trimIndent(),
+            )
+            val classes = root.resolve("api-classes").createDirectories()
+            val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler())
+            val exit =
+                compiler.run(
+                    null,
+                    null,
+                    null,
+                    "-parameters",
+                    "-d",
+                    classes.toString(),
+                    sources.resolve("A.java").toString(),
+                    sources.resolve("B.java").toString(),
+                    sources.resolve("GenericCollection.java").toString(),
+                    sources.resolve("StringCollection.java").toString(),
+                    sources.resolve("Base.java").toString(),
+                    sources.resolve("DiamondLeft.java").toString(),
+                    sources.resolve("DiamondRight.java").toString(),
+                    sources.resolve("SamplePojo.java").toString(),
+                    sources.resolve("BooleanPojo.java").toString(),
+                    sources.resolve("BooleanPojoService.java").toString(),
+                    sources.resolve("ArrayAndListService.java").toString(),
+                    sources.resolve("NestedDtos.java").toString(),
+                    sources.resolve("CollisionOuter.java").toString(),
+                    sources.resolve("Nested_14_CollisionOuter_7_Service.java").toString(),
+                    sources.resolve("ThrowingGetterPojo.java").toString(),
+                    sources.resolve("BoundedEncodeService.java").toString(),
+                )
+            assertEquals(0, exit)
+            val jar = root.resolve("api.jar")
+            JarOutputStream(Files.newOutputStream(jar)).use { output ->
+                Files.walk(classes).use { paths ->
+                    paths.filter(Files::isRegularFile).sorted().forEach { file ->
+                        val entry = classes.relativize(file).toString().replace('\\', '/')
+                        output.putNextEntry(JarEntry(entry).apply { time = 0 })
+                        Files.copy(file, output)
+                        output.closeEntry()
+                    }
+                }
+            }
+            return jar
+        }
+    }
 }

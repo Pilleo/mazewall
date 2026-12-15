@@ -73,13 +73,15 @@ public sealed interface ProfileEvidence {
 internal class ProfileIntegrity internal constructor(
     public val complete: Boolean,
     warnings: List<String> = emptyList(),
+    internal val boundBehaviorDigest: String? = null,
 ) {
     public val warnings: List<String> = if (warnings is PathDiagnostics) warnings else java.util.List.copyOf(warnings)
 
     internal fun copy(
         complete: Boolean = this.complete,
         warnings: List<String> = this.warnings,
-    ): ProfileIntegrity = ProfileIntegrity(complete, warnings)
+        boundBehaviorDigest: String? = this.boundBehaviorDigest,
+    ): ProfileIntegrity = ProfileIntegrity(complete, warnings, boundBehaviorDigest)
 
     override fun equals(other: Any?): Boolean = other is ProfileIntegrity && complete == other.complete && warnings == other.warnings
 
@@ -272,6 +274,14 @@ public class ProfilingCoverage internal constructor(
             val warnings = inferWarnings(strategy, ioUring, pathQuality, droppedEvents, drainComplete, facts)
             val complete = supportsCompleteEvidence(strategy, ioUring, pathQuality, droppedEvents, drainComplete, environment) &&
                 completeObservations(facts)
+            val boundDigest =
+                if (complete) {
+                    io.mazewall.profiler.compiler.BobCompiler
+                        .compileObservations(observations)
+                        .evidenceDigest()
+                } else {
+                    null
+                }
             return ProfilingCoverage(
                 strategy = strategy,
                 strategyReason = strategyReason,
@@ -282,7 +292,7 @@ public class ProfilingCoverage internal constructor(
                 droppedEvents = droppedEvents,
                 drainComplete = drainComplete,
                 environment = environment,
-                integrity = ProfileIntegrity(complete, warnings),
+                integrity = ProfileIntegrity(complete, warnings, boundDigest),
             ).withPathEvidence(observations)
         }
 

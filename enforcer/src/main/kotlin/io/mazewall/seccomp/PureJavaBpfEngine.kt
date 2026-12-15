@@ -24,11 +24,12 @@ import io.mazewall.ffi.NativeConstants
 import java.util.logging.Logger
 import java.util.logging.Level
 
+// @ref: docs/architecture/enforcer-bpf.md#installation-ordering — prctl/seccomp(2) install sequence, TSYNC flag semantics, FFM memory layout
+
 /**
  * Pure Java implementation of the seccomp engine.
  * Generates BPF filters manually and installs them using Downcalls.
  */
-// @ref: docs/internals/designs/enforcer/containment-design.md — prctl/seccomp(2) install sequence, TSYNC flag semantics, FFM memory layout
 internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     private val logger = Logger.getLogger(PureJavaBpfEngine::class.java.name)
 

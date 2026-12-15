@@ -3,6 +3,7 @@ package io.mazewall.profiler.tierE.tools
 import io.mazewall.testing.containers.ContainerCommandResult
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.runContainerCommand
+import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -68,15 +69,35 @@ public object TierEDirectContainerArm {
                 Duration.ofSeconds(armSeconds.toLong()),
                 artifacts.resolve("target.log"),
             )
-        } catch (failure: Throwable) {
-            try {
-                reconcile()
-            } catch (cleanup: Throwable) {
-                failure.addSuppressed(cleanup)
-            }
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            // Container arm must reconcile the named container on any Throwable before rethrowing.
+            reconcileWithSuppression(failure, ::reconcile)
             throw failure
         }
         if (result.exitCode != 0) reconcile()
         return if (result.exitCode == -1 && result.output.contains("timed out", ignoreCase = true)) 124 else result.exitCode
+    }
+
+    private fun reconcileWithSuppression(
+        failure: Throwable,
+        reconcile: () -> Unit,
+    ) {
+        try {
+            reconcile()
+        } catch (cleanup: IOException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: InterruptedException) {
+            Thread.currentThread().interrupt()
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: IllegalStateException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: IllegalArgumentException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: SecurityException) {
+            failure.addSuppressed(cleanup)
+        }
     }
 }

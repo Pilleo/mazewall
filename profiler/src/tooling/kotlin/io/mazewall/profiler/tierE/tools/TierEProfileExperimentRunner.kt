@@ -57,7 +57,7 @@ public object TierEProfileExperimentRunner {
     ) {
         val cpus = profile.cpuSet
         cpus?.let { selected ->
-            val noisy = profile.kind == "node-noise" || profile.kind == "capacity" && profile.capacity?.runNodeNoiseProbe == true
+            val noisy = profile.kind == "node-noise" || (profile.kind == "capacity" && profile.capacity?.runNodeNoiseProbe == true)
             TierEAllowedCpuVerifier.requireAvailable(if (noisy) "$selected,${profile.nodeNoise.cpu}" else selected)
         }
 

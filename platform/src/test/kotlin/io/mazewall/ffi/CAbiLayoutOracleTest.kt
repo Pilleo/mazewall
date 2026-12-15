@@ -34,9 +34,10 @@ class CAbiLayoutOracleTest {
     }
 
     private fun assertLandlockRulesetPrefix(actual: Map<String, Long>) {
+        val actualSize = actual.getValue("size.landlock_ruleset_attr")
         assertTrue(
-            actual.getValue("size.landlock_ruleset_attr") <= Layouts.LANDLOCK_RULESET_ATTR_SIZE,
-            "host Landlock ruleset prefix exceeds the FFM layout",
+            actualSize >= Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE,
+            "host Landlock ruleset_attr ($actualSize) is smaller than ABI v1 layout (${Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE})",
         )
         assertEquals(
             Layouts.LANDLOCK_RULESET_ATTR_FS_OFFSET,
@@ -44,10 +45,26 @@ class CAbiLayoutOracleTest {
             "C ABI mismatch for landlock_ruleset_attr.handled_access_fs",
         )
         actual["offset.landlock_ruleset_attr.handled_access_net"]?.let { offset ->
-            assertEquals(Layouts.LANDLOCK_RULESET_ATTR_NET_OFFSET, offset, "C ABI mismatch for landlock_ruleset_attr.handled_access_net")
+            assertTrue(
+                actualSize >= Layouts.LANDLOCK_RULESET_ATTR_V4_SIZE,
+                "host Landlock ruleset_attr ($actualSize) is smaller than ABI v4 layout (${Layouts.LANDLOCK_RULESET_ATTR_V4_SIZE})",
+            )
+            assertEquals(
+                Layouts.LANDLOCK_RULESET_ATTR_NET_OFFSET,
+                offset,
+                "C ABI mismatch for landlock_ruleset_attr.handled_access_net",
+            )
         }
         actual["offset.landlock_ruleset_attr.scoped"]?.let { offset ->
-            assertEquals(Layouts.LANDLOCK_RULESET_ATTR_SCOPED_OFFSET, offset, "C ABI mismatch for landlock_ruleset_attr.scoped")
+            assertTrue(
+                actualSize >= Layouts.LANDLOCK_RULESET_ATTR_SIZE,
+                "host Landlock ruleset_attr ($actualSize) is smaller than ABI v6 layout (${Layouts.LANDLOCK_RULESET_ATTR_SIZE})",
+            )
+            assertEquals(
+                Layouts.LANDLOCK_RULESET_ATTR_SCOPED_OFFSET,
+                offset,
+                "C ABI mismatch for landlock_ruleset_attr.scoped",
+            )
         }
     }
 

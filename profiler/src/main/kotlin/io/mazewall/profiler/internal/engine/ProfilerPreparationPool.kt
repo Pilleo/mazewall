@@ -3,6 +3,7 @@ import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionCause
 import io.mazewall.profiler.api.PathResolutionFailure
@@ -15,6 +16,8 @@ import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -26,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * Closing the pool outside the reactor waits boundedly and reports any incomplete cleanup.
  */
 internal class ProfilerPreparationPool(
-    parallelism: Int = 4,
+    private val parallelism: Int = 4,
     capacity: Int = 64,
     private val launch: () -> Process = ::launchPreparationChild,
 ) : ProfilerPreparation,
@@ -45,6 +48,58 @@ internal class ProfilerPreparationPool(
     private val cleanupFailures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
     private val poolFailure = java.util.concurrent.atomic
         .AtomicReference<Throwable?>()
+
+    fun prewarm() {
+        val barrier = CountDownLatch(parallelism)
+        val completed = CountDownLatch(parallelism)
+        val failures = ConcurrentLinkedQueue<Throwable>()
+        val warmup = SeccompNotification(0L, 1, 0, Arch.current().getpid, LongArray(WARMUP_ARG_COUNT))
+        val request = ProfilerPreparationProtocol.Request(warmup, "GETPID")
+        repeat(parallelism) {
+            workers.execute {
+                try {
+                    prewarmWorker(barrier, request, failures)
+                } finally {
+                    completed.countDown()
+                }
+            }
+        }
+        val finished = completed.await(PREWARM_SECONDS, TimeUnit.SECONDS)
+        if (!finished || failures.isNotEmpty()) {
+            throw IOException(
+                if (!finished) "Profiler preparation prewarm timed out" else "Profiler preparation prewarm failed",
+                failures.peek(),
+            )
+        }
+    }
+
+    // Prewarm must reap failed worker children on all exception/error paths before propagating.
+    @Suppress("TooGenericExceptionCaught")
+    private fun prewarmWorker(
+        barrier: CountDownLatch,
+        request: ProfilerPreparationProtocol.Request,
+        failures: ConcurrentLinkedQueue<Throwable>,
+    ) {
+        var child: Child? = null
+        try {
+            barrier.countDown()
+            check(barrier.await(PREWARM_SECONDS, TimeUnit.SECONDS)) { "Profiler preparation prewarm barrier timed out" }
+            child = localChild.get() ?: Child(launch().also(children::add)).also {
+                localChild.set(it)
+            }
+            ProfilerPreparationProtocol.writeRequest(child.output, request)
+            ProfilerPreparationProtocol.readResponse(child.input, request)
+        } catch (failure: Exception) {
+            failures.add(failure)
+            localChild.remove()
+            child?.process?.let { reap(it, failure) }
+        } catch (failure: Error) {
+            failures.add(failure)
+            localChild.remove()
+            child?.process?.let { reap(it, failure) }
+            throw failure
+        }
+    }
 
     override fun submit(
         notification: SeccompNotification,
@@ -206,6 +261,8 @@ internal class ProfilerPreparationPool(
 
     companion object {
         private const val CLOSE_SECONDS = 5L
+        private const val PREWARM_SECONDS = 15L
+        private const val WARMUP_ARG_COUNT = 6
     }
 }
 

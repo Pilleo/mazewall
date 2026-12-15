@@ -1,8 +1,8 @@
 plugins {
     id("mazewall.quality-conventions")
+    id("mazewall.demo-conventions")
     alias(libs.plugins.kotlinPluginSpring)
     alias(libs.plugins.springBoot)
-    id("jacoco")
 }
 
 configurations.all {
@@ -62,9 +62,16 @@ dependencies {
     // XStream 1.4.17 for CVE-2021-39144
     implementation(libs.vulnerable.xstream)
 
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(kotlin("test"))
     testRuntimeOnly(libs.junit.platform.launcher)
+    if (rootProject.findProject(":detekt-rules") != null) {
+        "detektPlugins"(project(":detekt-rules")) {
+            isTransitive = false
+        }
+    }
 }
 
 tasks.withType<Test> {
@@ -88,7 +95,7 @@ detekt {
 }
 
 ktlint {
-    version.set("1.7.0")
+    version.set(libs.versions.ktlintEngine.get())
     filter {
         exclude("**/demo/vulnapp/controller/**")
         exclude("**/demo/vulnapp/service/**")
@@ -103,23 +110,6 @@ tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
         ),
     )
 }
-
-spotbugs {
-    ignoreFailures.set(false)
-    onlyAnalyze.set(listOf("demo.vulnapp.config.*", "demo.vulnapp.VulnAppApplication*"))
-    excludeFilter.set(file("$rootDir/config/spotbugs/exclude.xml"))
-}
-
-tasks.configureEach {
-    if (name.contains("detekt", ignoreCase = true) ||
-        name.contains("spotbugs", ignoreCase = true) ||
-        name.contains("ktlint", ignoreCase = true)
-    ) {
-        enabled = true
-    }
-}
-
-tasks.matching { it.name.startsWith("spotbugsTest") }.configureEach { enabled = false }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     mainClass.set("demo.vulnapp.VulnAppApplicationKt")

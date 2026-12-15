@@ -18,7 +18,8 @@ internal data class SecureExecRequest(
 internal class SecureExecRouteExecutor(
     private val engine: NativeEngine,
 ) {
-    context(arena: NativeArena) fun execute(
+    context(arena: NativeArena)
+    fun execute(
         context: SupervisorRouteContext,
         jvmPath: String?,
     ): SupervisorReplyEffect {

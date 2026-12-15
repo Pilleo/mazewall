@@ -44,13 +44,15 @@ class ProfilerDesignSpec :
             var readStringResult: String? = null
             var resolveLinkResult: String? = null
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
             ): String? = readStringResult
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = if (link == "cwd") resolveLinkResult else null
@@ -136,14 +138,16 @@ class ProfilerDesignSpec :
             var acceptedServerFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
             val closedFds = mutableListOf<FileDescriptor<*, *, FdOwnership>>()
 
-            context(arena: Arena) override fun sendTraceEvent(
+            context(arena: Arena)
+            override fun sendTraceEvent(
                 socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
                 event: SyscallEvent<SyscallEventState.Resolved>,
             ) {
                 sentEvents.add(event)
             }
 
-            context(arena: Arena) override fun sendSeccompContinue(
+            context(arena: Arena)
+            override fun sendSeccompContinue(
                 session: HandshakeSession.Success,
                 resp: MemorySegment,
             ): io.mazewall.profiler.ffi.SeccompReplyResult {
@@ -151,7 +155,8 @@ class ProfilerDesignSpec :
                 return io.mazewall.profiler.ffi.SeccompReplyResult.SENT
             }
 
-            context(arena: Arena) override fun sendSeccompError(
+            context(arena: Arena)
+            override fun sendSeccompError(
                 session: HandshakeSession.Failed,
                 resp: MemorySegment,
                 errorNr: Int,

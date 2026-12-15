@@ -1,6 +1,6 @@
 # Getting Started with mazewall
 
-Read [STABILITY.md](STABILITY.md) and the [threat model](docs/internals/designs/core/security-considerations.md) before applying any containment policy to a service.
+Read [STABILITY.md](STABILITY.md) and the [threat model](docs/architecture/security-model.md) before applying any containment policy to a service.
 
 ---
 
@@ -8,103 +8,7 @@ Read [STABILITY.md](STABILITY.md) and the [threat model](docs/internals/designs/
 
 Start with the [Enforcer and Profiler quickstarts](README.md#quickstart-process-wide-lockdown).
 Use [local snapshot installation](#installation) and see the [preview runtime
-scope](STABILITY.md#developer-preview) for qualification details.
-
-## Legacy standalone Lockdown
-
-The standalone snapshot uses `io.mazewall:mazewall-lockdown` and exports
-`io.mazewall.lockdown` on the module path. See the
-[legacy API reference](docs/public-api.md) for custom policies and the curated
-presets. Across every thread in the JVM process, the installed filter blocks the configured syscalls plus `prctl` subcommands outside the 6 safe options (`PR_SET_NAME`, `PR_GET_NAME`, `PR_GET_SECCOMP`, `PR_SET_SECCOMP`, `PR_SET_NO_NEW_PRIVS`, `PR_GET_NO_NEW_PRIVS`) with `EPERM`, and returns `ENOSYS` for `clone3` (falling back to `clone`).
-
-### Legacy Lockdown qualification targets
-
-| Requirement | Supported |
-|---|---|
-| **JVM runtime** | HotSpot JDK 22 and 25 are the qualification targets (`--release 22` bytecode). Grant native access to `io.mazewall.lockdown` (module path) or `ALL-UNNAMED` (classpath). |
-| **Linux architecture** | `x86_64` (`amd64`) only |
-| **Linux kernel** | Seccomp-BPF with `SECCOMP_FILTER_FLAG_TSYNC` (introduced in Linux 3.17; feature floor, not a tested kernel matrix) |
-| **Privileges / Native libs** | Non-root user permitted; zero native `.so` / JNI libraries |
-
-### Gradle Dependency
-
-The standalone `0.1.0-SNAPSHOT` publication uses GitHub Packages. GitHub requires authentication even for public Maven packages. Set `gpr.user` to your GitHub username and `gpr.key` to a personal access token (classic) with `read:packages` in your user-level `~/.gradle/gradle.properties`. Do not commit credentials. Maven Central below supplies dependencies such as `kotlin-stdlib`, not Mazewall.
-
-```kotlin
-repositories {
-    exclusiveContent {
-        forRepository {
-            maven {
-                url = uri("https://maven.pkg.github.com/pilleo/mazewall")
-                credentials {
-                    username = providers.gradleProperty("gpr.user").get()
-                    password = providers.gradleProperty("gpr.key").get()
-                }
-            }
-        }
-        filter { includeModule("io.mazewall", "mazewall-lockdown") }
-    }
-    mavenCentral()
-}
-
-dependencies {
-    implementation("io.mazewall:mazewall-lockdown:0.1.0-SNAPSHOT")
-}
-```
-
-To evaluate from source without a GitHub Packages token, publish from a JDK 25 checkout with `./gradlew :lockdown:publishToMavenLocal`, then use this configuration instead:
-
-```kotlin
-repositories {
-    mavenLocal {
-        content { includeGroup("io.mazewall") }
-    }
-    mavenCentral()
-}
-
-dependencies {
-    implementation("io.mazewall:mazewall-lockdown:0.1.0-SNAPSHOT")
-}
-```
-
-### Startup Placement & Runtime Profiles
-
-Call `Mazewall.installOnProcess` once on a **platform thread** (`!Thread.currentThread().isVirtual()`) at application startup, after any required helper child processes exit and before opening network listeners:
-
-```java
-import io.mazewall.lockdown.Mazewall;
-import io.mazewall.lockdown.ProcessInstallation;
-import io.mazewall.lockdown.ProcessPolicy;
-import io.mazewall.lockdown.RuntimeProfile;
-
-public final class ApplicationMain {
-    public static void main(String[] args) {
-        ProcessInstallation installation = Mazewall.installOnProcess(
-            ProcessPolicy.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT));
-        System.out.println("Lockdown active (" + installation.architecture() + ")");
-    }
-}
-```
-
-Grant native access when launching the application. Include the runtime dependencies in `libs`:
-
-```bash
-# Classpath application on Linux
-java --enable-native-access=ALL-UNNAMED -cp 'app.jar:libs/*' ApplicationMain
-
-# Named module (replace the module and main class with your own)
-java --enable-native-access=io.mazewall.lockdown --module-path 'app.jar:libs' \
-    -m com.example.app/com.example.ApplicationMain
-```
-
-- Use `RuntimeProfile.HOTSPOT_JIT` on standard HotSpot JVMs so JIT compilation can continue allocating executable code-cache pages.
-- `RuntimeProfile.NATIVE_IMAGE` also denies new executable `mmap`/`mprotect`/`pkey_mprotect` mappings. The policy has been exercised on interpreted HotSpot; qualification of an actual GraalVM Native Image deployment is outside the legacy test matrix. Once `NATIVE_IMAGE` is installed, attempting to relax back to `HOTSPOT_JIT` fails closed with `MazewallInstallationException`.
-- **Startup verification:** Default installation checks `prctl(PR_GET_SECCOMP) == 2` and `getpid()` liveness without firing synthetic denied syscalls; pass `-Dio.mazewall.selfVerify=true` in CI/staging to enable active denied-syscall probing.
-- **Container `no_new_privs`:** If an outer profile denies setting this bit, lockdown proceeds only after confirming it is already set. The outer profile must still permit TSYNC installation. Test your exact deployment profile before relying on lockdown there.
-- **Incompatible JVM flags:** No-exec policies reject `-XX:OnError=...` and `-XX:OnOutOfMemoryError=...` at pre-install validation time; use `-XX:+ExitOnOutOfMemoryError` or `-XX:+CrashOnOutOfMemoryError` so OOM handling does not attempt a blocked fork/exec shell spawn.
-- **Operational limits:** Once installed, the filter is **irreversible** for the lifetime of the OS process. It fails closed with `MazewallInstallationException` on macOS/Windows, missing `--enable-native-access`, or incompatible containers. Blocking `io_uring_setup`/`io_uring_enter`, `memfd_create`, and non-allowlisted `prctl` subcommands is incompatible with Netty `IoUringIoHandler` (use standard Epoll or NIO transport) and libraries invoking `memfd_create` or restricted `prctl` options after lockdown installation.
-
----
+scope](STABILITY.md#developer-preview) and [Qualified Platform Envelopes Matrix](STABILITY.md#qualified-platform-envelopes-matrix) for exact supported tuples.
 
 ## Evaluate Enforcer and Profiler
 
@@ -116,7 +20,7 @@ Use the local `0.1.0-SNAPSHOT` builds to evaluate process lockdown, experimental
 
 | Requirement | Minimum | Recommended |
 |---|---|---|
-| **JDK (application runtime)** | 22 | 25 |
+| **JDK (application runtime)** | 25 | 25 |
 | **Linux kernel** | 3.17 (Seccomp basic) | Verify the features required by your policy |
 | **Landlock filesystem isolation** | kernel 5.13 | 6.7+ (adds TCP `bind`/`connect` port restrictions; not general network control) |
 
@@ -125,9 +29,12 @@ Use the local `0.1.0-SNAPSHOT` builds to evaluate process lockdown, experimental
 
 **No native C libraries or kernel modules are required. Root is not required on a compatible Linux host, but an outer container profile or runtime policy can prevent filter installation.**
 
-Building this repository requires **JDK 25**. Kotlin consumers need a compiler
-compatible with the library's metadata; the packaged consumer checks use stable
-Kotlin **2.4.20** (the producer version is in [the version catalog](gradle/libs.versions.toml)).
+Building and running this repository requires a **JDK 25** toolchain; production
+artifacts compile to **JDK 25** bytecode and stdlib APIs (`--release 25` /
+`-Xjdk-release=25`).
+Kotlin consumers need a compiler compatible with the library's metadata; the
+packaged consumer checks use stable Kotlin **2.4.20** (the producer version is in
+[the version catalog](gradle/libs.versions.toml)).
 
 ---
 
@@ -444,7 +351,7 @@ This is the list of "scary JVM + Linux edge cases" that mazewall deals with inte
 
 Run these commands from the library checkout, not your application project.
 Kernel integration tests require a compatible Linux host and sufficient permissions
-under its outer Seccomp profile. The [testing strategy](docs/internals/designs/core/testing-strategy.md)
+under its outer Seccomp profile. The [testing strategy](docs/architecture/testing-strategy.md)
 describes the prerequisites and the host/kernel split.
 
 ```bash
@@ -460,6 +367,8 @@ describes the prerequisites and the host/kernel split.
 # Full quality gate on a suitably configured host
 ./gradlew build
 ```
+
+When dependency declarations change in the checkout, run `bash scripts/sync_dependency_locks.sh` to refresh dependency lockfiles and checksum verification metadata.
 
 ---
 
@@ -497,5 +406,5 @@ keep that evidence distinct from exception-based inference and preserve causes.
 - **Demos:** See real CVE exploits blocked live → [demos/vulnerable-web-app/README.md](demos/vulnerable-web-app/README.md)
 - **Profiler:** Automatically discover the minimal policy your workload needs → [profiler README](profiler/README.md)
 - **Enforcer API reference:** Full policy builder docs → [enforcer/README.md](enforcer/README.md)
-- **Threat model:** What mazewall stops and what it doesn't → [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md)
+- **Threat model:** What mazewall stops and what it doesn't → [docs/architecture/security-model.md](docs/architecture/security-model.md)
 - **Reproduction guide:** Environment and expected evidence for the provided demonstrations → [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md)

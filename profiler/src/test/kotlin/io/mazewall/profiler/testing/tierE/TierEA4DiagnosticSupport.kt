@@ -1328,7 +1328,7 @@ internal object TierEA4DiagnosticSupport {
         require(allocated in 3670144L..3691072L && n["combined_storage_bound"] == 6270528L + allocated - 3670144L)
         require(n.getValue("combined_storage_bound") <= 6291456)
         require(n.getValue("installation") > 0 && n.getValue("ordinal") > 0)
-        require(previous == null || n["installation"] == previous.installation && n.getValue("ordinal") > previous.ordinal)
+        require(previous == null || (n["installation"] == previous.installation && n.getValue("ordinal") > previous.ordinal))
         require(n.getValue("attempted") < 32768 && n.getValue("reserved") < 32768)
         require(n.getValue("entries") <= 32768 && n.getValue("terminals") <= 32768 && n["drops"] == 0L && n["helper_failures"] == 0L)
         return LiveControlReceipt(n.getValue("installation"), n.getValue("ordinal"), n)
@@ -1455,8 +1455,10 @@ internal object TierEA4DiagnosticSupport {
                 row.ktime == 0uL ||
                     row.ktime > Long.MAX_VALUE.toULong() ||
                     row.pidTgid shr 32 != kernel.targetTgid.toULong() ||
-                    row.plane == 2 &&
+                    (
+                        row.plane == 2 &&
                     row.rawId > Long.MAX_VALUE.toULong()
+                    )
             }
         ) {
             reasons += "unrepresentable time/raw syscall or unowned kernel identity"
@@ -1589,7 +1591,7 @@ internal object TierEA4DiagnosticSupport {
                             (postOperation == null || postOperation >= call.entry.toULong()) &&
                             (end == null || row.ktime <= end)
                     }
-                    if (close == null || open.position in fds.conflicts || close.hostTid !in mainByTid || end != null && end < call.entry.toULong() || hazards.isNotEmpty()) {
+                    if (close == null || open.position in fds.conflicts || close.hostTid !in mainByTid || (end != null && end < call.entry.toULong()) || hazards.isNotEmpty()) {
                         reasons += "missing/conflicting shared FD lifetime for invocation $id fd=${open.result} untraced_rows=${hazards.map { it.index }}"
                         ambiguous += id
                         continue
@@ -1628,7 +1630,7 @@ internal object TierEA4DiagnosticSupport {
             }
         }
         if (localized.size > 1) reasons += "multiple unresolved boundaries"
-        if (matched.size != native.coldMethods.size || localized.isEmpty() && (missing.isNotEmpty() || ambiguous.isNotEmpty())) reasons += "cold invocation join is incomplete"
+        if (matched.size != native.coldMethods.size || (localized.isEmpty() && (missing.isNotEmpty() || ambiguous.isNotEmpty()))) reasons += "cold invocation join is incomplete"
         val reported = reasons +
             localized.map {
             if (it.stage == null) "missing main entry for invocation ${it.invocationId}" else "kernel rejection ${it.stage} for invocation ${it.invocationId}"

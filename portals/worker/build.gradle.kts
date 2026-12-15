@@ -1,6 +1,8 @@
+import io.mazewall.build.grantFriendAccess
+
 plugins {
     id("mazewall.quality-conventions")
-    `maven-publish`
+    id("mazewall.publishing-conventions")
 }
 
 publishing {
@@ -32,20 +34,16 @@ val profileDiagnostics = sourceSets.create("profileDiagnostics")
 kotlinCompilations.named(profileDiagnostics.name) {
     associateWith(kotlinCompilations.getByName("main"))
 }
-val platformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-val portalJar = project(":portals:runtime").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-kotlinCompilations.matching { it.name in setOf("main", "test") }.configureEach {
-    compileTaskProvider.configure {
-        dependsOn(platformJar, portalJar)
-        (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(platformJar, portalJar)
-    }
-}
+grantFriendAccess(setOf("main", "test"), ":platform", ":portals:runtime")
+grantFriendAccess(setOf("test"), ":test-support:native-fixtures")
 
 dependencies {
     api(project(":portals:runtime"))
     implementation(project(":platform"))
     implementation(project(":enforcer"))
     add(profileDiagnostics.implementationConfigurationName, project(":profiler"))
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)

@@ -100,6 +100,41 @@ class ProfilerPreparationPoolTest {
     }
 
     @Test
+    @Timeout(20)
+    fun `prewarm initializes every preparation slot eagerly and subsequent submits reuse them`() {
+        val launches = java.util.concurrent.atomic
+            .AtomicInteger()
+        val classpath = listOf(ProfilerPreparationMain::class.java, SeccompNotification::class.java, io.mazewall.enforcer.api.ContainmentViolationException::class.java, Unit::class.java)
+            .map {
+                java.io
+                    .File(
+                        it.protectionDomain.codeSource.location
+                            .toURI(),
+                    ).path
+            }.distinct()
+            .joinToString(java.io.File.pathSeparator)
+        val command = io.mazewall.platform.process.JvmChildProcess.commandLine(
+            io.mazewall.platform.process
+                .JvmChildSpec(ProfilerPreparationMain::class.java.name, classpath = classpath, javaAgents = io.mazewall.platform.process.JavaAgentSelection.None),
+        )
+        ProfilerPreparationPool(parallelism = 2, capacity = 8, launch = {
+            launches.incrementAndGet()
+            ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        }).use { pool ->
+            pool.prewarm()
+            assertEquals(2, launches.get(), "prewarm must launch every slot eagerly")
+            val jobs = (1..4).map { id ->
+                pool.submit(SeccompNotification(id.toLong(), 7, 0, 39, LongArray(6)), "GETPID")
+            }
+            jobs.forEach { job ->
+                assertEquals("GETPID", job.result.get(2, TimeUnit.SECONDS).syscallName)
+                job.close()
+            }
+            assertEquals(2, launches.get(), "concurrent submits must reuse prewarmed helpers without extra spawns")
+        }
+    }
+
+    @Test
     @Timeout(10)
     fun `cancelling stalled preparation kills and reaps its helper`() {
         val started = CountDownLatch(1)

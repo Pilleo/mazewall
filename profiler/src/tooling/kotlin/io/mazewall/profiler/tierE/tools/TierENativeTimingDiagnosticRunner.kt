@@ -6,11 +6,13 @@ import io.mazewall.testing.containers.runContainerCommand
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 
 /** Separate, non-qualifying A/B/C diagnostic; never produces a reusable native phase receipt. */
@@ -260,20 +262,40 @@ public object TierENativeTimingDiagnosticRunner {
             docker("cp", "$artifacts/.", "${owner.runner}:/artifacts/diagnostic/")
             owner.export()
             owner.retire()
-        } catch (caught: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            caught: Throwable,
+        ) {
+            // Container owner must retain recovery evidence on any Throwable before rethrowing.
             failure = caught
             Files.writeString(artifacts.resolve("diagnostic-terminal.json"), """{"status":"INCOMPLETE","policy_eligibility":false}""" + "\n")
             throw caught
         } finally {
             if (failure != null) {
-                try {
-                    owner.retainForRecovery(failure.message.orEmpty())
-                } catch (cleanup: Throwable) {
-                    failure.addSuppressed(cleanup)
-                }
+                retainForRecoveryWithSuppression(owner, failure)
             }
         }
     }
 
-    private fun sha(path: Path): String = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)).joinToString("") { "%02x".format(it) }
+    private fun retainForRecoveryWithSuppression(
+        owner: TierETrustworthyContainerOwner,
+        failure: Throwable,
+    ) {
+        try {
+            owner.retainForRecovery(failure.message.orEmpty())
+        } catch (cleanup: IOException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: InterruptedException) {
+            Thread.currentThread().interrupt()
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: IllegalStateException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: IllegalArgumentException) {
+            failure.addSuppressed(cleanup)
+        } catch (cleanup: SecurityException) {
+            failure.addSuppressed(cleanup)
+        }
+    }
+
+    private fun sha(path: Path): String = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)).joinToString("") { "%02x".format(Locale.ROOT, it) }
 }

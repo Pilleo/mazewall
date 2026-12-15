@@ -6,10 +6,10 @@ the optional module, core APIs, or Spring with fixtures. Core is a real project
 dependency in this host adapter check; independent **packaged** consumer proof
 belongs to the consumer fleet task and subsequent combined release gate.
 
-From the assigned worktree, run under the fleet lock:
+From the assigned worktree, run under an explicit verification lock:
 
 ```bash
-flock /home/leanid/Documents/code/java/jseccomp/.superpowers/sdd/2026-10-06-mazewall-integration-foundation-plan/verification.lock \
+flock build/scratch/verification.lock \
   ./gradlew --init-script tests/consumers/spring-advisor/include.init.gradle \
   :integrations:spring:mazewall-spring-boot:test \
   :integrations:spring:mazewall-spring-boot:spotbugsMain \

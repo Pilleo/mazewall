@@ -14,7 +14,7 @@ This subproject implements unprivileged sandboxing using Linux **Seccomp-BPF** a
 > **Choose an explicit Tier 1 process-wide baseline at trusted bootstrap.**
 > The owned example below forbids later child processes. A Portal host requires a
 > launch-compatible baseline for startup and replacement, without hidden weakening.
-> See [designs/core/security-considerations.md](../docs/internals/designs/core/security-considerations.md) for the complete threat model.
+> See [docs/architecture/security-model.md](../docs/architecture/security-model.md) for the complete threat model.
 
 ---
 
@@ -73,7 +73,7 @@ The Java-only builder and `buildProcessWide()` scope switch have been removed.
 Packaged Java/Kotlin examples and compile-time scope rejection fixtures live in
 [`tests/consumers`](../tests/consumers/README.md).
 
-For a detailed class hierarchy and structural relationship map, see the [Enforcer Module Architecture documentation](../docs/internals/designs/enforcer/enforcer-architecture.md).
+For architectural details and BPF invariants, see [docs/architecture/enforcer-bpf.md](../docs/architecture/enforcer-bpf.md) and [docs/architecture/enforcer-landlock-workers.md](../docs/architecture/enforcer-landlock-workers.md).
 
 - **FFM Native Bindings:** Uses the JDK Foreign Function & Memory API to map native Linux system calls directly from Kotlin, eliminating the need for JNI or dynamic C library dependencies.
 - **BPF Program Compilation:** Generates deterministic BPF instruction arrays. The compiler uses an inverted linear scan to handle complex syscall policies within the 8-bit seccomp relative jump limitation.
@@ -95,7 +95,7 @@ and syscall metadata live in [Platform](../platform).
 
 ## Installation
 
-Follow [Getting Started: Installation](../GETTING_STARTED.md#installation) to build
+Follow [Getting Started: Installation](../GETTING_STARTED.md#installation) and the [Qualified Platform Envelopes Matrix](../STABILITY.md#qualified-platform-envelopes-matrix) to build
 and consume `io.mazewall:enforcer:0.1.0-SNAPSHOT` locally with JDK 25, or configure
 one of the optional package repositories. The guide distinguishes the build JDK
 from the JDK 22+ application runtime requirement.
@@ -121,8 +121,7 @@ var installation = ProcessLockdown.install(
 System.out.println(installation.getFilterDepth());
 ```
 
-The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and
-`MAZEWALL_STRICT`. They match the [standalone Lockdown presets](../lockdown/README.md).
+The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and `MAZEWALL_STRICT`.
 The `MAZEWALL` preset denies execution of external programs, so finish any
 required child-process startup before installing it. Installation is irreversible,
 requires kernel thread synchronization, and throws on refusal or failure.

@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.StructLayout
 import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
@@ -19,6 +18,7 @@ import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
@@ -987,15 +987,17 @@ class RealNativeStackContextsTest {
         assertEquals(0, process.waitFor(), process.errorStream.bufferedReader().readText())
         for ((name, layout) in mapOf(
             "request" to LiveStackLayouts.request,
-                "frame" to LiveStackLayouts.frame,
-                "snapshot" to LiveStackLayouts.snapshot,
-                "receipt" to LiveStackLayouts.receipt,
+            "frame" to LiveStackLayouts.frame,
+            "snapshot" to LiveStackLayouts.snapshot,
+            "receipt" to LiveStackLayouts.receipt,
             "info" to LiveStackLayouts.info,
+            "match_request" to LiveStackLayouts.matchRequest,
+            "match_result" to LiveStackLayouts.matchResult,
         )) {
             val type = "mw_live_${name}_v1"
             assertEquals(layout.byteSize(), values["size.$type"], type)
             assertEquals(layout.byteAlignment(), values["align.$type"], type)
-            for (member in (layout as StructLayout).memberLayouts()) {
+            for (member in layout.memberLayouts()) {
                 val field = member.name().orElseThrow()
                 assertEquals(
                     layout.byteOffset(
@@ -1097,6 +1099,260 @@ class RealNativeStackContextsTest {
         assertSame(adapter, task.worker.owner.capability)
     }
 
+    @Test
+    fun `matchLiveArguments encodes both open variants closes confined arena and preserves exact bits`() {
+        for (binding in listOf(LiveBinding.Open0, LiveBinding.Openat0)) {
+            for (expectedMatchStatus in listOf(0, 1)) {
+                val fixture = Transport().apply {
+                    matchStatus = expectedMatchStatus
+                    record[96] = if (binding == LiveBinding.Open0) 1 else 2
+                }
+                val contexts = adapter(fixture)
+                val task = task(contexts)
+                val snapshot = (contexts.copy(task) as LiveRead.Available).snapshot
+                val pathBits = Long.MIN_VALUE xor 0x123456789abcdef0L
+                val flagsBits = 0x80088000.toInt()
+                val modeBits = -1
+                val dirfdBits = -100
+                val arguments =
+                    if (binding == LiveBinding.Open0) {
+                        LiveMatchArguments.Open0(pathBits, flagsBits, modeBits)
+                    } else {
+                        LiveMatchArguments.Openat0(dirfdBits, pathBits, flagsBits, modeBits)
+                    }
+                val result = matchLiveArguments(task, snapshot, arguments)
+                assertEquals(if (expectedMatchStatus == 1) LiveArgumentMatch.Match else LiveArgumentMatch.Unavailable, result)
+                assertEquals(1, fixture.matchCalls)
+                assertFalse(fixture.lastMatchOutput!!.scope().isAlive)
+                val encoded = MemorySegment.ofArray(requireNotNull(fixture.matchRequestBytes))
+                val intAlign1 = JAVA_INT.withByteAlignment(1)
+                val longAlign1 = JAVA_LONG.withByteAlignment(1)
+                assertEquals(1, encoded.get(intAlign1, 0))
+                assertEquals(88, encoded.get(intAlign1, 4))
+                assertEquals(0, encoded.get(intAlign1, 8))
+                assertEquals(-1L, encoded.get(longAlign1, 16))
+                assertEquals(Long.MIN_VALUE, encoded.get(longAlign1, 24))
+                assertEquals(2L, encoded.get(longAlign1, 32))
+                assertEquals(4L, encoded.get(longAlign1, 40))
+                assertEquals(5L, encoded.get(longAlign1, 48))
+                assertEquals(3L, encoded.get(longAlign1, 56))
+                assertEquals(8L, encoded.get(longAlign1, 64))
+                assertEquals(41, encoded.get(intAlign1, 72))
+                assertEquals(42, encoded.get(intAlign1, 76))
+                assertEquals(9L, encoded.get(longAlign1, 88))
+                assertEquals(if (binding == LiveBinding.Open0) 1 else 2, encoded.get(intAlign1, 96))
+                assertEquals(flagsBits, encoded.get(intAlign1, 100))
+                assertEquals(modeBits, encoded.get(intAlign1, 104))
+                assertEquals(if (binding == LiveBinding.Open0) 0 else dirfdBits, encoded.get(intAlign1, 108))
+                assertEquals(pathBits, encoded.get(longAlign1, 112))
+                assertEquals(0L, encoded.get(longAlign1, 120))
+            }
+        }
+    }
+
+    @Test
+    fun `matchLiveArguments rejects owner lease snapshot and variant mismatches with zero downcalls`() {
+        val fixture = Transport()
+        val first = adapter(fixture)
+        val second = adapter(fixture)
+        val task = task(first)
+        val copiedLease = TaskLease(task.worker, task.task)
+        val foreignTask = task(second)
+        val snapshot = (first.copy(task) as LiveRead.Available).snapshot
+        val open0 = LiveMatchArguments.Open0(0x1000L, 0, 0)
+        val openat0 = LiveMatchArguments.Openat0(-100, 0x1000L, 0, 0)
+
+        assertEquals(LiveArgumentMatch.Unavailable, matchLiveArguments(copiedLease, snapshot, open0))
+        assertEquals(LiveArgumentMatch.Unavailable, matchLiveArguments(foreignTask, snapshot, open0))
+        assertEquals(LiveArgumentMatch.Unavailable, matchLiveArguments(task, snapshot, openat0))
+        assertEquals(
+            LiveArgumentMatch.Unavailable,
+            (second as NativeStackArgumentMatcher).matchArguments(task, snapshot, open0),
+        )
+        assertEquals(0, fixture.matchCalls)
+    }
+
+    @Test
+    fun `absent optional match symbol keeps v1 working and refuses present binding failures`() {
+        val fixture = Transport()
+        val adapter = adapter(fixture, includeMatchArguments = false)
+        val task = task(adapter)
+        val snapshot = (adapter.copy(task) as LiveRead.Available).snapshot
+        assertEquals(LiveArgumentMatch.Unsupported, matchLiveArguments(task, snapshot, LiveMatchArguments.Open0(1L, 0, 0)))
+        assertEquals(0, fixture.matchCalls)
+        assertEquals(LiveCompletion.Complete, adapter.endCurrent(task))
+
+        val absentLookup = SymbolLookup { Optional.empty() }
+        assertNull(RealNativeStackContexts.resolveOptionalMatchHandle(absentLookup) { _, _ -> error("unexpected bind") })
+
+        val presentLookup = SymbolLookup { name ->
+            if (name == "mazewall_live_match_arguments_v1") Optional.of(MemorySegment.ofAddress(4096)) else Optional.empty()
+        }
+        val expected = UnsatisfiedLinkError("cannot bind match symbol")
+        val thrown = assertThrows<UnsatisfiedLinkError> {
+            RealNativeStackContexts.resolveOptionalMatchHandle(presentLookup) { _, _ -> throw expected }
+        }
+        assertSame(expected, thrown)
+    }
+
+    @Test
+    fun `ordinary engines and ambient replacement do not affect owner-derived matcher`() {
+        val previous = LinuxNative.engineIdentity as NativeEngine
+        try {
+            val fixture = Transport().apply { matchStatus = 1 }
+            val contexts = adapter(fixture)
+            val task = task(contexts)
+            val snapshot = (contexts.copy(task) as LiveRead.Available).snapshot
+            val arguments = LiveMatchArguments.Open0(0x2000L, 0, 0)
+
+            assertSame(UnsupportedNativeStackContexts, RealNativeEngine.stackContexts)
+            assertSame(UnsupportedNativeStackContexts, LinuxNative.snapshot().stackContexts)
+
+            LinuxNative.setEngine(
+                MockNativeEngine().let { mock ->
+                    object : io.mazewall.platform.native.NativeEngine by mock, NativeStackContextProvider {
+                        override val stackContexts: NativeStackContexts = UnsupportedNativeStackContexts
+                    }
+                },
+            )
+            assertEquals(LiveArgumentMatch.Match, matchLiveArguments(task, snapshot, arguments))
+            assertEquals(1, fixture.matchCalls)
+
+            val unsupportedSnapshot = (contexts.copy(task) as LiveRead.Available).snapshot
+            val unsupportedOwner = InstallationOwner(
+                UnsupportedNativeStackContexts,
+                process,
+                InstallationId(2),
+                WorkerCapacity(1),
+            )
+            val unsupportedTask = TaskLease(
+                WorkerOwner(
+                    unsupportedOwner.sealed(
+                        Enrollment(unsupportedOwner, CodeGeneration(3), task.worker.enrollment.classes, task.worker.enrollment.methods),
+                    ),
+                    WorkerId(4),
+                    Tid(42),
+                ),
+                TaskId(5),
+            )
+            assertEquals(
+                LiveArgumentMatch.Unavailable,
+                matchLiveArguments(unsupportedTask, unsupportedSnapshot, arguments),
+            )
+            val selfSnapshot = LiveSnapshot(
+                unsupportedTask,
+                snapshot.invocation,
+                snapshot.publication,
+                LiveBinding.Open0,
+                snapshot.frames,
+            )
+            assertEquals(LiveArgumentMatch.Unsupported, matchLiveArguments(unsupportedTask, selfSnapshot, arguments))
+        } finally {
+            LinuxNative.setEngine(previous)
+        }
+    }
+
+    @Test
+    fun `malformed match output input mutation and nonfatal failures poison original owner once`() {
+        val cases = listOf<Transport.() -> Unit>(
+            { matchStatus = 2 },
+            { matchStatus = 3 },
+            {
+                matchStatus = 1
+                matchReturnStatus = 0
+            },
+            {
+                matchStatus = 1
+                matchVersionOverride = 2
+            },
+            {
+                matchStatus = 1
+                matchSizeOverride = 24
+            },
+            {
+                matchStatus = 1
+                matchReservedOverride = 1
+            },
+            {
+                matchStatus = 1
+                mutateMatchRequest = true
+            },
+            { matchFailure = IllegalStateException("match downcall failure") },
+        )
+        for (configure in cases) {
+            val fixture = Transport().apply(configure)
+            val adapter = adapter(fixture)
+            val task = task(adapter)
+            val snapshot = (adapter.copy(task) as LiveRead.Available).snapshot
+            val result = matchLiveArguments(task, snapshot, LiveMatchArguments.Open0(0x3000L, 0, 0)) as LiveArgumentMatch.Corrupt
+            assertEquals(LiveFailureStatus.InternalFailure, result.failure.status)
+            assertEquals(LiveFailureReason.Malformed, result.failure.reason)
+            assertNotNull(result.failure.cause)
+            assertEquals(1, fixture.matchCalls)
+            assertFalse(fixture.lastMatchOutput!!.scope().isAlive)
+            assertEquals(1, fixture.operations.count { it == 6 })
+
+            val second = matchLiveArguments(task, snapshot, LiveMatchArguments.Open0(0x3000L, 0, 0)) as LiveArgumentMatch.Corrupt
+            assertSame(result.failure, second.failure)
+            assertEquals(1, fixture.matchCalls)
+        }
+    }
+
+    @Test
+    fun `matchLiveArguments preserves interruption while poisoning and rethrows Error uncaught`() {
+        val interruptedFixture = Transport().apply {
+            matchFailure = InterruptedException("interrupted during downcall")
+        }
+        val interruptedAdapter = adapter(interruptedFixture)
+        val interruptedTask = task(interruptedAdapter)
+        val interruptedSnapshot = (interruptedAdapter.copy(interruptedTask) as LiveRead.Available).snapshot
+        try {
+            val result = matchLiveArguments(
+                interruptedTask,
+                interruptedSnapshot,
+                LiveMatchArguments.Open0(0x4000L, 0, 0),
+            ) as LiveArgumentMatch.Corrupt
+            assertTrue(result.failure.cause is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(1, interruptedFixture.operations.count { it == 6 })
+        } finally {
+            Thread.interrupted()
+        }
+
+        val fatalFixture = Transport().apply {
+            matchFailure = LinkageError("fatal match failure")
+        }
+        val fatalAdapter = adapter(fatalFixture)
+        val fatalTask = task(fatalAdapter)
+        val fatalSnapshot = (fatalAdapter.copy(fatalTask) as LiveRead.Available).snapshot
+        assertThrows<LinkageError> {
+            matchLiveArguments(fatalTask, fatalSnapshot, LiveMatchArguments.Open0(0x4000L, 0, 0))
+        }
+        assertFalse(fatalFixture.lastMatchOutput!!.scope().isAlive)
+        assertTrue(fatalFixture.operations.none { it == 6 })
+    }
+
+    @Test
+    fun `match argument holders and adapter expose redacted representation without scalar or handle getters`() {
+        val secretPath = 0x123456789abcde00L
+        val open0 = LiveMatchArguments.Open0(secretPath, 0x80000, 0x1ff)
+        val openat0 = LiveMatchArguments.Openat0(-100, secretPath, 0x80000, 0x1ff)
+        assertEquals("Open0(redacted)", open0.toString())
+        assertEquals("Openat0(redacted)", openat0.toString())
+        assertFalse(open0.toString().contains(secretPath.toString()))
+        assertFalse(open0.toString().contains("80000"))
+
+        val forbiddenNames = setOf("copy", "getPathBits", "getFlagsBits", "getModeBits", "getDirfdBits")
+        for (type in listOf(LiveMatchArguments::class.java, LiveMatchArguments.Open0::class.java, LiveMatchArguments.Openat0::class.java)) {
+            val methods = type.declaredMethods.map { it.name }
+            assertTrue(methods.none { it.startsWith("component") || it in forbiddenNames }, "$type leaked $methods")
+        }
+        val adapterPublicHandles = RealNativeStackContexts::class.java.declaredMethods.filter { method ->
+            Modifier.isPublic(method.modifiers) && java.lang.invoke.MethodHandle::class.java.isAssignableFrom(method.returnType)
+        }
+        assertEquals(emptyList<String>(), adapterPublicHandles.map { it.name })
+    }
+
     private fun task(capability: NativeStackContexts): TaskLease {
         val staging = InstallationOwner(capability, process, InstallationId(2), WorkerCapacity(1))
         val method = String::class.java.getDeclaredMethod("length")
@@ -1111,6 +1367,7 @@ class RealNativeStackContextsTest {
         runtime: MockNativeEngine = MockNativeEngine().apply { process.tid = Tid(42) },
         mask: Int = 3,
         afterValidated: ((Int) -> Unit)? = null,
+        includeMatchArguments: Boolean = true,
     ): NativeStackContexts {
         val bindingClass = RealNativeStackContexts::class.java.declaredClasses.single { it.simpleName == "Binding" }
         val bindingConstructor = bindingClass.declaredConstructors.single().apply { isAccessible = true }
@@ -1119,7 +1376,13 @@ class RealNativeStackContextsTest {
         val type = MethodType.methodType(Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType)
         val lifecycle = lookup.findVirtual(Transport::class.java, "lifecycle", type).bindTo(transport)
         val copy = lookup.findVirtual(Transport::class.java, "copy", type).bindTo(transport)
-        val binding = bindingConstructor.newInstance(Arena.ofAuto(), SymbolLookup { Optional.empty() }, info, lifecycle, copy)
+        val matchArguments =
+            if (includeMatchArguments) {
+                lookup.findVirtual(Transport::class.java, "matchArguments", type).bindTo(transport)
+            } else {
+                null
+            }
+        val binding = bindingConstructor.newInstance(Arena.ofAuto(), SymbolLookup { Optional.empty() }, info, lifecycle, copy, matchArguments)
         val bridge = object : LiveStackBridge {
             override fun enroll(
                 installation: Long,
@@ -1175,6 +1438,16 @@ class RealNativeStackContextsTest {
         var mutateRequest = false
         var lastRequest: MemorySegment? = null
         var copyRequest: ByteArray? = null
+        var matchCalls = 0
+        var matchStatus = 0
+        var matchReturnStatus: Int? = null
+        var matchVersionOverride: Int? = null
+        var matchSizeOverride: Int? = null
+        var matchReservedOverride: Int? = null
+        var mutateMatchRequest = false
+        var matchFailure: Throwable? = null
+        var matchRequestBytes: ByteArray? = null
+        var lastMatchOutput: MemorySegment? = null
         val requests = mutableListOf<ByteArray>()
         val infoRecord = ByteArray(64).also { bytes ->
             val segment = MemorySegment.ofArray(bytes)
@@ -1281,7 +1554,7 @@ class RealNativeStackContextsTest {
                 }
             }
             receiptMutation?.let { offset ->
-                if (op == 1 && offset == 32L || op == 3 && offset == 40L || op == 4 && offset == 48L) {
+                if ((op == 1 && offset == 32L) || (op == 3 && offset == 40L) || (op == 4 && offset == 48L)) {
                     out.set(JAVA_LONG, offset, 0)
                 } else {
                     out.set(JAVA_INT, offset, out.get(JAVA_INT, offset) xor 1)
@@ -1290,6 +1563,27 @@ class RealNativeStackContextsTest {
             receiptOverride?.let { (offset, value) -> out.set(JAVA_LONG, offset, value) }
             if (mutateLifecycleRequest && op == 3) request.set(JAVA_INT, 12, 1)
             return lifecycleStatus
+        }
+
+        fun matchArguments(
+            request: MemorySegment,
+            requestBytes: Int,
+            out: MemorySegment,
+            outBytes: Int,
+        ): Int {
+            assertEquals(128, requestBytes)
+            assertEquals(16, outBytes)
+            matchCalls++
+            lastMatchOutput = out
+            matchRequestBytes = request.toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)
+            matchFailure?.let { throw it }
+            if (mutateMatchRequest) request.set(JAVA_INT, 12, 1)
+            out.fill(0)
+            out.set(JAVA_INT, 0, matchVersionOverride ?: 1)
+            out.set(JAVA_INT, 4, matchSizeOverride ?: 16)
+            out.set(JAVA_INT, 8, matchStatus)
+            out.set(JAVA_INT, 12, matchReservedOverride ?: 0)
+            return matchReturnStatus ?: matchStatus
         }
     }
 

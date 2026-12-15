@@ -56,7 +56,7 @@ internal class NestedZipTable(
                     rawName,
                 )
             require(entries.putIfAbsent(name, entry) == null) { "Ambiguous nested ZIP central names" }
-            require(method != STORED_METHOD || entry.compressed == entry.size && flags and DESCRIPTOR_FLAG == 0) { "Unsupported stored nested ZIP entry metadata" }
+            require(method != STORED_METHOD || (entry.compressed == entry.size && flags and DESCRIPTOR_FLAG == 0)) { "Unsupported stored nested ZIP entry metadata" }
             expanded += entry.size
             require(expanded <= ArtifactBytes.MAX_ARTIFACT_BYTES) { "Nested ZIP expanded central sizes exceed bounded identity budget" }
             validateExtra(cursor + CENTRAL_SIZE + nameSize, extraSize)

@@ -260,7 +260,7 @@ func TestPreparationIdentityMatchesAcceptedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Job 5d preparation identity computed over current patches, additions, and scripts/rebuild-profiler-ebpf/main.go
-	if id != "0a84c7bd09649a5d671f7fbf954692feb6943c4cccf965c8ebcb5dc9e4b66e54" {
+	if id != "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe" {
 		t.Fatalf("hardened preparation identity changed: %s", id)
 	}
 	identity, err := patchID(root, identityObservations)
@@ -627,4 +627,37 @@ func TestRebuildScriptRejectsInvalidOrExpiredDeadlineBeforeGoRun(t *testing.T) {
 			t.Fatalf("unexpected fake go invocation: %q", logged)
 		}
 	})
+}
+
+func TestPreparationPatchSHAMatchesKotlinAndAssetsPins(t *testing.T) {
+	root := filepath.Join("..", "..")
+	id, err := patchID(root, standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != acceptedPatch {
+		t.Fatalf("prepared patch ID %s != assets.go acceptedPatch %s", id, acceptedPatch)
+	}
+	profilerDir := filepath.Join(root, "..")
+	for _, tc := range []struct {
+		rel  string
+		want string
+	}{
+		{
+			rel:  filepath.Join("src", "main", "kotlin", "io", "mazewall", "profiler", "internal", "hotspot", "HotSpotAssets.kt"),
+			want: fmt.Sprintf("PATCH_SHA256 = %q", acceptedPatch),
+		},
+		{
+			rel:  filepath.Join("src", "main", "kotlin", "io", "mazewall", "profiler", "internal", "hotspot", "HotSpotNegotiatedWire.kt"),
+			want: fmt.Sprintf("HOTSPOT_PATCH_SHA256 = %q", acceptedPatch),
+		},
+	} {
+		raw, err := os.ReadFile(filepath.Join(profilerDir, tc.rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.rel, err)
+		}
+		if !strings.Contains(string(raw), tc.want) {
+			t.Fatalf("%s missing expected %s", tc.rel, tc.want)
+		}
+	}
 }

@@ -177,7 +177,7 @@ func TestKobjectFactoryEligibilityDoesNotHoldPreparedLock(t *testing.T) { syncte
 	p := kwFactoryClaimFixture(t, scope, context.Background()); armed, blocked := &atomic.Bool{}, &atomic.Bool{}
 	first := &kwFactoryLockProbeContext{Context: context.Background(), p: p, armed: armed, blocked: blocked}
 	c, err := p.reserveFactoryStart(first, scope.Context(), &kwStartTestMonitor{}); if err != nil { t.Fatal(err) }
-	if err := p.enrollFactoryPin(c, first, c.worker, kwFactoryLaunch); err != nil { t.Fatal(err) }
+	if err := p.enrollFactoryPin(c, first, c.worker, kwFactoryLaunch); err != nil { t.Fatal(err) }; synctest.Wait()
 	defer func() { _ = p.requestFactoryCleanup(c); <-c.cleanupDone }()
 	result := make(chan error, 1)
 	if err := p.launchFactoryAcquisition(c, kwFactoryLaunch, func() error { armed.Store(true); err := p.factoryGraphEligibility(c); armed.Store(false); result <- err; return err }); err != nil { t.Fatal(err) }
@@ -442,7 +442,7 @@ func TestKobjectEpochSettleActualDrain(t *testing.T) {
 		if err := e.settleWithCalls(context.Background(), calls); err == nil || reads != 0 { t.Fatal("settled before close") }; if err := e.CloseAdmission(); err != nil { t.Fatal(err) }; if err := e.settleWithCalls(nil, calls); err == nil || e.firstStop != nil { t.Fatal("nil stop poisoned claim") }; atomic.StoreUint64(o.gate.word, kwControlClosed|1)
 		ctx, cancel := context.WithCancel(context.Background()); defer cancel(); done := make(chan error, 1); go func() { done <- e.settleWithCalls(ctx, calls) }(); <-waiting; released := false; defer func() { if !released { close(advance); <-done } }()
 		if err := e.settleWithCalls(context.Background(), calls); err == nil || reads != 1 || e.firstStop != ctx { t.Fatal("duplicate settle replaced first claim") }; synctest.Wait(); select { case <-done: t.Fatal("settled from waiting alone"); default: }
-		atomic.StoreUint32(&state, 1); atomic.StoreUint64(o.gate.word, kwControlClosed); close(advance); released = true; if err := <-done; err != nil || e.phase != kwEpochSettled || reads != 2 { t.Fatal("actual drain not settled", err) }; if err := e.CloseAdmission(); err != nil || e.phase != kwEpochSettled { t.Fatal("repeated close lost settled state", err) }; cancel(); readoutCalls := kwReadoutModelCalls(o); readoutCalls.mapInfo = func(int64) (kwMapInfo, error) { t.Fatal("readout renewed first stop"); return kwMapInfo{}, nil }; if _, err := e.readoutWithCalls(readoutCalls); !errors.Is(err, context.Canceled) { t.Fatal("readout ignored first stop", err) }; if err := e.settleWithCalls(context.Background(), calls); !errors.Is(err, context.Canceled) { t.Fatal("settle renewed first stop", err) }; if err := e.Retire(); err != nil { t.Fatal(err) }
+		atomic.StoreUint32(&state, 1); atomic.StoreUint64(o.gate.word, kwControlClosed); close(advance); released = true; if err := <-done; err != nil || e.phase != kwEpochSettled || reads != 2 { t.Fatal("actual drain not settled", err) }; if err := e.CloseAdmission(); err != nil || e.phase != kwEpochSettled { t.Fatal("repeated close lost settled state", err) }; cancel(); readoutCalls := kwReadoutModelCalls(o); readoutCalls.mapInfo = func(int64) (kwMapInfo, error) { t.Fatal("readout renewed first stop"); return kwMapInfo{}, nil }; if _, err := e.readoutWithCalls(readoutCalls); !errors.Is(err, context.Canceled) { t.Fatal("readout ignored first stop", err) }; if err := e.settleWithCalls(context.Background(), calls); !errors.Is(err, context.Canceled) { t.Fatal("settle renewed first stop", err) }; if err := e.Retire(); !errors.Is(err, errors.ErrUnsupported) { t.Fatal("anomalous gate released resources", err) }
 	})
 }
 
@@ -708,7 +708,7 @@ func TestKobjectColdEpochTransferRejections(t *testing.T) {
 		o, effects, binding := kwColdEpochFixture(t); startup, cancelStartup := context.WithCancel(context.Background()); defer cancelStartup(); scope, cancelScope := context.WithCancel(context.Background()); defer cancelScope(); var startCtx, scopeCtx context.Context = startup, scope; gate := o.gate
 		switch which { case "nilStartup": startCtx = nil; case "nilScope": scopeCtx = nil; case "cancelStartup": cancelStartup(); case "cancelScope": cancelScope(); case "zeroCookie": binding.cookie = 0; case "zeroPort": binding.portID = 0; case "zeroGeneration": binding.generation = 0; case "wrongGeneration": binding.generation++; case "notReady": o.ready = false; case "notAttached": o.attached = false; case "missingGate": o.gate = nil; case "nonfresh": gate.state = kwControlClosedState; case "active": atomic.StoreUint64(gate.word, kwControlClosed|1) }
 		if e, err := newKobjectNativeEpoch(startCtx, scopeCtx, o, binding); e != nil || err == nil || o.epochOwned || len(effects.objects.closed) != 0 { t.Fatal("rejected transfer altered ownership", err) }
-		o.gate = gate; gate.state = kwControlPrepared; atomic.StoreUint64(gate.word, kwControlClosed); if err := o.retire(); err != nil { t.Fatal(err) }
+		o.gate = gate; gate.state = kwControlPrepared; gate.history = kwGateNeverOpened; atomic.StoreUint64(gate.word, kwControlClosed); if err := o.retire(); err != nil { t.Fatal(err) }
 	}) }
 }
 

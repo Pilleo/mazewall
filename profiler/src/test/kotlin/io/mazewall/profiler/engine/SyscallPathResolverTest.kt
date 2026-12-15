@@ -23,7 +23,8 @@ class SyscallPathResolverTest {
     fun `native CONNECT resolution becomes a typed destination observation`() {
         val address = byteArrayOf(2, 0, 0x1f, 0x90.toByte(), 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
         val reader = object : ProfilerMemoryReader {
-            context(arena: NativeArena) override fun readBytes(
+            context(arena: NativeArena)
+            override fun readBytes(
                 tid: Tid,
                 remoteAddr: Long,
                 len: Int,
@@ -50,7 +51,8 @@ class SyscallPathResolverTest {
         val addressToString = mutableMapOf<Long, String>()
         val linkToPath = mutableMapOf<String, String>()
 
-        context(arena: NativeArena) override fun readStringFromProcess(
+        context(arena: NativeArena)
+        override fun readStringFromProcess(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
@@ -59,7 +61,8 @@ class SyscallPathResolverTest {
             return addressToString[remoteAddr]
         }
 
-        context(arena: NativeArena) override fun resolveLink(
+        context(arena: NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? {
@@ -95,13 +98,15 @@ class SyscallPathResolverTest {
     @Test
     fun `directory lookup cancellation remains cancellation`() {
         val reader = object : ProfilerMemoryReader {
-            context(arena: NativeArena) override fun readStringFromProcess(
+            context(arena: NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
             ): String? = "relative"
 
-            context(arena: NativeArena) override fun resolveLink(
+            context(arena: NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = throw java.util.concurrent.CancellationException("cancel directory lookup")
@@ -148,7 +153,8 @@ class SyscallPathResolverTest {
     fun `Yama denial keeps its cause and does not prevent reading the next operand`() {
         val denied = ContainmentViolationException("Yama EPERM reading tracee memory")
         val reader = object : ProfilerMemoryReader {
-            context(arena: NativeArena) override fun readStringFromProcess(
+            context(arena: NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -210,7 +216,8 @@ class SyscallPathResolverTest {
     @Test
     fun `reader truncation is typed before normalization and is not a resolved prefix`() {
         val reader = object : ProfilerMemoryReader {
-            context(arena: NativeArena) override fun readPathString(
+            context(arena: NativeArena)
+            override fun readPathString(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -346,7 +353,8 @@ class SyscallPathResolverTest {
     }
 
     private val stubMemoryReader = object : ProfilerMemoryReader {
-        context(arena: NativeArena) override fun readStringFromProcess(
+        context(arena: NativeArena)
+        override fun readStringFromProcess(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
@@ -357,7 +365,8 @@ class SyscallPathResolverTest {
             return null
         }
 
-        context(arena: NativeArena) override fun resolveLink(
+        context(arena: NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? {
@@ -372,7 +381,8 @@ class SyscallPathResolverTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val reader = object : ProfilerMemoryReader {
-                    context(arena: NativeArena) override fun readStringFromProcess(
+                    context(arena: NativeArena)
+                    override fun readStringFromProcess(
                         tid: Tid,
                         remoteAddr: Long,
                         maxLen: Int,
@@ -380,7 +390,8 @@ class SyscallPathResolverTest {
                         throw ContainmentViolationException("Permission denied reading memory from TID ${tid.value}")
                     }
 
-                    context(arena: NativeArena) override fun resolveLink(
+                    context(arena: NativeArena)
+                    override fun resolveLink(
                         tid: Tid,
                         link: String,
                     ): String? = null

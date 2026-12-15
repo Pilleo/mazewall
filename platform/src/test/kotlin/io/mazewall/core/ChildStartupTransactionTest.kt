@@ -298,4 +298,70 @@ class ChildStartupTransactionTest {
         assertFalse(launcher.mockProcess.isAlive)
         assertTrue(launcher.shutdownHooks.isEmpty())
     }
+
+    @Test
+    fun `beforeClose closing endpoint retires socket before destroyForcibly and skips duplicate deletion`() {
+        val calls = mutableListOf<String>()
+        val process = object : MockProcess(123, "READY\n") {
+            override fun destroyForcibly(): Process {
+                calls.add("destroy")
+                return super.destroyForcibly()
+            }
+        }
+        val launcher = object : MockProcessLauncher(process) {
+            override fun deleteIfExists(path: Path): Boolean {
+                calls.add(path.fileName.toString())
+                return true
+            }
+        }
+        val startup = ChildStartupTransaction(launcher, "test-", "child.sock")
+        startup.start(JvmChildSpec("test.Main"))
+        startup.startOutputPump("READY", {}, "test-early-endpoint-pump")
+        startup.registerShutdownHook { startup.endpoint.close() }
+        startup.awaitReady(1)
+        val owner = startup.commit()
+
+        owner.shutdownHook.run()
+        owner.close()
+
+        assertFalse(process.isAlive)
+        assertEquals(listOf("child.sock", "mock-dir", "destroy"), calls)
+    }
+
+    @Test
+    fun `failed early endpoint close is retried in ChildProcessResources close`() {
+        val calls = mutableListOf<String>()
+        var failFirstSocketDelete = true
+        val cleanupFailure = java.io.IOException("early unlink failed")
+        val process = object : MockProcess(123, "READY\n") {
+            override fun destroyForcibly(): Process {
+                calls.add("destroy")
+                return super.destroyForcibly()
+            }
+        }
+        val launcher = object : MockProcessLauncher(process) {
+            override fun deleteIfExists(path: Path): Boolean {
+                val name = path.fileName.toString()
+                calls.add(name)
+                if (name == "child.sock" && failFirstSocketDelete) {
+                    failFirstSocketDelete = false
+                    throw cleanupFailure
+                }
+                return true
+            }
+        }
+        val startup = ChildStartupTransaction(launcher, "test-", "child.sock")
+        startup.start(JvmChildSpec("test.Main"))
+        startup.startOutputPump("READY", {}, "test-retry-endpoint-pump")
+        startup.registerShutdownHook { startup.endpoint.close() }
+        startup.awaitReady(1)
+        val owner = startup.commit()
+
+        val thrown = assertThrows(java.io.IOException::class.java) { owner.shutdownHook.run() }
+        assertSame(cleanupFailure, thrown)
+        owner.close()
+
+        assertFalse(process.isAlive)
+        assertEquals(listOf("child.sock", "mock-dir", "destroy", "child.sock", "mock-dir"), calls)
+    }
 }

@@ -25,7 +25,8 @@ import java.lang.foreign.ValueLayout
  * High-level interface for publishing domain events to the parent JVM.
  */
 internal interface TraceEventPublisher {
-    context(arena: Arena) fun sendTraceEvent(
+    context(arena: Arena)
+    fun sendTraceEvent(
         socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
         event: SyscallEvent<SyscallEventState.Resolved>,
     )
@@ -39,7 +40,8 @@ internal interface SeccompResponder {
      * Sends a SECCOMP_USER_NOTIF_FLAG_CONTINUE response to the kernel for a successful handshake.
      * Enforced at compile-time to only work with sessions in the Success state.
      */
-    context(arena: Arena) fun sendSeccompContinue(
+    context(arena: Arena)
+    fun sendSeccompContinue(
         session: HandshakeSession.Success,
         resp: MemorySegment,
     ): SeccompReplyResult
@@ -48,7 +50,8 @@ internal interface SeccompResponder {
      * Sends an error response (or generic failure) to the kernel for a failed handshake.
      * Enforced at compile-time to only work with sessions in the Failed state.
      */
-    context(arena: Arena) fun sendSeccompError(
+    context(arena: Arena)
+    fun sendSeccompError(
         session: HandshakeSession.Failed,
         resp: MemorySegment,
         errorNr: Int,
@@ -169,7 +172,8 @@ internal class NativeProfilerTransport(
 
     override val raw: RawSyscallOperations get() = engine.raw
 
-    context(arena: Arena) override fun sendTraceEvent(
+    context(arena: Arena)
+    override fun sendTraceEvent(
         socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
         event: SyscallEvent<SyscallEventState.Resolved>,
     ) {
@@ -186,7 +190,8 @@ internal class NativeProfilerTransport(
         ).getOrThrow("sendTraceEvent")
     }
 
-    context(arena: Arena) override fun sendSeccompContinue(
+    context(arena: Arena)
+    override fun sendSeccompContinue(
         session: HandshakeSession.Success,
         resp: MemorySegment,
     ): SeccompReplyResult {
@@ -197,7 +202,8 @@ internal class NativeProfilerTransport(
         return sendReply(session.listenerFd, resp)
     }
 
-    context(arena: Arena) override fun sendSeccompError(
+    context(arena: Arena)
+    override fun sendSeccompError(
         session: HandshakeSession.Failed,
         resp: MemorySegment,
         errorNr: Int,

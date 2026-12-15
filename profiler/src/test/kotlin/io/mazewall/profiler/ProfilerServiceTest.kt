@@ -20,6 +20,7 @@ import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerDaemonManager
+import io.mazewall.profiler.internal.ProfilerRetentionLimits
 import io.mazewall.profiler.internal.ProfilerSocket
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
@@ -41,9 +42,12 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -64,7 +68,7 @@ class ProfilerServiceTest {
                         PathResolution.NotApplicable,
                         ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "native memory errno=$errno"),
                     )
-                    session.logs += TraceEvent.fromSyscallEvent(event)
+                    session.recordLog(TraceEvent.fromSyscallEvent(event))
                 }
                 session.close()
                 val result = session.result(Unit)
@@ -323,6 +327,211 @@ class ProfilerServiceTest {
                     first.shutdown()
                     second.shutdown()
                 }
+            }
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    fun `caller interruption cancels blocked worker, restores interrupt, and leaves no survivors`() {
+        StreamInstaller().use { stream ->
+            val service = ProfilerService(runtime(stream))
+            val started = CountDownLatch(1)
+            val workerInterrupted = CountDownLatch(1)
+            val workerRef = AtomicReference<Thread>()
+            val callerFailure = AtomicReference<Throwable>()
+            val callerInterruptPreserved = AtomicBoolean(false)
+
+            val caller = Thread {
+                try {
+                    service.profile(
+                        limits = ProfilerExecutionLimits(workerTimeoutMillis = 10_000, workerGraceMillis = 2_000),
+                    ) {
+                        workerRef.set(Thread.currentThread())
+                        started.countDown()
+                        try {
+                            CountDownLatch(1).await()
+                        } catch (interrupted: InterruptedException) {
+                            workerInterrupted.countDown()
+                            throw interrupted
+                        }
+                    }
+                } catch (expected: Throwable) {
+                    callerInterruptPreserved.set(Thread.currentThread().isInterrupted)
+                    callerFailure.set(expected)
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            caller.interrupt()
+            caller.join(5_000)
+            assertFalse(caller.isAlive, "Caller thread must return promptly after interruption")
+            assertIs<InterruptedException>(callerFailure.get())
+            assertTrue(callerInterruptPreserved.get(), "Caller interrupt flag must be restored before propagating")
+            assertTrue(workerInterrupted.await(5, TimeUnit.SECONDS), "Worker must receive cancellation interrupt")
+            val worker = workerRef.get()!!
+            worker.join(5_000)
+            assertFalse(worker.isAlive, "Cancelled worker must terminate within grace period")
+            assertTrue(service.survivingWorkers().isEmpty(), "Terminated worker must not remain tracked as a survivor")
+            service.shutdown()
+            assertEquals(SeccompCleanupOutcome.Complete, service.cleanupOutcome)
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    fun `caller interruption preserves primary exception when session cleanup fails and still retires worker`() {
+        StreamInstaller().use { stream ->
+            val actual = LinuxNative.snapshot()
+            val native = object : NativeEngine by actual {
+                override val fileSystem = object : NativeFileSystem by actual.fileSystem {
+                    override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        actual.fileSystem.close(fd).getOrThrow("close interrupted fixture")
+                        return LinuxNative.SyscallResult.Error(13, -1L)
+                    }
+                }
+            }
+            val service = ProfilerService(runtime(stream).copy(native = native))
+            val started = CountDownLatch(1)
+            val workerInterrupted = CountDownLatch(1)
+            val callerFailure = AtomicReference<Throwable>()
+            val callerInterruptPreserved = AtomicBoolean(false)
+
+            val caller = Thread {
+                try {
+                    service.profile(
+                        limits = ProfilerExecutionLimits(workerTimeoutMillis = 10_000, workerGraceMillis = 2_000),
+                    ) {
+                        started.countDown()
+                        try {
+                            CountDownLatch(1).await()
+                        } catch (interrupted: InterruptedException) {
+                            workerInterrupted.countDown()
+                            throw interrupted
+                        }
+                    }
+                } catch (expected: Throwable) {
+                    callerInterruptPreserved.set(Thread.currentThread().isInterrupted)
+                    callerFailure.set(expected)
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            caller.interrupt()
+            caller.join(5_000)
+            assertFalse(caller.isAlive)
+            val failure = assertIs<InterruptedException>(callerFailure.get())
+            assertTrue(callerInterruptPreserved.get())
+            assertTrue(workerInterrupted.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                failure.suppressedExceptions.any { suppressed ->
+                    suppressed.message?.contains("errno=13") == true ||
+                        suppressed.message?.contains("cleanup was incomplete") == true
+                },
+                "Cleanup failure must be attached as suppressed on primary InterruptedException: ${failure.suppressedExceptions.toList()}",
+            )
+            assertTrue(service.survivingWorkers().isEmpty())
+            assertFailsWith<IllegalStateException> { service.shutdown() }
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    fun `interrupt-resistant worker is bounded by grace timeout, tracked as survivor, and pruned after exit`() {
+        StreamInstaller().use { stream ->
+            val service = ProfilerService(runtime(stream))
+            val started = CountDownLatch(1)
+            val release = AtomicBoolean(false)
+            val releaseLatch = CountDownLatch(1)
+            val workerRef = AtomicReference<Thread>()
+            val callerFailure = AtomicReference<Throwable>()
+            val callerInterruptPreserved = AtomicBoolean(false)
+
+            val caller = Thread {
+                try {
+                    service.profile(
+                        limits = ProfilerExecutionLimits(workerTimeoutMillis = 10_000, workerGraceMillis = 50),
+                    ) {
+                        workerRef.set(Thread.currentThread())
+                        started.countDown()
+                        while (!release.get()) {
+                            try {
+                                releaseLatch.await()
+                            } catch (_: InterruptedException) {
+                                // Deliberately resist interruption until test release.
+                            }
+                        }
+                    }
+                } catch (expected: Throwable) {
+                    callerInterruptPreserved.set(Thread.currentThread().isInterrupted)
+                    callerFailure.set(expected)
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            val worker = try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                caller.interrupt()
+                caller.join(5_000)
+                assertFalse(caller.isAlive, "profile() must return after bounded grace wait even when worker ignores interrupts")
+                val failure = assertIs<InterruptedException>(callerFailure.get())
+                assertTrue(callerInterruptPreserved.get())
+                assertTrue(
+                    failure.suppressedExceptions.any { it.message?.contains("remained alive after 50ms grace") == true },
+                    "Grace expiration survivor notice must be attached as suppressed",
+                )
+                val tracked = workerRef.get()!!
+                assertEquals(setOf(tracked), service.survivingWorkers())
+                assertFailsWith<IllegalStateException> { service.shutdown() }
+                assertIs<SeccompCleanupOutcome.Incomplete>(service.cleanupOutcome)
+                tracked
+            } finally {
+                release.set(true)
+                releaseLatch.countDown()
+            }
+
+            worker.join(5_000)
+            assertFalse(worker.isAlive)
+            assertTrue(service.survivingWorkers().isEmpty())
+            service.shutdown()
+            assertEquals(SeccompCleanupOutcome.Complete, service.cleanupOutcome)
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    fun `session enforces retention limits end-to-end and marks dropped events incomplete`() {
+        StreamInstaller().use { stream ->
+            val session = ProfilerService(
+                runtime(stream).copy(retentionLimits = ProfilerRetentionLimits(maxRetainedEvents = 2)),
+            ).openSession(captureStackTraces = true)
+            val delegate = Executors.newSingleThreadExecutor()
+            try {
+                val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
+                session.installOnCurrentThread()
+                repeat(4) { idx -> stream.emit("/tmp/session-bounded-$idx") }
+                session.close()
+
+                val snapshot = wrapper.recentLogs
+                assertEquals(2, snapshot.size)
+                snapshot.clear()
+                assertEquals(2, session.logs.size, "Clearing wrapper.recentLogs must not mutate retained session evidence")
+
+                val result = session.result(Unit)
+                assertEquals(2, result.observations.size)
+                assertTrue(result.coverage.droppedEvents >= 2, "Dropped events from session cap must be accounted in coverage")
+                assertFalse(result.coverage.complete, "Dropped retained observations must prevent complete coverage")
+            } finally {
+                delegate.shutdownNow()
+                session.close()
             }
         }
     }

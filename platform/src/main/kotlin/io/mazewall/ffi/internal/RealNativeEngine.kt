@@ -657,6 +657,24 @@ internal object RealNativeProcess : NativeProcess {
             ),
             Linker.Option.captureCallState("errno"),
         )
+    private val KILL: MethodHandle =
+        RealNativeHelper.downcall(
+            "kill",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val GETPGID: MethodHandle =
+        RealNativeHelper.downcall(
+            "getpgid",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val GETPGRP: MethodHandle =
+        RealNativeHelper.downcall(
+            "getpgrp",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT),
+            Linker.Option.captureCallState("errno"),
+        )
 
     override fun gettid(): io.mazewall.platform.lifecycle.Tid {
         return SyscallInvoker.gettid(GETTID)
@@ -736,6 +754,21 @@ internal object RealNativeProcess : NativeProcess {
         NativeTransfer.bytes(addr, Long.SIZE_BYTES.toLong(), writable = true)
         val handle = ARCH_PRCTL_ADDR ?: return LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
         return SyscallInvoker.archPrctlAddr(handle, code, addr.native)
+    }
+
+    override fun kill(
+        pidOrNegPgid: Int,
+        signal: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        return intCall { captured -> KILL.invokeExact(captured, pidOrNegPgid, signal) as Int }
+    }
+
+    override fun getpgid(pid: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        return intCall { captured -> GETPGID.invokeExact(captured, pid) as Int }
+    }
+
+    override fun getpgrp(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        return intCall { captured -> GETPGRP.invokeExact(captured) as Int }
     }
 
     /** A malformed optional libc binding is represented as the kernel's unsupported-operation result. */
@@ -865,7 +898,8 @@ internal object RealNativeMemory : NativeMemory {
         return SyscallInvoker.write(WRITE, fd.value, buf.native, count)
     }
 
-    context(arena: NativeArena) override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
+    context(arena: NativeArena)
+    override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
 }
 
 internal object RealNativeHelper {

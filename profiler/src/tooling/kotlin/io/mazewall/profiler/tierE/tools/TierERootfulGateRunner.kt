@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -45,7 +46,7 @@ public object TierERootfulGateRunner {
         "./gradlew",
         ":profiler:test",
         ":profiler:integrationTest",
-        ":profiler:integrationTestFreshJvm",
+        ":profiler:freshJvmTest",
         "-Dtier.e.agent=/workspace/profiler/native/build/libmazewall_stack_agent.so",
         "-Dtier.e.workloadClasspath=/workspace/profiler/native/build/agent-test-classes",
         "--no-daemon",
@@ -111,7 +112,7 @@ public object TierERootfulGateRunner {
         expectedImageId: String? = null,
     ) {
         require(endpoint.resolvedUri?.startsWith("unix://") == true) { "Tier E rootful gate requires a local engine" }
-        require(cpuSet == null || cpuSet.matches(Regex("[0-9]+,[0-9]+")) && cpuSet.split(',').distinct().size == 2) {
+        require(cpuSet == null || (cpuSet.matches(Regex("[0-9]+,[0-9]+")) && cpuSet.split(',').distinct().size == 2)) {
             "Rootful gate requires distinct CPU IDs"
         }
         cpuSet?.let { TierEAllowedCpuVerifier.requireAvailable(it) }
@@ -141,7 +142,7 @@ public object TierERootfulGateRunner {
         val containerSha = MessageDigest
             .getInstance("SHA-256")
             .digest(Files.readAllBytes(containerfile))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
         val label = runContainerCommand(
             endpoint.command(
                 "image",
@@ -160,18 +161,20 @@ public object TierERootfulGateRunner {
             expectedImageId,
         )
         if (selection.rebuild) {
-            docker(
-                "build",
-                "--label",
-                "io.mazewall.containerfile.sha256=$containerSha",
-                "-t",
-                image,
-                "-f",
-                containerfile.toString(),
-                repository.toString(),
-                timeout = Duration.ofMinutes(15),
-                log = artifacts.resolve("image-build.log"),
-            )
+            withMinimalContainerfileContext(containerfile) { stagedContainerfile, buildContext ->
+                docker(
+                    "build",
+                    "--label",
+                    "io.mazewall.containerfile.sha256=$containerSha",
+                    "-t",
+                    image,
+                    "-f",
+                    stagedContainerfile.toString(),
+                    buildContext.toString(),
+                    timeout = Duration.ofMinutes(15),
+                    log = artifacts.resolve("image-build.log"),
+                )
+            }
         }
         val sourceState = TierESourceFingerprint.read(repository, null)
         val sourceBefore = sourceState.getValue("source_digest").jsonPrimitive.content
@@ -216,7 +219,7 @@ public object TierERootfulGateRunner {
         val key = MessageDigest
             .getInstance("SHA-256")
             .digest(Files.readAllBytes(wrapper) + Files.readAllBytes(containerfile))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
             .take(12)
         val uid = Files.getAttribute(repository, "unix:uid") as Int
         val cache = "mazewall-tier-e-rootful-gradle-jdk25-$uid-$key"
@@ -399,19 +402,27 @@ public object TierERootfulGateRunner {
                     timeout = Duration.ofMinutes(25),
                     log = artifacts.resolve("profiler-tests.log"),
                 )
-                docker("exec", owner.runner, "cp", "-a", "profiler/build/test-results/integrationTestFreshJvm", "/artifacts/")
+                docker("exec", owner.runner, "cp", "-a", "profiler/build/test-results/freshJvmTest", "/artifacts/")
                 if (expectedImageId != null) {
                     check(docker("image", "inspect", image, "--format", "{{.Id}}") == expectedImageId) {
                         "Pinned rootful image tag changed during aggregate gate"
                     }
                 }
-            } catch (error: Throwable) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                error: Throwable,
+            ) {
+                // Container/volume owner rollback must preserve any Throwable, including Error.
                 primary = error
                 Files.writeString(artifacts.resolve("benchmark-gate-status.txt"), "FAILED\n")
             } finally {
                 try {
                     owner.finish(primary == null)
-                } catch (cleanup: Throwable) {
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    cleanup: Throwable,
+                ) {
+                    // Merge container retirement/recovery Throwable without losing primary failure.
                     primary = CleanupFailures.merge(primary, cleanup)
                 }
             }

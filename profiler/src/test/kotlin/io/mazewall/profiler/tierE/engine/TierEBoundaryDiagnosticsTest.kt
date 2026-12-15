@@ -874,7 +874,7 @@ class TierEBoundaryDiagnosticsTest {
             if (a1.asLong == 0L) {
                 val attr = (a2 as io.mazewall.platform.syscall.NativeArg.MemoryArg).value.native
                 mapSizes += attr.get(java.lang.foreign.ValueLayout.JAVA_INT, 8)
-                if (mapSizes.size == 1 || !failSecondMap && mapSizes.size == 2) {
+                if (mapSizes.size == 1 || (!failSecondMap && mapSizes.size == 2)) {
                     return io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                         val result = io.mazewall.platform.native.LinuxNative.fileSystem
                             .open(

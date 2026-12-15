@@ -262,7 +262,7 @@ class ConfinedHelperRuntimeDrainTest {
                             throw it
                         }
                     }
-                    if (injectOwnedCloseError.compareAndSet(true, false) || supportTarget && injectSupportCloseError.compareAndSet(true, false)) {
+                    if (injectOwnedCloseError.compareAndSet(true, false) || (supportTarget && injectSupportCloseError.compareAndSet(true, false))) {
                         check(actual is LinuxNative.SyscallResult.Success)
                         return LinuxNative.SyscallResult.Error(5, -1L)
                     }
@@ -1920,7 +1920,8 @@ class ConfinedHelperRuntimeDrainTest {
                                             val actual = LiveListenerHandler(received, replies, native, liveAdmission)
                                             val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
                                             val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {
-                                                context(scope: NativeArena) override fun beginNotification(
+                                                context(scope: NativeArena)
+                                                override fun beginNotification(
                                                     notif: ManagedSegment,
                                                     resp: ManagedSegment,
                                                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

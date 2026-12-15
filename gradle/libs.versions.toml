@@ -1,31 +1,24 @@
 [versions]
 kotlin = "2.4.21"
-kotlinxDatetime = "0.7.1"
-kotlinxSerializationJSON = "1.9.0"
-kotlinxCoroutines = "1.10.2"
+kotlinxSerializationJSON = "1.13.0"
+kotlinxCoroutines = "1.11.0"
 detekt = "2.0.0-alpha.3"
-ktlint = "14.2.0"
-spotbugs = "6.5.5"
-spotbugsCore = "4.10.5"
-dependencyCheck = "13.0.0"
+ktlint = "15.0.1"
 pitest = "1.19.0"
-pitest-kotlin = "1.1.2"
+pitestJunit5Plugin = "1.2.3"
 jacoco = "0.8.16"
-junit = "5.10.2"
-archunit = "1.3.0"
-jackson = "2.17.1"
-kotest = "5.8.1"
-plantuml = "2.4.1"
-plantumlCore = "1.2023.13"
-kotlinpoet = "2.2.0"
-ktlintEngine = "1.7.0"
-findsecbugs = "1.14.0"
-slf4j = "2.0.13"
-junitPlatform = "1.10.2"
-springBoot = "3.4.0"
-springKotlin = "2.4.0"
+junit = "5.14.5"
+archunit = "1.5.1"
+kotest = "5.9.1"
+kotlinpoet = "2.4.0"
+ktlintEngine = "2.0.0"
+slf4j = "2.0.20"
+junitPlatform = "1.14.5"
+# Pinned to 3.5.6: 3.5.7+ SpringBootPropertySource breaks binary compatibility with intentional vulnerableLog4j 2.14.1
+springBoot = "3.5.6"
+springBoot4 = "4.1.1"
 langchain4j = "0.33.0"
-h2 = "2.2.224"
+h2 = "2.4.240"
 vulnerableLog4j = "2.14.1"
 vulnerableXstream = "1.4.17"
 
@@ -37,28 +30,25 @@ detekt-core = { module = "dev.detekt:detekt-core", version.ref = "detekt" }
 detekt-tooling = { module = "dev.detekt:detekt-tooling", version.ref = "detekt" }
 detekt-analysis-api-standalone = { module = "dev.detekt:detekt-kotlin-analysis-api-standalone", version.ref = "detekt" }
 ktlint-gradle-plugin = { module = "org.jlleitschuh.gradle:ktlint-gradle", version.ref = "ktlint" }
-spotbugs-gradle-plugin = { module = "com.github.spotbugs.snom:spotbugs-gradle-plugin", version.ref = "spotbugs" }
-kotlinxDatetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinxDatetime" }
 kotlinxSerialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJSON" }
 kotlinxCoroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
-findsecbugs = { module = "com.h3xstream.findsecbugs:findsecbugs-plugin", version.ref = "findsecbugs" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
-jackson-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson" }
 kotest-assertions = { module = "io.kotest:kotest-assertions-core-jvm", version.ref = "kotest" }
 kotest-property = { module = "io.kotest:kotest-property-jvm", version.ref = "kotest" }
 kotest-runner = { module = "io.kotest:kotest-runner-junit5", version.ref = "kotest" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
-plantuml-core = { module = "net.sourceforge.plantuml:plantuml", version.ref = "plantumlCore" }
 kotlinpoet = { module = "com.squareup:kotlinpoet", version.ref = "kotlinpoet" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junitPlatform" }
+pitest-gradle-plugin = { module = "info.solidsoft.gradle.pitest:gradle-pitest-plugin", version.ref = "pitest" }
 langchain4j = { module = "dev.langchain4j:langchain4j", version.ref = "langchain4j" }
 langchain4j-core = { module = "dev.langchain4j:langchain4j-core", version.ref = "langchain4j" }
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
+spring-boot4-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot4" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
 vulnerable-log4j-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "vulnerableLog4j" }
 vulnerable-log4j-core = { module = "org.apache.logging.log4j:log4j-core", version.ref = "vulnerableLog4j" }
@@ -66,18 +56,10 @@ vulnerable-log4j-jul = { module = "org.apache.logging.log4j:log4j-jul", version.
 vulnerable-log4j-slf4j = { module = "org.apache.logging.log4j:log4j-slf4j-impl", version.ref = "vulnerableLog4j" }
 vulnerable-xstream = { module = "com.thoughtworks.xstream:xstream", version.ref = "vulnerableXstream" }
 
-[bundles]
-kotlinxEcosystem = ["kotlinxDatetime", "kotlinxSerialization", "kotlinxCoroutines"]
-testing = ["junit-jupiter-api", "junit-jupiter-params"]
-
 [plugins]
 kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinPluginSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
-spotbugs = { id = "com.github.spotbugs", version.ref = "spotbugs" }
-dependencyCheck = { id = "org.owasp.dependencycheck", version.ref = "dependencyCheck" }
-pitest = { id = "info.solidsoft.pitest", version.ref = "pitest" }
-plantuml = { id = "io.gitlab.plunts.plantuml", version.ref = "plantuml" }
-kotlinPluginSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "springKotlin" }
+kotlinPluginSpring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
 springBoot = { id = "org.springframework.boot", version.ref = "springBoot" }

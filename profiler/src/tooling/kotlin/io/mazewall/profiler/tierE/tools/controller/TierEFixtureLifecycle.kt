@@ -33,9 +33,12 @@ public class TierEFixtureLifecycle(
         try {
             controller = start()
             exercise(controller)
-        } catch (failure: Throwable) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            // Lifecycle boundary must settle and reclaim containers on any Throwable, including Error.
             primary = failure
-            throw failure
         } finally {
             var interrupted = Thread.interrupted()
             val failures = mutableListOf<Throwable>()
@@ -44,8 +47,14 @@ public class TierEFixtureLifecycle(
                 interrupted = Thread.interrupted() || interrupted
                 try {
                     block()
-                } catch (failure: Throwable) {
-                    if (failure is InterruptedException) interrupted = true
+                } catch (failure: InterruptedException) {
+                    interrupted = true
+                    failures += failure
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    failure: Throwable,
+                ) {
+                    // Preserve every cleanup Throwable without skipping subsequent lifecycle stages.
                     failures += failure
                 }
             }
@@ -69,8 +78,9 @@ public class TierEFixtureLifecycle(
             } else if (failures.isNotEmpty()) {
                 val first = failures.first()
                 failures.drop(1).forEach(first::addSuppressed)
-                throw first
+                primary = first
             }
         }
+        primary?.let { throw it }
     }
 }

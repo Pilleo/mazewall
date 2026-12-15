@@ -8,7 +8,7 @@ and require the MazeWall JAR paths to match the supplied repository/version.
 The matrix and standalone Preview build share the [artifact verifier](preview/verify-packaged-artifacts.gradle).
 Each fixture declares the modules it expects on each classpath.
 
-The default consumer compiler is **stable Kotlin 2.4.20**. The producer pins its
+The default consumer compiler is **stable Kotlin 2.4.21**. The producer pins its
 compiler separately. No metadata or prerelease skip flags are used.
 `consumerKotlinVersion` accepts only a pinned stable release. `consumerJdk`
 selects the compilation and execution toolchain, including diagnostic javac.
@@ -71,7 +71,7 @@ Set `-PverificationLock=/absolute/path` for an existing shared fleet; staging an
 acceptance must use the same override. Do not externally wrap `consumerCheck`
 in that same lock because it owns the matrix lease internally.
 
-The version probes resolve upstream Koog **1.3.0** and Boot **4.1.1**, both alone
+The version probes resolve upstream Boot **4.1.1**, both alone
 and with the staged candidate. They log selected versions, including serialization
 and compiler-library differences. Graph resolution is not adapter compilation or
 framework runtime evidence.
@@ -93,7 +93,7 @@ locks once, then omit `--write-locks` for acceptance:
 ```bash
 flock "$lock" ./gradlew -p tests/consumers --console=plain \
   --no-configuration-cache --no-build-cache \
-  -PincludeDocSnippets=true -PconsumerKotlinVersion=2.4.20 \
+  -PincludeDocSnippets=true -PconsumerKotlinVersion=2.4.21 \
   -PconsumerRepository="$repository" -PconsumerVersion="$version" \
   -PconsumerJdk=22 :doc-snippets:clean :doc-snippets:consumerEnvironment :doc-snippets:run
 # Repeat with -PconsumerJdk=25 using the same reviewed locks.
@@ -127,16 +127,14 @@ For a new coordinate, first run the same command with `--write-locks`, review
 the generated locks, then run without that flag. The Profiler fixture declares
 only Profiler and compiles Java and Kotlin calls returning `Policy` and
 `Set<Syscall>`. The Java Enforcer fixture declares Profiler only for tests and
-checks both compile and runtime classpaths. Both checks require the staged
-Maven artifacts. They run without installing kernel filters.
+checks both compile and runtime classpaths. Both checks require the staged Maven artifacts (`consumerCheck` also runs `:profiler-api:check` and `:java-api:verifyProfilerTestScope` by default unless `-PincludeProfilerApi=false` is passed). They run without installing kernel filters.
 
 ## Recorded candidate and historical locks
 
 The checked-in candidate locks under
 `locks/0.1.0-candidate.39cd5ce0/kotlin-2.4.20/` correspond to committed producer
 revision `39cd5ce060a5310ec64b42de56873bb85ac6b6e6`. Both JDK rows passed with stable
-Kotlin 2.4.20. See the [compatibility manifest](../../docs/internals/reviews/integration-compatibility-manifest.md)
-for exact artifacts, commands and limitations.
+Kotlin 2.4.20 (historical compatibility manifest archived at `archive/pre-doc-prune`).
 
 The original `gradle.lockfile` files preserve the historical
 `0.1.0-baseline.ea0a8276`/prerelease-compiler baseline unchanged. New candidates and
@@ -170,19 +168,3 @@ The fixture checks that Enforcer keeps Profiler off its application runtime
 classpath and that Profiler exposes Enforcer and Platform on its own compile
 classpath. It also verifies live process lockdown and a file observation in
 the synchronous profiler.
-
-## Standalone `:lockdown` packaged consumer (`tests/consumers/lockdown/`)
-
-`tests/consumers/lockdown/` is an isolated external Gradle build with zero
-project dependencies, verifying staged `io.mazewall:mazewall-lockdown` across
-pure Java classpath, pure Java JPMS `--module-path`, and stable Kotlin:
-
-```bash
-./gradlew :lockdownConsumerCheck
-```
-
-It stages only `:lockdown` into a temporary file Maven repository, rejects any
-transitive dependencies outside `io.mazewall:mazewall-lockdown` and Kotlin
-stdlib, and executes live EPERM enforcement, non-Linux zero-warning failure,
-`--illegal-native-access=deny` failure (JDK 24+), and internal/JPMS encapsulation
-checks across JDK 22 and JDK 25.

@@ -201,7 +201,7 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAPackage("java.lang.foreign..")
-            .because("raw FFM access must be isolated to io.mazewall.ffi.. per architectural-map.md")
+            .because("raw FFM access must be isolated to io.mazewall.ffi.. per docs/architecture/overview.md")
             .check(allClasses)
     }
 
@@ -878,7 +878,8 @@ class ArchitectureTest {
             .and(object : DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("are not part of core orchestration classes") {
                 override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean {
                     val name = input.name
-                    return "SandboxDispatcher" !in name &&
+                    return (
+                        "SandboxDispatcher" !in name &&
                         "SupervisorDaemon" !in name &&
                         "JvmChildProcess" !in name &&
                         "SeccompDaemonEngine" !in name &&
@@ -892,8 +893,9 @@ class ArchitectureTest {
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
-                        name == "io.mazewall.enforcer.api.Mazewall" ||
-                            name.startsWith("io.mazewall.enforcer.api.Mazewall$")
+                        name == "io.mazewall.enforcer.api.Mazewall"
+                    ) ||
+                        name.startsWith("io.mazewall.enforcer.api.Mazewall$")
                 }
             })
             .should()
@@ -1262,6 +1264,10 @@ class ArchitectureTest {
             "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult" to setOf(
                 "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Opened",
                 "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Denied",
+            ),
+            "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict" to setOf(
+                "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict\$Deny",
+                "io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict\$AuthorizeRead",
             ),
             "io.mazewall.enforcer.internal.supervisor.FdInjectionResult" to setOf(
                 "io.mazewall.enforcer.internal.supervisor.FdInjectionResult\$Injected",

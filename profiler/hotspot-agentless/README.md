@@ -23,11 +23,11 @@ targets or the Go/Docker toolchains.
 
 The Gradle Go asset tasks are opt-in and only registered when
 `-PincludeHotSpotGoBuild=true` (or `INCLUDE_HOTSPOT_GO_BUILD=true`) is set.
-CI Go validation (`go-validation`) is likewise opt-in via repository variable
-`ENABLE_GO_VALIDATION=true` or manual `workflow_dispatch` (`enable_go_validation=true`).
+In `.github/workflows/ci.yml`, `make -C profiler/hotspot-agentless unit vuln` runs
+unconditionally in `core-quality` on Linux hosts after pre-pulling `gadget_builder`.
 
 ```bash
-# Go 1.26.11 and an explicitly configured rootful Docker builder are needed at build time.
+# Go 1.27.5 and an explicitly configured rootful Docker builder are needed at build time.
 DOCKER_HOST=unix:///var/run/docker.sock ./gradlew :profiler:buildHotSpotAssets -PincludeHotSpotGoBuild=true
 ./gradlew :profiler:verifyHotSpotAssets -PincludeHotSpotGoBuild=true
 ./gradlew :profiler:installHotSpotAssets -PincludeHotSpotGoBuild=true -PhotSpotAssetsDirectory=/absolute/new/assets-directory
@@ -59,8 +59,26 @@ This verifies the actual prepared-source identity and generated native hashes,
 stripped/static ELF layout and embedded Go provenance.
 Fault/diagnostic preparer variants have separate manifests and are not bundle inputs.
 
+### Linked-worktree VCS limits and contemporaneous build receipts
+
+Go's automatic VCS stamping requires a `.git` directory and ignores a linked worktree's
+regular `.git` file (stamping the ancestor checkout instead), so automatic VCS metadata
+in `buildinfo` must not be trusted as a source receipt. Canonical `Makefile` targets pass
+`-trimpath -buildvcs=false` to suppress VCS metadata cleanly; suppressing VCS stamps is
+distinct from recording source provenance. For future qualification builds, record a
+before/after source-input, worktree, toolchain, and output-binary SHA-256 receipt without
+rewriting historical receipts:
+
+```bash
+go run ./cmd/mw-collector-tools build-receipt \
+  --input go.mod --input go.sum --input cmd --input internal --input patches \
+  --output build/mw-hotspot-collector --receipt /absolute/new/build-receipt.json \
+  -- go build -modfile build/experiment.go.mod -trimpath -buildvcs=false -o build/mw-hotspot-collector ./cmd/mw-hotspot-collector
+# Pass --dry-run to record a non-executing requested_not_executed receipt to a new file.
+```
+
 The current source-preparation fingerprint is
-`7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`.
+`7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
 remains pending. Earlier receipts, including `c39ce3f7…`, do not qualify this revision.
 
@@ -238,11 +256,16 @@ USER_NOTIF and recorded-EBPF behavior remain unchanged.
 
 ## Verification
 
-`make unit` runs canonical race tests and local graph packaging/install controls.
-`make vuln` scans the prepared module graph with `govulncheck`; install the pinned
-tool with `go install golang.org/x/vuln/cmd/govulncheck@v1.9.0`. Findings or scanner
-errors fail the command. CI runs both commands when either Go module changes.
-The [experiment harness](../../experiments/hotspot-agentless/README.md) runs the
-upstream race/native finalization/live attribution controls against this engine.
+`make unit` runs `deps` (`prepare`), `overlay-unit` (all 22 modified dependency
+overlay packages under `-race`), and module unit tests. `make vuln` scans the
+prepared module graph with `govulncheck`; install a Go 1.27-compatible scanner
+with `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`. Findings or scanner
+errors fail `make vuln`. In `.github/workflows/ci.yml`, `core-quality` pre-pulls the pinned
+`gadget_builder` image, installs `govulncheck@v1.11.0`, and runs
+`make -C profiler/hotspot-agentless unit vuln` unconditionally. On a clean tree
+without cached `build/deps/`, `deps` (`prepare`) requires Docker at
+`unix:///var/run/docker.sock` with the pinned `gadget_builder` image pre-pulled.
+The [experiment harness](../../experiments/hotspot-agentless/README.md)
+remains a local verification harness (`make -C profiler/experiments/hotspot-agentless unit vuln`).
 Promotion does not broaden runtime, syscall, virtual-thread or loss guarantees.
 Release licensing/distribution and public API acceptance remain integration gates.

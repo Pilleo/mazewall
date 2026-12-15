@@ -125,8 +125,10 @@ class TraceeAuthorityProtocolTest {
                 assertEquals(effect, result)
                 assertEquals(
                     if (effect is SupervisorReplyEffect.AddFdAndReply ||
-                    effect is SupervisorReplyEffect.SecureExecAndReply &&
+                    (
+                        effect is SupervisorReplyEffect.SecureExecAndReply &&
                     effect.target is SupervisorDescriptorResult.Opened
+                    )
                     ) {
                         1
                     } else {

@@ -33,7 +33,8 @@ internal class SupervisorNotificationSession(
         check(!closed) { "Supervisor notification session is closed" }
         val capacity = admission.acquire(Tid(notification.pid))
             ?: return object : NotificationWork {
-                context(arena: NativeArena) override fun poll(): NotificationProgress = NotificationProgress.Ready({ replies.rejectOverload(SupervisorReplyContext(notification.id, response)) })
+                context(arena: NativeArena)
+                override fun poll(): NotificationProgress = NotificationProgress.Ready({ replies.rejectOverload(SupervisorReplyContext(notification.id, response)) })
             }
         var acquired: SupervisorRouteDispatcher? = null
         try {
@@ -46,7 +47,8 @@ internal class SupervisorNotificationSession(
             return object : NotificationWork {
                 private var retired = false
 
-                context(arena: NativeArena) override fun poll(): NotificationProgress = delegate.poll()
+                context(arena: NativeArena)
+                override fun poll(): NotificationProgress = delegate.poll()
 
                 override fun close() {
                     if (retired) return

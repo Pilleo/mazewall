@@ -1,88 +1,481 @@
 #!/usr/bin/env bash
-# Exercises the tracked hook through an actual commit in a disposable repository.
+# Run under the fleet verification.lock when used in a shared verification fleet.
+# Removing the full build gate or Gradle isolation must fail this real-Git regression.
+# Clearing Git-local context before audits must fail the alternate-index case.
 set -euo pipefail
 
-hook=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../hooks" && pwd -P)/pre-commit
-fixture=$(mktemp -d)
-trap 'rm -rf -- "$fixture"' EXIT
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+HOOK="$SCRIPT_DIR/../hooks/pre-commit"
+CONFINED_BUILD_LANE="$SCRIPT_DIR/../confined_build_lane.sh"
+# The test itself may be invoked from a hook. Never let that context reach fixtures.
+GIT_LOCAL_NAMES=$(git rev-parse --local-env-vars)
+for name in $GIT_LOCAL_NAMES; do
+  unset "$name"
+done
 
-export GIT_CONFIG_GLOBAL="$fixture/gitconfig" GIT_CONFIG_NOSYSTEM=1
-cat > "$GIT_CONFIG_GLOBAL" <<'CONFIG'
+FIXTURE=$(mktemp -d /tmp/mazewall-git-hook-environment.XXXXXX)
+cleanup() {
+  local status=$?
+  if (( status == 0 )); then
+    rm -rf -- "$FIXTURE"
+  else
+    echo "FAIL: disposable fixture retained at $FIXTURE" >&2
+  fi
+}
+trap cleanup EXIT
+
+# Per-command global identity/config; never write operator or real repo config.
+cat > "$FIXTURE/global.gitconfig" <<'CONFIG'
 [user]
     name = Hook Fixture
-    email = hook@example.invalid
+    email = hook-fixture@example.invalid
 [commit]
     gpgsign = false
+[core]
+    hooksPath = /dev/null
 CONFIG
-git init -q "$fixture/repo"
-cd "$fixture/repo"
-printf 'val safe = 1\n' > 'Safe File.kt'
-git add -- 'Safe File.kt'
-git -c core.hooksPath=/dev/null commit -qm baseline
+export GIT_CONFIG_GLOBAL="$FIXTURE/global.gitconfig"
+export GIT_CONFIG_NOSYSTEM=1
+export HOOK_ENV_SENTINEL=preserve-nonlocal-environment
 
-mkdir "$fixture/hooks"
-cp "$hook" "$fixture/hooks/pre-commit"
-cat > gradlew <<'GRADLE'
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+run_case() {
+  local label=$1 portal=$2 gradle_status=$3 audit=$4
+  local case_dir="$FIXTURE/$label" status
+  local default_index alternate_index=''
+  local -a commit_env=()
+  mkdir -p "$case_dir/hooks"
+  git init -q --initial-branch=main "$case_dir/original"
+  printf 'baseline\n' > "$case_dir/original/baseline.txt"
+  git -C "$case_dir/original" add baseline.txt
+  git -C "$case_dir/original" commit -q -m baseline
+  git -C "$case_dir/original" worktree add -q -b hook-task "$case_dir/worktree"
+  mkdir -p "$case_dir/worktree/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/worktree/scripts/"
+  git init -q --initial-branch=main "$case_dir/foreign"
+  printf 'foreign baseline\n' > "$case_dir/foreign/baseline.txt"
+  git -C "$case_dir/foreign" add baseline.txt
+  git -C "$case_dir/foreign" commit -q -m baseline
+
+  cp "$HOOK" "$case_dir/hooks/actual-pre-commit"
+  chmod +x "$case_dir/hooks/actual-pre-commit"
+  cat > "$case_dir/hooks/pre-commit" <<'WRAPPER'
 #!/usr/bin/env bash
-touch gradle-invoked
-exit 90
-GRADLE
-chmod +x gradlew
+set -euo pipefail
+snapshot() {
+  git rev-parse HEAD
+  git for-each-ref --format='%(refname) %(objectname)'
+  git ls-files --stage
+  sha256sum "$(git rev-parse --git-path index)"
+  git config --local --list
+  if [[ -n $ALTERNATE_INDEX ]]; then
+    test "$GIT_INDEX_FILE" = "$ALTERNATE_INDEX"
+    GIT_INDEX_FILE="$DEFAULT_INDEX" git ls-files --stage
+    sha256sum "$DEFAULT_INDEX"
+  fi
+}
+# These are genuinely exported by Git for a linked-worktree commit, not simulated.
+test -n "${GIT_DIR:-}" && test -n "${GIT_INDEX_FILE:-}"
+git rev-parse --local-env-vars > "$CASE_DIR/local-names"
+for name in $(cat "$CASE_DIR/local-names"); do
+  if [[ -v $name ]]; then printf '%s\n' "$name"; fi
+done > "$CASE_DIR/hook-exported-names"
+snapshot > "$CASE_DIR/before"
+set +e
+"$CASE_DIR/hooks/actual-pre-commit" > "$CASE_DIR/hook.log" 2>&1
+status=$?
+set -e
+printf '%s\n' "$status" > "$CASE_DIR/hook-status"
+snapshot > "$CASE_DIR/after"
+if ! diff -u "$CASE_DIR/before" "$CASE_DIR/after"; then
+  echo 'FAIL: Gradle foreign Git operations mutated original HEAD/refs/index/config' >&2
+  exit 92
+fi
+exit "$status"
+WRAPPER
+  chmod +x "$case_dir/hooks/pre-commit"
 
-commit() {
-    git -c core.hooksPath="$fixture/hooks" commit -qm "$1" > "$fixture/commit.log" 2>&1
+  cat > "$case_dir/worktree/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" > "$CASE_DIR/gradle-args"
+test "${HOOK_ENV_SENTINEL:-}" = preserve-nonlocal-environment
+# Capture names only, never operator environment values.
+for name in $(cat "$CASE_DIR/local-names"); do
+  if [[ -v $name ]]; then printf '%s\n' "$name"; fi
+done > "$CASE_DIR/gradle-local-names"
+# Deliberately use ordinary foreign-repo Git operations without sanitizing here.
+# An unfixed actual hook redirects these to the disposable original repository.
+git -C "$FOREIGN_REPO" config --local user.name 'Foreign Fixture'
+git -C "$FOREIGN_REPO" config --local user.email foreign-fixture@example.invalid
+printf 'foreign payload\n' > "$FOREIGN_REPO/foreign.txt"
+git -C "$FOREIGN_REPO" add foreign.txt
+git -C "$FOREIGN_REPO" -c core.hooksPath=/dev/null commit -q -m foreign-operation
+git -C "$FOREIGN_REPO" update-ref refs/fixture/foreign HEAD
+git -C "$FOREIGN_REPO" config --local core.bare true
+printf 'foreign operations completed\n' > "$CASE_DIR/foreign-done"
+if (( GRADLE_STATUS != 0 )); then echo 'fixture verification FAILED requested Gradle failure'; fi
+exit "$GRADLE_STATUS"
+GRADLE
+  chmod +x "$case_dir/worktree/gradlew"
+  if [[ $portal == included ]]; then
+    printf 'include(":portals:runtime")\n' > "$case_dir/worktree/settings.gradle.kts"
+  else
+    printf '// runtime intentionally excluded in fixture\n' > "$case_dir/worktree/settings.gradle.kts"
+  fi
+  if [[ $audit == reject ]]; then
+    printf 'val unsafe = sun.misc.Unsafe\n' > "$case_dir/worktree/Rejected.kt"
+  elif [[ $audit == alternate-reject ]]; then
+    printf 'val safe = 1\n' > "$case_dir/worktree/Rejected.kt"
+  else
+    printf 'val safe = 1\n' > "$case_dir/worktree/Safe.kt"
+  fi
+  git -C "$case_dir/worktree" add .
+  default_index=$(git -C "$case_dir/worktree" rev-parse --path-format=absolute --git-path index)
+  if [[ $audit == alternate-reject ]]; then
+    alternate_index="$case_dir/alternate.index"
+    cp "$default_index" "$alternate_index"
+    printf 'val unsafe = sun.misc.Unsafe\n' > "$case_dir/worktree/Rejected.kt"
+    GIT_INDEX_FILE="$alternate_index" git -C "$case_dir/worktree" add Rejected.kt
+    # Keep the worktree/default index safe; only the explicit index is forbidden.
+    printf 'val safe = 1\n' > "$case_dir/worktree/Rejected.kt"
+    [[ $(git -C "$case_dir/worktree" show :Rejected.kt) == 'val safe = 1' ]] || fail 'default index is not safe'
+    [[ $(GIT_INDEX_FILE="$alternate_index" git -C "$case_dir/worktree" show :Rejected.kt) == 'val unsafe = sun.misc.Unsafe' ]] || fail 'alternate index lacks forbidden staged content'
+    # Prime Git's cache-tree extension before the byte-preservation snapshot;
+    # otherwise commit itself writes this metadata before invoking pre-commit.
+    GIT_INDEX_FILE="$alternate_index" git -C "$case_dir/worktree" write-tree > /dev/null
+    sha256sum "$default_index" "$alternate_index" > "$case_dir/indexes-before-commit"
+    commit_env+=("GIT_INDEX_FILE=$alternate_index")
+  fi
+  git -C "$case_dir/worktree" rev-parse HEAD > "$case_dir/original-head"
+  export CASE_DIR="$case_dir" FOREIGN_REPO="$case_dir/foreign" GRADLE_STATUS="$gradle_status"
+  export DEFAULT_INDEX="$default_index" ALTERNATE_INDEX="$alternate_index"
+  set +e
+  env "${commit_env[@]}" git -C "$case_dir/worktree" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+  status=$?
+  set -e
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    cat "$case_dir/commit.log" >&2
+    fail "$label: original repository changed during hook"
+  fi
+  grep -qx GIT_DIR "$case_dir/hook-exported-names" || fail 'missing real Git worktree context'
+  grep -qx GIT_INDEX_FILE "$case_dir/hook-exported-names" || fail 'missing real Git index context'
+
+  if [[ $audit == reject || $audit == alternate-reject ]]; then
+    [[ $status == 1 && $(cat "$case_dir/hook-status") == 1 ]] || fail 'audit rejection did not abort commit'
+    grep -q 'ERROR: Security violation in Rejected.kt' "$case_dir/hook.log" || fail 'audit lost staged Git context'
+    [[ ! -e $case_dir/gradle-args ]] || fail 'Gradle ran despite audit rejection'
+    [[ $(git -C "$case_dir/worktree" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'audit rejection advanced original HEAD'
+    if [[ $audit == alternate-reject ]]; then
+      sha256sum "$default_index" "$alternate_index" > "$case_dir/indexes-after-commit"
+      diff -u "$case_dir/indexes-before-commit" "$case_dir/indexes-after-commit" || fail 'audit rejection changed default or alternate index'
+      echo "PASS: $label — explicit alternate-index audit rejects before Gradle; both indexes and original state intact"
+      return
+    fi
+    echo "PASS: $label — staged audit rejects before Gradle; original state intact"
+    return
+  fi
+
+  [[ -f $case_dir/foreign-done ]] || fail 'foreign operations did not complete'
+  [[ ! -s $case_dir/gradle-local-names ]] || fail 'Git-local variables reached Gradle'
+  [[ $(git --git-dir="$case_dir/foreign/.git" show HEAD:foreign.txt) == 'foreign payload' ]] || fail 'foreign commit missing'
+  [[ $(git --git-dir="$case_dir/foreign/.git" rev-parse refs/fixture/foreign) == "$(git --git-dir="$case_dir/foreign/.git" rev-parse HEAD)" ]] || fail 'foreign ref missing'
+  [[ $(git --git-dir="$case_dir/foreign/.git" config --local user.name) == 'Foreign Fixture' ]] || fail 'foreign identity not updated'
+  [[ $(git --git-dir="$case_dir/foreign/.git" config --local core.bare) == true ]] || fail 'foreign config not updated'
+  printf 'build\n' > "$case_dir/expected-args"
+  if [[ $portal != included ]]; then
+    grep -q 'GATE DEGRADED' "$case_dir/hook.log" || fail 'excluded portal gate was silent'
+  fi
+  printf '%s\n' --build-cache --configuration-cache >> "$case_dir/expected-args"
+  diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail 'gate argument selection changed'
+  if (( gradle_status == 0 )); then
+    [[ $status == 0 && $(cat "$case_dir/hook-status") == 0 ]] || fail 'successful gate aborted commit'
+    [[ $(git -C "$case_dir/worktree" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'original commit parent changed'
+    [[ $(git -C "$case_dir/worktree" status --porcelain) == '' ]] || fail 'original commit index not clean'
+  else
+    [[ $status == 1 && $(cat "$case_dir/hook-status") == 1 ]] || fail 'Gradle failure did not abort commit with existing hook status 1'
+    grep -q 'ERROR: Full Gradle build failed. Commit aborted.' "$case_dir/hook.log" || fail 'Gradle verification failure diagnostic missing'
+    [[ $(git -C "$case_dir/worktree" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed gate advanced original HEAD'
+  fi
+  echo "PASS: $label — real worktree exports isolated; foreign Git only; gate arguments/status preserved"
 }
 
-printf 'val safe = 2\n' > 'Safe File.kt'
-git add -- 'Safe File.kt'
-printf 'val forbidden = sun.misc.Unsafe\n' > 'Safe File.kt'
-commit 'safe staged source'
-test ! -e gradle-invoked
+run_audit_v2_cases() {
+  local case_dir="$FIXTURE/audit-v2"
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf 'val safe = 1\n' > "$case_dir/repo/Safe File.kt"
+  printf '// placeholder\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+touch gradle-invoked
+printf '%s\n' "$@" > gradle-args
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  git -C "$case_dir/repo" add -- 'Safe File.kt' settings.gradle.kts gradlew scripts/confined_build_lane.sh
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
 
-# An alternate index is the source of truth inside a commit hook.
-index=$(git rev-parse --path-format=absolute --git-path index)
-cp "$index" "$fixture/alternate-index"
-GIT_INDEX_FILE="$fixture/alternate-index" git add -- 'Safe File.kt'
-sha=$(git rev-parse HEAD)
-if GIT_INDEX_FILE="$fixture/alternate-index" commit 'forbidden alternate index'; then
-    echo 'Staged security violation accepted' >&2
-    exit 1
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+
+  local_commit() {
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "$1" > "$case_dir/commit.log" 2>&1
+  }
+
+  # Staged safe content passes audit and invokes full build even when unstaged worktree has forbidden pattern.
+  printf 'val safe = 2\n' > "$case_dir/repo/Safe File.kt"
+  git -C "$case_dir/repo" add -- 'Safe File.kt'
+  printf 'val forbidden = sun.misc.Unsafe\n' > "$case_dir/repo/Safe File.kt"
+  local_commit 'safe staged source with spaces'
+  test -e "$case_dir/repo/gradle-invoked"
+  rm -f "$case_dir/repo/gradle-invoked" "$case_dir/repo/gradle-args"
+  git -C "$case_dir/repo" checkout -- 'Safe File.kt'
+
+  # Rename with equal occurrence count is permitted (no net-new forbidden usage).
+  printf 'val existing = sun.misc.Unsafe\n' > "$case_dir/repo/Old Name.kt"
+  for i in {1..20}; do printf '// stable line %s\n' "$i"; done >> "$case_dir/repo/Old Name.kt"
+  git -C "$case_dir/repo" add -- 'Old Name.kt'
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm 'existing usage baseline'
+  git -C "$case_dir/repo" mv -- 'Old Name.kt' 'New Name.kt'
+  local_commit 'rename without new usage'
+  test -e "$case_dir/repo/gradle-invoked"
+  rm -f "$case_dir/repo/gradle-invoked" "$case_dir/repo/gradle-args"
+
+  # Rename non-source into .java adds net-new forbidden usage and aborts before Gradle.
+  printf 'val existing = sun.misc.Unsafe\n' > "$case_dir/repo/Notes.txt"
+  git -C "$case_dir/repo" add -- 'Notes.txt'
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm 'non-source baseline'
+  git -C "$case_dir/repo" mv -- 'Notes.txt' 'Notes.java'
+  if local_commit 'rename non-source into source'; then
+    fail 'Staged security violation accepted in a new source file'
+  fi
+  test ! -e "$case_dir/repo/gradle-invoked"
+  grep -Fq 'Security violation in Notes.java' "$case_dir/commit.log"
+  git -C "$case_dir/repo" mv -- 'Notes.java' 'Notes.txt'
+
+  # Rename with net-new occurrence aborts before Gradle with exact count diagnostic.
+  git -C "$case_dir/repo" mv -- 'New Name.kt' 'Other Name.kt'
+  printf 'val additional = sun.misc.Unsafe\n' >> "$case_dir/repo/Other Name.kt"
+  git -C "$case_dir/repo" add -- 'Other Name.kt'
+  if local_commit 'rename with new usage'; then
+    fail 'Staged security violation accepted during rename'
+  fi
+  test ! -e "$case_dir/repo/gradle-invoked"
+  grep -Fq 'Security violation in Other Name.kt' "$case_dir/commit.log"
+  grep -Fq 'Staged occurrences: 2, HEAD occurrences: 1' "$case_dir/commit.log"
+
+  echo "PASS: audit-v2 — spaces in filenames, renames, and net-new occurrence enforcement before Gradle"
+}
+
+run_fixture_identity_cases() {
+  local case_dir="$FIXTURE/fixture-identity" status
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf '// baseline\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+touch "$CASE_DIR/gradle-invoked"
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
+
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+  export CASE_DIR="$case_dir"
+
+  printf 'val safe = 1\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add -- Safe.kt
+
+  for bad_env in "GIT_AUTHOR_NAME=Tier E Fixture" "GIT_AUTHOR_EMAIL=tier-e-test@example.invalid" "GIT_COMMITTER_NAME=Test User"; do
+    rm -f "$case_dir/gradle-invoked"
+    set +e
+    env "$bad_env" git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "reject $bad_env" > "$case_dir/commit.log" 2>&1
+    status=$?
+    set -e
+    [[ $status == 1 ]] || fail "fixture identity guard allowed $bad_env"
+    [[ ! -e $case_dir/gradle-invoked ]] || fail "Gradle ran despite fixture identity ($bad_env)"
+    grep -Fq 'Refusing commit with test fixture Git identity' "$case_dir/commit.log" || fail "missing fixture identity diagnostic for $bad_env"
+  done
+
+  rm -f "$case_dir/gradle-invoked"
+  git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "allow normal identity" > "$case_dir/commit.log" 2>&1
+  [[ -e $case_dir/gradle-invoked ]] || fail "Hook Fixture identity was rejected by fixture identity guard"
+  echo "PASS: fixture-identity — Tier E Fixture / Test User rejected before Gradle; Hook Fixture permitted"
+}
+
+run_banned_path_cases() {
+  local case_dir="$FIXTURE/banned-paths" status
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf '// baseline\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+touch "$CASE_DIR/gradle-invoked"
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
+
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+  export CASE_DIR="$case_dir"
+
+  for bad_path in ".claude/session.json" ".codex/agents/sub.toml" "docs/internals/evidence/old.md" "presentation-output/slide.html"; do
+    mkdir -p "$case_dir/repo/$(dirname "$bad_path")"
+    printf 'banned\n' > "$case_dir/repo/$bad_path"
+    git -C "$case_dir/repo" add -- "$bad_path"
+    rm -f "$case_dir/gradle-invoked"
+    set +e
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "reject $bad_path" > "$case_dir/commit.log" 2>&1
+    status=$?
+    set -e
+    [[ $status == 1 ]] || fail "banned-path guard allowed $bad_path"
+    [[ ! -e $case_dir/gradle-invoked ]] || fail "Gradle ran despite banned path ($bad_path)"
+    grep -Fq 'Refusing commit with banned local/agent or retired artifact path' "$case_dir/commit.log" || fail "missing banned-path diagnostic for $bad_path"
+    git -C "$case_dir/repo" reset -q HEAD -- "$bad_path"
+  done
+
+  mkdir -p "$case_dir/repo/.codex/rules"
+  printf 'allow rule\n' > "$case_dir/repo/.codex/rules/jbcontext.rules"
+  git -C "$case_dir/repo" add -- .codex/rules/jbcontext.rules
+  rm -f "$case_dir/gradle-invoked"
+  git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "allow .codex/rules" > "$case_dir/commit.log" 2>&1
+  [[ -e $case_dir/gradle-invoked ]] || fail ".codex/rules/jbcontext.rules was rejected by banned-path guard"
+  echo "PASS: banned-paths — .claude/.codex-agents/evidence/presentation-output rejected; .codex/rules permitted"
+}
+
+run_confined_case() {
+  local label=$1 mode=$2 runner_status=$3
+  local case_dir="$FIXTURE/$label" status
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts" "$case_dir/repo/infra/dev" "$case_dir/repo/gradle/wrapper" "$case_dir/bin"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf 'baseline\n' > "$case_dir/repo/baseline.txt"
+  printf 'include(":enforcer")\ninclude(":portals:runtime")\n' > "$case_dir/repo/settings.gradle.kts"
+  printf 'distributionUrl=https://example.invalid/gradle.zip\n' > "$case_dir/repo/gradle/wrapper/gradle-wrapper.properties"
+  printf 'FROM scratch\n' > "$case_dir/repo/infra/dev/Containerfile"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" > "$CASE_DIR/gradle-args"
+mkdir -p enforcer/build/confined-lane
+printf 'fp-1\n' > enforcer/build/confined-lane/fingerprint.txt
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+
+  if [[ $mode == docker-skip ]]; then
+    mkdir -p "$case_dir/repo/enforcer/build/confined-lane"
+    printf 'fp-1\n' > "$case_dir/repo/enforcer/build/confined-lane/last-success.txt"
+  fi
+
+  if [[ $mode == docker || $mode == docker-skip ]]; then
+    local csha
+    csha=$(sha256sum "$case_dir/repo/infra/dev/Containerfile" | cut -d' ' -f1)
+    cat > "$case_dir/bin/docker" <<DOCKER
+#!/usr/bin/env bash
+set -euo pipefail
+case "\$*" in
+  *" info "*) printf '["name=seccomp,profile=builtin"]\n' ;;
+  *"io.mazewall.containerfile.sha256"*) printf '%s\n' "$csha" ;;
+  *"{{.Id}}"*) printf 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' ;;
+  *) echo "unexpected docker invocation: \$*" >&2; exit 99 ;;
+esac
+DOCKER
+    chmod +x "$case_dir/bin/docker"
+    cat > "$case_dir/repo/scripts/run_confined_helper_tests.sh" <<'RUNNER'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" > "$CASE_DIR/confined-args"
+for name in $(git rev-parse --local-env-vars); do
+  if [[ -v $name ]]; then printf '%s\n' "$name"; fi
+done > "$CASE_DIR/confined-local-names"
+if (( RUNNER_STATUS != 0 )); then echo 'mock confined runner failure'; fi
+exit "$RUNNER_STATUS"
+RUNNER
+    chmod +x "$case_dir/repo/scripts/run_confined_helper_tests.sh"
+  fi
+
+  git -C "$case_dir/repo" add .
+  git -C "$case_dir/repo" commit -q -m baseline
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+  printf 'val safe = 2\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add Safe.kt
+  git -C "$case_dir/repo" rev-parse HEAD > "$case_dir/original-head"
+
+  export CASE_DIR="$case_dir" RUNNER_STATUS="$runner_status"
+  local test_path="$PATH"
+  if [[ $mode == docker || $mode == docker-skip ]]; then
+    test_path="$case_dir/bin:$PATH"
+  fi
+  set +e
+  PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+  status=$?
+  set -e
+
+  printf '%s\n' build -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
+  diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
+
+  if [[ $mode == unavailable ]]; then
+    [[ $status == 0 ]] || fail "$label: commit should succeed when confined lane is unavailable"
+    grep -q 'GATE DEGRADED: Skipping CONFINED kernel lane' "$case_dir/commit.log" || fail "$label: missing explicit GATE DEGRADED notice"
+    echo "PASS: $label — BASELINE host build + explicit GATE DEGRADED skip when confined lane unavailable"
+    return
+  fi
+
+  if [[ $mode == docker-skip ]]; then
+    [[ $status == 0 ]] || fail "$label: skipped confined lane aborted commit"
+    [[ ! -e $case_dir/confined-args ]] || fail "$label: confined runner ran despite matching fingerprint"
+    grep -q 'CONFINED kernel lane up-to-date' "$case_dir/commit.log" || fail "$label: missing up-to-date skip message"
+    [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
+    echo "PASS: $label — BASELINE host build + unchanged CONFINED container lane skipped cleanly"
+    return
+  fi
+
+  [[ -f $case_dir/confined-args ]] || fail "$label: confined runner was not invoked"
+  [[ ! -s $case_dir/confined-local-names ]] || fail "$label: Git-local variables reached confined runner"
+  grep -qx -- '--image' "$case_dir/confined-args" || fail "$label: missing --image flag"
+  grep -qx -- '--gradle-home' "$case_dir/confined-args" || fail "$label: missing --gradle-home flag"
+  if (( runner_status == 0 )); then
+    [[ $status == 0 ]] || fail "$label: successful confined lane aborted commit"
+    [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
+    diff -u "$case_dir/repo/enforcer/build/confined-lane/fingerprint.txt" "$case_dir/repo/enforcer/build/confined-lane/last-success.txt" \
+      || fail "$label: last-success.txt did not record matching fingerprint"
+    echo "PASS: $label — BASELINE host build + CONFINED container lane succeeded with sanitized Git env"
+  else
+    [[ $status == 1 ]] || fail "$label: failed confined lane did not abort commit"
+    [[ ! -e $case_dir/repo/enforcer/build/confined-lane/last-success.txt ]] || fail "$label: failed confined lane left last-success.txt behind"
+    grep -q 'ERROR: CONFINED kernel lane failed. Commit aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
+    [[ $(git -C "$case_dir/repo" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed confined lane advanced HEAD'
+    echo "PASS: $label — failed CONFINED container lane aborted commit cleanly"
+  fi
+}
+
+run_case portal-success included 0 allow
+run_case build-verification-failure included 23 allow
+run_case excluded-portal excluded 0 allow
+run_case staged-audit included 0 reject
+run_case alternate-index-audit included 0 alternate-reject
+run_audit_v2_cases
+run_fixture_identity_cases
+run_banned_path_cases
+cap_eff=$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)
+if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
+  run_confined_case enforcer-confined-unavailable unavailable 0
+  if [[ -S /var/run/docker.sock && "$(id -u)" -ne 0 ]] && [[ "$(cat /proc/self/uid_map 2>/dev/null || true)" =~ ^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295[[:space:]]*$ ]]; then
+    run_confined_case enforcer-confined-docker-pass docker 0
+    run_confined_case enforcer-confined-docker-fail docker 1
+    run_confined_case enforcer-confined-docker-skip docker-skip 0
+  fi
 fi
-test "$sha" = "$(git rev-parse HEAD)"
-test ! -e gradle-invoked
-grep -Fq 'Security violation in Safe File.kt' "$fixture/commit.log"
-test "$(git show ':Safe File.kt')" = 'val safe = 2'
-
-printf 'val existing = sun.misc.Unsafe\n' > 'Old Name.kt'
-for i in {1..20}; do printf '// stable line %s\n' "$i"; done >> 'Old Name.kt'
-git add -- 'Old Name.kt'
-git -c core.hooksPath=/dev/null commit -qm 'existing usage baseline'
-
-git mv -- 'Old Name.kt' 'New Name.kt'
-commit 'rename without new usage'
-
-printf 'val existing = sun.misc.Unsafe\n' > 'Notes.txt'
-git add -- 'Notes.txt'
-commit 'non-source baseline'
-git mv -- 'Notes.txt' 'Notes.java'
-if commit 'rename non-source into source'; then
-    echo 'Staged security violation accepted in a new source file' >&2
-    exit 1
-fi
-grep -Fq 'Security violation in Notes.java' "$fixture/commit.log"
-git mv -- 'Notes.java' 'Notes.txt'
-
-git mv -- 'New Name.kt' 'Other Name.kt'
-printf 'val additional = sun.misc.Unsafe\n' >> 'Other Name.kt'
-git add -- 'Other Name.kt'
-git diff --cached --name-status --find-renames > "$fixture/rename.log"
-grep -q '^R[0-9]' "$fixture/rename.log"
-if commit 'rename with new usage'; then
-    echo 'Staged security violation accepted during rename' >&2
-    exit 1
-fi
-grep -Fq 'Security violation in Other Name.kt' "$fixture/commit.log"
-grep -Fq 'Staged occurrences: 2, HEAD occurrences: 1' "$fixture/commit.log"
-test ! -e gradle-invoked
-
-printf 'PASS: fast staged audit, alternate index, spaces in filenames, and renames\n'
+echo 'PASS: Git hook environment regression'

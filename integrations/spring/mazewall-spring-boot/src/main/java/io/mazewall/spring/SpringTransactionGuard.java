@@ -236,6 +236,13 @@ public final class SpringTransactionGuard implements MethodInterceptor {
                 // path confirms JDBC success; a callback by itself does not.
                 super.completeTransactionAfterThrowing(info, invocation, failure);
                 succeeded = true;
+            } catch (Throwable rollbackFailure) {
+                Throwable original = failure instanceof TransactionalFailureBridge bridge ? bridge.original() : failure;
+                if (original instanceof Error fatal) {
+                    if (rollbackFailure != fatal) fatal.addSuppressed(rollbackFailure);
+                    throw fatal;
+                }
+                throw rollbackFailure;
             } finally {
                 if (attempt != null) scope.finishSavepointRollback(attempt, succeeded);
             }

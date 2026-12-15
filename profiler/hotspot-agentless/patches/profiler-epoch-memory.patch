@@ -1,47 +1,212 @@
+--- a/interpreter/hotspot/recordingreader.go
++++ b/interpreter/hotspot/recordingreader.go
+@@ -4,9 +4,19 @@
+ package hotspot // import "go.opentelemetry.io/ebpf-profiler/interpreter/hotspot"
+ 
+ import (
++	"errors"
+ 	"io"
+ )
+ 
++const (
++	// maxLineTableBytes and maxLineTableEntries bound compressed HotSpot
++	// line-table refill against corrupted or unterminated target memory.
++	maxLineTableBytes   = 64 * 1024
++	maxLineTableEntries = 65536
++)
++
++var errLineTableLimitExceeded = errors.New("hotspot line table budget exceeded")
++
+ // RecordingReader allows reading data from the remote process using io.ReadByte interface.
+ // It provides basic buffering by reading memory in pieces of 'chunk' bytes and it also
+ // records all read memory in a backing buffer to be later stored as a whole.
+@@ -21,20 +31,59 @@
+ 	i int
+ 	// chunk is the number of bytes to read from target process when mora data is needed
+ 	chunk int
++	// maxBytes caps total buffered bytes across refills (defaults to maxLineTableBytes when 0).
++	maxBytes int
+ }
+ 
+ // ReadByte implements io.ByteReader interface to read memory single byte at a time.
+ func (rr *RecordingReader) ReadByte() (byte, error) {
+ 	// Readahead to buffer if needed
+ 	if rr.i >= len(rr.buf) {
+-		buf := make([]byte, len(rr.buf)+rr.chunk)
+-		copy(buf, rr.buf)
+-		_, err := rr.reader.ReadAt(buf[len(rr.buf):], rr.offs)
++		if rr.chunk <= 0 {
++			return 0, errors.New("invalid recording reader chunk size")
++		}
++		limit := rr.maxBytes
++		if limit == 0 {
++			limit = maxLineTableBytes
++		}
++		if limit > 0 && len(rr.buf) >= limit {
++			return 0, errLineTableLimitExceeded
++		}
++		readLen := rr.chunk
++		if limit > 0 && readLen > limit-len(rr.buf) {
++			readLen = limit - len(rr.buf)
++		}
++		oldLen := len(rr.buf)
++		needed := oldLen + readLen
++		if needed > cap(rr.buf) {
++			newCap := cap(rr.buf) * 2
++			if newCap < needed {
++				newCap = needed
++			}
++			if limit > 0 && newCap > limit {
++				newCap = limit
++			}
++			buf := make([]byte, oldLen, newCap)
++			copy(buf, rr.buf)
++			rr.buf = buf
++		}
++		n, err := rr.reader.ReadAt(rr.buf[oldLen:needed], rr.offs)
++		if n < 0 || n > readLen {
++			return 0, errors.New("invalid recording reader read count")
++		}
+ 		if err != nil {
+-			return 0, err
++			if n > 0 && errors.Is(err, io.EOF) {
++				rr.offs += int64(n)
++				rr.buf = rr.buf[:oldLen+n]
++			} else {
++				return 0, err
++			}
++		} else if n != readLen {
++			return 0, io.ErrUnexpectedEOF
++		} else {
++			rr.offs += int64(readLen)
++			rr.buf = rr.buf[:needed]
+ 		}
+-		rr.offs += int64(rr.chunk)
+-		rr.buf = buf
+ 	}
+ 	// Return byte from buffer
+ 	b := rr.buf[rr.i]
+@@ -50,8 +99,18 @@
+ // newRecordingReader returns a RecordingReader to read and record data from given start.
+ func newRecordingReader(reader io.ReaderAt, offs int64, chunkSize uint) *RecordingReader {
+ 	return &RecordingReader{
+-		reader: reader,
+-		offs:   offs,
+-		chunk:  int(chunkSize),
++		reader:   reader,
++		offs:     offs,
++		chunk:    int(chunkSize),
++		maxBytes: maxLineTableBytes,
++	}
++}
++
++func newBoundedRecordingReader(reader io.ReaderAt, offs int64, chunkSize uint, maxBytes int) *RecordingReader {
++	return &RecordingReader{
++		reader:   reader,
++		offs:     offs,
++		chunk:    int(chunkSize),
++		maxBytes: maxBytes,
+ 	}
+ }
+--- a/interpreter/hotspot/unsigned5.go
++++ b/interpreter/hotspot/unsigned5.go
+@@ -61,7 +61,7 @@
+ func (d *unsigned5Decoder) decodeLineTableEntry(bci, line *uint32) error {
+ 	b, err := d.r.ReadByte()
+ 	if err != nil {
+-		return fmt.Errorf("failed to read line table: %v", err)
++		return fmt.Errorf("failed to read line table: %w", err)
+ 	}
+ 	switch b {
+ 	case 0x00: // End-of-Stream
+@@ -69,12 +69,12 @@
+ 	case 0xff: // Escape for long deltas
+ 		val, err := d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read byte code index delta: %v", err)
++			return fmt.Errorf("failed to read byte code index delta: %w", err)
+ 		}
+ 		*bci += uint32(val)
+ 		val, err = d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read line number delta: %v", err)
++			return fmt.Errorf("failed to read line number delta: %w", err)
+ 		}
+ 		*line += uint32(val)
+ 	default: // Short encoded delta
 --- a/interpreter/hotspot/instance.go
 +++ b/interpreter/hotspot/instance.go
-@@ -79,2 +79,6 @@
+@@ -77,6 +77,10 @@
+ 	// addrToMethod maps a JVM class Method to a hotspotMethod which caches
+ 	// the needed data from it.
  	addrToMethod *freelru.LRU[libpf.Address, *hotspotMethod]
 +	epochTarget libpf.HotSpotEpochTarget
 +	epochHighWater uint64
 +	epochPoisoned bool
 +	metadataEpoch libpf.HotSpotIdentity
  
-@@ -181,2 +185,5 @@
+ 	// addrToJitInfo maps a JVM class nmethod to a hotspotJITInfo which caches
+ 	// the needed data from it.
+@@ -179,6 +183,9 @@
+ 
+ // getSymbol extracts a class Symbol value from the given address in the target JVM process
  func (d *hotspotInstance) getSymbol(addr libpf.Address) libpf.String {
 +	return d.getSymbolMemory(d.rm, addr)
 +}
 +func (d *hotspotInstance) getSymbolMemory(rm remotememory.RemoteMemory, addr libpf.Address) libpf.String {
  	if value, ok := d.addrToSymbol.Get(addr); ok {
-@@ -191,2 +198,2 @@
+ 		return value
+ 	}
+@@ -188,7 +195,7 @@
+ 	// system call to read the target string. 128 is chosen arbitrarily as "hopefully
+ 	// good enough"; this value can be increased if it turns out to be necessary.
+ 	var buf [128]byte
 -	if d.rm.Read(addr, buf[:]) != nil {
 +	if rm.Read(addr, buf[:]) != nil {
  		return libpf.NullString
-@@ -205,2 +212,2 @@
+ 	}
+ 	symLen := npsr.Uint16(buf[:], vms.Symbol.Length)
+@@ -202,7 +209,7 @@
+ 	copy(tmp, buf[vms.Symbol.Body:])
+ 	if vms.Symbol.Body+uint(symLen) > uint(len(buf)) {
+ 		prefixLen := uint(len(buf[vms.Symbol.Body:]))
 -		if d.rm.Read(addr+libpf.Address(vms.Symbol.Body+prefixLen), tmp[prefixLen:]) != nil {
 +		if rm.Read(addr+libpf.Address(vms.Symbol.Body+prefixLen), tmp[prefixLen:]) != nil {
  			return libpf.NullString
-@@ -221,2 +228,5 @@
+ 		}
+ 	}
+@@ -219,6 +226,9 @@
+ // getPoolSymbol reads a class ConstantPool value from given index, and reads the
+ // symbol value it is referencing
  func (d *hotspotInstance) getPoolSymbol(addr libpf.Address, ndx uint16) libpf.String {
 +	return d.getPoolSymbolMemory(d.rm, addr, ndx)
 +}
 +func (d *hotspotInstance) getPoolSymbolMemory(rm remotememory.RemoteMemory, addr libpf.Address, ndx uint16) libpf.String {
  	// Zero index is not valid
-@@ -229,2 +239,2 @@
+ 	if ndx == 0 {
+ 		return libpf.NullString
+@@ -226,23 +236,26 @@
+ 
+ 	vms := &d.d.Get().vmStructs
+ 	offs := libpf.Address(vms.ConstantPool.Sizeof) + 8*libpf.Address(ndx)
 -	cpoolVal := d.rm.Ptr(addr + offs)
 +	cpoolVal := rm.Ptr(addr + offs)
  	// The lowest bit is reserved by JVM to indicate if the value has been
-@@ -233,2 +243,2 @@
+ 	// resolved or not. The values see should be always resolved.
+ 	// Just ignore the bit as it's meaning has changed between JDK versions.
 -	return d.getSymbol(cpoolVal &^ 1)
 +	return d.getSymbolMemory(rm, cpoolVal &^ 1)
  }
-@@ -237,2 +247,5 @@
+ 
+ // getStubName read the stub name from the code blob at given address and generates a ID.
  func (d *hotspotInstance) getStubName(ripOrBci uint32, addr libpf.Address) libpf.String {
 +	return d.getStubNameMemory(d.rm, ripOrBci, addr)
 +}
 +func (d *hotspotInstance) getStubNameMemory(rm remotememory.RemoteMemory, ripOrBci uint32, addr libpf.Address) libpf.String {
  	if value, ok := d.addrToStubName.Get(addr); ok {
-@@ -242,4 +255,4 @@
+ 		return value
+ 	}
+ 	vms := &d.d.Get().vmStructs
 -	constStubNameAddr := d.rm.Ptr(addr + libpf.Address(vms.CodeBlob.Name))
 -	stubName := d.rm.String(constStubNameAddr)
 +	constStubNameAddr := rm.Ptr(addr + libpf.Address(vms.CodeBlob.Name))
@@ -49,40 +214,60 @@
  
 -	a := d.rm.Ptr(addr+libpf.Address(vms.CodeBlob.CodeBegin)) + libpf.Address(ripOrBci)
 +	a := rm.Ptr(addr+libpf.Address(vms.CodeBlob.CodeBegin)) + libpf.Address(ripOrBci)
-@@ -260,2 +273,5 @@
+ 	stubs := d.stubs.RLock()
+ 	for _, stub := range *stubs {
+ 		if stub.start <= a && stub.end > a {
+@@ -258,25 +271,28 @@
+ 
+ // getMethod reads and returns the interesting data from "class Method" at given address
  func (d *hotspotInstance) getMethod(addr libpf.Address, _ uint32) (*hotspotMethod, error) {
 +	return d.getMethodMemory(d.rm, addr)
 +}
 +func (d *hotspotInstance) getMethodMemory(rm remotememory.RemoteMemory, addr libpf.Address) (*hotspotMethod, error) {
  	if value, ok := d.addrToMethod.Get(addr); ok {
-@@ -265,4 +281,4 @@
+ 		return value, nil
+ 	}
+ 	vms := &d.d.Get().vmStructs
 -	constMethodAddr := d.rm.Ptr(addr + libpf.Address(vms.Method.ConstMethod))
 +	constMethodAddr := rm.Ptr(addr + libpf.Address(vms.Method.ConstMethod))
  	constMethod := make([]byte, vms.ConstMethod.Sizeof)
 -	if err := d.rm.Read(constMethodAddr, constMethod); err != nil {
 +	if err := rm.Read(constMethodAddr, constMethod); err != nil {
  		return nil, fmt.Errorf("invalid ConstMethod ptr: %v", err)
-@@ -273,2 +289,2 @@
+ 	}
+ 
+ 	cpoolAddr := npsr.Ptr(constMethod, vms.ConstMethod.Constants)
+ 	cpool := make([]byte, vms.ConstantPool.Sizeof)
 -	if err := d.rm.Read(cpoolAddr, cpool); err != nil {
 +	if err := rm.Read(cpoolAddr, cpool); err != nil {
  		return nil, fmt.Errorf("invalid ConstantPool ptr: %v", err)
-@@ -279,2 +295,2 @@
+ 	}
+ 
+ 	instanceKlassAddr := npsr.Ptr(cpool, vms.ConstantPool.PoolHolder)
+ 	instanceKlass := make([]byte, vms.InstanceKlass.Sizeof)
 -	if err := d.rm.Read(instanceKlassAddr, instanceKlass); err != nil {
 +	if err := rm.Read(instanceKlassAddr, instanceKlass); err != nil {
  		return nil, fmt.Errorf("invalid PoolHolder ptr: %v", err)
-@@ -287,2 +303,2 @@
+ 	}
+ 
+@@ -284,21 +300,21 @@
+ 	switch {
+ 	case vms.ConstantPool.SourceFileNameIndex != 0:
+ 		// JDK15
 -		sourceFileName = d.getPoolSymbol(cpoolAddr,
 +		sourceFileName = d.getPoolSymbolMemory(rm, cpoolAddr,
  			npsr.Uint16(cpool, vms.ConstantPool.SourceFileNameIndex))
-@@ -291,2 +307,2 @@
+ 	case vms.InstanceKlass.SourceFileNameIndex != 0:
+ 		// JDK8-14
 -		sourceFileName = d.getPoolSymbol(cpoolAddr,
 +		sourceFileName = d.getPoolSymbolMemory(rm, cpoolAddr,
  			npsr.Uint16(instanceKlass, vms.InstanceKlass.SourceFileNameIndex))
-@@ -295,2 +311,2 @@
+ 	default:
+ 		// JDK7
 -		sourceFileName = d.getSymbol(
 +		sourceFileName = d.getSymbolMemory(rm,
  			npsr.Ptr(instanceKlass, vms.InstanceKlass.SourceFileName))
-@@ -298,5 +314,5 @@
+ 	}
 -	klassName := d.getSymbol(npsr.Ptr(instanceKlass, vms.Klass.Name)).String()
 -	methodName := d.getPoolSymbol(cpoolAddr, npsr.Uint16(constMethod,
 +	klassName := d.getSymbolMemory(rm, npsr.Ptr(instanceKlass, vms.Klass.Name)).String()
@@ -91,16 +276,58 @@
 -	signature := d.getPoolSymbol(cpoolAddr, npsr.Uint16(constMethod,
 +	signature := d.getPoolSymbolMemory(rm, cpoolAddr, npsr.Uint16(constMethod,
  		vms.ConstMethod.SignatureIndex))
-@@ -328,2 +344,2 @@
+ 
+ 	if sourceFileName == libpf.NullString {
+@@ -325,7 +341,7 @@
+ 	// Read the byte code for CodeObjectID
+ 	bytecodeSize := npsr.Uint16(constMethod, vms.ConstMethod.CodeSize)
+ 	byteCode := make([]byte, bytecodeSize)
 -	err := d.rm.Read(constMethodAddr+libpf.Address(vms.ConstMethod.Sizeof), byteCode)
 +	err := rm.Read(constMethodAddr+libpf.Address(vms.ConstMethod.Sizeof), byteCode)
  	if err != nil {
-@@ -350,2 +366,2 @@
+ 		return nil, fmt.Errorf("invalid ByteCode ptr: %v", err)
+ 	}
+@@ -347,14 +363,20 @@
+ 		var pcLineEntry [4]byte
+ 		var curBci, curLine uint32
+ 		err = nil
 -		r := newRecordingReader(d.rm, int64(constMethodAddr)+int64(vms.ConstMethod.Sizeof)+
 +		r := newRecordingReader(rm, int64(constMethodAddr)+int64(vms.ConstMethod.Sizeof)+
  			int64(bytecodeSize), 256)
-@@ -758,2 +774,4 @@
+ 		dec := d.d.newUnsigned5Decoder(r)
++		entries := 0
+ 		for err == nil {
+ 			if curLine > 0 && curLine < startLine {
+ 				startLine = curLine
+ 			}
++			if entries >= maxLineTableEntries {
++				err = errLineTableLimitExceeded
++				break
++			}
+ 			err = dec.decodeLineTableEntry(&curBci, &curLine)
++			entries++
+ 
+ 			// The BCI and line numbers are read from the target memory in the custom
+ 			// format, but the .class file LineNumberTable is big-endian encoded
+@@ -372,9 +394,10 @@
+ 		}
+ 
+ 		// If EOF encountered, the table was processed successfully.
+-		if err == io.EOF {
+-			lineTable = r.GetBuffer()
++		if err != io.EOF {
++			return nil, fmt.Errorf("failed to decode line number table: %w", err)
+ 		}
++		lineTable = r.GetBuffer()
+ 	}
+ 	if startLine == ^uint32(0) {
+ 		startLine = 0
+@@ -756,6 +779,8 @@
+ 	// Set up the main eBPF info structure.
+ 	vms := &vmd.vmStructs
  	procInfo := support.HotspotProcInfo{
 +		Counter_address: uint64(d.epochTarget.CounterAddress),
 +		Initial_epoch: d.epochTarget.InitialEpoch,
  		Nmethod_deopt_offset:   uint16(vms.Nmethod.DeoptimizeOffset),
+ 		Nmethod_compileid:      uint16(vms.Nmethod.CompileID),
+ 		Nmethod_orig_pc_offset: uint16(vms.Nmethod.OrigPcOffset),

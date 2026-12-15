@@ -23,7 +23,7 @@ public final class OpenBoundaryWorkload {
         }
         boolean enabled = args[0].equals("enabled");
         require(enabled || args[0].equals("disabled"), "invalid mode");
-        Path directory = Files.createTempDirectory(Path.of("/tmp/opencode"), "a4-open-jni-");
+        Path directory = Files.createTempDirectory("a4-open-jni-");
         Files.writeString(directory.resolve("first-input"), "first");
         Files.writeString(directory.resolve("second-input"), "second");
         String options = "session=4d5a,session-bound-definitions,mode=full-stream,"

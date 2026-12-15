@@ -1,0 +1,37 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "org.apache.logging.log4j:*"
+      - dependency-name: "com.thoughtworks.xstream:xstream"
+      # Spring Boot 3.5.7+ breaks binary compatibility with intentional vulnerableLog4j 2.14.1 in :demos:vulnerable-web-app
+      - dependency-name: "org.springframework.boot:*"
+        versions: [">= 3.5.7, < 4.0.0"]
+
+  - package-ecosystem: "gradle"
+    directory: "/build-logic"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "gomod"
+    directory: "/profiler/hotspot-agentless"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"
+    directory: "/infra/dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

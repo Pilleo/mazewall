@@ -44,14 +44,17 @@ public class ProfilingResult<T> private constructor(
         observations: List<ProfileObservation> = emptyList(),
     ) : this(value, behavior, stackProfile, coverage, observations, null)
 
-    public val coverage: ProfilingCoverage = if (structuredOwner == null) {
-        coverage
-    } else {
-        coverage.copy(
-        strategy = ProfileStrategy.HOTSPOT_AGENTLESS,
-        integrity = coverage.integrity.copy(complete = false),
-    )
-    }
+    public val coverage: ProfilingCoverage =
+        when {
+            structuredOwner != null ->
+                coverage.copy(
+                    strategy = ProfileStrategy.HOTSPOT_AGENTLESS,
+                    integrity = coverage.integrity.copy(complete = false),
+                )
+            coverage.complete && !coverage.matchesBehavior(behavior) ->
+                coverage.invalidateForBehaviorMismatch()
+            else -> coverage
+        }
 
     /** Ordered immutable provider evidence; absent for existing profiling mechanisms. */
     public val structuredEvidence: StructuredProfileEvidence? get() = structuredOwner
@@ -74,7 +77,15 @@ public class ProfilingResult<T> private constructor(
         stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = this.stackProfile,
         coverage: ProfilingCoverage = this.coverage,
         observations: List<ProfileObservation> = this.observations,
-    ): ProfilingResult<T> = ProfilingResult(value, behavior, stackProfile, coverage, observations, structuredOwner)
+    ): ProfilingResult<T> {
+        val effectiveCoverage =
+            if (behavior.evidenceDigest() != this.behavior.evidenceDigest() && coverage === this.coverage && coverage.complete) {
+                coverage.invalidateForBehaviorMismatch()
+            } else {
+                coverage
+            }
+        return ProfilingResult(value, behavior, stackProfile, effectiveCoverage, observations, structuredOwner)
+    }
 
     internal fun withStructuredEvidence(evidence: StructuredProfileEvidence): ProfilingResult<T> = ProfilingResult(value, behavior, stackProfile, coverage, observations, evidence)
 

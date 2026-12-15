@@ -402,7 +402,8 @@ class ProfilerRuntimeTest {
         val memory = object : MockNativeMemory() {
             private var readingStartup = true
 
-            context(arena: NativeArena) override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
+            context(arena: NativeArena)
+            override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
                 calls.add("bpf")
                 val program = super.newSockFProg(filters)
                 onBpfAllocation(allocations.incrementAndGet())

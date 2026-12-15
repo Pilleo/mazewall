@@ -23,6 +23,7 @@ import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.compiler.StraceLogParser
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.test.assertEquals
@@ -226,6 +227,44 @@ class CollectorHybridTest {
     fun `strace collector requires a source`() {
         assertFailsWith<IllegalArgumentException> {
             StraceCollector().start()
+        }
+    }
+
+    @Test
+    fun `strace collector reconstructs per-thread trace-ff logs without unfinished records`() {
+        val logDir = Files.createTempDirectory("strace_ff_unit_")
+        try {
+            Files.writeString(
+                logDir.resolve("trace.101"),
+                """
+                openat(AT_FDCWD, "/tmp/missing.txt", O_RDONLY) = -1 ENOENT (No such file or directory)
+
+                +++ exited with 0 +++
+                """.trimIndent(),
+            )
+            Files.writeString(
+                logDir.resolve("trace.102"),
+                """
+                --- SIGCHLD {si_signo=SIGCHLD} ---
+                openat(AT_FDCWD, "/etc/hostname", O_RDONLY) = 3
+                """.trimIndent(),
+            )
+            Files.writeString(logDir.resolve("other.txt"), "openat(AT_FDCWD, \"/ignored\", O_RDONLY) = 4\n")
+
+            val combined = StraceCollector.readPerThreadTraceLogs(logDir)
+            val parsed = StraceLogParser.parseWithStats(combined)
+            assertEquals(0, parsed.droppedRecords)
+            assertEquals(2, parsed.observations.size)
+            assertEquals(listOf("/tmp/missing.txt"), parsed.observations[0].paths)
+            assertEquals(Tid(101), parsed.observations[0].correlation.tid)
+            assertEquals(listOf("/etc/hostname"), parsed.observations[1].paths)
+            assertEquals(Tid(102), parsed.observations[1].correlation.tid)
+        } finally {
+            Files.walk(logDir).use { walk ->
+                for (path in walk.sorted(java.util.Comparator.reverseOrder())) {
+                    Files.deleteIfExists(path)
+                }
+            }
         }
     }
 

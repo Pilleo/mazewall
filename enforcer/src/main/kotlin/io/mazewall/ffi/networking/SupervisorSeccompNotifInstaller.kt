@@ -207,8 +207,8 @@ internal object SupervisorSeccompNotifInstaller {
             start()
         }
 
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
+    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     @Suppress("UnusedParameter")
     public fun install(
         socketPath: String,
@@ -222,8 +222,8 @@ internal object SupervisorSeccompNotifInstaller {
         error("Raw descriptor callbacks are disabled; use installOwned")
     }
 
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
+    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     @Suppress("UnusedParameter")
     public fun install(
         native: NativeEngine,
@@ -239,8 +239,8 @@ internal object SupervisorSeccompNotifInstaller {
         error("Raw descriptor callbacks are disabled; use installOwned")
     }
 
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
+    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
     @Suppress("UnusedParameter")
     public fun install(
         native: NativeEngine,
@@ -311,9 +311,10 @@ internal object SupervisorSeccompNotifInstaller {
         )
     }
 
+    // SUPPRESSION-RATIONALE: Platform support, irreversible installation and bounded handshake failures retain distinct throw sites and explicit partial-installation evidence.
+
     /** Allocation and coordinator waits stay outside [installationGate]. */
     @io.mazewall.platform.lifecycle.MazewallInternal
-    // SUPPRESSION-RATIONALE: Platform support, irreversible installation and bounded handshake failures retain distinct throw sites and explicit partial-installation evidence.
     public fun installOwned(
         native: NativeEngine,
         userNotifSupported: Boolean,

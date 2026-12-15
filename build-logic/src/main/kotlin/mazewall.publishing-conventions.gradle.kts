@@ -1,0 +1,112 @@
+import io.mazewall.build.BuildPolicy
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.javadoc.Javadoc
+import org.gradle.external.javadoc.StandardJavadocDocletOptions
+import org.gradle.jvm.tasks.Jar
+import org.gradle.plugins.signing.SigningExtension
+import org.w3c.dom.Element
+
+plugins {
+    id("mazewall.base-conventions")
+    `maven-publish`
+    signing
+}
+
+val publishVersion = providers.gradleProperty("mazewallPublishVersion").orNull?.takeIf(String::isNotBlank)
+val stagingRepository = providers.gradleProperty("mazewallStagingRepository").orNull?.takeIf(String::isNotBlank)
+if (publishVersion != null) {
+    version = publishVersion
+}
+
+plugins.withId("java") {
+    if (publishVersion != null) {
+        tasks.named<Jar>("jar") {
+            archiveVersion.set(BuildPolicy.VERSION)
+        }
+    }
+    extensions.configure<JavaPluginExtension> {
+        withSourcesJar()
+        withJavadocJar()
+    }
+    tasks.withType<Javadoc>().configureEach {
+        exclude("io/mazewall/ffi/internal/**")
+        (options as? StandardJavadocDocletOptions)?.addStringOption("Xdoclint:none", "-quiet")
+    }
+}
+
+val moduleName = "mazewall-${project.name}"
+val moduleDescription = provider { project.description ?: "mazewall ${project.name} module" }
+val modulePath = project.path
+
+extensions.configure<PublishingExtension> {
+    repositories {
+        providers.environmentVariable("GITHUB_ACTOR").orNull?.let { actor ->
+            maven {
+                name = "GitHubPackages"
+                url = uri("https://maven.pkg.github.com/Pilleo/mazewall")
+                credentials {
+                    username = actor
+                    password = providers.environmentVariable("GITHUB_TOKEN").orNull
+                }
+            }
+        }
+        if (stagingRepository != null) {
+            maven {
+                name = "Staging"
+                url = uri(rootProject.file(stagingRepository))
+            }
+        }
+    }
+    publications.withType<MavenPublication>().configureEach {
+        pom {
+            name.set(moduleName)
+            description.set(moduleDescription)
+            url.set("https://github.com/Pilleo/mazewall")
+            licenses {
+                license {
+                    name.set("Apache License, Version 2.0")
+                    url.set("https://www.apache.org/licenses/LICENSE-2.0")
+                }
+            }
+            developers {
+                developer {
+                    id.set("pilleo")
+                    name.set("mazewall Contributors")
+                }
+            }
+            scm {
+                url.set("https://github.com/Pilleo/mazewall")
+                connection.set("scm:git:https://github.com/Pilleo/mazewall.git")
+                developerConnection.set("scm:git:ssh://git@github.com/Pilleo/mazewall.git")
+            }
+            if (modulePath == ":enforcer") {
+                withXml {
+                    val root = asElement()
+                    val dependencies = root.getElementsByTagName("dependency")
+                    for (index in 0 until dependencies.length) {
+                        val dependency = dependencies.item(index) as? Element ?: continue
+                        val artifactId = dependency.getElementsByTagName("artifactId").item(0)?.textContent
+                        if (artifactId in setOf("kotlinx-coroutines-core", "kotlinx-coroutines-core-jvm") &&
+                            dependency.getElementsByTagName("optional").length == 0
+                        ) {
+                            val optional = root.ownerDocument.createElement("optional")
+                            optional.textContent = "true"
+                            dependency.appendChild(optional)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+val signingKey = providers.environmentVariable("SIGNING_KEY").orNull?.takeIf(String::isNotBlank)
+val signingPassword = providers.environmentVariable("SIGNING_PASSWORD").orNull?.takeIf(String::isNotBlank)
+if (signingKey != null && signingPassword != null) {
+    extensions.configure<SigningExtension> {
+        useInMemoryPgpKeys(signingKey, signingPassword)
+        sign(extensions.getByType<PublishingExtension>().publications)
+    }
+}

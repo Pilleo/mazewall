@@ -96,6 +96,41 @@ class TierENativeFixtureBuildTest {
     }
 
     @Test
+    fun `native fixture build scopes cmake build targets and grants five-minute build budget`() {
+        val root = Files.createTempDirectory("tier-e-native-targets-")
+        try {
+            val source = Files.createDirectories(root.resolve("profiler/native"))
+            val compiler = Files.createFile(root.resolve("fake-cxx")).toString()
+            val output = TierENativeFixtureBuild.cacheDirectory(root, "Release", compiler, "x86_64", "usdt=false")
+            val invocations = mutableListOf<Pair<List<String>, Duration>>()
+            TierENativeFixtureBuild.prepare(root, output, "Release", compiler, "x86_64", "usdt=false") { command, timeout ->
+                invocations += command to timeout
+                if ("-S" in command) {
+                    Files.createDirectories(output)
+                    Files.writeString(
+                        output.resolve("CMakeCache.txt"),
+                        "CMAKE_HOME_DIRECTORY:INTERNAL=${source.toRealPath()}\nCMAKE_BUILD_TYPE:STRING=Release\n" +
+                            "CMAKE_CXX_COMPILER:FILEPATH=$compiler\nMAZEWALL_ENABLE_TIER_E_USDT:BOOL=OFF\n",
+                    )
+                } else {
+                    Files.writeString(output.resolve("libmazewall_stack_agent.so"), "agent")
+                    Files.createDirectories(output.resolve("agent-test-classes"))
+                    Files.writeString(output.resolve("agent-test-classes/AgentCoverageWorkload.class"), "workload")
+                }
+                ContainerCommandResult(0, "")
+            }
+            val (buildCommand, buildTimeout) = invocations.single { "--build" in it.first }
+            assertEquals(Duration.ofMinutes(5), buildTimeout)
+            assertEquals(
+                listOf("cmake", "--build", output.toString(), "--target", "mazewall_stack_agent", "agent_workload_test_classes", "-j2"),
+                buildCommand,
+            )
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `native cache refuses an altered configured compiler or USDT option`() {
         for ((field, altered) in listOf(
             "CMAKE_CXX_COMPILER:FILEPATH" to "/foreign/compiler",

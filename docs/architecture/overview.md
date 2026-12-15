@@ -1,0 +1,85 @@
+---
+status: active
+owner_packages: ["io.mazewall.platform", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.portal"]
+last_verified: 2026-12-15
+---
+
+# Mazewall Architecture Overview
+
+Mazewall is a Linux JVM sandboxing and syscall-observability library built on JDK 25+ Foreign Function & Memory (FFM), Linux Seccomp-BPF, Landlock LSM, and optional eBPF/USDT tracing.
+
+## Module Topology
+
+| Module | Responsibility | Isolation Level |
+|---|---|---|
+| `:platform` | Linux UAPI FFM layouts, `NativeEngine` downcalls, `FileDescriptor` lifecycle/epoch tokens, `PrivateUnixEndpoint`, `JvmChildProcess`, `SeccompNotifLoop` | Internal ABI boundary (`io.mazewall.ffi` quarantined by `ArchitectureTest`) |
+| `:enforcer` | Policy DSL, Seccomp-BPF compiler, Landlock ABI builder, `ContainedExecutors` (Tier 1 & Tier 2), `ManagedRuntime` / `PreparedOperationResources`, experimental `USER_NOTIF` supervisor | Production enforcement |
+| `:profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, frozen Tier E (eBPF + JVMTI) engine, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
+| `:portals:runtime` | `ProcessBroker`, `PortalRuntime`, framed `AF_UNIX` RPC, one-way `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 & host reply accounting | Experimental OS-process worker isolation |
+| `:portals:worker` | Isolated child JVM entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install, `PortalDispatcherTable` | Child JVM runtime |
+| `:portals:codegen` | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
+| `integrations/spring` | Spring Boot starter, runtime lifecycle bridge, bean advisor integration | Optional framework adapter |
+| `demos/` | End-to-end sample applications and deployment contract fixtures | Non-library demos |
+
+## Public API & Package Boundary
+
+- **Enforcer (`io.mazewall.enforcer.api`, `.execution`, `.policy`)**: `ContainedExecutors` installs permanent process-wide Tier 1 baselines and thread-scoped Tier 2 policies; `ManagedRuntime` / `PreparedOperationResources` bind reviewed artifacts (`ByteArray`/`JAR`/`Boot 4.1.1`/exploded roots) and `O_PATH` descriptors; `PolicyPresets` (`NO_EXEC_HOTSPOT`, `NO_NETWORK`, `PURE_COMPUTE`, `READ_ONLY`, `NO_EXEC`) express closed-set rules.
+- **Profiler (`io.mazewall.profiler.api`)**: `Profiler.profile` records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement).
+- **Portals (`io.mazewall.portal`)**: `PortalRuntime` and generated stubs isolate untrusted first-party JVM components in child processes with strict payload/FD budgets.
+- **FFM Boundary**: Raw `java.lang.foreign` and `io.mazewall.ffi.*` access stays inside `:platform` and guarded `:enforcer` FFM adapters; `ArchitectureTest` rejects FFM imports from public API or application packages.
+
+## OS Process & Trust-Boundary Topology
+
+```mermaid
+flowchart LR
+    subgraph HostJVM["Host / Broker JVM Process"]
+        direction TB
+        App["Application / Framework Code"]
+        Tier1["Tier 1: Process-Wide Baseline<br/>(TSYNC Seccomp + ABI8 Landlock)"]
+        Tier2["Tier 2: Contained Platform Thread<br/>(Thread-Local Landlock/Seccomp)"]
+        Daemon["USER_NOTIF Loop<br/>(Daemon / Supervisor)"]
+        Broker["ProcessBroker + PortalRuntime<br/>(openat2 RESOLVE_BENEATH)"]
+        App --> Tier1
+        Tier1 --> Tier2
+        Tier2 -- "seccomp USER_NOTIF FD" --> Daemon
+        App --> Broker
+    end
+    subgraph WorkerJVM["Portal Worker JVM Process (Isolated Heap & FDs)"]
+        WMain["PortalWorkerMain + Permanent V3 Baseline"]
+        Guest["Generated Dispatcher -> Guest Service"]
+        WMain --> Guest
+    end
+    subgraph Kernel["Linux Kernel >= 6.2 (ABI8+ for Portals)"]
+        LSM["Landlock LSM + Seccomp-BPF"]
+        EBPF["Optional eBPF / USDT Probes (Tier E, policy_eligibility=false)"]
+    end
+    Broker -- "AF_UNIX RPC + one-way SCM_RIGHTS ReadFd" --> WMain
+    Tier2 -. "Syscall trap / ALLOW / EPERM" .- LSM
+    WMain -. "Enforced OS boundary" .- LSM
+    HostJVM -. "Untrusted ContextId attribution" .- EBPF
+```
+
+## Detailed Interaction Diagrams
+
+| Workflow | Diagram | Source |
+|---|---|---|
+| Profiler daemon startup & listener handoff | [daemon_startup.svg](../diagrams/daemon_startup.svg) | [daemon_startup.puml](../diagrams/daemon_startup.puml) |
+| Profiler `USER_NOTIF` liveness & ACK loop | [user_notif_liveness.svg](../diagrams/user_notif_liveness.svg) | [user_notif_liveness.puml](../diagrams/user_notif_liveness.puml) |
+| Profiler syscall & stack evidence flow | [profiler_evidence_flow.svg](../diagrams/profiler_evidence_flow.svg) | [profiler_evidence_flow.puml](../diagrams/profiler_evidence_flow.puml) |
+| Supervisor installation & listener synchronization | [supervisor_installation.svg](../diagrams/supervisor_installation.svg) | [supervisor_installation.puml](../diagrams/supervisor_installation.puml) |
+| Supervisor `USER_NOTIF` proxy & `ADDFD` flow | [supervisor_notif_flow.svg](../diagrams/supervisor_notif_flow.svg) | [supervisor_notif_flow.puml](../diagrams/supervisor_notif_flow.puml) |
+| Portal runtime & worker process lifecycle | [portal_lifecycle.svg](../diagrams/portal_lifecycle.svg) | [portal_lifecycle.puml](../diagrams/portal_lifecycle.puml) |
+| Portal stub & dispatcher codegen pipeline | [portal_codegen.svg](../diagrams/portal_codegen.svg) | [portal_codegen.puml](../diagrams/portal_codegen.puml) |
+| Vulnerable web app demo containment lifecycle | [vulnerable_web_lifecycle.svg](../diagrams/vulnerable_web_lifecycle.svg) | [vulnerable_web_lifecycle.puml](../diagrams/vulnerable_web_lifecycle.puml) |
+
+## Subsystem Index
+
+- [Security Model & Threat Boundaries](security-model.md)
+- [BPF Compilation & Enforcer Installation](enforcer-bpf.md)
+- [Landlock, Prepared Workers & FD Ownership](enforcer-landlock-workers.md)
+- [USER_NOTIF Liveness & Supervisor Proxy](usernotif-liveness.md)
+- [Profiler (`USER_NOTIF` / `BillOfBehavior`)](profiler-usernotif.md)
+- [Process Portals (`:portals:*`)](portals.md)
+- [Tier E (Frozen Reference)](profiler-tier-e.md)
+- [Testing & Verification Strategy](testing-strategy.md)
+- [Documentation Standards](documentation-standards.md)

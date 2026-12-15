@@ -85,6 +85,9 @@ func (b *KindBook) Admit(kind libpf.AuxiliarySource, expected libpf.AuxiliaryBin
 	if b == nil {
 		return nil, nil
 	}
+	if !isAllowedAuxiliarySource(kind) {
+		return nil, fmt.Errorf("unknown auxiliary kind %q", kind)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.frozen {

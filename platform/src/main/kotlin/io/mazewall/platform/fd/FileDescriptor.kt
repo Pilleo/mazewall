@@ -280,7 +280,7 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * doc). A throw retains the owner only while the original generation is still owned;
      * a throw after the claim is terminal. Independent resources
      * (the arena) close on terminal paths; their failure cannot replace the close failure.
-     * See docs/internals/designs/core/fd-token-ownership.md.
+     * See docs/architecture/enforcer-landlock-workers.md#fd-token-ownership.
      */
     internal fun closeResource(
         native: io.mazewall.platform.native.NativeFileSystem = LinuxNative.snapshot().fileSystem,
@@ -462,12 +462,13 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             arena: NativeArena? = null,
         ): FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Granted, FdOwnership.Unowned)
 
+        // SUPPRESSION-RATIONALE: Binary migration signature is retained, but raw integers always fail before ownership can be fabricated.
+
         /**
          * Binary compatibility shim. Raw integers carry no evidence of ownership.
          * Consume the result of a native acquisition with getFdOrThrow instead.
          */
         @Deprecated("Raw descriptor adoption is disabled; consume a native acquisition result with getFdOrThrow")
-        // SUPPRESSION-RATIONALE: Binary migration signature is retained, but raw integers always fail before ownership can be fabricated.
         @Suppress("UnusedParameter")
         public fun <R : FileDescriptorRole> adopt(
             value: Int,
@@ -475,8 +476,8 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             arena: NativeArena? = null,
         ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = error("Raw descriptor adoption is disabled; consume a native acquisition result with getFdOrThrow")
 
-        @Deprecated("Raw descriptor replacement is disabled; use a native acquisition receipt")
         // SUPPRESSION-RATIONALE: Binary migration signature is retained, but replacement always fails before touching any descriptor.
+        @Deprecated("Raw descriptor replacement is disabled; use a native acquisition receipt")
         @Suppress("UnusedParameter")
         public fun <R : FileDescriptorRole> replace(
             value: Int,

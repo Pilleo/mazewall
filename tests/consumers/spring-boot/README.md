@@ -36,7 +36,7 @@ From the current committed checkout, run:
 ```
 
 This internally locking gate stages a fresh source-bound local candidate, runs
-the actual Koog and JDBC/Security consumers, and executes both finished-Boot
+the actual JDBC/Security consumers, and executes both finished-Boot
 showcases and the complete ownership/negative matrix. It uses a disposable normal
 clone and checks the operator checkout unchanged. No worktree or remote package
 publication is created by this fixture workflow.

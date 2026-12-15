@@ -98,12 +98,9 @@ func prepareReportProducer(ctx context.Context, cfg *Config, maps map[string]*ce
 		possibleCPU: cebpf.PossibleCPU,
 		info: func(i int) (reportProducerMapFacts, error) {
 			if borrowed[i] == nil { return reportProducerMapFacts{}, fmt.Errorf("report map %s missing", names[i]) }
-			info, err := borrowed[i].Info()
+			info, err := traceDefinitionInfo(borrowed[i])
 			if err != nil { return reportProducerMapFacts{}, err }
-			if info == nil { return reportProducerMapFacts{}, fmt.Errorf("report map %s info missing", names[i]) }
-			id, ok := info.ID()
-			if !ok || id == 0 { return reportProducerMapFacts{}, fmt.Errorf("report map %s identity missing", names[i]) }
-			return reportProducerMapFacts{Type: uint32(info.Type), ID: uint32(id), KeySize: info.KeySize, ValueSize: info.ValueSize, MaxEntries: info.MaxEntries, Flags: info.Flags}, nil
+			return reportProducerMapFacts{Type: info.Type, ID: info.ID, KeySize: info.KeySize, ValueSize: info.ValueSize, MaxEntries: info.MaxEntries, Flags: info.Flags}, nil
 		},
 		readConfig: func() (reportProducerConfig, error) {
 			var config reportProducerConfig

@@ -1,0 +1,2 @@
+Premain-Class: io.mazewall.ffi.internal.LiveRetransformAgent
+Can-Retransform-Classes: true

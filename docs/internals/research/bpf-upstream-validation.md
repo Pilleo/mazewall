@@ -7,9 +7,9 @@ executed. Local code references describe the reviewed checkout on this date.
 The highest-value reuse is gVisor's fragment contracts and generated-instruction
 coverage, libseccomp's semantic fixtures, and Linux's conformance cases. Preserve
 mazewall's closed instruction variants, immutable program snapshots and private
-verified construction. The [hardening review](../reviews/2026-11-03-bpf-generation-hardening.md)
+verified construction. The historical hardening review (`archive/pre-doc-prune`: `docs/internals/reviews/2026-11-03-bpf-generation-hardening.md`)
 records implementation and build evidence separately; the
-[containment design](../designs/enforcer/containment-design.md#2-bpf-construction-and-dispatch-guarantees)
+[enforcer BPF specification](../../architecture/enforcer-bpf.md#bpf-construction)
 defines the current guarantees.
 
 ## Sources and revisions
@@ -61,8 +61,7 @@ dynamic control-flow validation must still check the emitted fragment.
 
 Acceptance: the escaping-label example fails, valid multi-branch inspections pass,
 and existing foreign/stale-token, label-ownership and immutable-prefix regressions
-remain green. Track in the
-[fragment-exit issue](../backlog/resolved/issue-20261103-123347-795-validate-bpf-inspection-fragment-exits-before-acce.md).
+remain green. Track in the fragment-exit resolution record (`archive/pre-doc-prune`: `issue-20261103-123347-795`).
 
 ### 2. Differential verification silently drops a missing verdict
 
@@ -73,8 +72,7 @@ the input and program attached; it cannot count as agreement.
 
 Acceptance: a no-RET input produces an assertion failure naming the probe; valid
 allow/deny cases still reach their kernel checks. Preserve the explicit benign
-probe restrictions. Track in the
-[missing-verdict issue](../backlog/resolved/issue-20261103-123359-606-fail-differential-seccomp-checks-when-simulator-ha.md).
+probe restrictions. Track in the missing-verdict resolution record (`archive/pre-doc-prune`: `issue-20261103-123359-606`).
 
 ## Validation improvements
 

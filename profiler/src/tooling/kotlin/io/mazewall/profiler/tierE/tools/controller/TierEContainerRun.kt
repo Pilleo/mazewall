@@ -3,6 +3,8 @@ package io.mazewall.profiler.tierE.tools.controller
 import io.mazewall.testing.containers.ContainerCommandResult
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.runContainerCommand
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -35,7 +37,16 @@ public class TierEContainerRun(
                     if (existing.exitCode != 0 && missing(existing.output)) continue
                     val result = execute(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10), null)
                     if (result.exitCode != 0) failures += "$name stop failed: ${result.output}"
-                } catch (failure: Exception) {
+                } catch (failure: IOException) {
+                    failures += "$name stop failed: ${failure.message}"
+                } catch (failure: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    failures += "$name stop failed: ${failure.message}"
+                } catch (failure: IllegalStateException) {
+                    failures += "$name stop failed: ${failure.message}"
+                } catch (failure: IllegalArgumentException) {
+                    failures += "$name stop failed: ${failure.message}"
+                } catch (failure: SecurityException) {
                     failures += "$name stop failed: ${failure.message}"
                 }
             }
@@ -64,83 +75,160 @@ public class TierEContainerRun(
         }
         try {
             for (suffix in listOf("target", "collector")) {
-                val name = "$runId-$suffix"
-                try {
-                    val existing = invoke(endpoint.command("inspect", name), Duration.ofSeconds(5))
-                    if (existing.exitCode != 0 && missing(existing.output)) continue
-                    val stopped = invoke(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10))
-                    if (stopped.exitCode != 0) {
-                        failures += "$name stop failed: ${stopped.output}; retained for recovery: $name"
-                        continue
-                    }
-                    val state = invoke(endpoint.command("inspect", "--format", "{{.State.Running}}", name), Duration.ofSeconds(5))
-                    if (state.exitCode != 0 || state.output.trim() != "false") {
-                        failures += "$name stop unverified: ${state.output}; retained for recovery: $name"
-                        continue
-                    }
-                    if (existing.exitCode != 0) {
-                        failures += "$name inspection failed: ${existing.output}; retained for recovery: $name"
-                        continue
-                    }
-                    val output = try {
-                        Files.createDirectories(artifacts)
-                        val log = artifacts.resolve("$suffix.owner.log")
-                        if (Files.exists(log)) Files.createTempFile(artifacts, "$suffix.owner-", ".log") else log
-                    } catch (failure: Exception) {
-                        failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
-                        continue
-                    }
-                    val logs = invoke(endpoint.command("logs", name), Duration.ofSeconds(5), output)
-                    if (logs.exitCode != 0) {
-                        failures += "$name logs failed: ${logs.output}; stopped container retained for recovery: $name; partial: $output"
-                        continue
-                    }
-                    val removed = invoke(endpoint.command("rm", "-f", name), Duration.ofSeconds(10))
-                    if (removed.exitCode != 0 && !missing(removed.output)) failures += "$name removal failed: ${removed.output}"
-                    val after = invoke(endpoint.command("inspect", name), Duration.ofSeconds(5))
-                    if (after.exitCode == 0) {
-                        failures += "$name still exists after removal"
-                    } else if (!missing(after.output)) {
-                        failures += "$name removal verification failed: ${after.output}"
-                    }
-                } catch (failure: Exception) {
-                    failures += "$name cleanup failed: ${failure.message}; retained for recovery: $name"
-                    try {
-                        val stopped = invoke(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10))
-                        if (stopped.exitCode != 0 && !missing(stopped.output)) failures += "$name stop attempt failed: ${stopped.output}"
-                    } catch (retry: Exception) {
-                        failures += "$name stop attempt failed: ${retry.message}"
-                    }
-                }
+                cleanupContainer(suffix, ::invoke, failures) { interrupted = true }
             }
             if (failures.isEmpty() && ownedShared != null) {
-                val marker = artifacts.resolve("$runId.shared-path")
-                try {
-                    val shared = ownedShared
-                    if (Files.exists(marker, NOFOLLOW_LINKS)) {
-                        check(Path.of(Files.readString(marker).trim()).toRealPath() == shared.toRealPath()) {
-                            "Run $runId shared marker does not match the allocated directory: $marker"
-                        }
-                    }
-                    val tempRoot = Path.of(System.getProperty("java.io.tmpdir")).toRealPath()
-                        check(
-                            !Files.isSymbolicLink(shared) &&
-                            Files.isDirectory(shared, NOFOLLOW_LINKS) &&
-                            shared.toRealPath().parent == tempRoot &&
-                            shared.fileName.toString().startsWith("tier-e-owned-$runId-") &&
-                            Files.getOwner(shared) == Files.getOwner(artifacts),
-                        ) {
-                            "Shared scratch directory is not an owned mktemp child: $shared"
-                        }
-                        Files.walk(shared).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-                    if (Files.exists(marker, NOFOLLOW_LINKS)) Files.delete(marker)
-                } catch (failure: Exception) {
-                    failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
-                }
+                cleanupSharedDirectory(ownedShared, failures)
             }
             if (failures.isNotEmpty()) throw IllegalStateException(failures.joinToString("; "))
         } finally {
             if (Thread.interrupted() || interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun cleanupContainer(
+        suffix: String,
+        invoke: (List<String>, Duration, Path?) -> ContainerCommandResult,
+        failures: MutableList<String>,
+        onInterrupted: () -> Unit,
+    ) {
+        val name = "$runId-$suffix"
+        try {
+            val existing = invoke(endpoint.command("inspect", name), Duration.ofSeconds(5), null)
+            if (existing.exitCode == 0 || !missing(existing.output)) {
+                stopAndRemoveContainer(name, suffix, existing, invoke, failures)
+            }
+        } catch (failure: IOException) {
+            handleContainerCleanupFailure(name, failure, invoke, failures, onInterrupted)
+        } catch (failure: InterruptedException) {
+            onInterrupted()
+            handleContainerCleanupFailure(name, failure, invoke, failures, onInterrupted)
+        } catch (failure: IllegalStateException) {
+            handleContainerCleanupFailure(name, failure, invoke, failures, onInterrupted)
+        } catch (failure: IllegalArgumentException) {
+            handleContainerCleanupFailure(name, failure, invoke, failures, onInterrupted)
+        } catch (failure: SecurityException) {
+            handleContainerCleanupFailure(name, failure, invoke, failures, onInterrupted)
+        }
+    }
+
+    private fun stopAndRemoveContainer(
+        name: String,
+        suffix: String,
+        existing: ContainerCommandResult,
+        invoke: (List<String>, Duration, Path?) -> ContainerCommandResult,
+        failures: MutableList<String>,
+    ) {
+        val stopped = invoke(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10), null)
+        if (stopped.exitCode != 0) {
+            failures += "$name stop failed: ${stopped.output}; retained for recovery: $name"
+            return
+        }
+        val state = invoke(endpoint.command("inspect", "--format", "{{.State.Running}}", name), Duration.ofSeconds(5), null)
+        if (state.exitCode != 0 || state.output.trim() != "false") {
+            failures += "$name stop unverified: ${state.output}; retained for recovery: $name"
+            return
+        }
+        if (existing.exitCode != 0) {
+            failures += "$name inspection failed: ${existing.output}; retained for recovery: $name"
+            return
+        }
+        val output = stageOwnerLog(suffix, name, failures) ?: return
+        val logs = invoke(endpoint.command("logs", name), Duration.ofSeconds(5), output)
+        if (logs.exitCode != 0) {
+            failures += "$name logs failed: ${logs.output}; stopped container retained for recovery: $name; partial: $output"
+            return
+        }
+        val removed = invoke(endpoint.command("rm", "-f", name), Duration.ofSeconds(10), null)
+        if (removed.exitCode != 0 && !missing(removed.output)) failures += "$name removal failed: ${removed.output}"
+        val after = invoke(endpoint.command("inspect", name), Duration.ofSeconds(5), null)
+        if (after.exitCode == 0) {
+            failures += "$name still exists after removal"
+        } else if (!missing(after.output)) {
+            failures += "$name removal verification failed: ${after.output}"
+        }
+    }
+
+    private fun stageOwnerLog(
+        suffix: String,
+        name: String,
+        failures: MutableList<String>,
+    ): Path? =
+        try {
+            Files.createDirectories(artifacts)
+            val log = artifacts.resolve("$suffix.owner.log")
+            if (Files.exists(log)) Files.createTempFile(artifacts, "$suffix.owner-", ".log") else log
+        } catch (failure: IOException) {
+            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            null
+        } catch (failure: SecurityException) {
+            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            null
+        } catch (failure: UnsupportedOperationException) {
+            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            null
+        }
+
+    private fun handleContainerCleanupFailure(
+        name: String,
+        failure: Exception,
+        invoke: (List<String>, Duration, Path?) -> ContainerCommandResult,
+        failures: MutableList<String>,
+        onInterrupted: () -> Unit,
+    ) {
+        failures += "$name cleanup failed: ${failure.message}; retained for recovery: $name"
+        try {
+            val stopped = invoke(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10), null)
+            if (stopped.exitCode != 0 && !missing(stopped.output)) failures += "$name stop attempt failed: ${stopped.output}"
+        } catch (retry: IOException) {
+            failures += "$name stop attempt failed: ${retry.message}"
+        } catch (retry: InterruptedException) {
+            onInterrupted()
+            failures += "$name stop attempt failed: ${retry.message}"
+        } catch (retry: IllegalStateException) {
+            failures += "$name stop attempt failed: ${retry.message}"
+        } catch (retry: IllegalArgumentException) {
+            failures += "$name stop attempt failed: ${retry.message}"
+        } catch (retry: SecurityException) {
+            failures += "$name stop attempt failed: ${retry.message}"
+        }
+    }
+
+    private fun cleanupSharedDirectory(
+        shared: Path,
+        failures: MutableList<String>,
+    ) {
+        val marker = artifacts.resolve("$runId.shared-path")
+        try {
+            if (Files.exists(marker, NOFOLLOW_LINKS)) {
+                check(Path.of(Files.readString(marker).trim()).toRealPath() == shared.toRealPath()) {
+                    "Run $runId shared marker does not match the allocated directory: $marker"
+                }
+            }
+            val tempRoot = Path.of(System.getProperty("java.io.tmpdir")).toRealPath()
+            check(
+                !Files.isSymbolicLink(shared) &&
+                    Files.isDirectory(shared, NOFOLLOW_LINKS) &&
+                    shared.toRealPath().parent == tempRoot &&
+                    shared.fileName.toString().startsWith("tier-e-owned-$runId-") &&
+                    Files.getOwner(shared) == Files.getOwner(artifacts),
+            ) {
+                "Shared scratch directory is not an owned mktemp child: $shared"
+            }
+            Files.walk(shared).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+            if (Files.exists(marker, NOFOLLOW_LINKS)) Files.delete(marker)
+        } catch (failure: IOException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+        } catch (failure: UncheckedIOException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+        } catch (failure: IllegalStateException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+        } catch (failure: IllegalArgumentException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+        } catch (failure: SecurityException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+        } catch (failure: UnsupportedOperationException) {
+            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
         }
     }
 

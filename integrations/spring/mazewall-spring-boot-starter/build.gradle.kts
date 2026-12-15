@@ -1,19 +1,14 @@
 plugins {
-    `java-library`
+    id("mazewall.java-quality-conventions")
+    id("mazewall.publishing-conventions")
 }
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
-    withSourcesJar()
-}
-
-dependencyLocking {
-    lockAllConfigurations()
-    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {
-    api(platform("org.springframework.boot:spring-boot-dependencies:4.1.1"))
+    api(platform(libs.spring.boot4.bom))
     api(project(":integrations:spring:mazewall-spring-boot"))
     api("org.springframework.boot:spring-boot-starter")
 }

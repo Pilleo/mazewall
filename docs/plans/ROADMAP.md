@@ -1,0 +1,139 @@
+---
+document_type: strategy_roadmap
+title: "Mazewall Master Strategy & OpenSpec Roadmap"
+status: active
+date: 2026-12-14
+scope: strategy
+---
+
+# Mazewall Master Strategy & OpenSpec Roadmap
+
+> [!NOTE]
+> **2026-12-15 Revision:** Hold Maven Central publishing until core `:platform`/`:enforcer` APIs and `MazewallProcess` architecture are stable (keep GitHub Packages snapshots for preview/internal evaluation); lock **JDK 25+ (`--release 25`)** as the explicit runtime floor, reconcile already-completed `:lockdown` / `:integrations:koog` removals, and defer AI-framework adapters and profiler sprawl behind real external adoption. See [ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md) for the full OWASP Agentic (2026) / LLM (2025) and competitive analysis.
+
+This roadmap consolidates Mazewall's active tracks grounded in the actual repository state (`io.mazewall.*`, **JDK 25+ / `--release 25` / `-Xjdk-release=25`**, Linux `x86_64` qualified today with `aarch64` tracked under `issue-768`, `:platform` owning all FFM code, `explicitApi()`, `checkKotlinAbi`, `verifySupportedApiSurface`, and `verifyPackageTopology`).
+
+---
+
+## Sequencing Overview
+
+Ship in **focused order** so external users can resolve `:enforcer` from Maven Central and run `MazewallProcess` before expanding into AI-framework integrations or adjacent products:
+
+| Track | Primary Focus | Target Release / Gate | Why This Order |
+| --- | --- | --- | --- |
+| **Track 0** | **GitHub Packages preview hardening**, leftover `lockdown/` & `integrations/koog/` cleanup, JPMS + `sbob.schema.json` + doc drift fixes, CI/Gradle speedup | `0.2.0-SNAPSHOT` (GitHub Packages) → hold Maven Central until core APIs/architecture stabilize | Stabilizes package structure, JPMS metadata, and developer preview consumption on GitHub Packages before locking immutable Maven Central coordinates. |
+| **Track 1** | **`MazewallProcess` enforcement core (Phases 1–4 only)** + zero-profiling presets + honest README/OWASP/K8s proof | `0.2.0-alpha.1` (Preview) | Delivers immediate sub-ms, `CLONE_NEWUSER`-free OS confinement for CLI binaries and offline `stdio` MCP tools without framework churn or profiler bloat. |
+| **Track 2 (Demand-Gated)** | **High-leverage kernel upgrades & lean AI wedge** (`SealedProcessSpawner`, Pre-Exec Landlock `RawPortal`, Subprocess Substrate Profiling) — adapters only if pulled by users | `0.2.0-beta.1` → `0.2.0` | Avoids repeating `:integrations:koog` churn while fixing the real structural gaps (`NO_EXEC` coexistence, Linux 7.0+ Portal gate, static substrate discovery). |
+| **Track 3 (Frozen)** | Deterministic Static Spring Boot Fat-JAR Capability-Ceiling SBoB | `0.3.0-alpha.1` (Deferred) | Multi-engineer SAST surface; frozen until Maven Central + `MazewallProcess` have real external users. |
+| **Track 4 (Frozen)** | Rootless Kubescape `base.yaml` SBoB fragments + `hotspot-agentless` eBPF bridge + GraalVM Native Image | `0.3.x` / `0.4.x` (Deferred) | Frozen until the core JVM wedge has proven external adoption. |
+
+---
+
+## Track 0: Core Stabilization, Cleanup, Release Tiers & CI Speedup
+
+### 0.1 Hold Maven Central Until Core APIs Stabilize
+
+* **Hold Maven Central publication until `:platform`, `:enforcer`, and `MazewallProcess` APIs are stable:** Keep `0.2.0-SNAPSHOT` and `-alpha` developer preview publishing on GitHub Packages in the meantime, while completing `SECURITY.md` disclosure routing and tracking Sonatype Central namespace readiness (`issue-20261120-122430-554` / `IDEAS.md`) for when core packages freeze.
+* **Reconcile already-completed `:lockdown` and `:integrations:koog` removals:** Repo inspection confirmed `:lockdown` and `:integrations:koog` are already removed from [settings.gradle.kts](../../settings.gradle.kts) and [.github/workflows/ci.yml](../../.github/workflows/ci.yml), `ProcessLockdown` already lives in [ProcessLockdown.kt](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/ProcessLockdown.kt), and `Publish Verified Packages` already targets `:platform`, `:enforcer`, and `:profiler`. Clean up the residual untracked/stale `lockdown/build/` and `integrations/koog/build/` directories, remove lingering `:lockdown` / Koog doc references, and pivot `README.md` cleanly to `:enforcer`.
+* **Quarantine experimental features and fix doc drift:**
+  * Remove experimental **Stacktrace-Enforced Scoping** (`vfork` / `Thread.getStackTrace()` and unimplemented live-stack hooks) from the `README.md` front door so evaluators do not mistake it for a supported boundary.
+  * Fix the KDoc/doc omission in `ProcessPolicies.kt`, `README.md`, and [security-model.md](../architecture/security-model.md) where `denyProcessCreation` / `NO_EXEC_HOTSPOT` lists `execve`, `execveat`, and `memfd_create` without mentioning `io_uring_setup` and `io_uring_enter` (which are already blocked).
+  * Reconcile and fix `enforcer/src/main/resources/sbob.schema.json` (invalid uppercase Draft-07 types `"OBJECT"`, `"STRING"`, `"ARRAY"`, `"BOOLEAN"` and drift from `ProfileDocument.toJson()`).
+  * Document the **Kubernetes `Localhost` seccomp profile prerequisite** upfront (allowing `seccomp(2)` and `close_range` + `allowPrivilegeEscalation: false` via Security Profiles Operator / DaemonSet), and note honestly that managed serverless runtimes that forbid custom node seccomp profiles are unsupported.
+
+### 0.2 Single-Monorepo Release Tiers & JDK 25 Contract
+
+Stay in one monorepo and map the OpenTelemetry-Java tiering pattern onto [STABILITY.md](../../STABILITY.md) and [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
+
+| Tier | Publishing & Versioning | Compatibility & Opt-In Rule |
+| --- | --- | --- |
+| **Stable** (`:platform`, `:enforcer` core, future stable adapters) | Clean SemVer on **Maven Central** (and GitHub Packages). | Frozen `checkKotlinAbi` dumps, `verifySupportedApiSurface`, and build-logic guard failing if a Stable module exposes an Experimental/Internal module on its `api` classpath. |
+| **Experimental / Preview** (`MazewallProcess` Stage 0, future unstable adapters) | `-alpha` / `-beta` versions on Maven Central / GitHub Packages. | Dual opt-in for experimental `:enforcer` APIs: `@MazewallExperimental` (`@RequiresOptIn(ERROR)` for Kotlin) + `@ApiStatus.Experimental` (`compileOnly("org.jetbrains:annotations:...")` `>= 17.0`; `verifySupportedApiSurface` permits `CLASS`-retention JetBrains annotations) — never KDoc-only. |
+| **Internal R&D & Demos** (`:demos:*`, `benchmarks/`, research POCs) | Built and verified in CI; zero Maven publication tasks registered. | No ABI stability guarantee; isolated from published artifact closures. |
+
+* **Explicit JDK 25+ (`--release 25`) Floor & Native-Access Ergonomics (JEP 472):** Align all specs and consumer templates to **JDK 25+** (`--release 25` / `-Xjdk-release=25`, matching [AGENTS.md](../../AGENTS.md), [STABILITY.md](../../STABILITY.md), and [enforcer/build.gradle.kts](../../enforcer/build.gradle.kts)) and **Spring Boot 4.x** for incubating Spring integrations. Add JPMS `module-info.java` descriptors (`--release 25`) to `:platform`, `:enforcer`, `:profiler`, and `:portals` so modular consumers can grant `--enable-native-access=io.mazewall.platform`, document `Enable-Native-Access: ALL-UNNAMED` in `MANIFEST.MF` for Fat-JAR apps, and track `aarch64` CI/runtime qualification (`issue-768`) before claiming ARM64/Graviton support.
+* **Lightweight living-docs & OpenSpec pacing:** Keep new specs disciplined in `openspec/` / `docs/internals/`, validate example SBoB manifests against `sbob.schema.json`, and run a `jdeps` / `-verbose:class` closure audit before `0.2.0-beta.1` to keep `:enforcer` lean. Defer heavy custom dual-language Markdown snippet extraction and full OpenSpec ceremony until Maven Central + `MazewallProcess` enforcement core ship.
+
+### 0.3 Empirical Gradle & CI Build Speedup
+
+Repo inspection confirmed `gradle.properties` already enables caching, configuration cache, `parallel=true`, and `workers.max=2`, and `enforcer`/`profiler` `integrationTest` already use `forkEvery = 0` (`portals/runtime/build.gradle.kts` remains `forkEvery = 1`). Address the remaining measured bottlenecks in [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
+
+* Run `./gradlew :unitCheck --profile` on host/CI to isolate remaining configuration-cache and build-cache misses.
+* Apply the `:portals:codegen`-only Yarn Audit fix (`YARN_PACKAGE_JSON_MISSING`), decouple `buildLogicCheck` from serializing unrelated host `check` tasks (`mustRunAfter(":buildLogicCheck")`), and bridge the host↔container compilation cache (`core-integration-compile-*`) so Podman `:kernelCheck` reuses host compilation outputs.
+* Relax `forkEvery = 1` on `portals:runtime` tests that do not mutate process-wide state, keeping `integrationTestFreshJvm` strictly for `TSYNC`/`USER_NOTIF` process-wide tests and PITest in its separate PR lane.
+
+---
+
+## Track 1: `MazewallProcess` Enforcement Core & Launch Wedge (`0.2.0-alpha.1`)
+
+### 1.1 `MazewallProcess` Core Only (Phases 1–4 of `proposal-subprocess-launcher.md`)
+
+Ship the enforcement core of [proposal-subprocess-launcher.md](../architecture/proposal-subprocess-launcher.md) **without** blocking on §8's four subprocess profiler flavours:
+
+* **`:platform` (Phase 1):** Pure-FFM `posix_spawn` (resetting `SIGPIPE` + signal mask via `POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF`) + `pidfd_open`/`waitid` + `EPOLLONESHOT` (`ReentrantLock`, waiter-before-arm, arch-dependent `epoll_event`, post-`waitFor()` `readAllBytes()` drain), ELF64 `PT_INTERP` parser, and `glibc`/`musl` symbol probing (`addchdir_np`, `addclosefrom_np`).
+* **`:enforcer` (Phases 2–3):** `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy` (`DenyAll`, `AllowTcpConnect`, `Unrestricted`), `ProcAccess { NONE, BASIC_SYSINFO }`, `ProcessDegradedPolicy`, `Landlock.kt` char-device bit-stripping fix, `ReentrantReadWriteLock` migration on `ContainmentStateRegistry`, and Seccomp denylist. Keep Virtual-Thread safety invariants intact (never hold `synchronized` monitors across `LockSupport.park()` or run blocking FFM I/O on Virtual Threads).
+* **Tests & Benchmarks (Phase 4):** Full security regression matrix + standalone `benchmarks/` latency proof (~300–800 µs p50 vs. ~150–800 ms cold container startup).
+* **Defer §8 Subprocess Profiler Flavours:** Hold `SUBPROCESS_USER_NOTIF`, `SUBPROCESS_ITERATIVE_LANDLOCK`, `SUBPROCESS_LANDLOCK_AUDIT`, and `SUBPROCESS_EBPF_TIER_E` until external `MazewallProcess` users hit real path-discovery friction.
+
+### 1.2 Explicit v1 Threat Boundaries & Launch Wedge Proof
+
+Keep Track 1 technically honest in `README.md`, `STABILITY.md`, and `GETTING_STARTED.md`:
+
+1. **60-Second Maven Central Quickstart:** One `io.mazewall:enforcer` coordinate + 3-line Java 25 and Kotlin examples for `ProcessLockdown.install(...)` and `MazewallProcess`.
+2. **One Killer Standalone Wedge Demo (No Framework Adapter Modules):** Demonstrate `MazewallProcess` confining a real native CLI / local `stdio` MCP binary (`git`, `python3`, or `pdftotext`) inside an unprivileged Linux container with **`CLONE_NEWUSER` disabled** (where `bwrap`, `nsjail`, and rootless Podman fail outright, and plain Java path checks cannot stop native exploits). Do **not** build a `CVE-2026-41863` `Path.resolve` showcase or a DIY L7 HTTP/CONNECT proxy recipe.
+3. **Explicit v1 Limitations Table (No Overclaiming):**
+   * **Tier 1 `NO_EXEC` mutual exclusion:** `ContainmentChildLaunch.requireUnfiltered` rejects `MazewallProcess` and `:portals` once any Mazewall Seccomp filter is installed on the host JVM.
+   * **No `prlimit64` / `setrlimit` resource quotas in v1:** Linux `rlimits` mutate process-wide `signal_struct`, `RLIMIT_NPROC` causes same-UID host JVM self-DoS, and `RLIMIT_AS` breaks V8/Go/JVM runtimes. Fork-bomb and OOM containment require outer container/VM limits or delegated cgroup v2.
+   * **No L7 hostname/IP/SSRF filtering in `MazewallProcess`:** `AllowTcpConnect(ports)` filters ports only (ABI v4 / Linux 6.7+) and blocks UDP DNS. Use `DenyAll` + host-mediated fetch, or pair with an external audited egress proxy (Envoy/Squid) + outer `NetworkPolicy`.
+   * **OS / glibc / dynamic binary bounds:** Linux-only (`x86_64` qualified); `STRICT` requires `glibc >= 2.34` (`addclosefrom_np`) and outer `close_range`; `#!` shebangs are rejected; `PT_INTERP` pinning is strict only for static binaries (`ld-linux` / `dlopen()` remain confined by the child's Landlock/Seccomp domain).
+   * **Honest OWASP Agentic/LLM Matrix:** Link to [ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md) — state plainly that Mazewall enforces OS syscall/VFS blast-radius bounds, not prompt injection, RAG/cache leaks, or authorized L7 API abuse.
+
+---
+
+## Track 2: Demand-Gated Kernel Upgrades & Lean AI Wedge (`0.2.0-beta.1` → `0.2.0`)
+
+Do **not** expand into speculative AI-framework glue before external `MazewallProcess` adoption exists:
+
+* **Explicitly Deferred (Wait for User Pull):**
+  * **`:integrations:spring-ai-agent` (`0.8.0`):** Do not chase pre-3.0 experimental churn (mirroring retired `:integrations:koog`).
+  * **Published Spring AI `ToolCallback` / MCP `StdioClientTransport` Maven modules:** Keep user-owned glue in docs/examples (`~20` lines calling `MazewallProcess`); before ever publishing an MCP module, check whether upstream MCP Java SDK accepts a `ProcessFactory` / `Supplier<Process>` hook (noting also the enterprise shift to remote Streamable HTTP MCP pods).
+  * **Track 2.3 "Agentic Profiler Flavour" (`${session.workspaceDir}` template inference):** Cut fragile heuristic template inference; when profiling is needed, use **Subprocess Substrate Profiling** (`SUBPROCESS_USER_NOTIF` for static binary dependencies only + explicit 2-line code grants for dynamic session directories).
+
+When external `MazewallProcess` usage pulls Track 2 forward, prioritize **high-leverage kernel upgrades** that serve both general JVM workloads and AI agents cleanly:
+
+1. **`SealedProcessSpawner` (Opt-In Pre-Lockdown Helper):** Fork one minimal helper before `ProcessLockdown.install(NO_EXEC_HOTSPOT)` under a pre-exec Landlock `EXECUTE` allowlist pinned strictly to an operator-declared binary catalog (never `/bin/sh`). Restores Tier 1 `NO_EXEC` on host JVMs that spawn `MazewallProcess` or replace `:portals` workers ([IDEAS.md](IDEAS.md)).
+2. **Pre-Exec Landlock Inheritance + Codegen-Free `RawPortal` for `:portals`:** Spawn `:portals:worker` via `MazewallProcess`'s `posix_spawn` so Landlock inherits across all worker HotSpot threads on **Linux 5.13+ (ABI v1)** instead of gating every broker mode on **Linux 7.0+ (ABI v8 `TSYNC`)**, and add a raw `(toolId, ByteArray, ReadFds) -> ByteArray` entrypoint requiring zero Gradle KotlinPoet codegen ([IDEAS.md](IDEAS.md)).
+3. **Pre-Connected `socketpair` Proxy FD (if L7 egress proxying is pulled):** Pass a pre-connected UDS proxy FD into `MazewallProcess` while keeping `socket(AF_UNIX)` and `AF_INET`/`AF_INET6` denied, avoiding ABI v6–v8 pathname-socket exposure ([IDEAS.md](IDEAS.md)).
+4. **Virtual-Thread-Safe Dispatch & Context Propagation:** Keep `:integrations:spring:mazewall-spring-boot` (`Spring Boot 4.x`, JDK 25) aligned with `InvocationContextBridge` / `micrometer-context-propagation` on `Thread.ofPlatform()` dispatch boundaries without pinning Virtual Thread carriers.
+
+---
+
+## Track 3 (Frozen): Static Spring Boot Fat-JAR Capability-Ceiling SBoB (`0.3.0-alpha.1`)
+
+Frozen until Maven Central + `MazewallProcess` have active external users. When thawed:
+
+* Analyze HotSpot Spring Boot Fat JARs offline using `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, `@ConditionalOnClass`, optional `./gradlew processAot`, and **JDK 25 `java.lang.classfile`** to prune inactive auto-configurations (avoiding Tomcat `CGIServlet` false positives) under an explicit closed-JAR post-startup contract.
+* Fail CI SBoB generation if `BOOT-INF/classes` invokes unbounded `Class.forName` / FFM `Linker.downcallHandle` or embeds unverified `.so` blobs in `BOOT-INF/lib/*.jar`.
+* Apply two-phase `ApplicationReadyEvent` lockdown (`execve`/`execveat` via `TSYNC`, `listen` + non-server `accept`/`accept4`, HotSpot-unused LPE syscalls, runtime Landlock ABI v8 `TSYNC` probe vs. `ThreadFactory` fallback) with honest `dlopen`/`mmap(PROT_EXEC)` boundaries.
+
+---
+
+## Track 4 (Frozen): Kubescape `base.yaml`, `hotspot-agentless` & GraalVM Backlog (`0.3.x`+)
+
+Frozen until Tracks 0–1 land external adoption:
+
+* **Rootless CI SBoB export (`BobYamlExporter` in `:profiler`):** Emit `k8sstormcenter/bob` `base.yaml` vendor fragments from rootless `USER_NOTIF` / `SUBPROCESS_USER_NOTIF` runs without `CAP_SYS_ADMIN` or eBPF.
+* **Privileged node-agent HotSpot collector (`profiler/hotspot-agentless`):** Keep distinct from rootless SBoB export; native bundle qualification and Kubescape acceptance (`issue-20261019-071745-155` / `issue-20261003-180846-912`) remain deferred.
+* **GraalVM Native Image static SBoB:** Incubator backlog (`Feature.afterAnalysis` + ELF `syscall`/`svc #0` checks, strongest on `--static --libc=musl`).
+
+---
+
+## Verified Repository Baseline Snapshot (2026-12-14)
+
+| Area | Verified On-Disk State | Action Required |
+| --- | --- | --- |
+| **Publishing & Onboarding** | `:platform`, `:enforcer`, `:profiler` publish to GitHub Packages only; no Maven Central release; evaluators need `git clone`, JDK 25, and Clang BPF. | Complete Maven Central publishing (`issue-20261120-122430-554`) + `SECURITY.md` first. |
+| **Retired Modules Cleanup** | `:lockdown` and `:integrations:koog` are already removed from `settings.gradle.kts` and `ci.yml`; `ProcessLockdown` lives in `:enforcer`; stale `lockdown/build/` and `integrations/koog/build/` remain on disk. | Delete leftover build dirs and stale doc references; keep `README.md` focused on `:enforcer`. |
+| **Runtime & Kernel Floor** | `enforcer/build.gradle.kts` and `STABILITY.md` require **JDK 25 (`--release 25`)** and qualify **Linux `x86_64`** only (`aarch64` deferred under `issue-768`); `:portals` requires **Linux 7.0+ (ABI v8)** across all broker modes. | Align all docs/ROADMAP to JDK 25; qualify `aarch64`; keep `RawPortal` pre-exec Landlock in backlog (`IDEAS.md`). |
+| **`MazewallProcess` & AI Demos** | `0` lines of `MazewallProcess` production code (`sandboxed-process-launcher.md` is ADR-locked); live-stack native agent is disabled/unqualified; `agent-sandbox-demo` uses experimental `vfork` scoping. | Implement `MazewallProcess` Phases 1–4 first; remove experimental stacktrace scoping from `README.md` front door. |
+| **CI, JPMS & SBoB Schema** | `gradle.properties` enables caching/parallel; `ci.yml` still triggers `:portals:codegen` Yarn Audit (`YARN_PACKAGE_JSON_MISSING`) and unbridged host↔container compile cache; `sbob.schema.json` uses invalid uppercase Draft-07 types; `module-info.java` missing on `:platform`/`:enforcer`/`:profiler`/`:portals`; 16 active backlog items. | Fix Yarn Audit, `sbob.schema.json`, `NO_EXEC_HOTSPOT` KDoc/README `io_uring_*` drift, JPMS `module-info.java`, and compile cache bridging. |

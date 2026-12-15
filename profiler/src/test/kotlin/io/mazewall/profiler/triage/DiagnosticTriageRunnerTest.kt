@@ -219,6 +219,26 @@ class DiagnosticTriageRunnerTest {
         assertThrows(IllegalArgumentException::class.java) { ThreadSnapshotLimits(1, 1, 255) }
     }
 
+    @Test
+    fun `collectHsErrLogs prunes heavy directories, respects max depth, and truncates oversized logs`() {
+        File(temporaryDirectory, "hs_err_pid101.log").writeText("root crash\n")
+        val moduleDir = File(temporaryDirectory, "enforcer").apply { mkdirs() }
+        File(moduleDir, "hs_err_pid202.log").writeText("A".repeat(70_000))
+        val deepDir = File(moduleDir, "nested").apply { mkdirs() }
+        File(deepDir, "hs_err_pid303.log").writeText("too deep\n")
+        for (excluded in listOf(".worktrees/wt1", "build/tmp", ".gradle/daemon", "experiments/run1")) {
+            val dir = File(temporaryDirectory, excluded).apply { mkdirs() }
+            File(dir, "hs_err_pid999.log").writeText("stale excluded\n")
+        }
+
+        val collected = DiagnosticTriageRunner.collectHsErrLogs(temporaryDirectory)
+        assertTrue(collected.contains("hs_err_pid101.log"))
+        assertTrue(collected.contains("hs_err_pid202.log"))
+        assertTrue(collected.contains("[truncated]"))
+        assertFalse(collected.contains("hs_err_pid303.log"))
+        assertFalse(collected.contains("hs_err_pid999.log"))
+    }
+
     private fun holdForSelfSnapshot(
         ready: CountDownLatch,
         release: CountDownLatch,

@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
 class ContainmentDesignSpec :
     FreeSpec({
 
-        "FFM Struct Layouts (designs/enforcer/containment-design.md Section 7)" -
+        "FFM Struct Layouts (docs/architecture/enforcer-bpf.md#ffm-struct-layouts)" -
             {
             "sock_filter is exactly 8 bytes" {
                 Layouts.SOCK_FILTER_SIZE shouldBe 8L
@@ -80,7 +80,7 @@ class ContainmentDesignSpec :
             }
         }
 
-        "Linear BPF Scan Constraints (designs/enforcer/containment-design.md Section 2)" -
+        "Linear BPF Scan Constraints (docs/architecture/enforcer-bpf.md#bpf-construction)" -
             {
             val arch = Arch.AMD64
 
@@ -112,7 +112,7 @@ class ContainmentDesignSpec :
             }
         }
 
-        "32-Filter Depth Limit (designs/enforcer/containment-design.md Section 4)" -
+        "32-Filter Depth Limit (docs/architecture/enforcer-bpf.md#bpf-construction)" -
             {
             "FilterInstallationPlanner rejects depth >= 32 with IllegalStateException" {
                 val exception = io.kotest.assertions.throwables.shouldThrow<IllegalStateException> {
@@ -126,7 +126,7 @@ class ContainmentDesignSpec :
             }
         }
 
-        "JVM Coordination Syscalls Must Never Be Blocked (designs/enforcer/containment-design.md Section 3e)" -
+        "JVM Coordination Syscalls Must Never Be Blocked (docs/architecture/enforcer-bpf.md#jvm-syscall-floor)" -
             {
             val arch = Arch.AMD64
 
@@ -158,7 +158,7 @@ class ContainmentDesignSpec :
             }
         }
 
-        "clone3 unconditional ENOSYS trap (designs/enforcer/containment-design.md Section 3c)" -
+        "clone3 unconditional ENOSYS trap (docs/architecture/enforcer-bpf.md#jvm-syscall-floor)" -
             {
             val arch = Arch.AMD64
 
@@ -181,7 +181,7 @@ class ContainmentDesignSpec :
             }
         }
 
-        "Sandbox Cleanliness (designs/enforcer/containment-design.md)" -
+        "Sandbox Cleanliness (docs/architecture/enforcer-bpf.md#installation-ordering)" -
             {
             "JVM task completes using an explicit HotSpot-compatible runtime profile" {
                 val isSupported = io.mazewall.enforcer.api.Platform

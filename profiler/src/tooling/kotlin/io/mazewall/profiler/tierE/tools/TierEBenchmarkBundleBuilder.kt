@@ -12,6 +12,7 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Duration
 import java.util.Comparator
+import java.util.Locale
 
 /** Owns staged native/runtime construction and preserves verified prior bundles. */
 public object TierEBenchmarkBundleBuilder {
@@ -138,7 +139,11 @@ public object TierEBenchmarkBundleBuilder {
                     )
                     configureMillis = clockMillis() - configureStarted
                     val nativeStarted = clockMillis()
-                    execute(listOf("cmake", "--build", native.toString(), "-j2"), Duration.ofMinutes(5), repository)
+                    execute(
+                        listOf("cmake", "--build", native.toString(), "--target", "mazewall_stack_agent", "-j2"),
+                        Duration.ofMinutes(5),
+                        repository,
+                    )
                     nativeMillis = clockMillis() - nativeStarted
                 }
                 val runtimeCache = cacheRoot.resolve("runtime-$fingerprint")
@@ -187,7 +192,7 @@ public object TierEBenchmarkBundleBuilder {
                             java.security.MessageDigest
                                 .getInstance("SHA-256")
                                 .digest(Files.readAllBytes(staged.resolve("libmazewall_stack_agent.so")))
-                            .joinToString("") { "%02x".format(it) } == verified.agentSha256,
+                            .joinToString("") { "%02x".format(Locale.ROOT, it) } == verified.agentSha256,
                         ) { "Native package changed during bundle staging" }
                     }
                     copyTree(runtime, staged.resolve("runtime"))

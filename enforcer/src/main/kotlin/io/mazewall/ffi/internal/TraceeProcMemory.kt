@@ -15,7 +15,8 @@ import io.mazewall.platform.syscall.NativeArg
 internal class TraceeProcMemory(
     private val engine: NativeEngine,
 ) {
-    context(arena: NativeArena) fun read(
+    context(arena: NativeArena)
+    fun read(
         descriptor: FileDescriptor<*, FdState.Open, FdOwnership>,
         address: Long,
         length: Int,

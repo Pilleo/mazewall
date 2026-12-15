@@ -2,16 +2,20 @@ package io.mazewall.profiler.internal
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeFileSystem
 import io.mazewall.enforcer.api.MockNativeMemory
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.*
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.networking.SeccompListenerStartup
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.*
 import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.EbpfLoad
@@ -23,6 +27,7 @@ import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,6 +37,10 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class ProfilerTraceListenerTest {
     @Test
@@ -879,5 +888,478 @@ class ProfilerTraceListenerTest {
             // Verify the native file system close was called exactly once
             assertEquals(1, closeCount.get())
         }
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start rolls back arena and socket when createInputStream fails with exception or error`() {
+        val failures = listOf(IllegalStateException("stream init boom"), OutOfMemoryError("stream oom"))
+        failures.forEachIndexed { index, boom ->
+            val arenaCloses = AtomicInteger(0)
+            val socketCloses = AtomicInteger(0)
+            val threadStarts = AtomicInteger(0)
+            val startups = mutableListOf<SeccompListenerStartup>()
+            val native = MockNativeEngine(
+                fileSystem = object : MockNativeFileSystem() {
+                    override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        socketCloses.incrementAndGet()
+                        return LinuxNative.SyscallResult.Success(0L)
+                    }
+                },
+            )
+            val listener = ProfilerTraceListener(
+                socketFd = TestFileDescriptors.replace(315 + index),
+                accumulatedLogs = mutableListOf(),
+                stackTracesMap = null,
+                pathCache = mutableMapOf(),
+                threadFor = { null },
+                native = native,
+                startupHooks = ListenerStartupHooks(
+                    closeArena = { arena ->
+                        arenaCloses.incrementAndGet()
+                        arena.close()
+                    },
+                    createInputStream = { _, _, _ -> throw boom },
+                    startThread = { name, task ->
+                        threadStarts.incrementAndGet()
+                        Thread(task, name)
+                    },
+                ),
+            )
+
+            val thrown = assertFailsWith<Throwable> {
+                listener.start { startups += it }
+            }
+
+            assertSame(boom, thrown)
+            assertEquals(1, arenaCloses.get(), "Allocated arena must be closed once on input-stream startup failure")
+            assertEquals(0, threadStarts.get(), "No reader or collector threads may start after stream failure")
+            assertEquals(1, socketCloses.get(), "Socket must be rolled back once on input-stream startup failure")
+            val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
+            assertSame(boom, failedStartup.cause)
+            listener.close()
+            assertEquals(1, arenaCloses.get(), "Subsequent close must never double-close arena")
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start rolls back arena and socket when reader thread startup throws`() {
+        val arenaCloses = AtomicInteger(0)
+        val socketCloses = AtomicInteger(0)
+        val threadAttempts = AtomicInteger(0)
+        val startups = mutableListOf<SeccompListenerStartup>()
+        val boom = OutOfMemoryError("unable to allocate reader pthread")
+        val native = MockNativeEngine(
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    socketCloses.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(317),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { _, _ ->
+                    threadAttempts.incrementAndGet()
+                    throw boom
+                },
+            ),
+        )
+
+        val thrown = assertFailsWith<OutOfMemoryError> {
+            listener.start { startups += it }
+        }
+
+        assertSame(boom, thrown)
+        assertEquals(1, threadAttempts.get(), "Collector thread must never be attempted if reader thread fails")
+        assertEquals(1, arenaCloses.get())
+        assertEquals(1, socketCloses.get())
+        val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
+        assertSame(boom, failedStartup.cause)
+        listener.close()
+        assertEquals(1, arenaCloses.get())
+    }
+
+    @Test
+    @Timeout(10)
+    fun `start retires started reader, arena, and socket when collector thread startup throws`() {
+        val arenaCloses = AtomicInteger(0)
+        val socketCloses = AtomicInteger(0)
+        val readerEntered = CountDownLatch(1)
+        val releaseReader = CountDownLatch(1)
+        val startups = mutableListOf<SeccompListenerStartup>()
+        val startedReader = AtomicReference<Thread>()
+        val boom = IllegalStateException("collector thread creation failed")
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                private var handshake = false
+
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (!handshake) {
+                        handshake = true
+                        buf.writeByte(0, 0xAC.toByte())
+                        return LinuxNative.SyscallResult.Success(1L)
+                    }
+                    readerEntered.countDown()
+                    releaseReader.await(5, TimeUnit.SECONDS)
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    releaseReader.countDown()
+                    return LinuxNative.SyscallResult.Success(count)
+                }
+            },
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    socketCloses.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(318),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { threadName, task ->
+                    if (threadName.startsWith("trace-collector-")) {
+                        assertTrue(readerEntered.await(2, TimeUnit.SECONDS))
+                        throw boom
+                    }
+                    Thread(task, threadName).apply {
+                        isDaemon = true
+                        start()
+                        startedReader.set(this)
+                    }
+                },
+            ),
+        )
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            listener.start { startups += it }
+        }
+
+        assertSame(boom, thrown)
+        assertTrue(listener.workerTerminatedLatch.await(2, TimeUnit.SECONDS), "Rollback must stop and join started reader thread")
+        assertFalse(startedReader.get()!!.isAlive, "Reader thread must not remain orphaned after collector failure")
+        assertEquals(1, arenaCloses.get())
+        assertEquals(1, socketCloses.get())
+        assertTrue(startups.none { it is SeccompListenerStartup.Ready })
+    }
+
+    @Test
+    @Timeout(10)
+    fun `worker finally closes arena and signals termination latch even if socket close throws fatal error`() {
+        val arenaCloses = AtomicInteger(0)
+        val fatal = AssertionError("fatal socket close failure")
+        val uncaught = AtomicReference<Throwable>()
+        val uncaughtLatch = CountDownLatch(1)
+        val readerThread = AtomicReference<Thread>()
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                private var reads = 0
+
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    if (reads++ == 0) {
+                        buf.writeByte(0, 0xAC.toByte())
+                        LinuxNative.SyscallResult.Success(1L)
+                    } else {
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+            },
+            fileSystem = object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    throw fatal
+                }
+            },
+        )
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace(319),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { null },
+            native = native,
+            startupHooks = ListenerStartupHooks(
+                closeArena = { arena ->
+                    arenaCloses.incrementAndGet()
+                    arena.close()
+                },
+                startThread = { threadName, task ->
+                    Thread(task, threadName).apply {
+                        isDaemon = true
+                        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, t ->
+                            uncaught.set(t)
+                            uncaughtLatch.countDown()
+                        }
+                        if (threadName.startsWith("trace-listener-")) {
+                            readerThread.set(this)
+                        }
+                        start()
+                    }
+                },
+            ),
+        )
+        val startup = java.util.concurrent.CompletableFuture<SeccompListenerStartup>()
+        listener.start { startup.complete(it) }
+        assertEquals(SeccompListenerStartup.Ready, startup.get(2, TimeUnit.SECONDS))
+        assertTrue(
+            listener.workerTerminatedLatch.await(2, TimeUnit.SECONDS),
+            "workerTerminatedLatch must still be signaled after fatal socket close error",
+        )
+        assertTrue(listener.collectorTerminatedLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, arenaCloses.get(), "NativeArena must still be closed once even after fatal socket close error")
+        readerThread.get()!!.join(2_000)
+        assertTrue(uncaughtLatch.await(2, TimeUnit.SECONDS))
+        assertSame(fatal, uncaught.get())
+        val outcome = assertIs<SeccompCleanupOutcome.Incomplete>(listener.cleanupOutcome)
+        assertTrue(outcome.failures.any { (it as Throwable) === fatal || it.cause === fatal })
+    }
+
+    @Test
+    @Timeout(15)
+    fun `continuously drained session bounds retained events bytes stacks and dedup entries while ACKing all frames`() {
+        val limits = ProfilerRetentionLimits(
+            maxRetainedEvents = 12,
+            maxRetainedBytes = 4_096L,
+            maxStackKeys = 5,
+            maxStackSamplesPerKey = 2,
+            maxTotalStackSamples = 6,
+            maxDedupEntries = 6,
+        )
+        val evidence = BoundedSessionEvidence(limits = limits, captureStackTraces = true)
+        val pathCache = mutableMapOf<String, Long>()
+        val worker = Thread.currentThread()
+
+        val repeatedEvents = (0 until 6).map { idx ->
+            openAtEvent("/tmp/repeated-${idx % 2}", flags = 0L, tid = 77)
+        }
+        val uniqueEvents = (0 until 20).map { idx ->
+            openAtEvent("/tmp/unique-$idx-${"x".repeat(40)}", flags = 0L, tid = 77)
+        }
+        val oversizedEvent = openAtEvent("/tmp/oversized-${"z".repeat(3_500)}", flags = 0L, tid = 77)
+        val allEvents = repeatedEvents + uniqueEvents + listOf(oversizedEvent)
+
+        val acks = streamFramesIntoListener(
+            frames = allEvents.map { TraceEventEncoder.encode(it) },
+            pathCache = pathCache,
+            evidence = evidence,
+            maxDedupEntries = limits.maxDedupEntries,
+            threadFor = { tid -> if (tid.value == 77) worker else null },
+        )
+
+        assertEquals(allEvents.size, acks, "Reader must ACK every frame independently of downstream retention capacity")
+        assertTrue(evidence.retainedEventCount <= limits.maxRetainedEvents, "Retained event count must respect cap")
+        assertTrue(evidence.retainedBytes <= limits.maxRetainedBytes, "Retained byte footprint must respect cap")
+        assertTrue(evidence.retainedStackKeyCount <= limits.maxStackKeys, "Stack key count must respect cap")
+        assertTrue(evidence.retainedStackSampleCount <= limits.maxTotalStackSamples, "Total stack samples must respect cap")
+        assertTrue(
+            evidence.snapshotStackProfiles().values.all { it.size <= limits.maxStackSamplesPerKey },
+            "Per-key stack samples must respect cap",
+        )
+        assertTrue(pathCache.size <= limits.maxDedupEntries, "Dedup cache size must respect maxDedupEntries")
+        val dropped = (evidence.droppedEvents + evidence.droppedStackSamples).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        assertTrue(dropped > 0, "Dropped events or stack samples must be accounted for when caps trigger")
+        val coverage = listenerCoverage(
+            observations = evidence.snapshotLogs().map(ProfileObservation::fromTraceEvent),
+            dropped = dropped,
+            drained = true,
+        )
+        assertFalse(coverage.complete, "Coverage must never claim complete when retained evidence was discarded")
+    }
+
+    @Test
+    @Timeout(15)
+    fun `dedup cache eviction keeps pathCache bounded without counting cache eviction as observation loss`() {
+        val limits = ProfilerRetentionLimits(
+            maxRetainedEvents = 100,
+            maxRetainedBytes = 1024L * 1024L,
+            maxStackKeys = 100,
+            maxStackSamplesPerKey = 16,
+            maxTotalStackSamples = 200,
+            maxDedupEntries = 8,
+        )
+        val evidence = BoundedSessionEvidence(limits = limits, captureStackTraces = false)
+        val pathCache = mutableMapOf<String, Long>()
+        val events = (0 until 40).map { idx -> openAtEvent("/tmp/cache-evict-$idx", flags = 0L, tid = 88) }
+
+        val acks = streamFramesIntoListener(
+            frames = events.map { TraceEventEncoder.encode(it) },
+            pathCache = pathCache,
+            evidence = evidence,
+            maxDedupEntries = limits.maxDedupEntries,
+        )
+
+        assertEquals(40, acks)
+        assertTrue(pathCache.size <= 8, "Expected pathCache <= 8 after evictions, got ${pathCache.size}")
+        assertEquals(0L, evidence.droppedEvents, "Dedup cache eviction must not misreport observation loss")
+        assertEquals(0L, evidence.droppedStackSamples)
+        assertEquals(40, evidence.retainedEventCount)
+        val coverage = listenerCoverage(
+            observations = evidence.snapshotLogs().map(ProfileObservation::fromTraceEvent),
+            dropped = 0,
+            drained = true,
+        )
+        assertTrue(coverage.complete)
+    }
+
+    @Test
+    @Timeout(15)
+    fun `same-path mode transitions and incomplete open flags within 500ms window are preserved across single and shared caches`() {
+        val readWriteSamePath = listOf(
+            openAtEvent("/tmp/rw-target", flags = 0L),
+            openAtEvent("/tmp/rw-target", flags = 1L),
+            openAtEvent("/tmp/wr-target", flags = 1L),
+            openAtEvent("/tmp/wr-target", flags = 0L),
+            openAtEvent("/tmp/opath-read-target", flags = NativeConstants.O_PATH.toLong()),
+            openAtEvent("/tmp/opath-read-target", flags = 0L),
+        )
+        val incompleteFlagsEvent = SyscallEvent.fromResolution<SyscallEventState.Resolved>(
+            Tid(7),
+            "OPENAT",
+            listOf(-100L, 4096L),
+            PathResolution.Resolved(listOf("/tmp/incomplete-target")),
+        )
+        val incompleteThenRead = listOf(
+            incompleteFlagsEvent,
+            openAtEvent("/tmp/incomplete-target", flags = 0L),
+        )
+        val identicalReads = listOf(
+            openAtEvent("/tmp/dup-read-target", flags = 0L),
+            openAtEvent("/tmp/dup-read-target", flags = 0L),
+        )
+
+        val sharedCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val evidenceA = BoundedSessionEvidence(captureStackTraces = false)
+        val acksA = streamFramesIntoListener(
+            frames = (readWriteSamePath + incompleteThenRead + identicalReads).map { TraceEventEncoder.encode(it) },
+            pathCache = sharedCache,
+            evidence = evidenceA,
+            maxDedupEntries = 32,
+        )
+        assertEquals(readWriteSamePath.size + incompleteThenRead.size + identicalReads.size, acksA)
+
+        val logsA = evidenceA.snapshotLogs()
+        assertTrue(logsA.size >= 9, "Distinct modes and incomplete-flags observations must not be deduplicated: $logsA")
+        assertEquals(1, logsA.count { it.paths == listOf("/tmp/dup-read-target") }, "Identical read->read within window still deduplicates")
+        val bob = BobCompiler.compile(
+            logsA.filter { ev -> (ev as? TraceEvent.Open)?.openFlagsEvidence is OpenFlagsEvidence.Complete },
+        )
+        assertTrue("/tmp/rw-target" in bob.fsWritePaths, "read->write must retain write capability in BobCompiler")
+        assertTrue("/tmp/wr-target" in bob.fsWritePaths, "write->read must retain write capability in BobCompiler")
+        assertTrue("/tmp/opath-read-target" in bob.opens, "O_PATH->read must retain read capability in BobCompiler")
+        assertTrue(
+            logsA.any {
+                it.paths == listOf("/tmp/incomplete-target") &&
+                    (it as? TraceEvent.Open)?.openFlagsEvidence is OpenFlagsEvidence.Incomplete
+            },
+            "Incomplete open flags must never be suppressed",
+        )
+
+        // Second listener sharing the same pathCache after a read sees write as distinct and keeps cache bounded.
+        val evidenceB = BoundedSessionEvidence(captureStackTraces = false)
+        val acksB = streamFramesIntoListener(
+            frames = listOf(TraceEventEncoder.encode(openAtEvent("/tmp/dup-read-target", flags = 1L))),
+            pathCache = sharedCache,
+            evidence = evidenceB,
+            maxDedupEntries = 32,
+        )
+        assertEquals(1, acksB)
+        assertTrue(sharedCache.size <= 32)
+        val bobB = BobCompiler.compile(evidenceB.snapshotLogs())
+        assertTrue("/tmp/dup-read-target" in bobB.fsWritePaths, "Shared cache must still preserve write distinction after prior read")
+    }
+
+    private fun openAtEvent(
+        path: String,
+        flags: Long,
+        tid: Int = 7,
+    ): SyscallEvent<SyscallEventState.Resolved> =
+        SyscallEvent.fromResolution(
+            Tid(tid),
+            "OPENAT",
+            listOf(-100L, 4096L, flags, 0L),
+            PathResolution.Resolved(listOf(path)),
+        )
+
+    private fun streamFramesIntoListener(
+        frames: List<ByteArray>,
+        pathCache: MutableMap<String, Long>,
+        evidence: BoundedSessionEvidence,
+        maxDedupEntries: Int,
+        threadFor: (Tid) -> Thread? = { null },
+    ): Int {
+        val bytes = byteArrayOf(0xAC.toByte()) + frames.flatMap { it.toList() }.toByteArray()
+        val input = java.io.ByteArrayInputStream(bytes)
+        val eof = CountDownLatch(1)
+        val acks = AtomicInteger(0)
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    val chunk = input.readNBytes(count.toInt())
+                    chunk.forEachIndexed { index, byte -> buf.writeByte(index.toLong(), byte) }
+                    if (chunk.isEmpty()) eof.countDown()
+                    return LinuxNative.SyscallResult.Success(chunk.size.toLong())
+                }
+
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (count == 1L && buf.readByte(0L) == 0xAC.toByte()) acks.incrementAndGet()
+                    return LinuxNative.SyscallResult.Success(count)
+                }
+            },
+        )
+        ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(325),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = pathCache,
+            threadFor = threadFor,
+            native = native,
+            evidence = evidence,
+            maxDedupEntries = maxDedupEntries,
+        ).use { listener ->
+            listener.start {}
+            assertTrue(eof.await(5, TimeUnit.SECONDS))
+        }
+        return acks.get()
     }
 }

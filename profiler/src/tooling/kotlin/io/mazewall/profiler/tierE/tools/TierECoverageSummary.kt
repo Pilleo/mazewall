@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -35,29 +36,47 @@ public object TierECoverageSummary {
         val lines = text.split('\n').let { if (text.endsWith('\n')) it.dropLast(1) else it }
         return buildList {
             for ((index, line) in lines.withIndex()) {
-                try {
-                    add(Json.parseToJsonElement(line) as? JsonObject ?: error("Coverage JSONL row is not an object"))
-                } catch (failure: Exception) {
-                    if (index != lines.lastIndex || text.endsWith('\n')) throw failure
-                    add(
-                        buildJsonObject {
-                        put("kind", "failure")
-                        put("reason", "interrupted_jsonl_tail")
-                        put("line", index + 1)
-                        put("derived_by_summary", true)
-                    },
-                    )
-                    add(
-                        buildJsonObject {
-                        put("kind", "terminal")
-                        put("success", false)
-                        put("reason", "interrupted_jsonl_tail")
-                        put("derived_by_summary", true)
-                    },
-                    )
-                }
+                val parsed = parseLine(line, index, lines.lastIndex, text.endsWith('\n'))
+                addAll(parsed)
             }
         }
+    }
+
+    private fun parseLine(
+        line: String,
+        index: Int,
+        lastIndex: Int,
+        endsWithNewline: Boolean,
+    ): List<JsonObject> =
+        try {
+            listOf(Json.parseToJsonElement(line) as? JsonObject ?: error("Coverage JSONL row is not an object"))
+        } catch (failure: SerializationException) {
+            handleTailParseFailure(failure, index, lastIndex, endsWithNewline)
+        } catch (failure: IllegalStateException) {
+            handleTailParseFailure(failure, index, lastIndex, endsWithNewline)
+        }
+
+    private fun handleTailParseFailure(
+        failure: Exception,
+        index: Int,
+        lastIndex: Int,
+        endsWithNewline: Boolean,
+    ): List<JsonObject> {
+        if (index != lastIndex || endsWithNewline) throw failure
+        return listOf(
+            buildJsonObject {
+                put("kind", "failure")
+                put("reason", "interrupted_jsonl_tail")
+                put("line", index + 1)
+                put("derived_by_summary", true)
+            },
+            buildJsonObject {
+                put("kind", "terminal")
+                put("success", false)
+                put("reason", "interrupted_jsonl_tail")
+                put("derived_by_summary", true)
+            },
+        )
     }
 
     private fun JsonObject?.text(key: String): String? = (this?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -86,16 +105,18 @@ public object TierECoverageSummary {
                         (it["report"] as? JsonObject).text("coverage_verdict") == "PASS"
                     }
                 if (!eligible(full) || !eligible(unique)) return@mapNotNull null
-                val fullValue = requireNotNull(full).number(metric)!!
-                val uniqueValue = requireNotNull(unique).number(metric)!!
+                val fullRow = requireNotNull(full)
+                val uniqueRow = requireNotNull(unique)
+                val fullValue = requireNotNull(fullRow.number(metric))
+                val uniqueValue = requireNotNull(uniqueRow.number(metric))
                 buildJsonObject {
                     put("fork", fork)
-                    put("full_stream", full.getValue(metric))
-                    put("unique_edge", unique.getValue(metric))
+                    put("full_stream", fullRow.getValue(metric))
+                    put("unique_edge", uniqueRow.getValue(metric))
                     put("change_percent", (uniqueValue / fullValue - 1) * 100)
                 }
             }
-            val changes = values.map { it.number("change_percent")!! }
+            val changes = values.map { requireNotNull(it.number("change_percent")) }
             val interval = if (changes.size >= 5) {
                 var state = 0x54494552
                 val samples = List(10_000) {

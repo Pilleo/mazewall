@@ -1,9 +1,0 @@
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    {
-      "package": "file:///home/leanid/.local/share/opencode/build-tooling/src/tool-reminder-plugin.ts",
-      "options": { "mode": "advisory", "rules": ["outline-first"] }
-    }
-  ]
-}

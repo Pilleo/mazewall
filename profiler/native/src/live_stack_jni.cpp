@@ -84,6 +84,9 @@ mw_live_request_v1 test_retired_request{}; // Written by the worker; coordinator
 thread_local uint32_t test_observed_status = MW_LIVE_ABSENT;
 thread_local uint64_t test_probe_entries = 0, test_probe_bodies = 0, test_original_calls = 0;
 thread_local bool test_probe_resource_fault = false;
+thread_local bool test_observe_admitted_entry = false;
+thread_local uint64_t test_admitted_entry_count = 0;
+thread_local uint32_t test_admitted_entry_copy_status = 99;
 bool test_preparation_true = false;
 uint64_t test_preparation_calls = 0;
 bool test_preparation_inactive = false;
@@ -926,6 +929,44 @@ jlong JNICALL test_control(JNIEnv* env, jclass, jint operation, jlong value, job
         case 21: return test_deployment_refs;
         case 22: { std::lock_guard lock(association_mutex); jlong count = 0; for (const auto& entry : associations) if (entry.installation) ++count; return count; }
         case 23: test_null_global = value != 0; return 0;
+        case 48:
+            test_observe_admitted_entry = value != 0;
+            test_admitted_entry_count = 0;
+            test_admitted_entry_copy_status = 99;
+            return 0;
+        case 49: return static_cast<jlong>(test_admitted_entry_count);
+        case 50: return static_cast<jlong>(test_admitted_entry_copy_status);
+        case 51: {
+            jthread actual = nullptr;
+            if (!tooling || tooling->GetCurrentThread(&actual) != JVMTI_ERROR_NONE || !actual) return -1;
+            const auto error = tooling->SetEventNotificationMode(
+                value ? JVMTI_ENABLE : JVMTI_DISABLE, JVMTI_EVENT_METHOD_ENTRY, actual);
+            env->DeleteLocalRef(actual);
+            return error == JVMTI_ERROR_NONE ? 0 : -1;
+        }
+        case 52: {
+            if (!tooling || !object) return -1;
+            jint tcount = 0, gcount = 0;
+            jthread* threads = nullptr;
+            jthreadGroup* groups = nullptr;
+            const auto error = tooling->GetThreadGroupChildren(
+                static_cast<jthreadGroup>(object), &tcount, &threads, &gcount, &groups);
+            if (threads) {
+                for (jint i = 0; i < tcount; ++i) env->DeleteLocalRef(threads[i]);
+                tooling->Deallocate(reinterpret_cast<unsigned char*>(threads));
+            }
+            if (groups) {
+                for (jint i = 0; i < gcount; ++i) env->DeleteLocalRef(groups[i]);
+                tooling->Deallocate(reinterpret_cast<unsigned char*>(groups));
+            }
+            return error == JVMTI_ERROR_NONE ? 0 : -1;
+        }
+        case 53: {
+            mw_live_snapshot_v1 snapshot{};
+            const auto status = mazewall_live_copy_v1(
+                &test_worker_request, sizeof(test_worker_request), &snapshot, sizeof(snapshot));
+            return static_cast<jlong>((static_cast<uint64_t>(status) << 32) | snapshot.reason);
+        }
     }
     } catch (...) { return -1; }
     return -1;
@@ -1127,7 +1168,18 @@ void method_entry(jmethodID method) noexcept {
                 return;
             }
             poison_guard(); return;
-        case GuardState::Acknowledged: case GuardState::Admitted: case GuardState::Poisoned:
+        case GuardState::Admitted:
+            poison_guard();
+#ifdef MAZEWALL_LIVE_JNI_TEST
+            if (test_observe_admitted_entry) {
+                ++test_admitted_entry_count;
+                mw_live_snapshot_v1 snapshot{};
+                test_admitted_entry_copy_status = mazewall_live_copy_v1(
+                    &test_worker_request, sizeof(test_worker_request), &snapshot, sizeof(snapshot));
+            }
+#endif
+            return;
+        case GuardState::Acknowledged: case GuardState::Poisoned:
             poison_guard(); return;
     }
 }

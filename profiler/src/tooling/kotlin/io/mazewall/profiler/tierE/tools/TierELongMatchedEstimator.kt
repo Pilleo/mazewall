@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -28,14 +29,17 @@ public object TierELongMatchedEstimator {
         val lines = try {
             Files.readAllLines(input)
         } catch (failure: IOException) {
-            incomplete += issue("jsonl_unreadable")
+            incomplete += issue("jsonl_unreadable", detail = failure.message ?: failure.javaClass.simpleName)
             emptyList()
         }
         val rows = lines.filter { it.isNotBlank() }.mapIndexedNotNull { index, raw ->
             try {
                 json.parseToJsonElement(raw) as? JsonObject ?: error("expected object")
-            } catch (failure: Exception) {
-                incomplete += issue("bad_row", field = index.toString())
+            } catch (failure: SerializationException) {
+                incomplete += issue("bad_row", field = index.toString(), detail = failure.message ?: failure.javaClass.simpleName)
+                null
+            } catch (failure: IllegalStateException) {
+                incomplete += issue("bad_row", field = index.toString(), detail = failure.message ?: failure.javaClass.simpleName)
                 null
             }
         }
@@ -111,8 +115,10 @@ public object TierELongMatchedEstimator {
             if (!positive(baselineCpu)) localErrors += issue("nonpositive_baseline_target", fork, "baseline")
             incomplete += localErrors
             if (localErrors.isEmpty()) {
-                valid[fork] = baselineCpu!! to arms.drop(1).associateWith { arm ->
-                    candidates.getValue(arm).number("target_cpu_ns")!! + candidates.getValue(arm).number("collector_cpu_ns")!!
+                val validBaselineCpu = requireNotNull(baselineCpu)
+                valid[fork] = validBaselineCpu to arms.drop(1).associateWith { arm ->
+                    val armRow = candidates.getValue(arm)
+                    requireNotNull(armRow.number("target_cpu_ns")) + requireNotNull(armRow.number("collector_cpu_ns"))
                 }
             }
         }
@@ -257,13 +263,15 @@ public object TierELongMatchedEstimator {
         fork: Int? = null,
         arm: String? = null,
         field: String? = null,
+        detail: String? = null,
     ): JsonObject =
         buildJsonObject {
-        if (fork != null) put("fork", fork)
-        if (arm != null) put("arm", arm)
-        put("reason", reason)
-        if (field != null) put("field", field)
-    }
+            if (fork != null) put("fork", fork)
+            if (arm != null) put("arm", arm)
+            put("reason", reason)
+            if (field != null) put("field", field)
+            if (detail != null) put("detail", detail)
+        }
 
     private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
 

@@ -28,7 +28,7 @@ internal object SocketHelperMain {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        require(args.size == 2 || args.size == CONFINED_ARGS && args[2] == "--confined-read-v1")
+        require(args.size == 2 || (args.size == CONFINED_ARGS && args[2] == "--confined-read-v1"))
         SocketHelperOwner.watch(args[1].toLong())
         val channel = RealSocketManager.connect(args[0])
         val cleanup = SocketCleanup()
@@ -255,7 +255,8 @@ internal class SocketOperationExecutor(
     private val engine: NativeEngine,
 ) {
     @Suppress("TooGenericExceptionCaught") // Accepted successor remains owned until heap snapshot construction commits.
-    context(arena: NativeArena) fun execute(
+    context(arena: NativeArena)
+    fun execute(
         operation: SocketOperation,
         socket: SupervisorOwnedFd,
     ): SocketHelperResult =

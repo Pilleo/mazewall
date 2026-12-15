@@ -20,6 +20,16 @@ interpreter (`-Xint`), SerialGC and process-wide synchronous openat handler entr
 Attaching cannot change JVM startup settings. A normal running JIT JVM may be
 refused before any workload code runs. AUTO continues selecting USER_NOTIF.
 
+## Independent Outcomes, Stop Criteria, and Maintenance Scope
+
+- **Decoupled from `:enforcer` delivery (ARCH-06):** `HOTSPOT_AGENTLESS` and `MazewallProfiler.observeHotSpot` deliver bounded observational attribution only. Collection completeness (`coverage.complete`) and enforcement eligibility (`policyEligibility`) remain `false`; `toPolicy` and `toDedicatedWorkerPolicies` fail closed on these profiles. Enforcement adoption does not depend on universal agentless attribution.
+- **Verified observational baseline:** Pinned Temurin `25.0.4.1+1-LTS` Linux-amd64 ordinary-JVM fixture: `400/400` marked operations, `380/400` useful correct routes, and `176` marked compiled application events (`0` skips/failures). Strict interpreter/SerialGC bundle checksum median is `44.97s` (`68.23 MB` stripped collector). Dense `600/1ms` bursts remain explicitly rejected and unsupported by the current Go collector.
+- **Explicit stop criteria (`NO-GO` boundaries):**
+  1. Never promote agentless observations to `policyEligibility = true` without complete loss, metadata-lifetime, and generation denominators.
+  2. Never widen general JIT/GC/Loom production support beyond the pinned tuple without first passing `issue-042`'s original-attachment definition-accounting gate.
+  3. Freeze or re-evaluate instead of absorbing unbounded rebase churn if an upstream `inspektor-gadget` or `opentelemetry-ebpf-profiler` pin bump breaks more than three overlay families or exceeds the per-upgrade maintenance budget in [patches/README.md](hotspot-agentless/patches/README.md).
+- **Canonical collector ownership & upstream status:** One canonical collector under `profiler/hotspot-agentless/` (Track 4.1, distinct from `BobYamlExporter`). Both external upstream submissions opened during profiler work are closed (`kubescape/storage#455` closed `not planned`; `golang/vulndb#6827` closed as superseded — see [profiler-usernotif.md#upstream-status](../docs/architecture/profiler-usernotif.md#upstream-status)).
+
 For ordinary tiered/G1 JVMs, use the separate explicit
 `MazewallProfiler.observeHotSpot(target, options)` entry point below. It does not
 change the strict strategy or silently fall back between profiles.
@@ -81,7 +91,7 @@ Its test-only identity discovery requires host `/proc` and the target's cgroupv2
 membership to be visible at `/sys/fs/cgroup`; no identity is guessed on mismatch.
 Native selection disables Gradle test-result caching/reuse. Scratch is retained,
 and a pending collector prevents target release. The first authorized
-[2026-10-23 native attempt](../docs/internals/reviews/2026-10-23-hotspot-public-native-attempt.md)
+2026-10-23 native attempt (review note archived at `archive/pre-doc-prune`)
 **failed before collector readiness** with `mapped JVM file identity changed`.
 Gradle exited1; the target exited0 with no pending ownership reported. Docker
 helpers only set/removed the private collector's capabilities; the test stayed
@@ -172,7 +182,7 @@ separately reviewed retention arrangement before native execution, not a second
 collector window or a hidden public hook. Offline host regressions use replay data
 and existing synthetic children only. They do not execute native acceptance or
 discharge the separate explicit
-[profiler test Detekt gate](../docs/internals/backlog/resolved/issue-20261022-221346-528-restore-profiler-test-detekt-gate-without-weakenin.md),
+profiler test Detekt gate (`issue-20261022-221346-528`, archived at `archive/pre-doc-prune`),
 which has now passed and is resolved.
 
 ## Versioned offline distribution
@@ -216,10 +226,10 @@ directory, or install the existing verified local bundle into a **new** director
 Checksum manifests detect corruption/version mismatch; they are trusted operator
 input, not signatures. Do not replace an existing installation in place. Packaging
 requires prepared native source/cache and Go; library use does not. Normal JVM
-builds do not register or depend on these native tasks unless opted in, CI Go
-validation is likewise opt-in via the repository variable `ENABLE_GO_VALIDATION=true`
-or manual `workflow_dispatch` input `enable_go_validation=true`, and collector
-startup never downloads, queries a registry, compiles code or escalates privilege.
+builds do not register or depend on these native tasks unless opted in, while
+`.github/workflows/ci.yml` (`core-quality`) pre-pulls `gadget_builder` and runs
+`make -C profiler/hotspot-agentless unit vuln` (`govulncheck@v1.11.0`) unconditionally.
+Collector startup never downloads, queries a registry, compiles code or escalates privilege.
 
 ### Installed runnable example
 

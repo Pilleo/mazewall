@@ -14,8 +14,8 @@ import java.nio.file.Path
 
 class TierELongMatchedAcceptanceTest {
     private val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .first { Files.exists(it.resolve("docs/internals/evidence/tier-e-long-matched-controls/fork-results.jsonl")) }
-    private val retained = root.resolve("docs/internals/evidence/tier-e-long-matched-controls")
+        .first { Files.exists(it.resolve("profiler/src/test/resources/tier-e-long-matched-controls/fork-results.jsonl")) }
+    private val retained = root.resolve("profiler/src/test/resources/tier-e-long-matched-controls")
 
     @Test
     fun `retained fifteen fork control is complete with ninety profiled arms`() {

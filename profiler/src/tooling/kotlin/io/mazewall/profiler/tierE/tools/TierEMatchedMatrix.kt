@@ -134,7 +134,7 @@ public object TierEMatchedMatrix {
         val emission = if ("unique-edge" in mode) "unique-stack-syscall" else "full-stream"
         val marker = if (mode.endsWith("-v2") || mode.endsWith("-hybrid")) "v2" else "v1"
         val recovery = if (mode.endsWith("-hybrid")) "recover" else "disabled"
-        val phases = parity == "all" || parity == "even" && fork % 2 == 0 || parity == "odd" && fork % 2 == 1
+        val phases = parity == "all" || (parity == "even" && fork % 2 == 0) || (parity == "odd" && fork % 2 == 1)
         val status = TierEArmAttempt.run(artifact) {
             TierESplitFixtureController.run(
                 config.copy(

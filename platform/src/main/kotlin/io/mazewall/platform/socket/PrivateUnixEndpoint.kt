@@ -20,13 +20,18 @@ internal class PrivateUnixEndpoint private constructor(
     public val path: String,
     private val launcher: ProcessLauncher,
 ) : AutoCloseable {
+    private var closed = false
+
     public fun socketFile(): Path = dir.resolve(socketFileName)
 
+    @Synchronized
     override fun close() {
+        if (closed) return
         val cleanup = ResourceRetirement()
         cleanup.attempt { launcher.deleteIfExists(socketFile()) }
         cleanup.attempt { launcher.deleteIfExists(dir) }
         cleanup.finish()
+        closed = true
     }
 
     public companion object {

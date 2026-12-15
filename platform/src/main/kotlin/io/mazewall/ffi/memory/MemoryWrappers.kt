@@ -45,9 +45,11 @@ internal value class SockFilterSegment private constructor(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): SockFilterSegment = SockFilterSegment(arena.allocate(Layouts.SOCK_FILTER))
+        context(arena: Arena)
+        public fun allocate(): SockFilterSegment = SockFilterSegment(arena.allocate(Layouts.SOCK_FILTER))
 
-        context(arena: Arena) internal fun packProgram(filters: List<BpfInstruction>): ManagedSegment {
+        context(arena: Arena)
+        internal fun packProgram(filters: List<BpfInstruction>): ManagedSegment {
             require(filters.size <= NativeConstants.BPF_MAXINSNS) {
                 "BPF program exceeds kernel maximum instruction limit of ${NativeConstants.BPF_MAXINSNS} instructions"
             }
@@ -95,9 +97,11 @@ internal value class LandlockRulesetAttrSegment(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(arena.allocate(Layouts.LANDLOCK_RULESET_ATTR))
+        context(arena: Arena)
+        public fun allocate(): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(arena.allocate(Layouts.LANDLOCK_RULESET_ATTR))
 
-        context(arena: NativeArena) public fun allocate(): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(arena.arena.allocate(Layouts.LANDLOCK_RULESET_ATTR))
+        context(arena: NativeArena)
+        public fun allocate(): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(arena.arena.allocate(Layouts.LANDLOCK_RULESET_ATTR))
     }
 }
 
@@ -123,9 +127,11 @@ internal value class LandlockPathBeneathAttrSegment(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR))
+        context(arena: Arena)
+        public fun allocate(): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR))
 
-        context(arena: NativeArena) public fun allocate(): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(arena.arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR))
+        context(arena: NativeArena)
+        public fun allocate(): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(arena.arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR))
     }
 }
 
@@ -157,7 +163,8 @@ internal value class PollFdSegment(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): PollFdSegment = PollFdSegment(arena.allocate(Layouts.POLLFD))
+        context(arena: Arena)
+        public fun allocate(): PollFdSegment = PollFdSegment(arena.allocate(Layouts.POLLFD))
 
         public fun of(managed: ManagedSegment): PollFdSegment = PollFdSegment(managed.native)
     }
@@ -199,7 +206,8 @@ internal value class ErrnoSegment(
             }
         }
 
-        context(arena: Arena) public fun allocate(): ErrnoSegment = ErrnoSegment(arena.allocate(Layouts.ERRNO))
+        context(arena: Arena)
+        public fun allocate(): ErrnoSegment = ErrnoSegment(arena.allocate(Layouts.ERRNO))
     }
 }
 
@@ -245,7 +253,8 @@ internal value class SeccompNotifAddFdSegment(
     public companion object {
         public fun of(managed: ManagedSegment): SeccompNotifAddFdSegment = SeccompNotifAddFdSegment(managed.unwrap)
 
-        context(arena: Arena) public fun allocate(): SeccompNotifAddFdSegment = SeccompNotifAddFdSegment(arena.allocate(Layouts.SECCOMP_NOTIF_ADDFD))
+        context(arena: Arena)
+        public fun allocate(): SeccompNotifAddFdSegment = SeccompNotifAddFdSegment(arena.allocate(Layouts.SECCOMP_NOTIF_ADDFD))
     }
 }
 
@@ -273,7 +282,8 @@ internal value class IovecSegment(
     public companion object {
         public fun of(managed: ManagedSegment): IovecSegment = IovecSegment(managed.unwrap)
 
-        context(arena: Arena) public fun allocate(): IovecSegment = IovecSegment(arena.allocate(Layouts.IOVEC))
+        context(arena: Arena)
+        public fun allocate(): IovecSegment = IovecSegment(arena.allocate(Layouts.IOVEC))
     }
 }
 
@@ -329,7 +339,8 @@ internal value class MsghdrSegment(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): MsghdrSegment = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
+        context(arena: Arena)
+        public fun allocate(): MsghdrSegment = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
     }
 }
 
@@ -367,7 +378,8 @@ internal value class CmsghdrSegment(
     }
 
     public companion object {
-        context(arena: Arena) public fun allocate(): CmsghdrSegment = CmsghdrSegment(arena.allocate(Layouts.CMSGHDR))
+        context(arena: Arena)
+        public fun allocate(): CmsghdrSegment = CmsghdrSegment(arena.allocate(Layouts.CMSGHDR))
     }
 }
 
@@ -389,7 +401,8 @@ internal value class SockaddrUnSegment(
     public fun getSunPath(): MemorySegment = segment.asSlice(Layouts.SOCKADDR_UN_PATH_OFFSET, Layouts.SOCKADDR_UN_PATH_SIZE)
 
     public companion object {
-        context(arena: Arena) public fun allocate(): SockaddrUnSegment = SockaddrUnSegment(arena.allocate(Layouts.SOCKADDR_UN))
+        context(arena: Arena)
+        public fun allocate(): SockaddrUnSegment = SockaddrUnSegment(arena.allocate(Layouts.SOCKADDR_UN))
     }
 }
 
@@ -445,7 +458,8 @@ internal value class SupervisorResponseSegment(
     public companion object {
         public fun of(managed: ManagedSegment): SupervisorResponseSegment = SupervisorResponseSegment(managed.unwrap)
 
-        context(arena: NativeArena) public fun allocate(): SupervisorResponseSegment = SupervisorResponseSegment(arena.allocate(Layouts.SUPERVISOR_RESPONSE_SIZE).unwrap)
+        context(arena: NativeArena)
+        public fun allocate(): SupervisorResponseSegment = SupervisorResponseSegment(arena.allocate(Layouts.SUPERVISOR_RESPONSE_SIZE).unwrap)
     }
 }
 

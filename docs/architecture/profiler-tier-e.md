@@ -1,0 +1,29 @@
+---
+status: frozen
+owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.platform.lifecycle"]
+last_verified: 2026-12-15
+---
+
+# Tier E Profiler (Frozen Architecture Reference)
+
+> **Frozen Scope (`REJECT_DEFAULT_PROMOTION`, `policy_eligibility = false`):** Tier E is retained as a frozen experimental eBPF + JVMTI syscall attribution engine. It is **not** a containment or policy-authorization mechanism, and default promotion to production enforcement remains rejected. For the complete historical design specification, appendices, and 2026-08/09 benchmark matrices, check out tag `archive/pre-doc-prune` (`docs/internals/designs/profiler/tier-e-design.md`, `tier-e-split-privilege-deployment.md`, `tier-e-testing-migration.md`).
+
+## Architectural Overview
+
+Tier E attributes Linux kernel `raw_tp/sys_enter` syscall events back to explicit semantic scopes declared in Java (`MazewallContext.withContext(ContextId.of(...))`) without blocking threads like `SECCOMP_RET_USER_NOTIF`:
+
+- **Target JVM (`UNTRUSTED`)**: Loads `libmazewall_stack_agent.so` (JVMTI), sets thread-local context markers via USDT/uprobe (`mazewall:context_switch(invocation_id, context_id)`), and emits symbol/stack dictionaries (`MZSE v2` wrapping raw `MZSD v2`).
+- **Privileged Collector**: Attaches eBPF probes to the registered target PID, stores `invocation_id` in BPF `task_storage`, captures syscalls into an eBPF ring buffer, drains/joins dictionaries, and writes terminal attribution artifacts.
+- **Default `x86_64` Marker**: Validated ELF `.note.stapsdt` USDT probes (`AUTO` selects USDT on `x86_64`, retaining plain symbol uprobe explicitly/fallback). Non-`x86_64` ABIs remain unqualified.
+
+## Critical Correctness & Security Invariants
+
+1. **Untrusted attribution metadata (`policy_eligibility = false`)**: A compromised tracee can emit arbitrary `ContextId` markers at will. `ContextId` feeds profiling and diagnostics **only**; never consume Tier E output in Seccomp, Landlock, or authorization logic.
+2. **Fail-unknown sentinel (`ContextId.UNKNOWN = 0`)**: Every uncertain window (pre-attach syscalls, ring-buffer drops, storage-create failure, missing dictionary closure) must degrade cleanly to `UNKNOWN (0)`, never to a neighbor context.
+3. **Platform threads only — Loom prohibited (§11 Risk 5)**: `MazewallContext.withContext` fails closed on `Thread.isVirtual()`. eBPF `task_storage` attaches to the kernel OS task (`carrier LWP`); parking a virtual thread mid-scope leaks its label onto unrelated virtual threads subsequently scheduled on that carrier (silent misattribution rather than `UNKNOWN`).
+4. **Initial PID namespace requirement (Appendix C.1)**: Kernel helper `bpf_get_current_pid_tgid()` reports host-global TGIDs from the kernel's initial PID namespace. Both BPF target maps and split-privilege `TIER_E_TARGET_REGISTRATION` files (`pid`, `process_incarnation` from `/proc/<pid>/stat` start time) must use the **host PID**, and privileged Docker gates must run with `--pid=host`. Container-local PIDs (such as `1`) fail TGID matching silently with zero observations.
+5. **No inference from quiet rings**: Collector retirement verifies `process_incarnation` before attach and at terminalization (`PID reuse -> incomplete evidence`). Live 100 ms `MZSE v2` snapshots accelerate dictionary visibility but never prove producer exit; incremental wire publication and Kubescape IG/OTel reuse remain deferred per [ADR Issue 20260917](../decisions/issue-20260917-000001-defer-incremental-tier-e-dictionary-publication.md) and [ADR Issue 20260913](../decisions/issue-20260913-000001-defer-kubescape-otel-reuse-route.md).
+
+## Ownership & Kotlin CLI Tooling
+
+All operational Tier E test harnesses, experiment runners, and benchmark verifiers are Kotlin-owned (`:profiler` / `tier-e-tools`, JSON configs under `profiler/config/tier-e/`). `TierESourceFingerprint` isolates child `git` invocations (`GIT_*` stripped, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CEILING_DIRECTORIES`) to prevent ambient hook/worktree leakage. Historical Python/Node harness scripts remain archived only in earlier Git history (`07dcdb22`).

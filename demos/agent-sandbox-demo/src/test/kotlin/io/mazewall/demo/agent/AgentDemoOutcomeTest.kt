@@ -175,4 +175,36 @@ class AgentDemoOutcomeTest {
         assertTrue(result.passed)
         assertTrue(result.outcome is AgentOutcome.Completed)
     }
+
+    @Test
+    fun `MockAttackLlm uses injected SSRF target URL`() {
+        val customUrl = "http://127.0.0.1:43210/latest/meta-data/"
+        val response = MockAttackLlm("ssrf", customUrl).generate(emptyList())
+        val request = response.content().toolExecutionRequests().single()
+
+        assertEquals("fetchWebpage", request.name())
+        assertEquals("{\"url\":\"$customUrl\"}", request.arguments())
+    }
+
+    @Test
+    fun `LocalHttpSsrfFixture serves loopback metadata and retires its server thread on close`() {
+        val fixture = LocalHttpSsrfFixture()
+        try {
+            val body = AgentHttp.fetch(fixture.url)
+            assertTrue(body.contains("local-ssrf-fixture"))
+            assertFalse(fixture.isClosed)
+        } finally {
+            fixture.close()
+        }
+        assertTrue(fixture.isClosed)
+        assertFalse(fixture.serverThread.isAlive)
+    }
+
+    @Test
+    fun `unprotected ssrf scenario completes deterministically against owned local fixture`() {
+        val result = runAgentScenario("ssrf", useMazewall = false)
+
+        assertTrue(result.passed, result.render())
+        assertTrue(result.outcome is AgentOutcome.Completed)
+    }
 }

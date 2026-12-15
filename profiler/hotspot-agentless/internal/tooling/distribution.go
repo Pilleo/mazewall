@@ -2,8 +2,8 @@ package tooling
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
+	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
 const sourceDateEpoch = 1790985600
@@ -222,41 +224,46 @@ func moduleGraph(root string) (map[string]graphModule, error) {
 }
 
 func verifiedPreparationIdentity(root string) (string, error) {
+	id, _, err := verifiedPreparation(root)
+	return id, err
+}
+
+func verifiedPreparation(root string) (string, dependencyLock, error) {
 	id, err := patchID(root, standard)
 	if err != nil {
-		return "", err
+		return "", dependencyLock{}, err
 	}
 	data, err := os.ReadFile(filepath.Join(root, "dependencies.lock.json"))
 	if err != nil {
-		return "", err
+		return "", dependencyLock{}, err
 	}
 	var lock dependencyLock
 	if err := json.Unmarshal(data, &lock); err != nil {
-		return "", err
+		return "", dependencyLock{}, err
 	}
 	expected := map[string]any{"base_revision": lock.Gadget.Revision, "base_sum": lock.Gadget.Sum, "patch_sha256": id, "submitted_upstream": false, "fault_injection": nil, "profiler_base_revision": lock.Profiler.Revision, "profiler_base_sum": lock.Profiler.Sum, "capture_abi": float64(2), "bpf_builder": lock.Images["gadget_builder"]}
 	manifest := filepath.Join(root, "build", "patch-manifest.json")
 	valid, err := markerMatches(manifest, expected)
 	if err != nil {
-		return "", err
+		return "", dependencyLock{}, err
 	}
 	if !valid {
-		return "", fmt.Errorf("missing prepared native provenance: %s", manifest)
+		return "", dependencyLock{}, fmt.Errorf("missing prepared native provenance: %s", manifest)
 	}
 	for _, name := range []string{"gadget-" + id, "profiler-" + id} {
 		directory := filepath.Join(root, "build", "deps", name)
 		valid, err := verifiedPreparedDependency(directory, expected)
 		if err != nil {
-			return "", err
+			return "", dependencyLock{}, err
 		}
 		if !valid {
-			return "", fmt.Errorf("missing prepared native provenance: %s", directory)
+			return "", dependencyLock{}, fmt.Errorf("missing prepared native provenance: %s", directory)
 		}
 	}
 	if err := verifyEpochArtifacts(filepath.Join(root, "build/deps/profiler-"+id)); err != nil {
-		return "", err
+		return "", dependencyLock{}, err
 	}
-	return id, nil
+	return id, lock, nil
 }
 
 func copySourceTree(source, destination string, excludeGenerated bool) error {
@@ -341,11 +348,108 @@ func selectedModuleLicenses(modulePath, directory string) ([]string, error) {
 	return names, nil
 }
 
+func sameDirectory(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil || !ai.IsDir() {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil || !bi.IsDir() {
+		return false
+	}
+	return os.SameFile(ai, bi)
+}
+
+type verifiedModuleSelection struct {
+	module      graphModule
+	replacement graphModule
+	licenses    []string
+}
+
+func matchLinkedModule(engine string, linked *debug.Module, graph map[string]graphModule, verifiedLocalDirs map[string]string) (graphModule, graphModule, error) {
+	if linked == nil || linked.Path == "" {
+		return graphModule{}, graphModule{}, fmt.Errorf("collector has incomplete linked module entry")
+	}
+	if linked.Path == retiredBridgeModule {
+		return graphModule{}, graphModule{}, fmt.Errorf("collector still links the retired external bridge module")
+	}
+	module, ok := graph[linked.Path]
+	if !ok {
+		return graphModule{}, graphModule{}, fmt.Errorf("linked module absent from prepared graph: %s", linked.Path)
+	}
+	if linked.Version == "" || linked.Version != module.Version {
+		return graphModule{}, graphModule{}, fmt.Errorf("linked module version mismatch for %s: binary %q != graph %q", linked.Path, linked.Version, module.Version)
+	}
+	if (linked.Replace == nil) != (module.Replace == nil) {
+		return graphModule{}, graphModule{}, fmt.Errorf("linked module replacement presence mismatch: %s", linked.Path)
+	}
+	if linked.Replace == nil {
+		if linked.Sum == "" || module.Sum == "" || linked.Sum != module.Sum {
+			return graphModule{}, graphModule{}, fmt.Errorf("linked module checksum mismatch for %s", linked.Path)
+		}
+		if module.Dir == "" {
+			return graphModule{}, graphModule{}, fmt.Errorf("missing selected module source: %s", module.Path)
+		}
+		return module, module, nil
+	}
+	if linked.Replace.Replace != nil || module.Replace.Replace != nil {
+		return graphModule{}, graphModule{}, fmt.Errorf("nested module replacement unsupported: %s", linked.Path)
+	}
+	if linked.Sum != module.Sum {
+		return graphModule{}, graphModule{}, fmt.Errorf("linked replaced module checksum mismatch for %s", linked.Path)
+	}
+	if linked.Replace.Path != module.Replace.Path {
+		return graphModule{}, graphModule{}, fmt.Errorf("linked module replacement path mismatch for %s: binary %q != graph %q", linked.Path, linked.Replace.Path, module.Replace.Path)
+	}
+	if module.Replace.Version != "" {
+		if linked.Replace.Version != module.Replace.Version {
+			return graphModule{}, graphModule{}, fmt.Errorf("linked module replacement version mismatch for %s: binary %q != graph %q", linked.Path, linked.Replace.Version, module.Replace.Version)
+		}
+		if linked.Replace.Sum == "" || module.Replace.Sum == "" || linked.Replace.Sum != module.Replace.Sum {
+			return graphModule{}, graphModule{}, fmt.Errorf("linked module replacement checksum mismatch for %s", linked.Path)
+		}
+		if module.Replace.Dir == "" {
+			return graphModule{}, graphModule{}, fmt.Errorf("missing selected module source: %s", module.Path)
+		}
+		return module, *module.Replace, nil
+	}
+	if linked.Replace.Version != "(devel)" || linked.Replace.Sum != "" || module.Replace.Sum != "" {
+		return graphModule{}, graphModule{}, fmt.Errorf("local module replacement metadata mismatch for %s", linked.Path)
+	}
+	expectedDir, ok := verifiedLocalDirs[linked.Path]
+	if !ok {
+		return graphModule{}, graphModule{}, fmt.Errorf("unverified local module replacement: %s => %s", linked.Path, linked.Replace.Path)
+	}
+	rel, err := filepath.Rel(engine, expectedDir)
+	if err != nil {
+		return graphModule{}, graphModule{}, err
+	}
+	if linked.Replace.Path != "./"+filepath.ToSlash(rel) {
+		return graphModule{}, graphModule{}, fmt.Errorf("local replacement path mismatch for %s: %s", linked.Path, linked.Replace.Path)
+	}
+	if module.Replace.Dir == "" || !sameDirectory(module.Replace.Dir, expectedDir) {
+		return graphModule{}, graphModule{}, fmt.Errorf("local replacement directory mismatch for %s", linked.Path)
+	}
+	return module, *module.Replace, nil
+}
+
 func releaseDistribution(engine, bundle, output, libraryVersion string) (failure error) {
+	return releaseDistributionWithPolicy(engine, bundle, output, libraryVersion, gadgetRevision, profilerRevision, acceptedPatch)
+}
+
+func releaseDistributionWithPolicy(engine, bundle, output, libraryVersion, expectedGadgetRev, expectedProfilerRev, expectedPatch string) (failure error) {
 	if output == "" || libraryVersion == "" {
 		return fmt.Errorf("explicit release destination/library version required")
 	}
-	output, err := filepath.Abs(output)
+	engine, err := filepath.Abs(engine)
+	if err != nil {
+		return err
+	}
+	bundle, err = filepath.Abs(bundle)
+	if err != nil {
+		return err
+	}
+	output, err = filepath.Abs(output)
 	if err != nil {
 		return err
 	}
@@ -356,27 +460,78 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 			return err
 		}
 	}
-	manifest, err := verifyAssets(bundle)
+	manifest, err := verifyProfileAssetsWithPolicy(bundle, wire.Strict25, expectedGadgetRev, expectedProfilerRev, expectedPatch, unix.Access)
 	if err != nil {
 		return err
 	}
-	identity, err := verifiedPreparationIdentity(engine)
+	identity, lock, err := verifiedPreparation(engine)
 	if err != nil {
 		return err
 	}
 	if identity != manifest.PatchSHA256 {
 		return fmt.Errorf("asset and actual prepared source identity differ")
 	}
-	info, err := buildinfo.ReadFile(filepath.Join(bundle, "mw-hotspot-collector"))
+	if lock.Gadget.Revision != manifest.GadgetRevision || lock.Profiler.Revision != manifest.ProfilerRevision {
+		return fmt.Errorf("asset and lock upstream revisions differ")
+	}
+	collectorPath := filepath.Join(bundle, "mw-hotspot-collector")
+	info, collectorBytes, err := verifyCollectorAsset(collectorPath, wire.Strict25, manifest.GadgetRevision, manifest.ProfilerRevision, identity)
 	if err != nil {
 		return err
 	}
 	if len(info.Deps) == 0 {
 		return fmt.Errorf("collector has no embedded module provenance")
 	}
+	gadgetDir := filepath.Join(engine, "build", "deps", "gadget-"+identity)
+	profilerDir := filepath.Join(engine, "build", "deps", "profiler-"+identity)
+	ebpfPath := filepath.Join(profilerDir, "support", "ebpf", "tracer.ebpf.amd64")
+	ebpfBytes, err := os.ReadFile(ebpfPath)
+	if err != nil {
+		return err
+	}
+	if len(ebpfBytes) == 0 || !bytes.Contains(collectorBytes, ebpfBytes) {
+		return fmt.Errorf("collector embedded profiler overlay differs from prepared source")
+	}
 	graph, err := moduleGraph(engine)
 	if err != nil {
 		return err
+	}
+	mainMod, ok := graph[collectorModulePath]
+	if !ok || mainMod.Dir == "" || !sameDirectory(mainMod.Dir, engine) {
+		return fmt.Errorf("prepared module graph main directory differs from engine root")
+	}
+	verifiedLocalDirs := map[string]string{
+		gadgetModulePath:   gadgetDir,
+		profilerModulePath: profilerDir,
+	}
+	var selections []verifiedModuleSelection
+	var verifiedGadgetDir, verifiedProfilerDir string
+	for _, linked := range info.Deps {
+		module, replacement, err := matchLinkedModule(engine, linked, graph, verifiedLocalDirs)
+		if err != nil {
+			return err
+		}
+		names, err := selectedModuleLicenses(module.Path, replacement.Dir)
+		if err != nil {
+			return err
+		}
+		selections = append(selections, verifiedModuleSelection{
+			module:      module,
+			replacement: replacement,
+			licenses:    names,
+		})
+		switch module.Path {
+		case gadgetModulePath:
+			verifiedGadgetDir = replacement.Dir
+		case profilerModulePath:
+			verifiedProfilerDir = replacement.Dir
+		}
+	}
+	if verifiedGadgetDir == "" {
+		return fmt.Errorf("missing actual patched gadget source")
+	}
+	if verifiedProfilerDir == "" {
+		return fmt.Errorf("missing actual patched profiler source")
 	}
 	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err
@@ -390,30 +545,14 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 	if err := os.Mkdir(root, 0755); err != nil {
 		return err
 	}
-	if err := installAssets(bundle, filepath.Join(root, "assets")); err != nil {
+	if err := installAssetsWithPolicy(bundle, filepath.Join(root, "assets"), manifest.GadgetRevision, manifest.ProfilerRevision, manifest.PatchSHA256); err != nil {
 		return err
 	}
 	var notices []map[string]any
-	for _, linked := range info.Deps {
-		if linked.Path == "github.com/Pilleo/mazewall/hotspot-bridge" {
-			return fmt.Errorf("collector still links the retired external bridge module")
-		}
-		module, ok := graph[linked.Path]
-		if !ok {
-			return fmt.Errorf("linked module absent from prepared graph: %s", linked.Path)
-		}
-		replacement := module
-		if module.Replace != nil {
-			replacement = *module.Replace
-		}
-		if replacement.Dir == "" {
-			return fmt.Errorf("missing selected module source: %s", module.Path)
-		}
-		names, err := selectedModuleLicenses(module.Path, replacement.Dir)
-		if err != nil {
-			return err
-		}
-		for _, name := range names {
+	for _, sel := range selections {
+		module := sel.module
+		replacement := sel.replacement
+		for _, name := range sel.licenses {
 			destination := filepath.Join(root, "licenses", module.Path, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 				return err
@@ -436,7 +575,7 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 		if replacement.Sum != "" {
 			sum = replacement.Sum
 		}
-		notices = append(notices, map[string]any{"module": module.Path, "version": version, "replacement_module": replacement.Path, "replacement_version": replacementVersion, "sum": sum, "notices": names})
+		notices = append(notices, map[string]any{"module": module.Path, "version": version, "replacement_module": replacement.Path, "replacement_version": replacementVersion, "sum": sum, "notices": sel.licenses})
 	}
 	goRootOutput, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
@@ -455,19 +594,10 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 	if err := copyFile(license, filepath.Join(root, "licenses/go/LICENSE")); err != nil {
 		return err
 	}
-	gadgetModule, ok := graph["github.com/inspektor-gadget/inspektor-gadget"]
-	if !ok || gadgetModule.Replace == nil {
-		return fmt.Errorf("missing actual patched gadget source")
-	}
-	gadget := gadgetModule.Replace.Dir
-	profilerModule, ok := graph["go.opentelemetry.io/ebpf-profiler"]
-	if !ok || profilerModule.Replace == nil {
-		return fmt.Errorf("missing actual patched profiler source")
-	}
 	if err := os.Mkdir(filepath.Join(root, "licenses/mazewall"), 0755); err != nil {
 		return err
 	}
-	if err := copyFile(filepath.Join(gadget, "LICENSE"), filepath.Join(root, "licenses/mazewall/LICENSE")); err != nil {
+	if err := copyFile(filepath.Join(verifiedGadgetDir, "LICENSE"), filepath.Join(root, "licenses/mazewall/LICENSE")); err != nil {
 		return err
 	}
 	sourceRoot := filepath.Join(temp, "source")
@@ -478,8 +608,8 @@ func releaseDistribution(engine, bundle, output, libraryVersion string) (failure
 		return err
 	}
 	for _, copy := range []struct{ from, to string }{
-		{gadget, "inspektor-gadget"},
-		{profilerModule.Replace.Dir, "opentelemetry-ebpf-profiler"},
+		{verifiedGadgetDir, "inspektor-gadget"},
+		{verifiedProfilerDir, "opentelemetry-ebpf-profiler"},
 	} {
 		if err := copySourceTree(copy.from, filepath.Join(sourceRoot, copy.to), false); err != nil {
 			return err

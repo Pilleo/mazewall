@@ -407,6 +407,89 @@ class ProcessBrokerIntegrationTest {
     }
 
     @Test
+    fun `interrupted close while worker reap is active classifies as incomplete cleanup and retries cleanly`() {
+        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        val reapEntered = CountDownLatch(1)
+        val releaseReap = CountDownLatch(1)
+        val receipts = ChildReceipts()
+        val socketReceipts = SocketReceipts()
+        val launcher = object : ProcessLauncher by receipts {
+            override fun startProcess(
+                args: List<String>,
+                redirectErrorStream: Boolean,
+                preparation: io.mazewall.platform.process.JvmLaunchPreparation,
+            ): Process {
+                val child = receipts.startProcess(args, redirectErrorStream, preparation)
+                return object : Process() {
+                    override fun getOutputStream() = child.outputStream
+
+                    override fun getInputStream() = child.inputStream
+
+                    override fun getErrorStream() = child.errorStream
+
+                    override fun waitFor() = child.waitFor()
+
+                    override fun waitFor(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ): Boolean {
+                        reapEntered.countDown()
+                        if (!releaseReap.await(timeout, unit)) return false
+                        return child.waitFor(timeout, unit)
+                    }
+
+                    override fun exitValue() = child.exitValue()
+
+                    override fun destroy() = child.destroy()
+
+                    override fun destroyForcibly() = apply { child.destroyForcibly() }
+
+                    override fun isAlive() = child.isAlive
+
+                    override fun toHandle() = child.toHandle()
+
+                    override fun pid() = child.pid()
+                }
+            }
+        }
+        val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(closeTimeoutMs = 5_000))
+        val closeReturned = CountDownLatch(1)
+        val closeResult = AtomicReference<Result<Unit>?>()
+        val closeInterrupted = AtomicBoolean()
+        val closer = Thread.ofPlatform().unstarted {
+            try {
+                closeResult.set(runCatching { broker.close() })
+            } finally {
+                closeInterrupted.set(Thread.currentThread().isInterrupted)
+                closeReturned.countDown()
+            }
+        }
+        try {
+            broker.start()
+            closer.start()
+            assertTrue(reapEntered.await(5, TimeUnit.SECONDS), "close did not enter worker reap")
+            closer.interrupt()
+            assertTrue(closeReturned.await(5, TimeUnit.SECONDS), "interrupted close did not return")
+            val failure = requireNotNull(closeResult.get()).exceptionOrNull()
+            assertTrue(failure is IncompleteBrokerCleanupException, "actual failure=${failure?.stackTraceToString()}")
+            assertTrue(closeInterrupted.get(), "close must preserve interrupt status")
+            assertTrue(broker.lifecycleState() is ProcessBrokerLifecycle.Failed)
+            assertEquals(1, broker.trackedWorkers(), "unreaped slot must remain retained for retry")
+
+            releaseReap.countDown()
+            broker.close()
+            assertEquals(ProcessBrokerLifecycle.Closed, broker.lifecycleState())
+            assertEquals(0, broker.trackedWorkers())
+            assertTrue(receipts.children.none(Process::isAlive))
+            socketReceipts.assertAllRetired()
+        } finally {
+            releaseReap.countDown()
+            if (closer.state != Thread.State.NEW) closer.join(5_000)
+            broker.close()
+        }
+    }
+
+    @Test
     fun `fatal close still publishes failure and releases concurrent close waiter`() {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
         val closeEntered = CountDownLatch(1)

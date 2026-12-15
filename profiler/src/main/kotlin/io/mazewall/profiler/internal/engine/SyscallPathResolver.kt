@@ -19,7 +19,8 @@ internal class SyscallPathResolver(
     private val memoryReader: ProfilerMemoryReader,
     private val ledger: SessionEventLedger,
 ) {
-    context(arena: NativeArena) fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> =
+    context(arena: NativeArena)
+    fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> =
         SyscallEvent.fromEvidence(
             event.tid,
             event.syscallName,
@@ -29,7 +30,8 @@ internal class SyscallPathResolver(
             event.stackTrace,
         )
 
-    context(arena: NativeArena) fun resolveEvidence(
+    context(arena: NativeArena)
+    fun resolveEvidence(
         tid: Tid,
         syscallName: String,
         args: LongArray,
@@ -45,7 +47,8 @@ internal class SyscallPathResolver(
         return combinePathResolution(results.flatMap { it.paths }, results.flatMap { it.failures })
     }
 
-    context(arena: NativeArena) private fun resolveDescriptor(
+    context(arena: NativeArena)
+    private fun resolveDescriptor(
         tid: Tid,
         fd: Long?,
     ): PathResolution =
@@ -56,19 +59,22 @@ internal class SyscallPathResolver(
     }
 
     /** Legacy list entry points project the evidence; production events keep the full result. */
-    context(arena: NativeArena) fun resolvePaths(
+    context(arena: NativeArena)
+    fun resolvePaths(
         tid: Tid,
         syscallName: String,
         args: LongArray,
     ): List<String> = resolveEvidence(tid, syscallName, args).paths
 
-    context(arena: NativeArena) fun resolvePaths(
+    context(arena: NativeArena)
+    fun resolvePaths(
         tid: Tid,
         syscallName: String,
         args: List<Long>,
     ): List<String> = resolvePaths(tid, syscallName, args.toLongArray())
 
-    context(arena: NativeArena) private fun readOperand(
+    context(arena: NativeArena)
+    private fun readOperand(
         tid: Tid,
         index: Int,
         address: Long?,
@@ -97,7 +103,8 @@ internal class SyscallPathResolver(
         }
     }
 
-    context(arena: NativeArena) private fun resolveRelativePath(
+    context(arena: NativeArena)
+    private fun resolveRelativePath(
         tid: Tid,
         index: Int,
         path: String,

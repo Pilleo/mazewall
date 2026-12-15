@@ -4,11 +4,23 @@ package ebpf
 
 import (
 	"context"
+	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"go.opentelemetry.io/ebpf-profiler/periodiccaller"
 	"sync"
 	"testing"
 	"time"
 )
+
+type ebpfScopeTestLifetime struct{}
+
+func (ebpfScopeTestLifetime) Session() string    { return "ebpf-test-session" }
+func (ebpfScopeTestLifetime) HostTGID() uint32   { return 100 }
+func (ebpfScopeTestLifetime) Birth() uint64      { return 1000 }
+func (ebpfScopeTestLifetime) Generation() uint64 { return 1 }
+func (ebpfScopeTestLifetime) Validate() error    { return nil }
+func (l ebpfScopeTestLifetime) RetainDefinitionLifetime() (libpf.TraceDefinitionLifetime, func() error, error) {
+	return l, func() error { return nil }, nil
+}
 
 func TestAuxiliaryCanceledMapAdmissionAndNilDeleteCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -42,6 +54,9 @@ func TestAuxiliaryCanceledMapAdmissionAndNilDeleteCleanup(t *testing.T) {
 
 func TestAuxiliaryMapWorkerPoolJoinsOwnedScope(t *testing.T) {
 	s := periodiccaller.NewOwnedScope(context.Background(), nil)
+	if err := s.BindLifetime(ebpfScopeTestLifetime{}); err != nil {
+		t.Fatal(err)
+	}
 	p := newAsyncMapUpdaterPool(s.Context(), 2, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

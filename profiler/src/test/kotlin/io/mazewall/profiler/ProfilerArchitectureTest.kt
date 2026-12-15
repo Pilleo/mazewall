@@ -1,8 +1,10 @@
 package io.mazewall.profiler.api
 import com.tngtech.archunit.core.domain.JavaMethod
 import com.tngtech.archunit.core.importer.ImportOption
+import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.LocationProvider
 import com.tngtech.archunit.lang.ArchCondition
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
@@ -19,7 +21,22 @@ import io.mazewall.profiler.internal.engine.ProfilerDaemonEngine
 import io.mazewall.profiler.internal.engine.ProfilerSessionHandler
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 
-@AnalyzeClasses(packages = ["io.mazewall.profiler"], importOptions = [ImportOption.DoNotIncludeTests::class])
+class ProfilerCompiledTestOutputs : ImportOption {
+    override fun includes(location: Location): Boolean =
+        listOf("/classes/kotlin/test/", "/classes/java/test/", "/test-classes/")
+            .none(location::contains)
+}
+
+class ProfilerProductionLocations : LocationProvider {
+    override fun get(type: Class<*>): Set<Location> {
+        return setOf(Location.of(ProfilerSessionHandler::class.java.protectionDomain.codeSource.location))
+    }
+}
+
+@AnalyzeClasses(
+    locations = [ProfilerProductionLocations::class],
+    importOptions = [ImportOption.DoNotIncludeTests::class, ProfilerCompiledTestOutputs::class],
+)
 class ProfilerArchitectureTest {
     @ArchTest
     fun `raw FFM stays in profiler ffi or native implementation packages`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {

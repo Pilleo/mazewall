@@ -1,5 +1,7 @@
 package io.mazewall.profiler.tierE.tools
 
+import io.mazewall.platform.fd.CleanupFailures
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -132,16 +134,36 @@ public fun trustworthyGuestMain() {
                     .forEach { Files.copy(it, maps.resolve(it.fileName)) }
             }
         }
-    } catch (failure: Throwable) {
+    } catch (
+        @Suppress("TooGenericExceptionCaught")
+        failure: Throwable,
+    ) {
+        // Must close owned allocation probe on any Throwable before rethrowing.
         primary = failure
-        throw failure
     } finally {
         if (allocationProbe != null) {
-            try {
-                allocationProbe.close()
-            } catch (cleanup: Throwable) {
-                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-            }
+            primary = closeAllocationProbe(allocationProbe, primary)
         }
     }
+    primary?.let { throw it }
 }
+
+private fun closeAllocationProbe(
+    allocationProbe: TierEAllocationProbe,
+    primary: Throwable?,
+): Throwable? =
+    try {
+        allocationProbe.close()
+        primary
+    } catch (cleanup: IOException) {
+        CleanupFailures.merge(primary, cleanup)
+    } catch (cleanup: InterruptedException) {
+        Thread.currentThread().interrupt()
+        CleanupFailures.merge(primary, cleanup)
+    } catch (cleanup: IllegalStateException) {
+        CleanupFailures.merge(primary, cleanup)
+    } catch (cleanup: IllegalArgumentException) {
+        CleanupFailures.merge(primary, cleanup)
+    } catch (cleanup: SecurityException) {
+        CleanupFailures.merge(primary, cleanup)
+    }

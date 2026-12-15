@@ -167,7 +167,7 @@ internal class SocketHelperProcess internal constructor(
                     )
                 },
             ) { "Confined runtime needs exact classpath files" }
-            return start(classpath, observations, launch)
+            return start(confinedClasspath = classpath, observations = observations, launch = launch)
         }
 
         fun start(): SocketHelperProcess = start(null)
@@ -176,6 +176,7 @@ internal class SocketHelperProcess internal constructor(
         private fun start(
             confinedClasspath: String?,
             observations: HelperSecurityObservation = HelperSecurityObservation(),
+            connectTimeoutMillis: Long = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
             launch: (ProcessBuilder) -> Process = { it.start() },
         ): SocketHelperProcess {
             val native = LinuxNative.snapshot()
@@ -207,7 +208,7 @@ internal class SocketHelperProcess internal constructor(
                     }
                 }
                 process = launch(builder)
-                awaitConnection(server)
+                awaitConnection(server, connectTimeoutMillis)
                 channel = RealSocketManager.accept(server)
                 io.mazewall.ffi.networking.SupervisorHelperCredentials
                     .verify(LinuxNative, channel, process.pid())
@@ -258,21 +259,25 @@ internal class SocketHelperProcess internal constructor(
             throw failure
         }
 
-        private fun awaitConnection(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-                NativeArena.ofConfined().use { arena ->
-                    val poll = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-                    poll.setFd(server.value)
-                    poll.setEvents(NativeConstants.POLLIN)
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    while (true) {
-                        val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
-                        if (left == 0L) throw IOException("Socket helper startup timed out")
-                    if (pollReady(poll.managed, left.toInt())) break
-                    }
+        internal fun awaitConnection(
+            server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            timeoutMillis: Long = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+            poll: (io.mazewall.ffi.memory.ManagedSegment, Int) -> Boolean = ::pollNativeReady,
+        ) {
+            NativeArena.ofConfined().use { arena ->
+                val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
+                pollFd.setFd(server.value)
+                pollFd.setEvents(NativeConstants.POLLIN)
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+                while (true) {
+                    val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
+                    if (left == 0L) throw IOException("Socket helper startup timed out after ${timeoutMillis}ms")
+                    if (poll(pollFd.managed, left.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())) break
                 }
+            }
         }
 
-        private fun pollReady(
+        private fun pollNativeReady(
             poll: io.mazewall.ffi.memory.ManagedSegment,
             timeout: Int,
         ): Boolean =
@@ -387,7 +392,7 @@ internal class ConfinedHelperProcessIo(
         } finally {
             if (!transferred) owner.close()
         }
-        when (exchange.delivery) {
+        when (requireNotNull(ticket.read).delivery) {
             ConfinedDelivery.Direct -> commit(request.id, deadline)
             ConfinedDelivery.Relay -> Unit
         }

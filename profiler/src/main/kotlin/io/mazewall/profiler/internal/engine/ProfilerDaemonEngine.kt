@@ -38,6 +38,7 @@ internal class ProfilerDaemonEngine internal constructor(
     private val memoryReader: ProfilerMemoryReader = RealMemoryReader,
     private val engine: NativeEngine = LinuxNative,
     private val socketManager: SocketManager = transport,
+    private val prewarmPreparation: Boolean = false,
 ) {
     public constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
@@ -95,6 +96,7 @@ internal class ProfilerDaemonEngine internal constructor(
     fun run(block: (() -> Unit)? = null) {
         block?.invoke()
         preparation.use {
+            if (prewarmPreparation) preparation.prewarm()
             delegate.run()
         }
     }

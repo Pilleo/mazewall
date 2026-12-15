@@ -34,6 +34,7 @@ internal class SocketCleanup(
         /** Cleanup owns the deadline even when interrupted; restore the flag after draining. */
         fun await(
             timeoutNanos: Long,
+            timeoutMessage: String = "Socket helper cleanup timed out",
             wait: (Long) -> Boolean,
         ) {
             var interrupted = Thread.interrupted()
@@ -41,9 +42,9 @@ internal class SocketCleanup(
             try {
                 while (true) {
                     val remaining = deadline - System.nanoTime()
-                    check(remaining > 0) { "Socket helper cleanup timed out" }
+                    check(remaining > 0) { timeoutMessage }
                     try {
-                        check(wait(remaining)) { "Socket helper cleanup timed out" }
+                        check(wait(remaining)) { timeoutMessage }
                         return
                     } catch (_: InterruptedException) {
                         interrupted = true

@@ -17,7 +17,7 @@ Run the host-safe unit and coverage gate first:
 ```
 
 Use the maintained container runner for kernel checks. See
-[testing prerequisites](internals/designs/core/testing-strategy.md) for engine
+[testing prerequisites](architecture/testing-strategy.md) for engine
 selection and capabilities.
 
 ```bash
@@ -36,13 +36,13 @@ The standard matrix is admin control, upload control, zip-slip effect versus den
 
 Evidence for one run is `demos/output/<run-id>/`: phase timestamps, service logs, inspect JSON, copied profile components, both scenario JSON files, `report.md`, and `status`. Keep the script stdout as well; the Gradle build log is not copied into that directory. Verified retirement prints `retired mazewall-web-<run-id>`. `cleanup-error` means disappearance was not confirmed.
 
-Docker 29.9.0 and Compose 5.6.0 are installed here. Podman is absent, and the selected Docker endpoint `/run/user/1000/podman/podman.sock` is missing, so this document does not claim a live container acceptance. The genuine complete profile→enforcement JVM case is also blocked: collector[1] drain did not complete, and collector[2] CONNECT was observed without a parsed destination. Narrower prepared-policy and publication/refusal JUnit proofs remain, and they do not need Compose.
+Current recipe: run `./scripts/run_vulnerable_app_demo.sh` with a local rootful container endpoint (or `./gradlew :demos:vulnerable-web-app:presentationTest --console=plain` for host-local prepared-policy and publication/refusal JUnit proofs without Compose). Historical acceptance record: as documented in [the demo guide](../demos/vulnerable-web-app/README.md), the standard five-row matrix passed locally on 2026-10-15 (`run-c5e6ca7b42bf`) using an explicitly selected rootful Docker endpoint, with zip-slip and controlled-fetch recorded as `INFERRED_PERMISSION_FAILURE` rather than authenticated kernel-denial proofs. Any historical record stays bound to its commit and kernel/runtime environment.
 
 ## Interpret the Result
 
 A successful demonstration supports only the policy and workload that were exercised. It does not prove that all future code paths, dependency upgrades, lazy class loading, error handling, inherited file descriptors, or external process interactions are covered.
 
-Thread-scoped policies restrict direct operations made by the contained worker. They do not isolate arbitrary hostile Java code from unrestricted executors or shared JVM memory. For a full account of the boundary, read the [security considerations](internals/designs/core/security-considerations.md).
+Thread-scoped policies restrict direct operations made by the contained worker. They do not isolate arbitrary hostile Java code from unrestricted executors or shared JVM memory. For a full account of the boundary, read the [security model](architecture/security-model.md).
 
 ## Suggested Result Record
 

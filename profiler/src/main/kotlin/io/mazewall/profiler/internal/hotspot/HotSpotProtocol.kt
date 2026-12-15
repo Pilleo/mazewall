@@ -6,9 +6,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-private const val GADGET_REVISION = "7097db144ccd8dab15373f27ec98d2c3d22e4588"
-private const val PROFILER_REVISION = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
-private const val PATCH_SHA256 = "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035"
 private const val JVM_BUILD_ID = "e4dad22744e32e4d71755f4a58c5cf1f1d336f87"
 private const val JVM_SHA256 = "5e0fb6e83a5676090f28ff0b453e9199df06af1ff90d473c1b9837e41096114c"
 private const val MAX_LINUX_ERRNO = 4095u
@@ -59,7 +56,16 @@ internal class HotSpotProtocol(
                 checkHotSpotProtocol(value.uint("host_pid").toULong() == expectedPid.toULong() && value.ulong("process_start_ticks") == expectedStartTicks, "event target generation mismatch")
                 null
             }
-            "enrichment", "recovery", "session_summary" -> null
+            "enrichment" -> {
+                val evidence = row.objectValue.objectField("evidence")
+                HotSpotNegotiatedWire.validateTerminalProvider(evidence, evidence.text("attribution"), expectation)
+                null
+            }
+            "recovery" -> null
+            "session_summary" -> {
+                HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)
+                null
+            }
             else -> throw HotSpotProtocolException("unsupported production record kind ${row.kind}")
         }
     }
@@ -72,8 +78,6 @@ internal class HotSpotProtocol(
         when (row.kind) {
             "collector_ready" -> HotSpotObservedWire.lifecycle(row.objectValue.objectField("lifecycle"), target, ready = true)
             "event" -> HotSpotObservedWire.event(row, target)
-            "enrichment" -> validateProvider(row.objectValue.objectField("evidence").objectField("provider"))
-            "session_summary" -> HotSpotObservedWire.summary(row, target)
         }
     }
 
@@ -100,15 +104,7 @@ internal class HotSpotProtocol(
         return value
     }
 
-    private fun validateProvider(provider: JsonObject) {
-        checkHotSpotProtocol(
-            provider.text("name") == "otel-ebpf-profiler-via-gadget" &&
-            provider.text("gadget_revision") == GADGET_REVISION &&
-            provider.text("profiler_revision") == PROFILER_REVISION &&
-            provider.text("patch_sha256") == PATCH_SHA256,
-                "unsupported production provider provenance",
-        )
-    }
+    private fun validateProvider(provider: JsonObject) = HotSpotNegotiatedWire.validateProvider(provider)
 
     private fun errnoCauses(
         value: JsonObject,

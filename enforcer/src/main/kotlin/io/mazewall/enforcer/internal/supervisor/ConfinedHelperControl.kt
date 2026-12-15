@@ -47,6 +47,7 @@ internal class ConfinedHelperControl(
     private var binding: ConfinedBinding? = null
     private var conversation: Conversation? = null
     private var setupReady = false
+    private var activeSession: SocketHelperPool.Session? = null
     private val liveAttempts = LongArray(LIVE_ATTEMPT_LIMIT)
     private var liveAttemptCount = 0
     private val liveAdmissions = ArrayList<LiveAdmission>(LIVE_ATTEMPT_LIMIT)
@@ -109,6 +110,29 @@ internal class ConfinedHelperControl(
                 accepted
             }
 
+        fun beginLiveRead(
+            serial: Long,
+            purpose: HelperPurpose,
+            index: Int,
+            suffix: String,
+            deadline: ConfinedDeadline,
+        ): ConfinedReadExchange? {
+            val captured = synchronized(gate) {
+                val valid = active && attached && setupReady && reason.get() == null && inFlight && sequence == serial
+                val currentBinding = binding
+                val session = activeSession
+                if (valid && currentBinding != null && session != null) {
+                    currentBinding to session
+                } else {
+                    active = false
+                    null
+                }
+            }
+            return captured?.let { (currentBinding, session) ->
+                session.beginDirectRead(currentBinding, purpose, index, suffix, deadline)
+            }
+        }
+
         override fun close() {
             synchronized(gate) { active = false }
         }
@@ -116,6 +140,7 @@ internal class ConfinedHelperControl(
 
     private fun revokeLiveAdmissions() {
         setupReady = false
+        activeSession = null
         liveAdmissions.forEach { it.close() }
     }
 
@@ -226,6 +251,7 @@ internal class ConfinedHelperControl(
                     synchronized(gate) {
                         check(conversation === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
                         setupReady = true
+                        activeSession = session
                     }
                 })
                 relay = active

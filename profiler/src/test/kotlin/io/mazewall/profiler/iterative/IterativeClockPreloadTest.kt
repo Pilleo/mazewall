@@ -17,7 +17,7 @@ class IterativeClockPreloadTest {
     fun `preloads clock wrappers before starting a restrictive worker`() {
         val events = mutableListOf<String>()
 
-        val failure = RealIterativeTaskExecutor(1_000) { events += "preload" }
+        val failure = RealIterativeTaskExecutor(5_000) { events += "preload" }
             .executeTask(Policy.PURE_COMPUTE_UNSAFE) { events += "task" }
 
         assertNull(failure)

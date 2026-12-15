@@ -43,7 +43,8 @@ class PureJavaBpfEngineReproductionTest {
             mockProcess.prctlResult
         }
         val mockMemory = object : MockNativeMemory() {
-            context(arena: NativeArena) override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
+            context(arena: NativeArena)
+            override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
                 throw IllegalStateException("Simulated filter building failure")
             }
         }
@@ -66,7 +67,8 @@ class PureJavaBpfEngineReproductionTest {
     fun `test error propagation and state logging on JVM Error`() {
         val mockProcess = MockNativeProcess()
         val mockMemory = object : MockNativeMemory() {
-            context(arena: NativeArena) override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
+            context(arena: NativeArena)
+            override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment {
                 throw AssertionError("Simulated fatal AssertionError")
             }
         }

@@ -13,7 +13,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | What the operation needs | Use |
 |---|---|
 | A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare a domain with the required policy and limits, then invoke it through `Mazewall.callContained`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
-| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [process-backed document example](demos/koog-document-agent/README.md) and [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
+| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
@@ -25,7 +25,7 @@ and an [independent executor reading a path denied to the contained worker](enfo
 A Portal gives the worker its own address space. For direct child launch,
 require a strict profile when the child needs a fresh environment. The startup
 and replacement paths must stay eligible under the
-[Portal launch rules](docs/internals/designs/enforcer/process-portal-design.md#architecture).
+[Portal launch rules](docs/architecture/portals.md#architecture).
 Review what the worker receives at startup and in each call, and validate
 replies before using them in the host.
 
@@ -52,7 +52,7 @@ on existing and future threads. The filter is irreversible. Abort startup if
 installation throws. The filter leaves authorized file and network access,
 already-running child processes, and open descriptors in place. See the
 [Enforcer guide](enforcer/README.md#process-wide-lockdown-at-startup) and
-[threat model](docs/internals/designs/core/security-considerations.md).
+[threat model](docs/architecture/security-model.md).
 
 ## Quickstart: Profile a workload in tests
 
@@ -113,18 +113,14 @@ private synthetic files and launches a fresh JVM for the permanent process basel
 Setup/containment failures fail the command rather than falling back unprotected.
 
 - [Core walkthrough](demos/cli-demo/README.md#start-here-an-owned-workspace-read): copy the explicit owner/domain/call pattern.
-- [Koog document agent](demos/koog-document-agent/README.md): an actual offline scripted AIAgent reads documents or calls a generated process-backed Markdown outline service; no Spring or model account required.
 - [Spring report HTTP API](demos/spring-report-api/README.md): normal report code, real URL/method Security, request-specific JDBC commit/rollback and readiness; no agent framework required.
-- [Koog thread and process tools](demos/koog-contained-tool/README.md): run actual upstream Tools without Spring or a model account.
 - [Spring report application](demos/spring-boot-sandbox/README.md#start-here-ordinary-report-generation): normal Java service code, real JDBC and separately approved finished-JAR binding, without an agent or web server.
 
 The new applications are standalone published-artifact consumers with their own
 wrappers, locks/checksums and ordinary distributions. Artifact access and exact
 version selection remain explicit; a local stage is not a verified remote release.
 Their guides distinguish ordinary business code from trusted bootstrap/review and
-test-only fault controls. The [optional global benchmark job](benchmarks/integration-boundaries/README.md#optional-global-benchmark-job)
-runs the existing boundary harness manually, separately from required PR checks;
-its observations are not a negligible-overhead claim.
+test-only fault controls.
 
 The [full feature tour](demos/README.md) retains the deeper profiling, lifecycle,
 supervision and negative controls. The public synchronous core entry accepts
@@ -304,7 +300,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 | **Tier 2** | `ManagedRuntime.prepare` + `Mazewall.callContained` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
 
 > [!IMPORTANT]
-> **Stack Tier 1 first.** Tier 2 alone does not fully isolate malicious code that can use standard Java concurrency APIs (`CompletableFuture`, virtual threads) to escape to unrestricted sibling threads. See [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) for the complete threat model.
+> **Stack Tier 1 first.** Tier 2 alone does not fully isolate malicious code that can use standard Java concurrency APIs (`CompletableFuture`, virtual threads) to escape to unrestricted sibling threads. See [docs/architecture/security-model.md](docs/architecture/security-model.md) for the complete threat model.
 > Choose the baseline explicitly at trusted bootstrap. A Portal host must retain the
 > child-launch permissions it needs; do not install the diagram's no-process-creation
 > baseline and expect later worker startup or replacement to succeed.
@@ -367,7 +363,7 @@ without excluding `check`; any failed verification blocks the commit. See
 | Install and write my first policy | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Auto-generate a policy from my workload | [profiler/README.md](profiler/README.md) |
 | See it block real CVEs (Log4Shell, SSRF, XXE) | [Demo README](demos/vulnerable-web-app/README.md) |
-| Understand the threat model and what it can't stop | [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) |
+| Understand the threat model and what it can't stop | [docs/architecture/security-model.md](docs/architecture/security-model.md) |
 | Reproduce the documented demonstrations | [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md) |
 | Read the deep-dive article series | [Article series](#article-series) |
 | Contribute or modify the codebase | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -378,20 +374,17 @@ without excluding `check`; any failed verification blocks the commit. See
 
 | Module | Purpose | Status |
 |---|---|---|
-| `:lockdown` | Standalone process-wide Seccomp-BPF lockdown (`io.mazewall:mazewall-lockdown`) — zero project dependencies beyond `kotlin-stdlib` | Legacy standalone snapshot |
-| `:platform` | Internal FFM layouts, native syscall wrappers, and Linux architecture metadata | Internal implementation detail |
 | `:enforcer` | Process lockdown, worker containment, Landlock, and `USER_NOTIF` supervision | Process lockdown is in preview. Worker features are experimental. |
 | `:profiler` | Developer tool — profiles a workload and generates a minimal policy | Synchronous profiling is in preview. Generated policies require validation. |
-| `:integrations:koog` | [Explicit owned thread and process-Portal Koog tools](integrations/koog/README.md) | Optional adapter; trusted synchronous thread bodies or bounded process services |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |
-| `:demos:koog-contained-tool` | Generated bounded process-Portal tool | Optional Koog demo |
 | `demos/spring-boot-sandbox` | Finished-JAR singleton, JDBC and owned execution | Standalone published consumer |
+| `demos/spring-report-api` | Reviewed HTTP report API with Spring Security, H2 JDBC, and owned workers | Standalone published consumer |
 | `:demos:vulnerable-web-app` | Spring Boot CVE demo (Log4Shell, SSRF, XXE…) | 🚫 Demo only |
 
 ---
 
-The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/internals/designs/core/security-considerations.md) and [backlog](docs/internals/backlog/README.md).
+The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
 
 ---
 

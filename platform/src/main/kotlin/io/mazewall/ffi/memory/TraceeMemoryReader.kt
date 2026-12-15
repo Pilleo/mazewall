@@ -49,19 +49,22 @@ internal interface TraceeMemoryReader {
         public val attempts: Int,
     ) : IllegalStateException("Tracee memory read interrupted after $attempts attempt(s)")
 
-    context(arena: NativeArena) public fun readString(
+    context(arena: NativeArena)
+    public fun readString(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int = 4096,
     ): String?
 
-    context(arena: NativeArena) public fun readBytes(
+    context(arena: NativeArena)
+    public fun readBytes(
         tid: Tid,
         remoteAddr: Long,
         len: Int,
     ): ByteArray?
 
-    context(arena: NativeArena) public fun resolveLink(
+    context(arena: NativeArena)
+    public fun resolveLink(
         tid: Tid,
         link: String,
     ): String?
@@ -70,7 +73,8 @@ internal interface TraceeMemoryReader {
         private val memory: NativeMemory,
         private val fileSystem: NativeFileSystem,
     ) : TraceeMemoryReader {
-        context(arena: NativeArena) override fun readString(
+        context(arena: NativeArena)
+        override fun readString(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
@@ -97,7 +101,8 @@ internal interface TraceeMemoryReader {
             return String(bytes, 0, len, StandardCharsets.UTF_8)
         }
 
-        context(arena: NativeArena) override fun readBytes(
+        context(arena: NativeArena)
+        override fun readBytes(
             tid: Tid,
             remoteAddr: Long,
             len: Int,
@@ -186,7 +191,8 @@ internal interface TraceeMemoryReader {
             }
         }
 
-        context(arena: NativeArena) override fun resolveLink(
+        context(arena: NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? {

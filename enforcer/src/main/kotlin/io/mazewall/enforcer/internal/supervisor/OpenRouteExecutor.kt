@@ -14,7 +14,8 @@ internal class OpenRouteExecutor(
     private val engine: NativeEngine,
     private val descriptors: TraceeDescriptorImporter,
 ) {
-    context(arena: NativeArena) fun execute(
+    context(arena: NativeArena)
+    fun execute(
         request: SupervisedOpen,
         tid: Tid,
     ): SupervisorReplyEffect {

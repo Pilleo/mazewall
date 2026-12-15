@@ -495,7 +495,8 @@ class SeccompDaemonEngineTest {
         }
         daemon = SeccompDaemonEngine("/unused/pending.sock", notifHandlerFactory = { _, _ ->
             object : SeccompNotifHandler {
-            context(arena: NativeArena) override fun beginNotification(
+            context(arena: NativeArena)
+            override fun beginNotification(
                 notif: ManagedSegment,
                 resp: ManagedSegment,
                 listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -609,7 +610,8 @@ class SeccompDaemonEngineTest {
             notifHandlerFactory = { _, _ ->
             factoryCalls++
             object : SeccompNotifHandler {
-                context(arena: NativeArena) override fun beginNotification(
+                context(arena: NativeArena)
+                override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,
                     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -1011,7 +1013,8 @@ class SeccompDaemonEngineTest {
             socketPath = "/tmp/test.sock",
             notifHandlerFactory = { _, _ ->
                 object : SeccompNotifHandler, AutoCloseable {
-                    context(arena: NativeArena) override fun beginNotification(
+                    context(arena: NativeArena)
+                    override fun beginNotification(
                         notif: ManagedSegment,
                         resp: ManagedSegment,
                         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -1110,7 +1113,8 @@ class SeccompDaemonEngineTest {
             socketPath = "/unused/session-poll.sock",
             notifHandlerFactory = { _, _ ->
                 object : SeccompNotifHandler, AutoCloseable {
-                    context(arena: NativeArena) override fun beginNotification(
+                    context(arena: NativeArena)
+                    override fun beginNotification(
                         notif: ManagedSegment,
                         resp: ManagedSegment,
                         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -1177,7 +1181,8 @@ class SeccompDaemonEngineTest {
             socketPath = "/unused/session-run-poll.sock",
             notifHandlerFactory = { _, _ ->
                 object : SeccompNotifHandler, AutoCloseable {
-                    context(arena: NativeArena) override fun beginNotification(
+                    context(arena: NativeArena)
+                    override fun beginNotification(
                         notif: ManagedSegment,
                         resp: ManagedSegment,
                         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

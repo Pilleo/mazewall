@@ -15,7 +15,8 @@ internal class SupervisorRouteDispatcher(
 ) : AutoCloseable {
     private val executor = SupervisorRouteExecutor(engine, descriptors, helpers)
 
-    context(arena: NativeArena) fun execute(
+    context(arena: NativeArena)
+    fun execute(
         route: SupervisorRoute,
         context: SupervisorRouteContext,
         jvmPath: String?,

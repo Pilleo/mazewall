@@ -21,6 +21,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -48,6 +50,31 @@ class PortalRetirementAdmissionTest {
             }
         }
         assertEquals("retried", lock.withRetirementDeadline(Deadline.afterMillis(0)) { "retried" })
+    }
+
+    @Test
+    fun `operation owner await preserves interruption and returns false while dispatch is active`() {
+        val identity = Any()
+        val owner = PortalOperationOwner(identity, PortalRuntimeLimits(workers = 1, maxAdmissions = 1))
+        val entered = CountDownLatch(1)
+        val release = CompletableFuture<Unit>()
+        owner.submit(
+            Callable {
+                PortalInvocationRetirement.dispatched(identity)
+                entered.countDown()
+                release.orTimeout(5, TimeUnit.SECONDS).join()
+            },
+        )
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        owner.stop()
+        try {
+            Thread.currentThread().interrupt()
+            assertFalse(owner.await(Deadline.afterMillis(5_000)))
+            assertTrue(Thread.interrupted(), "PortalOperationOwner.await must preserve interrupt status")
+        } finally {
+            release.complete(Unit)
+        }
+        assertTrue(owner.await(Deadline.afterMillis(5_000)))
     }
 
     @Test

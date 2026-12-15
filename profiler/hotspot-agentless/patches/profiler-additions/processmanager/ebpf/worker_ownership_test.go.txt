@@ -494,6 +494,9 @@ func TestQueueAccountingF1DequeuedCancelBeforeSenderAcceptIsAborted(t *testing.T
 func TestQueueAccountingF1BoundedConcurrentAdmissionAndCancelConservation(t *testing.T) {
 	for iter := 0; iter < 16; iter++ {
 		s := periodiccaller.NewOwnedScope(context.Background(), nil)
+		if err := s.BindLifetime(ebpfScopeTestLifetime{}); err != nil {
+			t.Fatalf("iter %d bind err=%v", iter, err)
+		}
 		p := newAsyncMapUpdaterPool(s.Context(), 2, 2)
 		const callers = 12
 		var wg sync.WaitGroup

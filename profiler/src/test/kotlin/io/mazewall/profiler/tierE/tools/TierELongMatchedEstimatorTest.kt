@@ -18,12 +18,12 @@ import java.nio.file.Path
 
 class TierELongMatchedEstimatorTest {
     private val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .first { Files.exists(it.resolve("docs/internals/evidence/tier-e-long-matched-controls/decision.json")) }
+        .first { Files.exists(it.resolve("profiler/src/test/resources/tier-e-long-matched-controls/decision.json")) }
 
     @Test
     fun `both archived decisions retain their independent paired medians and bootstrap bounds`() {
         for (name in listOf("tier-e-long-matched-controls", "tier-e-long-matched-controls-corrected-20260925")) {
-            val evidence = root.resolve("docs/internals/evidence/$name")
+            val evidence = root.resolve("profiler/src/test/resources/$name")
             val expected = Json.parseToJsonElement(Files.readString(evidence.resolve("decision.json"))).jsonObject
             val actual = TierELongMatchedEstimator.summarize(evidence.resolve("fork-results.jsonl"))
             assertEquals("COMPLETE", actual.getValue("metrics_status").jsonPrimitive.content, name)
@@ -107,7 +107,7 @@ class TierELongMatchedEstimatorTest {
 
     @Test
     fun `a truncated run cannot claim a confidence bound`() {
-        val evidence = root.resolve("docs/internals/evidence/tier-e-long-matched-controls")
+        val evidence = root.resolve("profiler/src/test/resources/tier-e-long-matched-controls")
         val sample = Files.createTempFile("tier-e-104-", ".jsonl")
         try {
             Files.write(sample, Files.readAllLines(evidence.resolve("fork-results.jsonl")).dropLast(1))
@@ -143,7 +143,7 @@ class TierELongMatchedEstimatorTest {
     ],
     )
     fun `malformed fork rows cannot produce decision quality bounds`(reason: String) {
-        val evidence = root.resolve("docs/internals/evidence/tier-e-long-matched-controls")
+        val evidence = root.resolve("profiler/src/test/resources/tier-e-long-matched-controls")
         val original = Files
             .readAllLines(evidence.resolve("fork-results.jsonl"))
             .map { Json.parseToJsonElement(it).jsonObject }

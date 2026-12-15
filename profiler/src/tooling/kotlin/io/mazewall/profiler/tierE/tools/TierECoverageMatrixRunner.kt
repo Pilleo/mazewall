@@ -13,15 +13,20 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
+import java.util.Locale
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 
 /** Explicit Kotlin matrix controller; long workloads are never dependencies of normal builds. */
 public object TierECoverageMatrixRunner {
-    private fun sha(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun sha(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     public fun run(
         config: TierERunConfiguration,
@@ -91,15 +96,7 @@ public object TierECoverageMatrixRunner {
                         allowIncomplete = !longMatched && arm.transport == "inline-per-invocation" && config.fixture.operations > 72,
                     ),
                 )
-                var status = 0
-                var timedOut = false
-                try {
-                    TierESplitFixtureController.run(armConfig, endpoint, root, artifact, native, arm.seed, pinCpus = longMatched)
-                } catch (failure: Exception) {
-                    status = if (failure.message.orEmpty().contains("timed out", ignoreCase = true)) 124 else 1
-                    timedOut = status == 124
-                    Files.writeString(artifact.resolve("runner-failure.txt"), failure.stackTraceToString())
-                }
+                val (status, timedOut) = runArm(armConfig, endpoint, root, artifact, native, arm.seed, longMatched)
                 val complete = status == 0 &&
                     if (longMatched) {
                     TierELongMatchedArmStatus.complete(artifact, arm.baseline)
@@ -174,20 +171,87 @@ public object TierECoverageMatrixRunner {
                 "\n",
             )
             check(failures.isEmpty()) { "Incomplete Tier E matrix: ${failures.joinToString()}" }
-        } catch (failure: Exception) {
-            if (!Files.exists(output.resolve("terminal.json"))) {
-                Files.writeString(
-                    output.resolve("terminal.json"),
-                    buildJsonObject {
+        } catch (failure: IOException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: IllegalStateException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: IllegalArgumentException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: ExecutionException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: TimeoutException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: NoSuchElementException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: NoSuchAlgorithmException) {
+            recordMatrixFailure(output, longMatched, failure)
+        } catch (failure: SecurityException) {
+            recordMatrixFailure(output, longMatched, failure)
+        }
+    }
+
+    private fun runArm(
+        armConfig: TierERunConfiguration,
+        endpoint: ContainerEndpoint,
+        root: Path,
+        artifact: Path,
+        native: Path,
+        seed: Int,
+        longMatched: Boolean,
+    ): Pair<Int, Boolean> =
+        try {
+            TierESplitFixtureController.run(armConfig, endpoint, root, artifact, native, seed, pinCpus = longMatched)
+            0 to false
+        } catch (failure: IOException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: IllegalStateException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: IllegalArgumentException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            recordArmFailure(artifact, failure)
+        } catch (failure: ExecutionException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: TimeoutException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: NoSuchElementException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: NoSuchAlgorithmException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: SecurityException) {
+            recordArmFailure(artifact, failure)
+        }
+
+    private fun recordArmFailure(
+        artifact: Path,
+        failure: Exception,
+    ): Pair<Int, Boolean> {
+        val status = if (failure.message.orEmpty().contains("timed out", ignoreCase = true)) 124 else 1
+        Files.writeString(artifact.resolve("runner-failure.txt"), failure.stackTraceToString())
+        return status to (status == 124)
+    }
+
+    private fun recordMatrixFailure(
+        output: Path,
+        longMatched: Boolean,
+        failure: Exception,
+    ): Nothing {
+        if (!Files.exists(output.resolve("terminal.json"))) {
+            Files.writeString(
+                output.resolve("terminal.json"),
+                buildJsonObject {
                     put("schema_version", if (longMatched) 2 else 1)
                     put("success", false)
                     put("policy_eligibility", false)
                     put("reason", failure.message.orEmpty())
                 }.toString() +
                     "\n",
-                )
-            }
-            throw failure
+            )
         }
+        throw failure
     }
 }

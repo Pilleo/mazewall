@@ -47,7 +47,8 @@ internal class TraceeProcAuthority private constructor(
         ) : DirectoryKey
     }
 
-    context(arena: NativeArena) fun directory(
+    context(arena: NativeArena)
+    fun directory(
         dirfd: TraceeDirFd,
         absolute: Boolean = false,
     ): SupervisorOwnedFd {
@@ -68,7 +69,8 @@ internal class TraceeProcAuthority private constructor(
 
     fun import(fd: Int): SupervisorOwnedFd = task.import(fd, engine)
 
-    context(arena: NativeArena) fun read(
+    context(arena: NativeArena)
+    fun read(
         address: Long,
         length: Int,
     ): ByteArray {
@@ -80,7 +82,8 @@ internal class TraceeProcAuthority private constructor(
         }
     }
 
-    context(arena: NativeArena) fun readPath(address: Long): String? {
+    context(arena: NativeArena)
+    fun readPath(address: Long): String? {
         if (address == 0L) return null
         val output = ByteArrayOutputStream()
         while (output.size() < PATH_LIMIT) {
@@ -95,7 +98,8 @@ internal class TraceeProcAuthority private constructor(
     }
 
     /** SUPPRESSION-RATIONALE: Check overflow, permission and range guards before forced reads; concurrent map mutation still is not an atomic snapshot. */
-    context(arena: NativeArena) private fun readable(
+    context(arena: NativeArena)
+    private fun readable(
         address: Long,
         length: Int,
     ) {
@@ -117,7 +121,8 @@ internal class TraceeProcAuthority private constructor(
     }
 
     // SUPPRESSION-RATIONALE: Malformed or non-executable proc-map records are skipped independently; only a validated readable executable mapping can supply the snapshot.
-    context(arena: NativeArena) fun readOnlyNul(): Long {
+    context(arena: NativeArena)
+    fun readOnlyNul(): Long {
         val maps = readFile(proc, "maps", MAX_MAPS_BYTES, engine)
         for (line in maps.lineSequence()) {
             val columns = line.split(' ', limit = 3)
@@ -134,7 +139,8 @@ internal class TraceeProcAuthority private constructor(
         return 0
     }
 
-    context(arena: NativeArena) private fun openRelative(
+    context(arena: NativeArena)
+    private fun openRelative(
         path: String,
         flags: Int,
     ): SupervisorOwnedFd = own(engine.fileSystem.openat(proc.handle, arena.allocateFrom(path), OpenFlags(flags)), engine)
@@ -156,7 +162,8 @@ internal class TraceeProcAuthority private constructor(
         private const val PAGE_MASK = PAGE_BYTES - 1L
 
         @Suppress("TooGenericExceptionCaught") // Roll back every acquired descriptor on construction failure.
-        context(arena: NativeArena) fun capture(tid: Int, engine: NativeEngine): TraceeProcAuthority {
+        context(arena: NativeArena)
+        fun capture(tid: Int, engine: NativeEngine): TraceeProcAuthority {
             require(tid > 0)
             val proc = own(engine.fileSystem.open(arena.allocateFrom("/proc/$tid"), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC)), engine)
             var pidfd: SupervisorOwnedFd? = null
@@ -198,7 +205,8 @@ internal class TraceeProcAuthority private constructor(
                 ?.trim()
                 ?.toIntOrNull() ?: throw TraceeAuthorityFailure(NativeConstants.ESRCH)
 
-        context(arena: NativeArena) private fun readFile(
+        context(arena: NativeArena)
+        private fun readFile(
             proc: SupervisorOwnedFd,
             name: String,
             limit: Int,

@@ -1,0 +1,46 @@
+---
+status: active
+owner_packages: ["io.mazewall.landlock", "io.mazewall.enforcer.api.execution", "io.mazewall.platform.fd"]
+last_verified: 2026-12-15
+---
+
+# Landlock, Prepared Workers & FD Ownership
+
+## Landlock Rule Construction & Ordering
+
+`io.mazewall.landlock.Landlock` builds least-privilege filesystem, TCP port, and IPC rulesets using Linux Landlock ABI versions detected at runtime (`landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`):
+
+- **Ordering invariant**: Landlock setup and `landlock_restrict_self` always execute **before** Seccomp-BPF installation (`NO_EXEC` / `STRICT` filters block `landlock_*` syscalls).
+- **ABI capability gating**: Policies requiring unsupported features (e.g., `AllowTcpConnect` on ABI < 4, signal/abstract-UDS scoping on ABI < 6/8, or `TSYNC` on ABI < 8) fail closed unless the caller explicitly configures degraded fallback.
+- **Process-wide vs thread-local**: Linux < 6.18 / Landlock ABI < 8 restricts only the calling thread (`landlock_restrict_self`); ABI 8+ adds `TSYNC` across JVM threads (required by isolated Portal workers).
+
+## FD Token Ownership
+
+`FileDescriptor<Role, State, Ownership>` (`io.mazewall.platform.fd`) prevents double-close races, FD reuse hazards, and invented descriptor leaks:
+
+1. **Phantom type state**: File descriptors track `FileDescriptorRole` (`OPath`, `UnixSocket`, `SeccompNotif`, `Granted`, etc.), `FdState` (`Open`, `Closed`), and `FdOwnership` (`Owned`, `Borrowed`).
+2. **No invented FDs**: An owned closeable token is constructed only from an actual verified kernel FD (`openat2`, `socketpair`, `seccomp`, `recvmsg` `SCM_RIGHTS`).
+3. **Epoch retirement on `close(2)`**: `FileDescriptor.claimForClose()` atomically retires `(fdValue, generation)` in `FdEpoch` **before** dispatching native `close(fd)`. Because Linux `close(2)` returning `EINTR` still closes the integer descriptor, callers **never retry `close(2)`** after native dispatch — doing so risks closing an unrelated descriptor newly allocated to that integer by another thread.
+4. **Native failure preservation**: Native `close` errors (`EINTR`, `EIO`) and `NativeArena` close failures are recorded fatal-first so cleanup masks neither kernel failures nor incomplete retirement.
+
+## Prepared Resources & Verified Origins
+
+`ManagedRuntime` and `PreparedOperationResources` bind code artifacts and filesystem grants during trusted platform-thread bootstrap before contained `Callable` dispatch:
+
+- **`O_PATH` pinning limits**: Opening ruleset targets via `O_PATH` pins kernel inode objects so post-install path/symlink switches cannot widen access. However, `O_PATH` **does not freeze mutable file contents**; hashes validate observed state at resolution and pre-dispatch, assuming trusted immutable deployment artifacts without post-load bytecode redefinition.
+- **Supported deployment origins**:
+  - **Ordinary JAR**: Up to 256 MiB loaded by unmodified JDK `AppClassLoader` or unsubclassed `URLClassLoader`.
+  - **Exploded directory roots**: Requires an explicitly reviewed directory grant (max 4,096 descendants, depth 64, 256 MiB aggregate; rejects descendant symlinks and special files).
+  - **Spring Boot 4.1.1 executable JARs**: Verified `LaunchedClassLoader -> JarUrlClassLoader -> URLClassLoader`, pinned loader bytecode SHA-256, bounded ZIP32 central/local header consistency checks (rejects ZIP64/encrypted/aliased entries), and whole outer-JAR SHA-256.
+- **Owned worker retirement**: Physical I/O capture, native cancellation, and validator threads are tracked by explicit ownership handles; `close()` waits under budget or remains retryable (`Unknown`/`Pending`), never claiming closure before thread join.
+
+## Execution Diagnostics
+
+`ManagedRuntime`, `PreparedOperationResources`, and `PortalRuntime` expose immutable passive execution diagnostics (`InvocationHandle`, stage timing, outcome state) separated from containment policy:
+
+- Diagnostics observe bounded call admission, setup/dispatch latencies, and terminal retirement states without adding management endpoints or relaxing single absolute call deadlines.
+- Failed setup or interrupted cleanup records exact `Throwable` histories fatal-first; synthetic metrics or spring stop callbacks never substitute for actual thread/FD retirement.
+
+## Network Namespace (`CLONE_NEWNET`) Caveats
+
+Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unprivileged user namespaces (`CLONE_NEWUSER`) or `CAP_SYS_ADMIN`, which increases kernel attack surface (`CLONE_NEWUSER` unlocks privileged-looking netfilter/xattrs paths inside containers) and cannot isolate abstract Unix domain sockets shared outside the namespace without Landlock ABI v6+ scoping. Default Tier 1/2 profiles rely on Landlock + Seccomp rather than `CLONE_NEWUSER`.

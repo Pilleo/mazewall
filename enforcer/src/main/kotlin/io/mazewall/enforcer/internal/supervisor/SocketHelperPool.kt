@@ -157,8 +157,9 @@ internal class SocketHelperPool(
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(prewarmTimeoutMillis)
             // ThreadPoolExecutor assigns each of its first corePoolSize jobs a new worker.
             val jobs = List(executor.corePoolSize) { owner.prewarmSlot() }
+            val prewarmMessage = "Socket helper prewarm timed out (${prewarmTimeoutMillis}ms for ${jobs.size} helpers)"
             jobs.forEach { job ->
-                SocketCleanup.await(deadline - System.nanoTime()) { job.finished.await(it, TimeUnit.NANOSECONDS) }
+                SocketCleanup.await(deadline - System.nanoTime(), prewarmMessage) { job.finished.await(it, TimeUnit.NANOSECONDS) }
                 check(job.result.join() == SocketHelperResult.Connected) { "Authority helper startup failed" }
             }
         }
@@ -251,6 +252,14 @@ internal class SocketHelperPool(
             request: ConfinedReadRequest,
             deadline: ConfinedDeadline,
         ): ConfinedReadExchange = exchange().beginRead(request, deadline)
+
+        fun beginDirectRead(
+            binding: ConfinedBinding,
+            purpose: HelperPurpose,
+            index: Int,
+            suffix: String,
+            deadline: ConfinedDeadline,
+        ): ConfinedReadExchange = exchange().beginDirectRead(binding, purpose, index, suffix, deadline)
 
         fun claimQuarantined(id: Long): SupervisorOwnedFd? = exchange().claimQuarantined(id)
 
@@ -501,7 +510,7 @@ internal class SocketHelperPool(
             val selected = work as? Work.Confined ?: error("Not a confined slot")
             val attempt = synchronized(gate) {
                 val current = reaping
-                if (finished.count == 0L || current != null && (!retry || current.count != 0L)) return
+                if (finished.count == 0L || (current != null && (!retry || current.count != 0L))) return
                 CountDownLatch(1).also {
                     reaping = it
                     retirementFailure = null

@@ -9,7 +9,7 @@ The existing Go import namespace is retained for internal-package compatibility.
 Snapshot updates are explicit source changes with a recorded source revision;
 later canonical edits do not silently change this experiment.
 The current source-preparation fingerprint is
-`7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9`.
+`55b3dd96401b359fed2ae7e24b3639c19b965641e06bdc14f5be66f81e1c8936`.
 The checked target-bootstrap changes are host-tested; fresh native qualification
 is pending. The committed snapshot and earlier `c39ce3f7…` receipts remain
 historical provenance, not qualification for these uncommitted changes.
@@ -42,8 +42,10 @@ make container-build
 
 `make unit` runs the race-enabled tests against prepared dependencies, including
 their child Go commands. `make vuln` scans that graph with `govulncheck` (install
-with `go install golang.org/x/vuln/cmd/govulncheck@v1.9.0`). Findings and scanner
-errors fail the command; neither module's failures are ignored by CI.
+with `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`). Findings and scanner
+errors fail the command; `.github/workflows/ci.yml` gates the canonical
+`profiler/hotspot-agentless` module (`unit vuln`), while this experiment module
+is verified locally via `make unit vuln`.
 
 Live preflight acceptance/refusal test (a privileged collector and an
 ordinary-user HotSpot fixture, both removed after the test):
@@ -530,7 +532,7 @@ docker run --rm --privileged --pid=host \
   --mount type=bind,src=/sys,dst=/sys,readonly \
   --mount type=bind,src="$PWD",dst=/work,readonly \
   --entrypoint /work/build/mw-hotspot-demo \
-  golang@sha256:fa340cb59ebeb1d53ac1cccfc334201d938fe5f3458003cccb767096d8e032b8 \
+  golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb \
   --preflight --pid 12345
 ```
 

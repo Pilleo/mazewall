@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 GO ?= go
 DOCKER ?= docker
+GOVULNCHECK ?= govulncheck
 OUTPUT ?= build/mw-hotspot-demo
 # Override explicitly when Docker's configured context is unavailable.
 DOCKER_HOST_ARG ?=
@@ -70,7 +71,7 @@ unit: deps
 	$(GO) test -race -modfile build/experiment.go.mod ./...
 
 vuln: deps
-	GOFLAGS='$(GOFLAGS) "-modfile=$(CURDIR)/build/experiment.go.mod" -mod=readonly' govulncheck ./...
+	GOFLAGS='$(GOFLAGS) "-modfile=$(CURDIR)/build/experiment.go.mod" -mod=readonly' $(GOVULNCHECK) ./...
 
 upstream-test: deps
 	$(GO) test -race -modfile build/experiment.go.mod github.com/inspektor-gadget/inspektor-gadget/pkg/symbolizer/otel github.com/inspektor-gadget/inspektor-gadget/pkg/symbolizer github.com/inspektor-gadget/inspektor-gadget/pkg/datasource

@@ -13,7 +13,7 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.*
 import java.util.logging.Logger
 
-// @ref: docs/internals/designs/enforcer/containment-design.md — BPF linear scan architecture, instruction limits, and 8-bit relative jump constraint
+// @ref: docs/architecture/enforcer-bpf.md#bpf-construction — BPF linear scan architecture, instruction limits, and 8-bit relative jump constraint
 // @ref: docs/internals/research/jvm-syscall-floor-research.md — JVM coordination syscalls that must never be blocked
 
 /**
@@ -156,7 +156,7 @@ internal object BpfFilter {
                     SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, is SeccompAction.ACT_ERRNO -> true
                     SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY, SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE -> false
                 }
-                if (existing == SeccompAction.ACT_ALLOW || existing == null && (profilingMode || !inheritedDenial)) {
+                if (existing == SeccompAction.ACT_ALLOW || (existing == null && (profilingMode || !inheritedDenial))) {
                     effectiveSyscallActions[nr] = SeccompAction.ACT_NOTIFY
                 }
             }

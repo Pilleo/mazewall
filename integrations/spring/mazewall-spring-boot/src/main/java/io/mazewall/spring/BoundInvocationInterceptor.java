@@ -1,5 +1,8 @@
 package io.mazewall.spring;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
@@ -35,10 +38,17 @@ import org.springframework.transaction.interceptor.TransactionAttribute;
 import org.springframework.transaction.interceptor.TransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.beans.factory.annotation.BeanFactoryAnnotationUtils;
 import org.springframework.core.BridgeMethodResolver;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 /** Explicit S0 boundary; binding is not manifest approval or protected readiness. */
 public final class BoundInvocationInterceptor implements MethodInterceptor {
+    private static final MethodHandle TRANSACTION_MANAGER_BEAN_NAME = findAspectSupportMethod(
+            "getTransactionManagerBeanName", MethodType.methodType(String.class));
+    private static final MethodHandle DETERMINE_TRANSACTION_MANAGER = findAspectSupportMethod(
+            "determineTransactionManager",
+            MethodType.methodType(TransactionManager.class, TransactionAttribute.class, Class.class));
     private static final ThreadLocal<ExecutionContext> ACTIVE = new ThreadLocal<>();
     private final InvocationDispatcher dispatcher;
     private final SpringTransactionGuard jdbcGuard;
@@ -167,8 +177,14 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 || (jdbcGuard == null && attributes.getClass() != MatchAlwaysTransactionAttributeSource.class)) {
             throw rejected("S0 requires one explicit synchronous transaction manager and attributes");
         }
+        if (jdbcGuard == null && transactionManagerBeanName(tx) != null) {
+            throw rejected("S0 forbids named transaction manager resolution");
+        }
+        if (jdbcGuard == null && BeanFactoryAnnotationUtils.getQualifierValue(target.getClass()) != null) {
+            throw rejected("S0 forbids qualified target transaction manager resolution");
+        }
         Map<Method, TransactionSnapshot> definitions = approved.stream().collect(Collectors.toUnmodifiableMap(
-                method -> method, method -> transactionDefinition(attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3))));
+                method -> method, method -> transactionDefinition(tx, attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3))));
         Placement candidate = new Placement(proxy, advised, source, target, advisors, advice,
                 approved, tx, manager, attributes, definitions, bindingGuard, jdbcGuard);
         candidate.validate();
@@ -267,7 +283,8 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
         return new IllegalStateException("Unproved Spring invocation: " + reason);
     }
 
-    private static TransactionSnapshot transactionDefinition(TransactionAttributeSource source, Method method, Class<?> target,
+    private static TransactionSnapshot transactionDefinition(TransactionInterceptor transaction,
+                                                            TransactionAttributeSource source, Method method, Class<?> target,
                                                             SpringTransactionGuard jdbcGuard, TransactionManager manager, Object authorizationAdvice) {
         if (jdbcGuard != null) jdbcGuard.validate(manager, source, method, target);
         TransactionAttribute attribute = source.getTransactionAttribute(method, target);
@@ -275,6 +292,9 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 || (jdbcGuard == null && (attribute.getPropagationBehavior() != TransactionDefinition.PROPAGATION_REQUIRED
                 || attribute.getQualifier() != null))) {
             throw rejected("S0 requires explicit unqualified REQUIRED transaction metadata: " + method);
+        }
+        if (jdbcGuard == null && effectiveTransactionManager(transaction, attribute, target) != manager) {
+            throw rejected("S0 effective transaction manager does not match proved manager: " + method);
         }
         RuleBasedTransactionAttribute ruleBased = (RuleBasedTransactionAttribute) attribute;
         if (authorizationAdvice instanceof AuthorizationRollbackContract contract) contract.validateRollback(attribute, method, target);
@@ -316,7 +336,8 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 throw rejected("Proxy is mutable, replaced, exposed or prefiltered");
             }
             if (transaction.getTransactionManager() != manager
-                    || transaction.getTransactionAttributeSource() != attributes) {
+                    || transaction.getTransactionAttributeSource() != attributes
+                    || (jdbcGuard == null && transactionManagerBeanName(transaction) != null)) {
                 throw rejected("Transaction manager or attribute source changed");
             }
             Advisor[] actual = advised.getAdvisors();
@@ -331,7 +352,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 }
             }
             for (Method method : methods) {
-                if (!transactionDefinition(attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3)).equals(definitions.get(method))) {
+                if (!transactionDefinition(transaction, attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3)).equals(definitions.get(method))) {
                     throw rejected("Effective transaction definition changed: " + method);
                 }
                 List<Object> resolved = DefaultAdvisorChainFactory.INSTANCE
@@ -353,6 +374,41 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
         DispatchAdvisor(Advice advice) { this.advice = advice; }
         @Override public Advice getAdvice() { return advice; }
         @Override public Pointcut getPointcut() { return Pointcut.TRUE; }
+    }
+
+    private static MethodHandle findAspectSupportMethod(String name, MethodType type) {
+        try {
+            return MethodHandles.privateLookupIn(TransactionAspectSupport.class, MethodHandles.lookup())
+                    .findVirtual(TransactionAspectSupport.class, name, type);
+        } catch (ReflectiveOperationException | RuntimeException failed) {
+            return null;
+        }
+    }
+
+    private static String transactionManagerBeanName(TransactionInterceptor transaction) {
+        if (TRANSACTION_MANAGER_BEAN_NAME == null) {
+            throw rejected("Cannot inspect Spring transaction manager bean name");
+        }
+        try {
+            return (String) TRANSACTION_MANAGER_BEAN_NAME.invokeExact((TransactionAspectSupport) transaction);
+        } catch (Throwable failure) {
+            if (failure instanceof Error fatal) throw fatal;
+            throw rejected("Cannot inspect Spring transaction manager bean name");
+        }
+    }
+
+    private static TransactionManager effectiveTransactionManager(
+            TransactionInterceptor transaction, TransactionAttribute attribute, Class<?> targetClass) {
+        if (DETERMINE_TRANSACTION_MANAGER == null) {
+            throw rejected("Cannot inspect effective Spring transaction manager selection");
+        }
+        try {
+            return (TransactionManager) DETERMINE_TRANSACTION_MANAGER.invokeExact(
+                    (TransactionAspectSupport) transaction, attribute, targetClass);
+        } catch (Throwable failure) {
+            if (failure instanceof Error fatal) throw fatal;
+            throw rejected("Effective Spring transaction manager selection failed: " + failure.getMessage());
+        }
     }
 
     Advisor dispatchAdvisor() { return dispatchAdvisor; }

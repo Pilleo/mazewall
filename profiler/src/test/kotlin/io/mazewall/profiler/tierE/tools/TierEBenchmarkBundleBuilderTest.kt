@@ -125,6 +125,7 @@ class TierEBenchmarkBundleBuilderTest {
             val cache = root.resolve("cache")
             val fingerprint = "c".repeat(64)
             val executed = mutableListOf<String>()
+            val cmakeCommands = mutableListOf<List<String>>()
             val gradleCommands = mutableListOf<List<String>>()
             val clock = AtomicLong(0)
             val status = TierEBenchmarkBundleBuilder.build(
@@ -139,8 +140,11 @@ class TierEBenchmarkBundleBuilderTest {
             ) { command, _, _ ->
                 executed += command.first()
                 when {
-                    command.first() == "cmake" && "--build" in command -> {
-                        Files.writeString(cache.resolve("native-$fingerprint/libmazewall_stack_agent.so"), "native")
+                    command.first() == "cmake" -> {
+                        cmakeCommands += command
+                        if ("--build" in command) {
+                            Files.writeString(cache.resolve("native-$fingerprint/libmazewall_stack_agent.so"), "native")
+                        }
                     }
                     command.first() == "env" -> {
                         gradleCommands += command
@@ -152,6 +156,18 @@ class TierEBenchmarkBundleBuilderTest {
             }
             assertEquals("built", status)
             assertEquals(listOf("cmake", "cmake", "env"), executed)
+            val buildCommand = cmakeCommands.single { "--build" in it }
+            assertEquals(
+                listOf(
+                    "cmake",
+                    "--build",
+                    cache.resolve("native-$fingerprint").toString(),
+                    "--target",
+                    "mazewall_stack_agent",
+                    "-j2",
+                ),
+                buildCommand,
+            )
             assertTrue(gradleCommands.single().contains("--project-cache-dir"))
             assertTrue(gradleCommands.single().contains(cache.resolve("gradle-project-cache").toString()))
             assertTrue(TierEBenchmarkBundleManifest.verify(bundle, fingerprint))

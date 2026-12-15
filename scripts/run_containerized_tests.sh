@@ -38,27 +38,75 @@ validate_bind_path checkout "$PROJECT_ROOT"
 validate_bind_path XDG_CACHE_HOME "$CACHE_BASE"
 if [[ "$PRINT_CACHE_HOME" == false ]]; then
     validate_bind_path TMPDIR "${TMPDIR:-/tmp}"
-    if [[ "${GITHUB_ACTIONS:-false}" == true && -n "${RUNNER_TEMP:-}" ]]; then
-        validate_bind_path RUNNER_TEMP "$RUNNER_TEMP"
-    fi
 fi
+
+OUTPUT_DIRS=(
+    "${PROJECT_ROOT}/build"
+    "${PROJECT_ROOT}/build-logic/build"
+    "${PROJECT_ROOT}/detekt-rules/build"
+    "${PROJECT_ROOT}/enforcer/build"
+    "${PROJECT_ROOT}/platform/build"
+    "${PROJECT_ROOT}/profiler/build"
+    "${PROJECT_ROOT}/profiler/native/build"
+    "${PROJECT_ROOT}/portals/build"
+    "${PROJECT_ROOT}/portals/runtime/build"
+    "${PROJECT_ROOT}/portals/codegen/build"
+    "${PROJECT_ROOT}/portals/worker/build"
+    "${PROJECT_ROOT}/test-support/containers/build"
+    "${PROJECT_ROOT}/test-support/shared/build"
+    "${PROJECT_ROOT}/test-support/native-fixtures/build"
+    "${PROJECT_ROOT}/test-support/enforcer-fixtures/build"
+    "${PROJECT_ROOT}/demos/cli-demo/build"
+    "${PROJECT_ROOT}/demos/vulnerable-web-app/build"
+    "${PROJECT_ROOT}/demos/agent-sandbox-demo/build"
+    "${PROJECT_ROOT}/integrations/spring/mazewall-spring-boot/build"
+    "${PROJECT_ROOT}/integrations/spring/mazewall-spring-boot-starter/build"
+    "${PROJECT_ROOT}/.gradle"
+    "${PROJECT_ROOT}/build-logic/.gradle"
+)
+
+verify_caller_owned_outputs() {
+    local phase=$1
+    local output_dir foreign status=0
+    for output_dir in "${OUTPUT_DIRS[@]}"; do
+        if [[ -d "${output_dir}" ]]; then
+            foreign=$(find "${output_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
+            if [[ -n "${foreign}" ]]; then
+                if [[ "${phase}" == preflight ]]; then
+                    echo "Non-caller-owned generated build output blocks safe tests: ${foreign}" >&2
+                    return 1
+                fi
+                echo "Post-run ownership verification failed: non-caller-owned generated build output: ${foreign}" >&2
+                status=1
+            fi
+        fi
+    done
+    return "${status}"
+}
+
+verify_caller_owned_caches() {
+    local phase=$1
+    local cache_dir foreign status=0
+    for cache_dir in "${CACHE_HOME}"; do
+        if [[ -d "${cache_dir}" ]]; then
+            foreign=$(find "${cache_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
+            if [[ -n "${foreign}" ]]; then
+                if [[ "${phase}" == preflight ]]; then
+                    echo "Non-caller-owned container cache entry: ${foreign}" >&2
+                    return 1
+                fi
+                echo "Post-run ownership verification failed: non-caller-owned container cache entry: ${foreign}" >&2
+                status=1
+            fi
+        fi
+    done
+    return "${status}"
+}
 
 # A previous interrupted root build can poison host compilation before the
 # current container even starts. Report the exact owned-output blocker rather
 # than allowing Gradle to fail later with an opaque cache exception.
-for output_dir in "${PROJECT_ROOT}/build" "${PROJECT_ROOT}/buildSrc/build" \
-    "${PROJECT_ROOT}/enforcer/build" "${PROJECT_ROOT}/platform/build" \
-    "${PROJECT_ROOT}/profiler/build" "${PROJECT_ROOT}/profiler/native/build" \
-    "${PROJECT_ROOT}/portals/build" "${PROJECT_ROOT}/portals/runtime/build" \
-    "${PROJECT_ROOT}/portals/codegen/build" "${PROJECT_ROOT}/portals/worker/build"; do
-    if [[ -d "${output_dir}" ]]; then
-        foreign=$(find "${output_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
-        if [[ -n "${foreign}" ]]; then
-            echo "Non-caller-owned generated build output blocks safe tests: ${foreign}" >&2
-            exit 1
-        fi
-    fi
-done
+verify_caller_owned_outputs preflight || exit 1
 
 source "${PROJECT_ROOT}/scripts/confined_build_lane.sh"
 
@@ -140,17 +188,15 @@ PROJECT_KEY=$(printf '%s' "${PROJECT_ROOT}" | sha256sum | cut -c1-12)
 TOOLCHAIN_KEY=$(sha256sum "${PROJECT_ROOT}/gradle/wrapper/gradle-wrapper.properties" \
     "${PROJECT_ROOT}/infra/dev/Containerfile" | sha256sum | cut -c1-12)
 CACHE_HOME="${CACHE_BASE}/mazewall/container-gradle/${CONTAINER_ENGINE}/${CALLER_UID}/${PROJECT_KEY}/${TOOLCHAIN_KEY}"
-NVD_CACHE="${CACHE_BASE}/mazewall/nvd-db"
 if [[ "${PRINT_CACHE_HOME}" == true ]]; then
     printf '%s\n' "${CACHE_HOME}"
     exit 0
 fi
-mkdir -p "${CACHE_HOME}/dependency-check-data" "${NVD_CACHE}"
-[[ -O "${CACHE_HOME}" && -O "${CACHE_HOME}/dependency-check-data" && -O "${NVD_CACHE}" ]] || {
+mkdir -p "${CACHE_HOME}"
+[[ -O "${CACHE_HOME}" ]] || {
     echo 'container-specific cache must be caller-owned' >&2; exit 1;
 }
-foreign=$(find "${CACHE_HOME}" -xdev ! -user "${CALLER_UID}" -print -quit)
-[[ -z "${foreign}" ]] || { echo "Non-caller-owned container cache entry: ${foreign}" >&2; exit 1; }
+verify_caller_owned_caches preflight || exit 1
 
 USER_NAMESPACE=host
 if [[ "${CONTAINER_ENGINE}" == podman ]]; then
@@ -190,7 +236,6 @@ CONTAINER_ARGS=(
     --cap-add SYS_PTRACE
     -v "${PROJECT_ROOT}:${PROJECT_ROOT}"
     -v "${CACHE_HOME}:/container-gradle-home"
-    -v "${NVD_CACHE}:/container-gradle-home/dependency-check-data"
     -e GRADLE_USER_HOME=/container-gradle-home
     -e JAVA_TOOL_OPTIONS=-Djava.util.prefs.userRoot=/container-gradle-home/java-preferences
     -e HOME=/tmp
@@ -201,7 +246,6 @@ CONTAINER_ARGS=(
     -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-false}"
     -e LANG=C.UTF-8
     -e LC_ALL=C.UTF-8
-    -e NVD_API_KEY
     -e GITHUB_TOKEN
     -e GITHUB_ACTOR
     -w "${PROJECT_ROOT}"
@@ -213,23 +257,23 @@ if command -v runc &> /dev/null; then
     fi
 fi
 
-if [ "${GITHUB_ACTIONS:-false}" == "true" ] && [ -n "${RUNNER_TEMP:-}" ]; then
-    CONTAINER_ARGS+=(
-        -v "${RUNNER_TEMP}:${RUNNER_TEMP}"
-        -e RUNNER_TEMP
-        -e GITHUB_STEP_SUMMARY
-        -e GITHUB_STATE
-        -e GITHUB_OUTPUT
-        -e GITHUB_ENV
-        -e GITHUB_WORKSPACE
-    )
-fi
-
 # Pass caller arguments straight through to Gradle. Module-inclusion policy
 # belongs to settings.gradle.kts: if a task targets an excluded project,
 # Gradle must fail loudly — never silently skip (fail-closed posture).
+run_status=0
 if [[ "$CONTAINER_ENGINE" == podman ]]; then
-    "${ENGINE_COMMAND[@]}" run --rm --replace "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
+    "${ENGINE_COMMAND[@]}" run --rm --replace "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace || run_status=$?
 else
-    "${ENGINE_COMMAND[@]}" run --rm "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace
+    "${ENGINE_COMMAND[@]}" run --rm "${CONTAINER_ARGS[@]}" mazewall-test-runner ./gradlew "$@" --no-daemon --stacktrace || run_status=$?
+fi
+
+post_status=0
+verify_caller_owned_outputs post-run || post_status=1
+verify_caller_owned_caches post-run || post_status=1
+
+if [[ "${run_status}" -ne 0 ]]; then
+    exit "${run_status}"
+fi
+if [[ "${post_status}" -ne 0 ]]; then
+    exit 1
 fi

@@ -72,7 +72,7 @@ internal data class DeploymentOrigin(
             require(split > 0 && body.indexOf("/!", split + 2) == -1) { "Unsupported multiply nested Boot origin" }
             val outer = body.substring(0, split)
             val entry = body.substring(split + 2)
-            require(entry == "BOOT-INF/classes/" || entry.startsWith("BOOT-INF/lib/") && entry.endsWith(".jar")) { "Unsupported Boot classpath root" }
+            require(entry == "BOOT-INF/classes/" || (entry.startsWith("BOOT-INF/lib/") && entry.endsWith(".jar"))) { "Unsupported Boot classpath root" }
             ArtifactBytes.requireEntryName(entry)
             require(!outer.contains('!') && !outer.contains('?') && !outer.contains('#')) { "Ambiguous Boot outer path" }
             val uri = URI("file:$outer")

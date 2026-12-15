@@ -7,7 +7,7 @@ import (
 
 func TestCompileIDPresenceDoesNotQualifyLifetime(t *testing.T) {
 	const revision = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
-	const patch = "22f66bf56bb3b9a00c47186a53bff07ab932ca48dff8b3900666348685ff5035"
+	const patch = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 	got, err := AuditCapture(2, revision, patch)
 	want := []string{"metadata_stability_through_decode", "code_lifetime_through_decode", "concurrent_reclamation_exclusion"}
 	if err != nil || got.CaptureABI != 2 || got.ProfilerRevision != revision || got.PatchSHA256 != patch ||

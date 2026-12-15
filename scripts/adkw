@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 WRAPPER_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$WRAPPER_DIR/.." && pwd)"
 PROPS="$WRAPPER_DIR/adk-wrapper.properties"
 ADK_HOME="$HOME/.adk"
 [ -n "${ADK_USER_HOME:-}" ] && ADK_HOME="$ADK_USER_HOME"
@@ -18,11 +19,142 @@ if [ "$1" = "--doctor" ]; then
   exit 0
 fi
 if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
-  echo "adkw --doctor | --install-dev [--replace] | <adk-command>"
-  echo "Forwards to the installed ADK CLI. Java ${MIN_JAVA}+ required for commands."
+  echo "adkw check-backlog | backlog | new-issue [options] | --doctor | --install-dev [--replace] | <adk-command>"
+  echo "Local hot-backlog commands run directly without an external ADK distribution."
   if [ -x "$DIST_BIN" ]; then exec "$DIST_BIN" --help; fi
   exit 0
 fi
+
+case "${1:-}" in
+  check-backlog)
+    shift
+    exec "$WRAPPER_DIR/../gradlew" -p "$REPO_ROOT" validateBacklog --console=plain "$@"
+    ;;
+  backlog)
+    shift
+    exec python3 - "$REPO_ROOT/docs/internals/backlog" "$@" <<'PY'
+import datetime
+import pathlib
+import re
+import sys
+
+backlog_dir = pathlib.Path(sys.argv[1])
+if sys.argv[2:]:
+    sys.stderr.write(f"Unknown arguments for backlog: {' '.join(sys.argv[2:])}\n")
+    sys.exit(2)
+
+rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "ENHANCEMENT": 3}
+today = datetime.date.today()
+entries = []
+for path in sorted(backlog_dir.glob("issue-*.md")):
+    text = path.read_text(encoding="utf-8")
+    fm = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
+    header = fm.group(1) if fm else text
+    sev_m = re.search(r'(?m)^severity:\s*["\']?([^"\'\s]+)', header)
+    st_m = re.search(r'(?m)^status:\s*["\']?([^"\'\s]+)', header)
+    title_m = re.search(r'(?m)^title:\s*(.+?)\s*$', header)
+    sev = sev_m.group(1).upper() if sev_m else "MEDIUM"
+    st = st_m.group(1).lower() if st_m else "unknown"
+    title = title_m.group(1).strip().strip("\"'") if title_m else path.stem
+    date_m = re.match(r"issue-(\d{4})(\d{2})(\d{2})-", path.name)
+    stale = False
+    if date_m:
+        try:
+            d = datetime.date(int(date_m.group(1)), int(date_m.group(2)), int(date_m.group(3)))
+            stale = (today - d).days > 30
+        except ValueError:
+            stale = False
+    entries.append((rank.get(sev, 4), path.name, sev, st, title, stale))
+
+entries.sort(key=lambda item: (item[0], item[1]))
+if not entries:
+    print("No active backlog issues.")
+    sys.exit(0)
+for _, name, sev, st, title, stale in entries:
+    stale_tag = " [STALE >30d]" if stale else ""
+    print(f"[{sev}] [{st}] {name} — {title}{stale_tag}")
+PY
+    ;;
+  new-issue)
+    shift
+    exec python3 - "$REPO_ROOT/docs/internals/backlog" "$@" <<'PY'
+import argparse
+import datetime
+import pathlib
+import random
+import re
+import sys
+
+backlog_dir = pathlib.Path(sys.argv[1])
+parser = argparse.ArgumentParser(prog="adkw new-issue", add_help=True)
+parser.add_argument("--title", required=True)
+parser.add_argument("--severity", default="MEDIUM", choices=["HIGH", "MEDIUM", "LOW", "ENHANCEMENT"])
+parser.add_argument("--status", default="open", choices=["open", "blocked"])
+parser.add_argument("--blocked-by", action="append", default=[])
+parser.add_argument("--component", default="")
+parser.add_argument("--file", dest="files", action="append", default=[])
+parser.add_argument("--symbol", dest="symbols", action="append", default=[])
+parser.add_argument("--context", default="Describe observed behavior and impact.")
+parser.add_argument("--step", default="Write a failing regression test and minimal fix.")
+args = parser.parse_args(sys.argv[2:])
+
+if args.status == "blocked" and not [b for b in args.blocked_by if b.strip()]:
+    parser.error("--blocked-by is required when --status=blocked")
+
+now = datetime.datetime.now()
+stamp = now.strftime("%Y%m%d-%H%M%S")
+nonce = f"{random.randint(100, 999)}"
+slug = re.sub(r"[^a-z0-9]+", "-", args.title.lower()).strip("-")[:56].strip("-") or "issue"
+stem = f"issue-{stamp}-{nonce}-{slug}"
+target = backlog_dir / f"{stem}.md"
+while target.exists():
+    nonce = f"{random.randint(100, 999)}"
+    stem = f"issue-{stamp}-{nonce}-{slug}"
+    target = backlog_dir / f"{stem}.md"
+
+lines = [
+    "---",
+    f'title: "{args.title.replace(chr(34), chr(92) + chr(34))}"',
+    f'severity: "{args.severity}"',
+    f'status: "{args.status}"',
+]
+if args.blocked_by:
+    lines.append("blocked_by:")
+    for item in args.blocked_by:
+        lines.append(f'  - "{item}"')
+else:
+    lines.append("dependencies: []")
+if args.component:
+    lines.append(f'component: "{args.component}"')
+if args.files:
+    lines.append("target_files:")
+    for f in args.files:
+        lines.append(f'  - "{f}"')
+if args.symbols:
+    lines.append("target_symbols:")
+    for s in args.symbols:
+        lines.append(f'  - "{s}"')
+lines.extend([
+    "open_questions: false",
+    "---",
+    "",
+    f"# [{args.severity}] {args.title}",
+    "",
+    f"**Context:** {args.context}",
+    "",
+    f"**Needed:** {args.step}",
+    "",
+    "---",
+    f"<!-- id: {stem}  file: {stem}.md -->",
+    "",
+])
+backlog_dir.mkdir(parents=True, exist_ok=True)
+target.write_text("\n".join(lines), encoding="utf-8")
+print(target)
+PY
+    ;;
+esac
+
 [ -n "$VERSION" ] && [ -n "$MIN_JAVA" ] || { echo "Wrapper metadata is incomplete." >&2; exit 5; }
 java_major="$(java -version 2>&1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p' | head -1)"
 [ -n "$java_major" ] || { echo "Java is not available." >&2; exit 6; }

@@ -35,6 +35,8 @@ internal object ProfilerAckPreload {
             TraceEvent.Socket::class.java.name,
             TraceEvent.FsMutation::class.java.name,
             ProfilerTraceListener::class.java.name,
+            io.mazewall.profiler.internal.BoundedSessionEvidence::class.java.name,
+            io.mazewall.profiler.internal.ProfilerRetentionLimits::class.java.name,
             TraceListenerState::class.java.name,
             TraceListenerState.AwaitingEvent::class.java.name,
             TraceListenerState.ReadingHeader::class.java.name,

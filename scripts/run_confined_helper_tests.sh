@@ -22,9 +22,9 @@ gradle_home=$(cd "$gradle_home" && pwd -P)
 uid=$(id -u)
 gid=$(id -g)
 [[ $uid -ne 0 && -O "$gradle_home" ]] || { echo 'caller-owned non-root Gradle home required' >&2; exit 2; }
-candidate="$root/.superpowers/sdd/2026-11-03-tier-e-improvement-roadmap/b4-d2-implementation-001/matched-control020/environment-preparation003/candidate-gradle-home"
 if [[ "$gradle_home" == "$root" || "$gradle_home" == "$root/"* ]]; then
-    [[ "$gradle_home" == "$candidate" ]] || { echo 'ambiguous checkout/cache alias' >&2; exit 2; }
+    echo 'ambiguous checkout/cache alias' >&2
+    exit 2
 fi
 profile="$root/infra/dev/confined-helper-seccomp.json"
 printf '%s  %s\n' 94b42d4064fc993773f44488ea55406017ab1ef5a0ee5ccc3e5fd19859763136 "$profile" | sha256sum -c -
@@ -100,7 +100,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                 for field in CapInh CapPrm CapEff CapBnd CapAmb; do
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
-                set -- :enforcer:integrationTest --rerun -PmazewallKernelLane=CONFINED --no-daemon --no-parallel --max-workers=1
+                set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --no-daemon --no-parallel --max-workers=1
                 if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
                 exec ./gradlew "$@"
             '\'' sh "$1" "$2" "$3" "$4"
@@ -183,7 +183,7 @@ set -e
 python3 "$root/scripts/verify_confined_helper_results.py" state --input "$receipt/success-state.json"
 python3 "$root/scripts/verify_confined_helper_results.py" identity --input "$receipt/workload-status.txt" --uid "$uid" --gid "$gid"
 python3 "$root/scripts/verify_confined_helper_results.py" namespace --input "$receipt/workload-userns.txt" --host-namespace "$receipt/host-userns.txt" --uid-map "$receipt/workload-uid-map.txt"
-confined_results="$root/enforcer/build/test-results/integrationTestConfined"
+confined_results="$root/enforcer/build/test-results/confinedIntegrationTest"
 foreign=$(find "$confined_results" -xdev ! -uid "$uid" -print -quit)
 [[ -z "$foreign" ]] || { echo "non-caller-owned test output: $foreign" >&2; exit 1; }
 python3 "$root/scripts/verify_confined_helper_results.py" ownership --input "$gradle_home" --uid "$uid"

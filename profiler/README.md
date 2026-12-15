@@ -187,7 +187,7 @@ only correlated observed events identify the intercepted operation.
 
 ## Technical Architecture
 
-For a detailed class hierarchy and structural relationship map, see the [Profiler Technical Design documentation](../docs/internals/designs/profiler/profiler-design.md).
+For detailed design and lifecycle rules, see [docs/architecture/profiler-usernotif.md](../docs/architecture/profiler-usernotif.md).
 
 - **`Profiler` / `ProfilerDaemon`**: Implements the out-of-process `USER_NOTIF` engine. The daemon receives the seccomp listener FD via UNIX socket `SCM_RIGHTS` passing, intercepts trapped syscalls, resolves paths via `process_vm_readv`, and sends an ACK back to release the worker thread.
 - **`ProfilerTraceListener`**: Bridge between the daemon and the JVM — receives `TraceEvent`s and correlates them with JVM stack traces via `ThreadRegistry`.
@@ -196,13 +196,13 @@ For a detailed class hierarchy and structural relationship map, see the [Profile
 - **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` for floor dumps. Not operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 
-For the critical ACK loop architecture and deadlock prevention rules, see [designs/core/architectural-map.md](../docs/internals/designs/core/architectural-map.md).
+For the critical ACK loop architecture and deadlock prevention rules, see [docs/architecture/usernotif-liveness.md](../docs/architecture/usernotif-liveness.md) and [docs/architecture/overview.md](../docs/architecture/overview.md).
 
 ---
 
 ## Source Tree
 
-> Use `./scripts/adkw slice <file-or-class> --json` for a structural outline of an unfamiliar source file.
+> Use `./scripts/sg.sh` (`ast-grep`) or `jbcontext` (`code_search`) to explore unfamiliar subsystems or call sites.
 
 ```
 profiler/src/main/kotlin/io/mazewall/profiler/

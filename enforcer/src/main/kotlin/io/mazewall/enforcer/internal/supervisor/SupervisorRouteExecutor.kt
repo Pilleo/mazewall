@@ -16,7 +16,8 @@ internal class SupervisorRouteExecutor(
     private val capabilityOpen = PoolOpenRouteExecutor(descriptors, session)
     private val exec = SecureExecRouteExecutor(engine)
 
-    context(arena: NativeArena) fun inject(context: SupervisorRouteContext): CompletableFuture<SupervisorReplyEffect> {
+    context(arena: NativeArena)
+    fun inject(context: SupervisorRouteContext): CompletableFuture<SupervisorReplyEffect> {
         val header = context.request.header
         return when (val plan = SupervisorInjectionPlan.create(header.nr, header.arch, header.args, context.extracted)) {
             is SupervisorInjectionPlan.Open -> {
@@ -35,7 +36,8 @@ internal class SupervisorRouteExecutor(
         }
     }
 
-    context(arena: NativeArena) fun secureExec(
+    context(arena: NativeArena)
+    fun secureExec(
         context: SupervisorRouteContext,
         path: String?,
     ): SupervisorReplyEffect = exec.execute(context, path)

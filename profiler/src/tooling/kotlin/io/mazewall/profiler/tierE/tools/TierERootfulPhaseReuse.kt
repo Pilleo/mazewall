@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Admit separate fresh native phase evidence only for this exact rootful source and binary. */
 public object TierERootfulPhaseReuse {
@@ -83,7 +84,7 @@ public object TierERootfulPhaseReuse {
         TierERootfulPhaseEvidence.verify(output, baseline).getOrThrow()
         val sha = MessageDigest.getInstance("SHA-256")
 
-        fun digest(file: Path): String = sha.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+        fun digest(file: Path): String = sha.digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(Locale.ROOT, it) }
         require(replayFiles.all { digest(phase.resolve(it)) == digest(output.resolve(it)) }) {
             "Native phase samples changed during handoff"
         }

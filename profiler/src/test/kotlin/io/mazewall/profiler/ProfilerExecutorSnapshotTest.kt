@@ -139,7 +139,7 @@ class ProfilerExecutorSnapshotTest {
     fun `wrapper snapshot retains incomplete path coverage and freezes history`() {
         val session = session()
         val failure = PathResolutionFailure(0, PathResolutionFailure.Reason.Truncated, "missing path tail")
-        session.logs += TraceEvent.fromSyscallEvent(SyscallEvent.fromResolution<SyscallEventState.Resolved>(Tid(1), "RENAME", emptyList(), PathResolution.Failed(listOf(failure))))
+        session.recordLog(TraceEvent.fromSyscallEvent(SyscallEvent.fromResolution<SyscallEventState.Resolved>(Tid(1), "RENAME", emptyList(), PathResolution.Failed(listOf(failure)))))
         val delegate = Executors.newSingleThreadExecutor()
         try {
             val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
@@ -164,14 +164,57 @@ class ProfilerExecutorSnapshotTest {
         assertTrue(session.result(Unit).coverage.complete)
     }
 
-    private fun session(): ProfilerSession {
+    @Test
+    fun `mutating environment supplier and compatibility log edits preserve coherent producer snapshot`() {
+        lateinit var sessionRef: ProfilerSession
+        val session = session {
+            sessionRef.recordLog(openEvent("/tmp/after-snapshot.conf"))
+            ProfileEnvironment("fixture", EbpfLoad.Denied("fixture"))
+        }
+        sessionRef = session
+        session.recordLog(openEvent("/tmp/before-snapshot.conf"))
+        val delegate = Executors.newSingleThreadExecutor()
+        try {
+            val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
+            wrapper.recentLogs.clear()
+            wrapper.recentLogs.add(openEvent("/tmp/compat-mutation.conf"))
+            wrapper.shutdown()
+            assertTrue(wrapper.awaitTermination(5, TimeUnit.SECONDS))
+            session.close()
+
+            val result = wrapper.snapshot()
+
+            assertTrue(result.coverage.complete)
+            assertEquals(setOf("/tmp/before-snapshot.conf"), result.behavior.opens)
+            assertFalse("/tmp/after-snapshot.conf" in result.behavior.opens)
+            assertFalse("/tmp/compat-mutation.conf" in result.behavior.opens)
+            assertEquals(1, result.observations.size)
+            assertTrue(result.toDsl().contains("/tmp/before-snapshot.conf"))
+            assertFalse(result.toDsl().contains("/tmp/after-snapshot.conf"))
+        } finally {
+            delegate.shutdownNow()
+            session.close()
+        }
+    }
+
+    private fun openEvent(path: String): TraceEvent =
+        TraceEvent.Open(
+            tid = Tid(1),
+            syscallName = "OPENAT",
+            path = path,
+            flags = 0L,
+            mode = 0,
+            openFlagsEvidence = OpenFlagsEvidence.Complete(0L),
+        )
+
+    private fun session(environmentSupplier: () -> ProfileEnvironment = { ProfileEnvironment("fixture", EbpfLoad.Denied("fixture")) }): ProfilerSession {
         val native = MockNativeEngine()
         val runtime = ProfilerRuntime(
             { error("unused collector must not start daemon") },
             RealProfilerInstaller(native, false),
             { Tid(1) },
             native,
-            { ProfileEnvironment("fixture", EbpfLoad.Denied("fixture")) },
+            environmentSupplier,
         )
         return ProfilerSession(runtime, DaemonContext("unused", Path.of("unused"), ProfilerTest.MockProcess(1), Thread()), PolicyPresets.PURE_COMPUTE_UNSAFE, false, false) {}
     }

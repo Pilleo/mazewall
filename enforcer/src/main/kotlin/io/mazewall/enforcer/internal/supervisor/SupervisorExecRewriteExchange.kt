@@ -22,7 +22,8 @@ internal class SupervisorExecRewriteExchange(
     private val engine: NativeEngine,
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
 ) {
-    context(arena: NativeArena) fun begin(
+    context(arena: NativeArena)
+    fun begin(
         exec: SecureExecRequest,
         descriptor: Int,
         emptyPath: Long,
@@ -43,7 +44,8 @@ internal class SupervisorExecRewriteExchange(
             .ControlSocketExchange(engine.raw, engine.memory, socket, bytes, 1, deadline)
     }
 
-    context(arena: NativeArena) fun request(
+    context(arena: NativeArena)
+    fun request(
         exec: SecureExecRequest,
         descriptor: Int,
         emptyPath: Long,

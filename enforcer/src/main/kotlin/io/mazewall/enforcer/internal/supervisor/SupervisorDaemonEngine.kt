@@ -58,7 +58,7 @@ internal class SupervisorDaemonEngine(
                     SupervisorExecRewriteExchange(engine, socket),
                     TraceeDescriptorImporter(engine),
                 )
-                LiveListenerHandler(listener, replies, engine, original)
+                LiveListenerHandler(listener, replies, engine, original, authorizeEffects = true)
             },
             afterConnectionClosed = confinedBootstrap?.let { { socket, outcome -> requireNotNull(confinedControl).connectionClosed(socket, outcome) } },
         ),
@@ -66,6 +66,10 @@ internal class SupervisorDaemonEngine(
 
     @JvmField
     internal val clientSockets = delegate.clientSockets
+
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+    internal val cleanupOutcome: io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+        get() = delegate.cleanupOutcome
 
     val state: UnixListenDaemonState
         get() = delegate.state

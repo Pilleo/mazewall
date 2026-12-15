@@ -3,7 +3,7 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
-!buildSrc/src/verification/**/build/
+!build-logic/src/verification/**/build/
 
 ### IntelliJ IDEA ###
 .idea
@@ -118,9 +118,15 @@ target/
 /presentation-output/
 
 ### Local Agent Session Artifacts ###
+/.claude/
+/.codex/*
+!/.codex/rules/
+/.grok/
 /.omo/
 /.superpowers/
+/.taskplane/
 /.skillopt-sleep/
+/.junie/
 /.junie/plans/
 /skills/system/run-workflow/
 

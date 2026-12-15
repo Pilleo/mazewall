@@ -17,14 +17,14 @@ As a contributor, keep the north star in mind: give developers easy-to-use tools
 | [AGENTS.md](AGENTS.md) | Hard boundaries for AI and human contributors: what never to block, what never to bypass |
 | [enforcer/AGENTS.md](enforcer/AGENTS.md) | JVM coordination syscalls, Loom carrier thread rules, FFM errno safety |
 | [profiler/AGENTS.md](profiler/AGENTS.md) | USER_NOTIF ACK loop deadlock prevention, ptrace scope, strace parsing |
-| [docs/internals/designs/core/architectural-map.md](docs/internals/designs/core/architectural-map.md) | Component diagram, the ACK loop sequence, cross-module dependencies |
-| [docs/internals/designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) | Full threat model — what mazewall stops and what it doesn't |
+| [docs/architecture/overview.md](docs/architecture/overview.md) | Component topology, trust boundaries, interaction diagram index |
+| [docs/architecture/security-model.md](docs/architecture/security-model.md) | Full threat model — what mazewall stops and what it doesn't |
 
 ---
 
 ## Architecture in One Paragraph
 
-mazewall has two production modules: **`:enforcer`** (zero-dependency production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`) and **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler). The demo subprojects in `demos/` consume both. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See `designs/core/architectural-map.md` for the full sequence diagram.
+mazewall is organized around core and portal modules: **`:platform`** (shared Linux FFM bindings, syscall metadata, and `NativeEngine` boundary), **`:enforcer`** (production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`), **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler), and **`:portals:runtime`**, **`:portals:codegen`**, and **`:portals:worker`** (process-isolated portal worker runtime and code generation). The demo subprojects in `demos/` consume these artifacts. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) and [docs/diagrams/user_notif_liveness.svg](docs/diagrams/user_notif_liveness.svg) for the full sequence diagram.
 
 ---
 
@@ -32,7 +32,7 @@ mazewall has two production modules: **`:enforcer`** (zero-dependency production
 
 1. **Security first:** Never implement silent fallback or bypass behavior. The default is fail-closed. See [AGENTS.md §2](AGENTS.md).
 2. **TDD:** Reproduce bugs with a failing test before fixing. New features get tests before implementation.
-3. **Log issues:** Any kernel behavior discovery, JVM quirk, or security nuance you find goes in the [`docs/internals/backlog/`](docs/internals/backlog/README.md) directory.
+3. **Log issues:** Any kernel behavior discovery, JVM quirk, or security nuance you find goes in the [`docs/internals/backlog/`](docs/internals/backlog/) directory (`./scripts/adkw new-issue`).
 4. **Discuss major changes:** Open a GitHub issue before starting large architectural or API changes.
 5. **Code quality:** Follow [the code-quality standards](.agents/CODE_QUALITY.md): sealed states/outcomes, enums for finite choices, exhaustive branches, strict domain types, pure decisions, and minimum visibility. Formatting, lint/static analysis, tests, and configured coverage thresholds are part of `./gradlew build`.
 
@@ -40,7 +40,7 @@ mazewall has two production modules: **`:enforcer`** (zero-dependency production
 
 ## Development Setup
 
-You need a **Linux host or container with kernel ≥ 6.2** for integration tests. Host-safe unit tests do not require containment privileges, but the build still requires its native toolchain: Linux headers, a C compiler, clang with a BPF backend, and LLVM tools. See [the testing strategy](docs/internals/designs/core/testing-strategy.md) for prerequisites.
+You need a **Linux host or container with kernel ≥ 6.2** for integration tests. Host-safe unit tests do not require containment privileges, but the build still requires its native toolchain: Linux headers, a C compiler, clang with a BPF backend, and LLVM tools. See [the testing strategy](docs/architecture/testing-strategy.md) for prerequisites.
 
 ### Option A: Run directly on a Linux host
 
@@ -48,8 +48,8 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 # Focused iteration: host-safe unit tests and unit-only coverage
 ./gradlew unitCheck
 
-# Focused complete build-tool regressions with strict configuration-cache checks
-./gradlew buildLogicCheck --configuration-cache --configuration-cache-problems=fail --max-workers=1
+# Focused complete build-tool regressions
+./gradlew -p build-logic check
 
 # Focused kernel iteration on a suitable host
 ./gradlew kernelCheck
@@ -58,31 +58,29 @@ You need a **Linux host or container with kernel ≥ 6.2** for integration tests
 ./scripts/run_containerized_tests.sh kernelCheck
 
 # Completion gate: formatting, lint, tests, and configured coverage thresholds
-./scripts/run_local_build.sh
+./gradlew build
 ```
 
 See the [test ownership map](tests/README.md), [script index](scripts/README.md), and
 [maintainer documentation](docs/internals/README.md) for where to make changes.
 
-The full build already selects kernel and fresh-JVM suites for included modules; equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
+The full build already selects kernel and fresh-JVM suites for included modules (defaulting to the `BASELINE` lane automatically when `CAP_CHECKPOINT_RESTORE` is absent on the host); equivalent iteration commands need not be repeated after that gate. Documentation-only changes use reference/link checks, `git diff --check`, and backlog validation.
 
-Complete root `check`, `mergeCheck` and `build` also require `buildLogicCheck`
-before other selected project work. BuildSrc compilation still occurs as needed,
-but its JAR bootstrap, `help`, compilation and `assemble` no longer implicitly run
-the regression suite. BuildSrc's own `test`/`check` retain it. Focused/module checks
-are not substitutes for the complete root gate. CI runs the same suite in an
-independent required, memory-qualified lane; security remains a separate required
-prerequisite. Run the full gate before local publication.
+Convention plugins live in the standalone included build `build-logic` (`./gradlew -p build-logic check`), while shared test utilities live in `:test-support:*`. Focused/module checks are not substitutes for the complete root gate. GitHub CI runs four required verification lanes (`core-quality`, `confined-helper-kernel`, `mutation-tests`, `security-check`) joined by `build-test-publish`. Run the full gate before local publication. When dependency declarations change, refresh dependency locks and verification checksums with `bash scripts/sync_dependency_locks.sh`.
 
 ### Commit verification
 
 The version-controlled `scripts/hooks/pre-commit` audits the staged source on every
-commit. With `core.hooksPath=scripts/hooks`, the audit runs against the index
-that Git commits, including an alternate index.
+commit (including alternate indexes, filenames with spaces, and renames) and runs the
+full cached Gradle build (`./gradlew build`, which already covers `:portals:runtime`
+and uses the host `BASELINE` + rootful Docker `CONFINED` split when
+`CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
+isolation before invoking Gradle or Docker. Kernel integration suites and the `CONFINED`
+container are reused locally when code and the kernel environment are unchanged; set
+`MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or `-Pmazewall.freshKernelEvidence=true` (Gradle)
+to force fresh kernel evidence.
 
-Run `./scripts/run_local_build.sh` for the full local build. It selects the
-host and confined lanes for the available environment. The full GitHub CI gate
-is required before merging.
+Run `./gradlew build` directly for host verification (using `BASELINE` automatically when `CAP_CHECKPOINT_RESTORE` is absent) or `./scripts/run_confined_helper_tests.sh` to run the confined container lane explicitly. The full GitHub CI gate is required before merging.
 
 The hook regression can be run independently:
 
@@ -90,8 +88,9 @@ The hook regression can be run independently:
 bash scripts/tests/git_hook_environment_test.sh
 ```
 
-It exercises disposable Git commits, including alternate indexes and paths with
-spaces, and verifies that the hook does not start Gradle.
+It exercises disposable Git commits, including linked worktrees, alternate indexes,
+filenames with spaces, renames, Git-local env isolation, and full-build / confined-lane
+gating.
 
 ### Optional architecture report
 
@@ -123,7 +122,7 @@ The Podman environment provides the correct kernel capabilities and nested secco
 ```bash
 ./gradlew :enforcer:unitCheck  # host-safe coverage thresholds
 # Host-only mutation thresholds: serial modules, two PIT workers, one ordinary test fork
-./gradlew :enforcer:pitest :platform:pitest :profiler:pitest \
+./gradlew :enforcer:pitest :platform:pitest :profiler:pitest :portals:runtime:pitest \
   --max-workers=1 --no-parallel \
   -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
 ./gradlew :enforcer:kernelCheck # combined native-contract thresholds

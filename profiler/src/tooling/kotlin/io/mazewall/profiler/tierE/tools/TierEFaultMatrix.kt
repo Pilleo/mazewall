@@ -6,10 +6,14 @@ import io.mazewall.testing.containers.ContainerEndpoint
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
+import java.security.NoSuchAlgorithmException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 
 /** Ring-drop fault schedule. Live snapshots and phase instrumentation stay outside this controller. */
 public object TierEFaultMatrix {
@@ -65,13 +69,7 @@ public object TierEFaultMatrix {
                         benchmark = false,
                     ),
                 )
-                var status = 0
-                try {
-                    TierESplitFixtureController.run(arm, endpoint, root, artifact, native, 23063 + fork)
-                } catch (failure: Exception) {
-                    status = 1
-                    Files.writeString(artifact.resolve("runner-failure.txt"), failure.stackTraceToString())
-                }
+                val status = runArm(arm, endpoint, root, artifact, native, 23063 + fork)
                 val row = TierEHybridFaultRows.row(artifact, fork, emission, status)
                 Files.writeString(output.resolve("fork-results.jsonl"), "$row\n", CREATE, APPEND)
                 if (row.getValue("complete") != JsonPrimitive(true)) failures += 1
@@ -87,5 +85,45 @@ public object TierEFaultMatrix {
         check(summary.getValue("discovery_p99_under_500ms") == JsonPrimitive(true)) { "Fault discovery p99 exceeded 500 ms" }
         check(summary.getValue("source_state_unchanged") == JsonPrimitive(true)) { "Fault matrix source state changed" }
         }
+    }
+
+    private fun runArm(
+        arm: TierERunConfiguration,
+        endpoint: ContainerEndpoint,
+        root: Path,
+        artifact: Path,
+        native: Path,
+        seed: Int,
+    ): Int =
+        try {
+            TierESplitFixtureController.run(arm, endpoint, root, artifact, native, seed)
+            0
+        } catch (failure: IOException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: IllegalStateException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: IllegalArgumentException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            recordArmFailure(artifact, failure)
+        } catch (failure: ExecutionException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: TimeoutException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: NoSuchElementException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: NoSuchAlgorithmException) {
+            recordArmFailure(artifact, failure)
+        } catch (failure: SecurityException) {
+            recordArmFailure(artifact, failure)
+        }
+
+    private fun recordArmFailure(
+        artifact: Path,
+        failure: Exception,
+    ): Int {
+        Files.writeString(artifact.resolve("runner-failure.txt"), failure.stackTraceToString())
+        return 1
     }
 }

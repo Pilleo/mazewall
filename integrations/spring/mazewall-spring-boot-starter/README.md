@@ -86,4 +86,4 @@ Probes inspect existing singleton instances only and never initialize lazy
 sources. Spring's normal SmartLifecycle discovery remains independent. Health and
 endpoint APIs are independently conditional, and ordinary consumers continue to
 run without either. No payloads, resource paths, environment or exception text are
-published. See the [full observation contract](../../../docs/internals/designs/core/execution-diagnostics.md).
+published. See the [full observation contract](../../../docs/architecture/enforcer-landlock-workers.md#execution-diagnostics).

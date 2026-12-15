@@ -283,7 +283,7 @@ int main(int argc, char** argv) {
         diagnostic_symbols_are_not_exported(argv[2]);
         return 0;
     }
-    char pattern[] = "/tmp/opencode/a4-open-recorder-XXXXXX";
+    char pattern[] = "/tmp/mazewall-open-recorder-XXXXXX";
     const auto* created = ::mkdtemp(pattern); assert(created); directory = created;
     disabled_has_no_effects();
     capacity_never_overwrites();

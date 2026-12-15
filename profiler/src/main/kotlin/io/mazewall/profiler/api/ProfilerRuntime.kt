@@ -3,9 +3,13 @@ package io.mazewall.profiler.api
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.native.NativeEngine
+import io.mazewall.profiler.internal.ProfilerBypassPaths
 import io.mazewall.profiler.internal.ProfilerDaemonManager
+import io.mazewall.profiler.internal.ProfilerRetentionLimits
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import io.mazewall.profiler.internal.engine.RealProfilerInstaller
+import java.lang.management.ManagementFactory
+import java.nio.file.Path
 
 /** Dependencies captured by one profiling session rather than read from mutable globals mid-run. */
 internal data class ProfilerRuntime(
@@ -16,6 +20,13 @@ internal data class ProfilerRuntime(
     val environment: () -> ProfileEnvironment = {
         ProfileEnvironment(System.getProperty("os.version") ?: "unknown", EbpfCapability.probe())
     },
+    val jvmInputArguments: () -> List<String> = {
+        ManagementFactory.getRuntimeMXBean().inputArguments
+    },
+    val loaderBypassRoots: () -> List<Path> = {
+        ProfilerBypassPaths.safePaths
+    },
+    val retentionLimits: ProfilerRetentionLimits = ProfilerRetentionLimits.DEFAULT,
 ) {
     companion object {
         fun default(): ProfilerRuntime {

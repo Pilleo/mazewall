@@ -1,5 +1,7 @@
 package io.mazewall.enforcer.internal.execution
 
+import io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict
+import io.mazewall.enforcer.internal.supervisor.LiveObservationRequest
 import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -61,6 +63,8 @@ internal class LiveObservationEndpoint internal constructor(
     internal val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
 ) {
     fun observe(tid: Int): Boolean = domain.liveTaskAdmission.observeLiveTask(this, tid)
+
+    fun authorize(request: LiveObservationRequest): LiveAuthorizationVerdict = domain.liveTaskAdmission.authorizeLiveTask(this, request)
 
     fun revoke() = domain.closeLiveAdmission(this)
 }

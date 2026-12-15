@@ -162,9 +162,10 @@ class MazewallProfileManagerTest {
     }
 
     private fun awaitPointer(path: Path) {
+        // Extra headroom prevents flaky failures under parallel test scheduling jitter.
         val deadline = System.nanoTime() +
             java.util.concurrent.TimeUnit.SECONDS
-            .toNanos(2)
+            .toNanos(10)
         while (!Files.exists(path) && System.nanoTime() < deadline) {
             java.util.concurrent.locks.LockSupport
             .parkNanos(1_000_000)

@@ -15,7 +15,10 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-@AnalyzeClasses(packages = ["io.mazewall"], importOptions = [ImportOption.DoNotIncludeTests::class])
+@AnalyzeClasses(
+    locations = [MazewallProductionLocations::class],
+    importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
+)
 class ContainmentAckPathArchitectureTest {
     private val rule = noClasses()
         .that()

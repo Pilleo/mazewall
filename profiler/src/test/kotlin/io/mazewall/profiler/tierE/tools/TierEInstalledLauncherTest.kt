@@ -2,6 +2,7 @@ package io.mazewall.profiler.tierE.tools
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -15,10 +16,20 @@ class TierEInstalledLauncherTest {
     @Test
     fun `installed distribution launches real CLI from another working directory`() {
         val version = invoke("version")
-        assertEquals(0, version.first, version.second)
-        assertEquals("tier-e-tools-1", version.second.trim())
+        assertEquals(0, version.exitCode, version.combined)
+        assertEquals("tier-e-tools-1", version.stdout.trim(), version.stderr)
         val invalid = invoke("unknown-command")
-        assertEquals(2, invalid.first, invalid.second)
+        assertEquals(2, invalid.exitCode, invalid.combined)
+    }
+
+    @Test
+    fun `installed CLI stdout stays clean when JAVA_TOOL_OPTIONS is set`() {
+        val version = invoke(
+            "version",
+            environmentOverrides = mapOf("JAVA_TOOL_OPTIONS" to "-Djava.util.prefs.userRoot=${directory.resolve("prefs")}"),
+        )
+        assertEquals(0, version.exitCode, version.combined)
+        assertEquals("tier-e-tools-1", version.stdout.trim(), version.stderr)
     }
 
     @Test
@@ -27,7 +38,7 @@ class TierEInstalledLauncherTest {
         val profile = repository.resolve("profiler/config/tier-e/trustworthy.json")
         val output = directory.resolve("resolved.json")
         val result = invoke("experiment-config", profile.toString(), output.toString())
-        assertEquals(0, result.first, result.second)
+        assertEquals(0, result.exitCode, result.combined)
         assertTrue(Files.readString(output).contains("trustworthy"))
         val conflictingOutput = directory.resolve("conflicting.json")
         val conflicting = invoke(
@@ -36,23 +47,53 @@ class TierEInstalledLauncherTest {
             conflictingOutput.toString(),
             environmentOverrides = mapOf("TIER_E_CONTAINER_ENGINE" to "docker"),
         )
-        assertTrue(conflicting.first != 0 && conflicting.second.contains("conflicts with legacy settings"), conflicting.second)
+        assertTrue(conflicting.exitCode != 0 && conflicting.stderr.contains("conflicts with legacy settings"), conflicting.combined)
         assertFalse(Files.exists(conflictingOutput))
         val malformed = directory.resolve("malformed.json")
         Files.writeString(malformed, "{not json}")
         val refusedOutput = directory.resolve("refused.json")
         val refused = invoke("experiment-config", malformed.toString(), refusedOutput.toString())
-        assertTrue(refused.first != 0, refused.second)
+        assertTrue(refused.exitCode != 0, refused.combined)
         assertFalse(Files.exists(refusedOutput))
+    }
+
+    @Test
+    fun `installed distribution packages triage classes for Tier E tooling and benchmark bundles`() {
+        val libDir = Path.of("build/install/tier-e-daemon/lib").toAbsolutePath()
+        val launcher = Path.of("build/install/tier-e-daemon/bin/tier-e-tools").toAbsolutePath()
+        assertTrue(Files.isDirectory(libDir), "Missing installed lib directory: $libDir")
+        assertTrue(Files.isRegularFile(launcher), "Missing installed launcher script: $launcher")
+        val jarUrls = Files.list(libDir).use { stream ->
+            stream
+                .filter { it.fileName.toString().endsWith(".jar") }
+                .map { it.toUri().toURL() }
+                .toList()
+        }
+        assertTrue(jarUrls.any { it.toString().endsWith("-triage.jar") }, "Missing -triage.jar in $libDir: $jarUrls")
+        URLClassLoader(jarUrls.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
+            Class.forName("io.mazewall.profiler.triage.ManagedProcessCapture", false, loader)
+            Class.forName("io.mazewall.profiler.tierE.stress.TierEKernelSmoke", false, loader)
+        }
+        assertTrue(Files.readString(launcher).contains("-triage.jar"), "Launcher classpath missing -triage.jar: $launcher")
+    }
+
+    private data class CliOutput(
+        val exitCode: Int,
+        val stdout: String,
+        val stderr: String,
+    ) {
+        val combined: String
+            get() = stdout + stderr
     }
 
     private fun invoke(
         vararg args: String,
         environmentOverrides: Map<String, String> = emptyMap(),
-    ): Pair<Int, String> {
+    ): CliOutput {
         val launcher = Path.of("build/install/tier-e-daemon/bin/tier-e-tools").toAbsolutePath()
         assertTrue(Files.isExecutable(launcher), "Missing generated installed launcher: $launcher")
-        val log = Files.createTempFile(directory, "cli-", ".log")
+        val stdout = Files.createTempFile(directory, "cli-stdout-", ".log")
+        val stderr = Files.createTempFile(directory, "cli-stderr-", ".log")
         val child = ProcessBuilder(listOf(launcher.toString()) + args)
             .apply {
                 environment().keys.removeIf {
@@ -62,12 +103,12 @@ class TierEInstalledLauncherTest {
                 }
                 environment().putAll(environmentOverrides)
             }.directory(directory.toFile())
-            .redirectErrorStream(true)
-            .redirectOutput(log.toFile())
+            .redirectOutput(stdout.toFile())
+            .redirectError(stderr.toFile())
             .start()
         try {
             assertTrue(child.waitFor(30, TimeUnit.SECONDS), "Installed launcher exceeded bound")
-            return child.exitValue() to Files.readString(log)
+            return CliOutput(child.exitValue(), Files.readString(stdout), Files.readString(stderr))
         } finally {
             if (child.isAlive) {
                 child.destroyForcibly()

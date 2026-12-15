@@ -23,7 +23,8 @@ import kotlin.test.*
 @GuardProcessDescriptors
 class FileDescriptorReproductionTest {
     companion object {
-        context(arena: NativeArena) private fun realFd(): Int =
+        context(arena: NativeArena)
+        private fun realFd(): Int =
             when (val res = openPath("/dev/null", OpenFlags.RDONLY)) {
                 is LinuxNative.SyscallResult.Success -> res.value.toInt()
                 else -> error("open(/dev/null) failed: $res")

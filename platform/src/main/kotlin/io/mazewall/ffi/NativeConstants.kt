@@ -139,4 +139,8 @@ internal object NativeConstants {
 
     // Socket options
     const val SOCK_CLOEXEC = 0x00080000
+
+    // POSIX signals
+    const val SIGKILL = 9
+    const val SIGTERM = 15
 }

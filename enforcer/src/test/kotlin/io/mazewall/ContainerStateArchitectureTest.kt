@@ -14,7 +14,10 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 
-@AnalyzeClasses(packages = ["io.mazewall"], importOptions = [ImportOption.DoNotIncludeTests::class])
+@AnalyzeClasses(
+    locations = [MazewallProductionLocations::class],
+    importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
+)
 class ContainerStateArchitectureTest {
     @ArchTest
     fun containerStateMustRemainNonSubtypeSnapshotType(allClasses: JavaClasses) {

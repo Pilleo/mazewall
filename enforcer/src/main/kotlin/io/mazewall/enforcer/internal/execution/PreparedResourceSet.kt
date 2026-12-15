@@ -58,7 +58,7 @@ internal class PreparedResourceSet private constructor(
         }
     }
 
-    fun allowsRead(path: Path): Boolean = grants.any { it.read && (it.path.resolved == path || it.path.directory && path.startsWith(it.path.resolved)) }
+    fun allowsRead(path: Path): Boolean = grants.any { it.read && (it.path.resolved == path || (it.path.directory && path.startsWith(it.path.resolved))) }
 
     fun allowsExplicitDirectoryRead(path: Path): Boolean =
         grants.any {
@@ -225,8 +225,10 @@ internal class PreparedResourceSet private constructor(
                 parent.resolved == child.resolved ||
                 java.nio.file.Files
                     .isSameFile(parent.descriptorPath(), child.descriptorPath()) ||
-                parent.directory &&
+                (
+                    parent.directory &&
                 child.resolved.startsWith(parent.resolved)
+                )
 
         private fun requireNoWritableAliases(path: PreparedPath) {
             require(!path.directory) { "Strict read-only directory with writable resources cannot exclude descendant aliases; select exact read-only files" }

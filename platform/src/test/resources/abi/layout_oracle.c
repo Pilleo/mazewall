@@ -11,6 +11,7 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include "live_stack_context_abi.h"
+#include "live_stack_match_abi.h"
 
 #define SIZE(type) printf("size." #type "=%zu\n", sizeof(struct type))
 #define OFFSET(type, member) printf("offset." #type "." #member "=%zu\n", offsetof(struct type, member))
@@ -55,5 +56,12 @@ int main(void) {
     RECORD(mw_live_info_v1); HEADER(mw_live_info_v1);
     OFFSET(mw_live_info_v1, process_cookie); OFFSET(mw_live_info_v1, process_start_ticks);
     OFFSET(mw_live_info_v1, tgid); OFFSET(mw_live_info_v1, arch); OFFSET(mw_live_info_v1, max_workers); OFFSET(mw_live_info_v1, max_classes); OFFSET(mw_live_info_v1, max_methods); OFFSET(mw_live_info_v1, max_frames); OFFSET(mw_live_info_v1, binding_mask); OFFSET(mw_live_info_v1, reserved);
+    RECORD(mw_live_match_request_v1);
+    OFFSET(mw_live_match_request_v1, request); OFFSET(mw_live_match_request_v1, expected_publication);
+    OFFSET(mw_live_match_request_v1, kind); OFFSET(mw_live_match_request_v1, flags_bits); OFFSET(mw_live_match_request_v1, mode_bits); OFFSET(mw_live_match_request_v1, dirfd_bits);
+    OFFSET(mw_live_match_request_v1, path_bits); OFFSET(mw_live_match_request_v1, reserved);
+    RECORD(mw_live_match_result_v1);
+    OFFSET(mw_live_match_result_v1, abi_version); OFFSET(mw_live_match_result_v1, struct_bytes);
+    OFFSET(mw_live_match_result_v1, status); OFFSET(mw_live_match_result_v1, reserved);
     return 0;
 }

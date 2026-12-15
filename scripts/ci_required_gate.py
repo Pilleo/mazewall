@@ -14,12 +14,12 @@ from typing import assert_never
 
 class Lane(Enum):
     CORE = "core-quality"
+    INTEGRATIONS_CONSUMERS = "integrations-and-consumers"
+    NATIVE_AGENTLESS = "native-and-agentless"
+    BASELINE_KERNEL = "baseline-kernel"
+    CONFINED_HELPER = "confined-helper-kernel"
     MUTATION = "mutation-tests"
     SECURITY = "security-check"
-    BUILD_LOGIC = "build-logic-validation"
-    GO = "go-validation"
-    OPTIONAL_INTEGRATIONS = "optional-integrations"
-    CONFINED_HELPER = "confined-helper-kernel"
 
 
 class Result(Enum):
@@ -33,18 +33,15 @@ class Result(Enum):
 
 class Outcome(Enum):
     REQUIRED_SUCCESS = "required-success"
-    OPTIONAL_SKIP = "optional-skip"
     REJECTED = "rejected"
 
 
-def evaluate(lane: Lane, result: Result, go_enabled: bool) -> Outcome:
-    """Every lane requires success except skipped Go with both opt-ins disabled."""
+def evaluate(lane: Lane, result: Result) -> Outcome:
+    """Every required lane must succeed; any skip, failure, or missing result rejects."""
     match result:
         case Result.SUCCESS:
             return Outcome.REQUIRED_SUCCESS
-        case Result.SKIPPED:
-            return Outcome.OPTIONAL_SKIP if lane is Lane.GO and not go_enabled else Outcome.REJECTED
-        case Result.FAILURE | Result.CANCELLED | Result.MISSING | Result.UNKNOWN:
+        case Result.SKIPPED | Result.FAILURE | Result.CANCELLED | Result.MISSING | Result.UNKNOWN:
             return Outcome.REJECTED
         case unreachable:
             assert_never(unreachable)
@@ -78,7 +75,6 @@ def main() -> int:
     unexpected = needs.keys() - {lane.value for lane in Lane}
     if unexpected:
         print(f"Unexpected required jobs: {sorted(unexpected)!r}", file=sys.stderr)
-    go_enabled = os.environ.get("GO_VARIABLE") == "true" or os.environ.get("GO_INPUT") == "true"
     outcomes: list[Outcome] = []
     for lane in Lane:
         job = needs.get(lane.value, {})
@@ -87,7 +83,7 @@ def main() -> int:
             result = Result(raw)
         except ValueError:
             result = Result.UNKNOWN
-        outcome = evaluate(lane, result, go_enabled)
+        outcome = evaluate(lane, result)
         outcomes.append(outcome)
         print(f"{lane.value}: result={result.value or 'missing'} outcome={outcome.value}")
     return int(bool(unexpected) or Outcome.REJECTED in outcomes)

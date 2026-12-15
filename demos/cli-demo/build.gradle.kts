@@ -1,5 +1,8 @@
+import io.mazewall.build.grantFriendAccess
+
 plugins {
     id("mazewall.test-conventions")
+    id("mazewall.demo-conventions")
     application
 }
 java {
@@ -13,23 +16,15 @@ kotlin {
 
 // These in-repository demonstration tests exercise raw attack primitives.  The
 // published CLI application still depends only on the enforcer/profiler facades.
-val cliDemoPlatformJar = project(":platform").tasks.named<Jar>("jar").flatMap { it.archiveFile }
-extensions
-    .getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
-    .target
-    .compilations
-    .named("test") {
-        compileTaskProvider.configure {
-            dependsOn(cliDemoPlatformJar)
-            (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(cliDemoPlatformJar)
-        }
-    }
+grantFriendAccess(setOf("test"), ":platform")
 application {
     mainClass.set("demo.DemoAppKt")
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(project(":platform"))
     implementation(project(":enforcer"))
     implementation(project(":profiler"))

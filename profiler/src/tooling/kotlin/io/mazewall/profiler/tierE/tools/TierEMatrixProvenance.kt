@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Pins a matrix to one local image, native agent and tooling distribution. */
 public object TierEMatrixProvenance {
@@ -43,7 +44,7 @@ public object TierEMatrixProvenance {
         MessageDigest
             .getInstance("SHA-256")
         .digest(bytes)
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     public fun capture(
         root: Path,

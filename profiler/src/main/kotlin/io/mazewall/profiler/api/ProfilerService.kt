@@ -9,8 +9,12 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
 import io.mazewall.profiler.internal.TraceListenerMachine
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Explicitly bounded worker execution and post-closure grace periods. */
@@ -35,13 +39,24 @@ internal class ProfilerService(
     private val runtime: ProfilerRuntime,
 ) {
     private val sessions = ConcurrentHashMap.newKeySet<ProfilerSession>()
+    private val survivingWorkers = ConcurrentHashMap.newKeySet<Thread>()
     private val cleanupLock = Any()
+
+    internal fun survivingWorkers(): Set<Thread> {
+        survivingWorkers.removeIf { !it.isAlive }
+        return survivingWorkers.toSet()
+    }
 
     fun openSession(
         policy: PolicyDefinition<*> = PolicyPresets.PURE_COMPUTE_UNSAFE,
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
     ): ProfilerSession {
+        validateStackCaptureRuntimeBoundary(
+            captureStackTraces = captureStackTraces,
+            jvmInputArguments = runtime.jvmInputArguments(),
+            bypassRoots = runtime.loaderBypassRoots(),
+        )
         ProfilerNativeCommandWriter.preload()
         TraceListenerMachine.preload()
         ProfilerAckPreload.ensureLoaded()
@@ -67,7 +82,7 @@ internal class ProfilerService(
         block: () -> T,
     ): ProfilingResult<T> = profile(processWide, captureStackTraces, ProfilerExecutionLimits.DEFAULT, block)
 
-    @Suppress("TooGenericExceptionCaught") // Transfer every workload failure across the dedicated worker boundary.
+    @Suppress("TooGenericExceptionCaught") // Transfer every workload failure and cleanly retire interrupted workers.
     fun <T> profile(
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
@@ -75,47 +90,149 @@ internal class ProfilerService(
         block: () -> T,
     ): ProfilingResult<T> {
         validateNotVirtual()
-        return openSession(processWide = processWide, captureStackTraces = captureStackTraces).use { session ->
-            val result = AtomicReference<T>()
-            val failure = AtomicReference<Throwable>()
-            val worker = Thread {
-                try {
-                    session.installOnCurrentThread()
-                    result.set(block())
-                } catch (workerFailure: Exception) {
-                    failure.set(workerFailure)
-                } catch (workerFailure: Error) {
-                    failure.set(workerFailure)
+        val session = openSession(processWide = processWide, captureStackTraces = captureStackTraces)
+        val result = AtomicReference<T>()
+        val failure = AtomicReference<Throwable>()
+        val worker =
+            try {
+                Thread {
+                    try {
+                        session.installOnCurrentThread()
+                        result.set(block())
+                    } catch (workerFailure: Exception) {
+                        failure.set(workerFailure)
+                    } catch (workerFailure: Error) {
+                        failure.set(workerFailure)
+                    } finally {
+                        survivingWorkers.remove(Thread.currentThread())
+                    }
+                }.apply {
+                    name = "mazewall-profiler-worker"
+                    start()
                 }
-            }.apply {
-                name = "mazewall-profiler-worker"
-                start()
+            } catch (startupFailure: Throwable) {
+                retireSessionQuietly(session, startupFailure)
+                throw startupFailure
             }
+        try {
             worker.join(limits.workerTimeoutMillis)
-            if (worker.isAlive) {
-                val deadline = IllegalStateException(
-                    "Profiler worker '${worker.name}' did not terminate within ${limits.workerTimeoutMillis}ms",
-                )
-                val cleanup = session.closeWithResult()
-                if (cleanup is SeccompCleanupOutcome.Incomplete) {
-                    deadline.addSuppressed(IllegalStateException("Profiler session cleanup was incomplete at worker deadline"))
-                }
-                worker.interrupt()
-                worker.join(limits.workerGraceMillis)
-                failure.get()?.let(deadline::addSuppressed)
-                if (worker.isAlive) {
-                    deadline.addSuppressed(
-                        IllegalStateException(
-                            "Profiler worker '${worker.name}' remained alive after ${limits.workerGraceMillis}ms grace",
-                        ),
-                    )
-                }
-                throw deadline
-            }
-            failure.get()?.let { throw it }
-            session.close()
-            session.result(result.get())
+        } catch (interrupted: InterruptedException) {
+            retireWorker(
+                worker = worker,
+                session = session,
+                failure = failure,
+                limits = limits,
+                primaryFailure = interrupted,
+                restoreCallerInterrupt = true,
+            )
+        } catch (waitError: Error) {
+            retireWorker(
+                worker = worker,
+                session = session,
+                failure = failure,
+                limits = limits,
+                primaryFailure = waitError,
+                restoreCallerInterrupt = false,
+            )
         }
+        if (worker.isAlive) {
+            retireWorker(
+                worker = worker,
+                session = session,
+                failure = failure,
+                limits = limits,
+                primaryFailure =
+                    IllegalStateException(
+                        "Profiler worker '${worker.name}' did not terminate within ${limits.workerTimeoutMillis}ms",
+                    ),
+                restoreCallerInterrupt = false,
+            )
+        }
+        failure.get()?.let { workerFailure ->
+            retireSessionQuietly(session, workerFailure)
+            throw workerFailure
+        }
+        session.close()
+        return session.result(result.get())
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Preserve primary cancellation or deadline failure while closing session.
+    private fun retireSessionQuietly(
+        session: ProfilerSession,
+        primaryFailure: Throwable,
+    ): SeccompCleanupOutcome {
+        return try {
+            session.closeWithResult()
+        } catch (cleanupFailure: Throwable) {
+            if (cleanupFailure !== primaryFailure) {
+                primaryFailure.addSuppressed(cleanupFailure)
+            }
+            session.cleanupOutcome
+        }
+    }
+
+    private fun retireWorker(
+        worker: Thread,
+        session: ProfilerSession,
+        failure: AtomicReference<Throwable>,
+        limits: ProfilerExecutionLimits,
+        primaryFailure: Throwable,
+        restoreCallerInterrupt: Boolean,
+    ): Nothing {
+        val cleanupOutcome = retireSessionQuietly(session, primaryFailure)
+        if (cleanupOutcome is SeccompCleanupOutcome.Incomplete) {
+            if (cleanupOutcome.failures.isEmpty()) {
+                primaryFailure.addSuppressed(
+                    IllegalStateException("Profiler session cleanup was incomplete during worker retirement"),
+                )
+            } else {
+                cleanupOutcome.failures.forEach { cleanupFailure ->
+                    if (cleanupFailure !== primaryFailure) {
+                        primaryFailure.addSuppressed(cleanupFailure)
+                    }
+                }
+            }
+        }
+        worker.interrupt()
+        val interruptedDuringGrace = joinWithGrace(worker, limits.workerGraceMillis)
+        if (worker.isAlive) {
+            survivingWorkers.add(worker)
+            primaryFailure.addSuppressed(
+                IllegalStateException(
+                    "Profiler worker '${worker.name}' remained alive after ${limits.workerGraceMillis}ms grace",
+                ),
+            )
+        } else {
+            survivingWorkers.remove(worker)
+        }
+        failure.get()?.let { workerFailure ->
+            if (workerFailure !== primaryFailure) {
+                primaryFailure.addSuppressed(workerFailure)
+            }
+        }
+        if (restoreCallerInterrupt || interruptedDuringGrace) {
+            Thread.currentThread().interrupt()
+        }
+        throw primaryFailure
+    }
+
+    private fun joinWithGrace(
+        worker: Thread,
+        graceMillis: Long,
+    ): Boolean {
+        var interruptedDuringGrace = false
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMillis)
+        while (worker.isAlive) {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) break
+            val waitMillis = ((remainingNanos + NANOS_PER_MILLI - 1L) / NANOS_PER_MILLI).coerceAtLeast(1L)
+            try {
+                worker.join(waitMillis)
+            } catch (_: InterruptedException) {
+                interruptedDuringGrace = true
+            }
+        }
+        return interruptedDuringGrace
     }
 
     fun wrap(
@@ -134,9 +251,23 @@ internal class ProfilerService(
             try {
                 closing.forEach { it.closeWithResult() }
             } finally {
+                survivingWorkers.removeIf { !it.isAlive }
+                val survivorOutcomes =
+                    survivingWorkers
+                        .filter { it.isAlive }
+                        .map { worker ->
+                            SeccompCleanupOutcome.Incomplete(
+                                listOf(
+                                    IllegalStateException(
+                                        "Profiler worker '${worker.name}' is still alive at service shutdown",
+                                    ),
+                                ),
+                                emptyList(),
+                            )
+                        }
                 // A session publishes its aborted outcome before the same fatal error escapes.
                 cleanupOutcome = profilerCleanupOutcome(
-                    closing.map { it.cleanupOutcome },
+                    closing.map { it.cleanupOutcome } + survivorOutcomes,
                     closing.flatMap { it.retryableOwnership() },
                 )
             }
@@ -147,4 +278,35 @@ internal class ProfilerService(
     @Volatile
     var cleanupOutcome: SeccompCleanupOutcome = SeccompCleanupOutcome.Complete
         private set
+}
+
+private const val NANOS_PER_MILLI = 1_000_000L
+
+private const val BOOT_CLASSPATH_APPEND_PREFIX = "-Xbootclasspath/a:"
+
+internal fun validateStackCaptureRuntimeBoundary(
+    captureStackTraces: Boolean,
+    jvmInputArguments: List<String>,
+    bypassRoots: List<Path>,
+) {
+    if (!captureStackTraces) return
+    for (arg in jvmInputArguments) {
+        if (!arg.startsWith(BOOT_CLASSPATH_APPEND_PREFIX)) continue
+        val entries = arg.substring(BOOT_CLASSPATH_APPEND_PREFIX.length).split(File.pathSeparator)
+        for (entry in entries) {
+            if (entry.isBlank()) continue
+            val resolved =
+                runCatching {
+                    val path = Path.of(entry)
+                    if (Files.exists(path)) path.toRealPath() else path
+                }.getOrNull() ?: continue
+            if (Files.isDirectory(resolved) && bypassRoots.none { resolved.startsWith(it) }) {
+                throw UnsupportedOperationException(
+                    "Synchronous profiler stack capture is unsupported with appended -Xbootclasspath/a directory " +
+                        "'$resolved' outside JVM loader bypass roots; re-run with captureStackTraces = false or " +
+                        "remove the directory from -Xbootclasspath/a:.",
+                )
+            }
+        }
+    }
 }

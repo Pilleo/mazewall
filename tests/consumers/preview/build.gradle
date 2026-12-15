@@ -1,16 +1,18 @@
 plugins {
-    id 'org.jetbrains.kotlin.jvm' version '2.4.20'
+    id 'org.jetbrains.kotlin.jvm' version '2.4.21'
 }
 
-kotlin { jvmToolchain(25) }
+def previewJdk = providers.gradleProperty('previewJdk').getOrElse('25').toInteger()
+kotlin { jvmToolchain(previewJdk) }
 
 def version = providers.gradleProperty('previewVersion').get()
-if (!(version ==~ /0\.1\.0-alpha\.[1-9]\d*/)) {
+if (!(version ==~ /\d+\.\d+\.\d+(-(alpha|beta)\.[1-9]\d*)?/)) {
     throw new GradleException("Invalid preview version: ${version}")
 }
 def remote = providers.gradleProperty('previewRemote').getOrElse('false').toBoolean()
+def repoSlug = providers.environmentVariable('GITHUB_REPOSITORY').getOrElse('Pilleo/mazewall')
 def location = remote
-    ? uri('https://maven.pkg.github.com/pilleo/mazewall')
+    ? uri("https://maven.pkg.github.com/${repoSlug}")
     : uri(providers.gradleProperty('previewRepository').get())
 
 repositories {
@@ -69,7 +71,10 @@ def verifyProfiler = tasks.register('verifyProfiler', JavaExec) {
 
 tasks.withType(JavaExec).configureEach {
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    jvmArgs '--enable-native-access=ALL-UNNAMED', '--illegal-native-access=deny'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    if (previewJdk >= 24) {
+        jvmArgs '--illegal-native-access=deny'
+    }
     timeout = java.time.Duration.ofSeconds(60)
     dependsOn 'verifyPreviewClasspaths'
 }

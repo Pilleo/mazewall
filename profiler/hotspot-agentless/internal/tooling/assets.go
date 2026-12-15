@@ -14,7 +14,7 @@ import (
 	"io.mazewall/experiments/hotspot-agentless/internal/bridge/wire"
 )
 
-const acceptedPatch = "7e09e472bd37c2c7b03aeb14dad509a0b56485bcfef2ddcb56e0891a2c08c7f9"
+const acceptedPatch = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 const gadgetRevision = "7097db144ccd8dab15373f27ec98d2c3d22e4588"
 const profilerRevision = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
 const gadgetImagePrefix = "ghcr.io/inspektor-gadget/gadget/mw-hotspot-openat@"
@@ -45,6 +45,10 @@ func verifyAssetsWithAccess(root string, access func(string, uint32) error) (ass
 }
 
 func verifyProfileAssets(root string, profile wire.Profile, access func(string, uint32) error) (assetManifest, error) {
+	return verifyProfileAssetsWithPolicy(root, profile, gadgetRevision, profilerRevision, acceptedPatch, access)
+}
+
+func verifyProfileAssetsWithPolicy(root string, profile wire.Profile, expectedGadgetRev, expectedProfilerRev, expectedPatch string, access func(string, uint32) error) (assetManifest, error) {
 	var manifest assetManifest
 	// Legacy tooling pins native provenance; deployment callers supply their own trusted SHA.
 	manifestSHA, err := bundle.ManifestSHA256(root)
@@ -67,8 +71,11 @@ func verifyProfileAssets(root string, profile wire.Profile, access func(string, 
 	if err != nil {
 		return manifest, err
 	}
-	if manifest.GadgetRevision != gadgetRevision || manifest.ProfilerRevision != profilerRevision || manifest.PatchSHA256 != acceptedPatch {
+	if manifest.GadgetRevision != expectedGadgetRev || manifest.ProfilerRevision != expectedProfilerRev || manifest.PatchSHA256 != expectedPatch {
 		return manifest, fmt.Errorf("unsupported asset version/ABI/provenance")
+	}
+	if _, _, err := verifyCollectorAsset(collector, profile, manifest.GadgetRevision, manifest.ProfilerRevision, manifest.PatchSHA256); err != nil {
+		return manifest, err
 	}
 	return manifest, nil
 }
@@ -78,6 +85,10 @@ func publishAssets(output string, populate func(string) error) (failure error) {
 }
 
 func publishProfileAssets(output string, profile wire.Profile, populate func(string) error) (failure error) {
+	return publishProfileAssetsWithPolicy(output, profile, gadgetRevision, profilerRevision, acceptedPatch, populate)
+}
+
+func publishProfileAssetsWithPolicy(output string, profile wire.Profile, expectedGadgetRev, expectedProfilerRev, expectedPatch string, populate func(string) error) (failure error) {
 	if output == "" {
 		return fmt.Errorf("explicit destination required")
 	}
@@ -108,7 +119,7 @@ func publishProfileAssets(output string, profile wire.Profile, populate func(str
 	if err := populate(staged); err != nil {
 		return err
 	}
-	if _, err := verifyProfileAssets(staged, profile, unix.Access); err != nil {
+	if _, err := verifyProfileAssetsWithPolicy(staged, profile, expectedGadgetRev, expectedProfilerRev, expectedPatch, unix.Access); err != nil {
 		return err
 	}
 	// Linux no-replace publication also preserves a raced empty operator directory.
@@ -139,6 +150,10 @@ func packAssets(collector, store, image, output string) error {
 }
 
 func packProfileAssets(collector, store, image, output string, profile wire.Profile) error {
+	return packProfileAssetsWithPolicy(collector, store, image, output, profile, gadgetRevision, profilerRevision, acceptedPatch)
+}
+
+func packProfileAssetsWithPolicy(collector, store, image, output string, profile wire.Profile, expectedGadgetRev, expectedProfilerRev, expectedPatch string) error {
 	version := 2
 	switch profile {
 	case wire.Strict25:
@@ -163,6 +178,9 @@ func packProfileAssets(collector, store, image, output string, profile wire.Prof
 		return fmt.Errorf("invalid collector executable")
 	}
 	if err := unix.Access(collector, unix.X_OK); err != nil {
+		return err
+	}
+	if _, _, err := verifyCollectorAsset(collector, profile, expectedGadgetRev, expectedProfilerRev, expectedPatch); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(image, gadgetImagePrefix) {
@@ -195,7 +213,7 @@ func packProfileAssets(collector, store, image, output string, profile wire.Prof
 	if selected == nil {
 		return fmt.Errorf("gadget absent from source OCI index")
 	}
-	return publishProfileAssets(output, profile, func(staged string) error {
+	return publishProfileAssetsWithPolicy(output, profile, expectedGadgetRev, expectedProfilerRev, expectedPatch, func(staged string) error {
 		if err := copyAsset(filepath.Dir(collector), staged, filepath.Base(collector)); err != nil {
 			return err
 		}
@@ -241,21 +259,25 @@ func packProfileAssets(collector, store, image, output string, profile wire.Prof
 		if err != nil {
 			return err
 		}
-		manifest := assetManifest{SchemaVersion: 1, CollectorVersion: fmt.Sprint(version), CaptureABI: 2, WireSchema: version, Platform: "linux-amd64", GadgetRevision: gadgetRevision, ProfilerRevision: profilerRevision, PatchSHA256: acceptedPatch, GadgetDigest: digest, Files: files}
+		manifest := assetManifest{SchemaVersion: 1, CollectorVersion: fmt.Sprint(version), CaptureABI: 2, WireSchema: version, Platform: "linux-amd64", GadgetRevision: expectedGadgetRev, ProfilerRevision: expectedProfilerRev, PatchSHA256: expectedPatch, GadgetDigest: digest, Files: files}
 		return writeJSON(filepath.Join(staged, "manifest.json"), manifest)
 	})
 }
 
 func installAssets(root, output string) error {
+	return installAssetsWithPolicy(root, output, gadgetRevision, profilerRevision, acceptedPatch)
+}
+
+func installAssetsWithPolicy(root, output, expectedGadgetRev, expectedProfilerRev, expectedPatch string) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
 	}
-	manifest, err := verifyAssets(root)
+	manifest, err := verifyProfileAssetsWithPolicy(root, wire.Strict25, expectedGadgetRev, expectedProfilerRev, expectedPatch, unix.Access)
 	if err != nil {
 		return err
 	}
-	return publishAssets(output, func(staged string) error {
+	return publishProfileAssetsWithPolicy(output, wire.Strict25, expectedGadgetRev, expectedProfilerRev, expectedPatch, func(staged string) error {
 		for name := range manifest.Files {
 			if err := copyAsset(root, staged, name); err != nil {
 				return err

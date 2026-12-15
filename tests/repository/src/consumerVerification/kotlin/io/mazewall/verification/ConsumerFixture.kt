@@ -35,13 +35,9 @@ internal object ConsumerFixture {
                 "portals/runtime",
                 "portals/worker",
                 "portals/codegen",
-                "integrations/koog",
                 "integrations/spring/mazewall-spring-boot",
-                "demos/koog-contained-tool",
                 "demos/cli-demo",
-                "tests/consumers/koog-portal",
                 "tests/consumers/spring-jdbc",
-                "tests/consumers/koog-spring",
                 "demos/spring-boot-sandbox",
             )) {
             val label = if (project == ".") "producer-root" else project.replace('/', '-')

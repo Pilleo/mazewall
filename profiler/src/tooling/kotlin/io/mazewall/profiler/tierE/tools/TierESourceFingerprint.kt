@@ -10,6 +10,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Runtime-source fingerprint compatible with the historical split matrix. */
@@ -19,7 +20,7 @@ public object TierESourceFingerprint {
         "settings.gradle.kts",
         "gradle.properties",
         "gradlew",
-        "buildSrc",
+        "build-logic",
         "config/detekt",
         "enforcer/src",
         "platform/src",
@@ -96,13 +97,28 @@ public object TierESourceFingerprint {
         }
     }
 
+    public fun configureIsolatedGitEnvironment(
+        environment: MutableMap<String, String>,
+        repositoryRoot: Path,
+    ) {
+        environment.keys.removeIf { it.startsWith("GIT_") }
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        repositoryRoot.parent?.let { parent ->
+            environment["GIT_CEILING_DIRECTORIES"] = parent.toString()
+        }
+    }
+
     private fun git(
         root: Path,
         vararg args: String,
     ): ByteArray {
         val output = Files.createTempFile("tier-e-git-", ".out")
         try {
-            val process = ProcessBuilder(listOf("git", "-C", root.toString()) + args.toList())
+            val builder = ProcessBuilder(listOf("git", "-C", root.toString()) + args.toList())
+            configureIsolatedGitEnvironment(builder.environment(), root)
+            val process = builder
                 .redirectErrorStream(true)
                 .redirectOutput(output.toFile())
                 .start()
@@ -120,5 +136,5 @@ public object TierESourceFingerprint {
 
     private fun ByteArray.sha256(): String = MessageDigest.getInstance("SHA-256").digest(this).toHex()
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
 }

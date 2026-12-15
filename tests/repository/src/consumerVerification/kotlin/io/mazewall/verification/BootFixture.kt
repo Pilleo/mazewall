@@ -84,7 +84,8 @@ internal object BootFixture {
                 "enforcer",
                 "integrations/spring/mazewall-spring-boot",
                 "integrations/spring/mazewall-spring-boot-starter",
-                "buildSrc",
+                "build-logic",
+                "test-support",
                 "build.gradle.kts",
                 "settings.gradle.kts",
                 "gradle",
@@ -110,7 +111,7 @@ internal object BootFixture {
         val applicationFiles = listOf(demo.resolve("build.gradle"), demo.resolve("settings.gradle"), root.resolve("tests/consumers/spring-boot/optional-modules.init.gradle")) +
             Files.walk(demo.resolve("src")).use { it.filter { path -> path.toString().endsWith(".java") }.toList() } +
             Files.walk(harness).use { it.filter { path -> path.toString().endsWith(".kt") }.toList() } +
-            listOf(root.resolve("tests/repository/src/sharedTest/kotlin/io/mazewall/IsolatedProcessTester.kt")).filter(Files::isRegularFile)
+            listOf(root.resolve("test-support/shared/src/main/kotlin/io/mazewall/IsolatedProcessTester.kt")).filter(Files::isRegularFile)
         val application = identities(root, applicationFiles)
         return buildJsonObject {
             put("producerRevision", actualRevision)

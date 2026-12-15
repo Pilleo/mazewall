@@ -17,7 +17,8 @@ import java.lang.foreign.ValueLayout
  * Shared utility for writing memory to remote processes/threads using process_vm_writev.
  */
 internal object SupervisorProcessMemoryWriter {
-    context(arena: NativeArena) public fun writeBytes(
+    context(arena: NativeArena)
+    public fun writeBytes(
         tid: Tid,
         remoteAddr: Long,
         bytes: ByteArray,

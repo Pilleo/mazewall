@@ -1,11 +1,13 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -99,7 +101,16 @@ public object TierELongMatchedDirectoryVerifier {
             return try {
                 json.parseToJsonElement(Files.readString(child)) as? JsonObject
                     ?: error("expected JSON object")
-            } catch (failure: Exception) {
+            } catch (failure: IOException) {
+                errors += "unreadable_artifact: $label/$file: ${failure.message}"
+                null
+            } catch (failure: SerializationException) {
+                errors += "unreadable_artifact: $label/$file: ${failure.message}"
+                null
+            } catch (failure: IllegalStateException) {
+                errors += "unreadable_artifact: $label/$file: ${failure.message}"
+                null
+            } catch (failure: SecurityException) {
                 errors += "unreadable_artifact: $label/$file: ${failure.message}"
                 null
             }

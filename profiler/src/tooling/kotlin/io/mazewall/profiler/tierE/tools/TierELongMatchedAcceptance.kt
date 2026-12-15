@@ -1,5 +1,6 @@
 package io.mazewall.profiler.tierE.tools
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,12 +47,21 @@ public object TierELongMatchedAcceptance {
 
         fun document(file: Path): JsonObject? =
             try {
-            json.parseToJsonElement(Files.readString(file)) as? JsonObject
-                ?: error("expected JSON object")
-        } catch (failure: Exception) {
-            errors += "${file.fileName}: ${failure.message}"
-            null
-        }
+                json.parseToJsonElement(Files.readString(file)) as? JsonObject
+                    ?: error("expected JSON object")
+            } catch (failure: IOException) {
+                errors += "${file.fileName}: ${failure.message}"
+                null
+            } catch (failure: SerializationException) {
+                errors += "${file.fileName}: ${failure.message}"
+                null
+            } catch (failure: IllegalStateException) {
+                errors += "${file.fileName}: ${failure.message}"
+                null
+            } catch (failure: SecurityException) {
+                errors += "${file.fileName}: ${failure.message}"
+                null
+            }
         val manifest = document(manifestFile)
         val before = document(sourceBeforeFile)
         val after = document(sourceAfterFile)
@@ -59,12 +70,18 @@ public object TierELongMatchedAcceptance {
             Files.readAllLines(jsonl).filter { it.isNotBlank() }.mapIndexedNotNull { index, line ->
                 try {
                     json.parseToJsonElement(line) as? JsonObject ?: error("expected JSON object")
-                } catch (failure: Exception) {
+                } catch (failure: SerializationException) {
+                    errors += "row_$index: ${failure.message}"
+                    null
+                } catch (failure: IllegalStateException) {
                     errors += "row_$index: ${failure.message}"
                     null
                 }
             }
-        } catch (failure: Exception) {
+        } catch (failure: IOException) {
+            errors += "jsonl_unreadable: ${failure.message}"
+            emptyList()
+        } catch (failure: SecurityException) {
             errors += "jsonl_unreadable: ${failure.message}"
             emptyList()
         }
@@ -131,7 +148,7 @@ public object TierELongMatchedAcceptance {
                 continue
             }
             for (row in forkRows) {
-                val arm = row.text("arm")!!
+                val arm = requireNotNull(row.text("arm"))
                 if (row.number("seed") != 23062L + fork ||
                     row.number("declared_operations") != 75_000L ||
                     row.number("status") != 0L ||

@@ -1,8 +1,23 @@
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
+
 plugins {
+    id("mazewall.base-conventions")
     base
+    id("org.jlleitschuh.gradle.ktlint")
 }
 
-/**
+configure<KtlintExtension> {
+    version.set(libs.versions.ktlintEngine.get())
+    verbose.set(true)
+    outputToConsole.set(true)
+    coloredOutput.set(true)
+    reporters {
+        reporter(ReporterType.PLAIN)
+    }
+}
+
+/*
  * Non-published aggregate for the broker runtime, code generator, and isolated
  * worker. Child project dependencies retain the broker/worker classpath boundary.
  */
@@ -16,6 +31,10 @@ tasks.register("integrationTest") {
     group = "verification"
     description = "Runs process-portal integration tests"
     dependsOn(":portals:runtime:integrationTest")
+}
+
+tasks.named("build") {
+    dependsOn(":portals:runtime:build", ":portals:codegen:build", ":portals:worker:build")
 }
 
 tasks.named("check") {

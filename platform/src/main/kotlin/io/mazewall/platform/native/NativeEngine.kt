@@ -246,6 +246,18 @@ internal interface NativeProcess {
     fun archPrctl(code: Int, addr: Long): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     fun archPrctl(code: Int, addr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+
+    fun kill(
+        pidOrNegPgid: Int,
+        signal: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun getpgid(pid: Int): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun getpgrp(): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
 internal interface NativeMemory {

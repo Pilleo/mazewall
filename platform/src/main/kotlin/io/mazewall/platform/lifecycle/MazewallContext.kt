@@ -17,7 +17,7 @@ package io.mazewall.platform.lifecycle
  * Rationale: seccomp/eBPF task state binds to the underlying carrier LWP; a virtual thread
  * that parks mid-scope leaves its label on the carrier, and the next virtual thread scheduled
  * onto that carrier would inherit a fact about somebody else's work — wrong attribution, not
- * unknown attribution. See `docs/internals/designs/profiler/tier-e-design.md` §11 risk 5.
+ * unknown attribution. See `docs/architecture/profiler-tier-e.md` (§11 Risk 5).
  *
  * # Semantics
  *

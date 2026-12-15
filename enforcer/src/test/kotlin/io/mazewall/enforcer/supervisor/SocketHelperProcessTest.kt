@@ -436,13 +436,8 @@ class SocketHelperProcessTest {
     @Test
     fun `every concurrent close waits until its child is reaped`() {
         repeat(8) {
-            val before = ProcessHandle
-                .current()
-                .children()
-                .map { it.pid() }
-                .toList()
-                .toSet()
             val helper = SocketHelperProcess.start()
+            val handle = helper.processHandle
             val ready = java.util.concurrent.CyclicBarrier(3)
             val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
             val threads = (1..2).map {
@@ -450,7 +445,7 @@ class SocketHelperProcessTest {
                     try {
                         ready.await()
                         helper.close()
-                        assertTrue(ProcessHandle.current().children().noneMatch { it.pid() !in before && it.isAlive }, "close returned before child exit")
+                        assertFalse(handle.isAlive, "close returned before child exit")
                     } catch (failure: Throwable) {
                         errors.add(failure)
                     }
@@ -513,6 +508,34 @@ class SocketHelperProcessTest {
         assertArrayEquals(address(1234), decoded.address)
         for (malformed in listOf(byteArrayOf(99), byteArrayOf(1, 0, 0, 0, -1), byteArrayOf(1, 0, 0, 1, 0))) {
             assertThrows(java.io.IOException::class.java) { SocketHelperProtocol.readOperation(DataInputStream(ByteArrayInputStream(malformed))) }
+        }
+    }
+
+    @Test
+    fun `awaitConnection honors explicit connect timeout instead of hanging five seconds`() {
+        val sockets = MockSocketManager()
+        val server = sockets.createUnixServer("/unused/unused-await-timeout.sock")
+        try {
+            val observedTimeouts = mutableListOf<Int>()
+            var polls = 0
+            lateinit var failure: java.io.IOException
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(1)) {
+                failure =
+                    assertThrows(java.io.IOException::class.java) {
+                        SocketHelperProcess.awaitConnection(server, timeoutMillis = 120L) { _, timeout ->
+                            observedTimeouts += timeout
+                            if (++polls > 1) {
+                                throw java.io.IOException("poll expired at ${timeout}ms")
+                            }
+                            false
+                        }
+                    }
+            }
+            assertTrue(observedTimeouts.isNotEmpty())
+            assertTrue(observedTimeouts.all { it in 0..120 }, "Expected bounded poll timeout <= 120ms, got $observedTimeouts")
+            assertTrue(failure.message.orEmpty().contains("timed out") || failure.message.orEmpty().contains("expired"))
+        } finally {
+            sockets.close(server)
         }
     }
 

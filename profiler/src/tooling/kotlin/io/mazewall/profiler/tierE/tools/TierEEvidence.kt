@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -18,6 +19,7 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
 import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -58,8 +60,31 @@ internal object TierEEvidence {
 
     fun run(args: Array<String>): Int =
         try {
+            executeCli(args)
+        } catch (failure: IOException) {
+            refuseCli(failure)
+        } catch (failure: IllegalArgumentException) {
+            refuseCli(failure)
+        } catch (failure: IllegalStateException) {
+            refuseCli(failure)
+        } catch (failure: NoSuchElementException) {
+            refuseCli(failure)
+        } catch (failure: NoSuchAlgorithmException) {
+            refuseCli(failure)
+        } catch (failure: SecurityException) {
+            refuseCli(failure)
+        } catch (failure: UnsupportedOperationException) {
+            refuseCli(failure)
+        }
+
+    private fun refuseCli(failure: Exception): Int {
+        System.err.println("evidence check refused: ${failure.message?.take(400)}")
+        return Outcome.INVALID_MANIFEST.exitCode
+    }
+
+    private fun executeCli(args: Array<String>): Int {
         require(args.isNotEmpty()) { "capture DOMAIN ABSOLUTE_ROOT NEW_MANIFEST MEMBER... | verify ABSOLUTE_ROOT MANIFEST NEW_REPORT" }
-        when (args[0]) {
+        return when (args[0]) {
             "capture" -> {
                 require(args.size >= 5) { "capture DOMAIN ABSOLUTE_ROOT NEW_MANIFEST MEMBER..." }
                 val domain = domain(args[1])
@@ -81,9 +106,6 @@ internal object TierEEvidence {
             }
             else -> throw IllegalArgumentException("unknown evidence command")
         }
-    } catch (failure: Exception) {
-        System.err.println("evidence check refused: ${failure.message?.take(400)}")
-        Outcome.INVALID_MANIFEST.exitCode
     }
 
     fun parseManifest(text: String): JsonObject {
@@ -111,6 +133,39 @@ internal object TierEEvidence {
         root: Path,
     ): Verification =
         try {
+            verifyValidated(manifest, root)
+        } catch (failure: IOException) {
+            invalidManifest(failure)
+        } catch (failure: IllegalArgumentException) {
+            invalidManifest(failure)
+        } catch (failure: NoSuchElementException) {
+            invalidManifest(failure)
+        } catch (failure: SecurityException) {
+            invalidManifest(failure)
+        } catch (failure: UnsupportedOperationException) {
+            invalidManifest(failure)
+        }
+
+    private fun invalidManifest(failure: Exception): Verification {
+        val outcome = Outcome.INVALID_MANIFEST
+        return Verification(
+            outcome,
+            JsonObject(
+                base(outcome) +
+                    buildJsonObject {
+                        put("checked", 0)
+                        put("failure_count", 1)
+                        put("failures", JsonArray(listOf(buildJsonObject { put("reason", failure.toString().take(512)) })))
+                        put("truncated", false)
+                    },
+            ),
+        )
+    }
+
+    private fun verifyValidated(
+        manifest: JsonElement,
+        root: Path,
+    ): Verification {
         val (domain, entries) = validate(manifest)
         val canonical = root(root)
         val fields = listOf("bytes", "sha256") + identityFields(domain)
@@ -118,53 +173,60 @@ internal object TierEEvidence {
         var failed = 0
         for (entry in entries) {
             val name = text(entry, "path")
-            val reason = try {
-                val actual = observe(canonical, name, if (domain == Domain.PREFIX) number(entry, "bytes") else null)
-                val different = fields.filter { actual[it] != entry[it] }
-                if (different.isEmpty()) null else "different ${different.joinToString()}"
-            } catch (failure: Exception) {
-                failure.toString().take(512)
-            }
+            val reason = compareEntry(canonical, name, domain, entry, fields)
             if (reason != null) {
                 failed++
                 if (failures.size < 20) {
                     failures += buildJsonObject {
-                    put("path", name)
-                    put("reason", reason)
-                }
+                        put("path", name)
+                        put("reason", reason)
+                    }
                 }
             }
         }
         val outcome = if (failed == 0) Outcome.VERIFIED else Outcome.MISMATCH
-        Verification(
+        return Verification(
             outcome,
             JsonObject(
                 base(outcome) +
-            buildJsonObject {
-            put("domain", domain.wireName)
-            put("root", canonical.toString())
-            put("checked", entries.size)
-            put("failure_count", failed)
-            put("failures", JsonArray(failures))
-            put("truncated", failed > failures.size)
-        },
-            ),
-        )
-    } catch (failure: Exception) {
-        val outcome = Outcome.INVALID_MANIFEST
-        Verification(
-            outcome,
-            JsonObject(
-                base(outcome) +
-            buildJsonObject {
-            put("checked", 0)
-            put("failure_count", 1)
-            put("failures", JsonArray(listOf(buildJsonObject { put("reason", failure.toString().take(512)) })))
-            put("truncated", false)
-        },
+                    buildJsonObject {
+                        put("domain", domain.wireName)
+                        put("root", canonical.toString())
+                        put("checked", entries.size)
+                        put("failure_count", failed)
+                        put("failures", JsonArray(failures))
+                        put("truncated", failed > failures.size)
+                    },
             ),
         )
     }
+
+    private fun compareEntry(
+        canonical: Path,
+        name: String,
+        domain: Domain,
+        entry: JsonObject,
+        fields: List<String>,
+    ): String? =
+        try {
+            val actual = observe(canonical, name, if (domain == Domain.PREFIX) number(entry, "bytes") else null)
+            val different = fields.filter { actual[it] != entry[it] }
+            if (different.isEmpty()) null else "different ${different.joinToString()}"
+        } catch (failure: IOException) {
+            failure.toString().take(512)
+        } catch (failure: IllegalArgumentException) {
+            failure.toString().take(512)
+        } catch (failure: NoSuchElementException) {
+            failure.toString().take(512)
+        } catch (failure: NoSuchAlgorithmException) {
+            failure.toString().take(512)
+        } catch (failure: SecurityException) {
+            failure.toString().take(512)
+        } catch (failure: UnsupportedOperationException) {
+            failure.toString().take(512)
+        } catch (failure: ClassCastException) {
+            failure.toString().take(512)
+        }
 
     fun writeNew(
         path: Path,

@@ -177,6 +177,7 @@ constexpr const char* FAIL_ALLOC_FRAME_RESERVE = "frame-reserve";
 constexpr const char* FAIL_ALLOC_EXECUTION_INSERT = "execution-insert";
 constexpr const char* FAIL_ALLOC_INVOCATION_PUBLISH = "invocation-publish";
 constexpr const char* FAIL_ALLOC_CANONICAL_INSERT = "canonical-insert";
+constexpr const char* FAIL_ALLOC_METADATA_INSERT = "metadata-insert";
 std::atomic<const char*> fail_alloc_site{nullptr};
 
 [[noreturn]] void throw_alloc_fault(const char* site) {
@@ -777,16 +778,29 @@ bool resolve_frame_cached(
             metadata_cache.erase(evicted);
         }
         const auto retained_bytes = sizeof(FrameMetadataKey) + frame_retained_bytes(resolved);
-        if (!reserve_native_bytes(retained_bytes)) {
+        ScopedNativeReservation reservation(retained_bytes);
+        if (!reservation.reserved()) {
             env->DeleteWeakGlobalRef(cache_guard);
             result = std::move(resolved);
             result.location = static_cast<std::int64_t>(raw.location);
             return true;
         }
-        const auto [inserted, was_inserted] = metadata_cache.emplace(key, CachedFrameMetadata{resolved, cache_guard, retained_bytes});
-        if (!was_inserted) {
+        decltype(metadata_cache)::iterator inserted;
+        bool was_inserted = false;
+        const auto emplaced = mazewall::profiler::contain_allocation(
+            [&] {
+                take_alloc_fault(FAIL_ALLOC_METADATA_INSERT);
+                const auto [it, ok] =
+                    metadata_cache.emplace(key, CachedFrameMetadata{resolved, cache_guard, retained_bytes});
+                inserted = it;
+                was_inserted = ok;
+            },
+            [&] { env->DeleteWeakGlobalRef(cache_guard); });
+        if (!emplaced) return false;
+        if (was_inserted) {
+            reservation.commit();
+        } else {
             env->DeleteWeakGlobalRef(cache_guard);
-            release_native_bytes(retained_bytes);
         }
         result = inserted->second.frame;
         result.location = static_cast<std::int64_t>(raw.location);
@@ -2149,6 +2163,7 @@ bool apply_options(const char* options) {
             else if (site == FAIL_ALLOC_EXECUTION_INSERT) known = FAIL_ALLOC_EXECUTION_INSERT;
             else if (site == FAIL_ALLOC_INVOCATION_PUBLISH) known = FAIL_ALLOC_INVOCATION_PUBLISH;
             else if (site == FAIL_ALLOC_CANONICAL_INSERT) known = FAIL_ALLOC_CANONICAL_INSERT;
+            else if (site == FAIL_ALLOC_METADATA_INSERT) known = FAIL_ALLOC_METADATA_INSERT;
             else return false;
             const char* empty = nullptr;
             if (!fail_alloc_site.compare_exchange_strong(empty, known, std::memory_order_acq_rel)) return false;

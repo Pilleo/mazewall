@@ -94,4 +94,41 @@ class SocketHelperPrewarmTest {
         }
         assertEquals(3, closes.get())
     }
+
+    @Test
+    fun `prewarm timeout reports prewarm message rather than cleanup timeout and closes started helpers`() {
+        val property = SupervisorPrewarmBudget.PROPERTY
+        val previous = System.getProperty(property)
+        val created = AtomicInteger()
+        val release = CountDownLatch(1)
+        val closed = AtomicInteger()
+        try {
+            System.setProperty(property, "250")
+            val pool = SocketHelperPool(2, 1) {
+                val index = created.incrementAndGet()
+                if (index == 2) {
+                    release.await(600, TimeUnit.MILLISECONDS)
+                }
+                object : SocketHelper {
+                    override fun execute(
+                        operation: SocketOperation,
+                        socket: SupervisorOwnedFd,
+                    ): SocketHelperResult = error("prewarm must not perform an operation")
+
+                    override fun close() {
+                        closed.incrementAndGet()
+                    }
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) { pool.prewarm() }
+            assertTrue(failure.message.orEmpty().contains("prewarm timed out"), failure.message)
+            assertFalse(failure.message.orEmpty().contains("cleanup timed out"), failure.message)
+            pool.close()
+            assertTrue(created.get() >= 1)
+            assertEquals(created.get(), closed.get())
+        } finally {
+            release.countDown()
+            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+        }
+    }
 }

@@ -88,10 +88,21 @@ class HotSpotProviderAliasTest {
         return if (schema == 3uL) {
             rows
         } else {
-            rows.map {
-                it
+            rows.map { row ->
+                val normalized = row
                     .replace("\"schema_version\":3,\"policy_eligibility\":false", "\"schema_version\":2")
                     .replace("otel_hotspot25_observed_v1", "temurin25_xint_serial")
+                when {
+                    "\"kind\":\"event\"" in normalized -> normalized.replace(
+                        "\"hotspot_identity\":{\"state\":\"unknown\"}",
+                        "\"hotspot_identity\":{\"state\":\"stable\",\"epoch\":0,\"profile\":\"temurin25_xint_serial\"}",
+                    )
+                    "\"kind\":\"enrichment\"" in normalized -> normalized.replace(
+                        "\"hotspot_identity\":{\"state\":\"unknown\"}",
+                        "\"hotspot_identity\":{\"state\":\"safepoint_epoch_checked\",\"epoch\":0,\"profile\":\"temurin25_xint_serial\"}",
+                    )
+                    else -> normalized
+                }
             }
         }
     }

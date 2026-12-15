@@ -103,7 +103,13 @@ func kwFactoryPerfEvent(ctx context.Context, hook kwHook, direction kwDirection,
 
 // factoryGraphStateLocked checks only prepared-owned state; it never calls Scope or Context.
 func (p *preparedKobjectWitness) factoryGraphStateLocked(c *kwFactoryStartClaim) error {
-	if c == nil || p.startClaim != c || p.scope == nil || p.phase != kwFactoryAcquiring || p.stopRequested || c.phase != kwFactoryClaimPending || c.enrollment != kwEnrollmentOwned || c.pinPhase != kwFactoryPinCleanupOwned || c.pin == nil || c.acquisition != kwAcquisitionRunning || c.launchPhase != kwLaunchStarted { return errors.New("factory acquisition authority lost") }
+	if c == nil || p.startClaim != c || p.scope == nil || p.phase != kwFactoryAcquiring || p.stopRequested || c.phase != kwFactoryClaimPending || c.enrollment != kwEnrollmentOwned || c.pinPhase != kwFactoryPinCleanupOwned || c.pin == nil || c.acquisition != kwAcquisitionRunning || c.launchPhase != kwLaunchStarted {
+		var cCause error
+		if c != nil {
+			cCause = c.cause
+		}
+		return errors.Join(errors.New("factory acquisition authority lost"), p.err, cCause)
+	}
 	return p.err
 }
 
@@ -127,8 +133,14 @@ func (s kwFactoryGraphSnapshot) matchesLocked(p *preparedKobjectWitness, c *kwFa
 // factoryGraphEligibilitySnapshot queries Scope and Context without holding p.mu.
 func (p *preparedKobjectWitness) factoryGraphEligibilitySnapshot(c *kwFactoryStartClaim) (kwFactoryGraphSnapshot, error) {
 	if p == nil || c == nil { return kwFactoryGraphSnapshot{}, errors.New("missing factory acquisition authority") }
-	p.mu.Lock(); stateErr := p.factoryGraphStateLocked(c)
-	if stateErr != nil { p.mu.Unlock(); return kwFactoryGraphSnapshot{}, stateErr }
+	p.mu.Lock(); stateErr := p.factoryGraphStateLocked(c); scope := p.scope
+	if stateErr != nil {
+		p.mu.Unlock()
+		if scope != nil {
+			stateErr = errors.Join(stateErr, scope.Failure())
+		}
+		return kwFactoryGraphSnapshot{}, stateErr
+	}
 	snapshot := p.factoryGraphSnapshotLocked(c)
 	p.mu.Unlock()
 	var deadlineErr error; if snapshot.hasDeadline && !time.Now().Before(snapshot.deadline) { deadlineErr = context.DeadlineExceeded }

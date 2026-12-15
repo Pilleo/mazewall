@@ -83,5 +83,4 @@ process-wide CET claim follows from passing mocked tests.
 - [Linux v6.6 SHSTK implementation](https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/shstk.c), `shstk_prctl`.
 - [Linux v6.6 shadow-stack selftest](https://github.com/torvalds/linux/blob/v6.6/tools/testing/selftests/x86/test_shadow_stack.c), inline enablement rationale.
 
-[Withdrawn historical research](research/intel-cet-legacy-notes.md) is retained for
-provenance and is not an implementation recipe.
+Withdrawn historical CET notes are archived in Git at tag `archive/pre-doc-prune` (`docs/internals/research/intel-cet-legacy-notes.md`) and are not an implementation recipe.

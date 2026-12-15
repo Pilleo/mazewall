@@ -25,48 +25,92 @@ internal class TraceeAuthorityNotificationWork(
     private val valid: () -> Boolean,
     private val reportUncaught: (Throwable) -> Unit,
 ) : NotificationWork {
+    private sealed interface Phase {
+        data class AwaitingSnapshot(
+            val pending: CompletableFuture<SocketHelperResult>,
+        ) : Phase
+
+        data class AwaitingVerdict(
+            val request: JvmVerdictRequest,
+            val transport: ControlSocketExchange,
+            val pending: CompletableFuture<SocketHelperResult>,
+        ) : Phase
+
+        data class AwaitingResult(
+            val request: JvmVerdictRequest,
+            val pending: CompletableFuture<SocketHelperResult>,
+        ) : Phase
+
+        data class PreparingExec(
+            val work: NotificationWork,
+        ) : Phase
+
+        data class ReplyOffered(
+            val handoff: SupervisorReplyHandoff,
+        ) : Phase
+
+        data object Closed : Phase
+    }
+
     private val job = TraceeAuthorityJob(notification, deadline, roots)
-    private var pending: CompletableFuture<SocketHelperResult>? = session.submitAuthority(job)
-    private var request: JvmVerdictRequest? = null
-    private var control: ControlSocketExchange? = null
-    private var handoff: SupervisorReplyHandoff? = null
-    private var exec: NotificationWork? = null
-    private var closed = false
+    private var phase: Phase = Phase.AwaitingSnapshot(session.submitAuthority(job))
 
     // SUPPRESSION-RATIONALE: This bounded interpreter explicitly yields at helper, verdict and exec stages; each terminal branch transfers exactly one owned effect.
-    context(arena: NativeArena) override fun poll(): NotificationProgress {
-        check(!closed)
-        exec?.let { return it.poll() }
-        val currentRequest = request
-        if (currentRequest == null) {
-            if (!job.prepared.isDone) return NotificationProgress.Await
-            val snapshot = job.prepared.join()
-            if (!valid()) return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
-            val notification = job.notification
-            val header = NotifHeader(notification.nr, Tid(notification.pid), Arch.fromAudit(notification.arch), notification.arch, snapshot.ppid, notification.args)
-            val captured = JvmVerdictRequest(notification.id, header, snapshot.path, snapshot.address).also { request = it }
-            if (snapshot.route == SupervisorRoute.AskJvm) {
-                control = exchange.begin(captured, deadline)
-            } else {
-                job.decision.complete(TraceeAuthorityDecision(snapshot.route, null))
-            }
-            return NotificationProgress.Await
+    context(arena: NativeArena)
+    override fun poll(): NotificationProgress =
+        when (val current = phase) {
+            is Phase.AwaitingSnapshot -> pollSnapshot(current)
+            is Phase.AwaitingVerdict -> pollVerdict(current)
+            is Phase.AwaitingResult -> pollResult(current)
+            is Phase.PreparingExec -> current.work.poll()
+            is Phase.ReplyOffered, Phase.Closed ->
+                error("TraceeAuthorityNotificationWork polled in ${current::class.simpleName} phase")
         }
-        control?.let { transport ->
-            val bytes = transport.poll() ?: return NotificationProgress.Await
-            control = null
-            if (!valid()) return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
-            when (val verdict = exchange.decode(currentRequest, bytes)) {
-                is JvmExchangeResult.Verdict -> job.decision.complete(TraceeAuthorityDecision(verdict.route, verdict.path))
-                is JvmExchangeResult.Timeout, is JvmExchangeResult.Malformed, is JvmExchangeResult.TransportFailed ->
-                    return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
-            }
-            return NotificationProgress.Await
+
+    context(arena: NativeArena)
+    private fun pollSnapshot(current: Phase.AwaitingSnapshot): NotificationProgress {
+        if (!job.prepared.isDone) return NotificationProgress.Await
+        val snapshot = job.prepared.join()
+        if (!valid()) {
+            disposeWhenDone(current.pending)
+            return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }
-        val future = checkNotNull(pending)
-        if (!future.isDone) return NotificationProgress.Await
-        val result = future.join()
-        pending = null
+        val notification = job.notification
+        val header = NotifHeader(notification.nr, Tid(notification.pid), Arch.fromAudit(notification.arch), notification.arch, snapshot.ppid, notification.args)
+        val captured = JvmVerdictRequest(notification.id, header, snapshot.path, snapshot.address)
+        if (snapshot.route == SupervisorRoute.AskJvm) {
+            phase = Phase.AwaitingVerdict(captured, exchange.begin(captured, deadline), current.pending)
+        } else {
+            phase = Phase.AwaitingResult(captured, current.pending)
+            job.decision.complete(TraceeAuthorityDecision(snapshot.route, null))
+        }
+        return NotificationProgress.Await
+    }
+
+    context(arena: NativeArena)
+    private fun pollVerdict(current: Phase.AwaitingVerdict): NotificationProgress {
+        val bytes = current.transport.poll() ?: return NotificationProgress.Await
+        if (!valid()) {
+            disposeWhenDone(current.pending)
+            return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
+        }
+        return when (val verdict = exchange.decode(current.request, bytes)) {
+            is JvmExchangeResult.Verdict -> {
+                phase = Phase.AwaitingResult(current.request, current.pending)
+                job.decision.complete(TraceeAuthorityDecision(verdict.route, verdict.path))
+                NotificationProgress.Await
+            }
+            is JvmExchangeResult.Timeout, is JvmExchangeResult.Malformed, is JvmExchangeResult.TransportFailed -> {
+                disposeWhenDone(current.pending)
+                terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
+            }
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
+        if (!current.pending.isDone) return NotificationProgress.Await
+        val result = current.pending.join()
         if (!valid()) {
             result.dispose()
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
@@ -79,19 +123,23 @@ internal class TraceeAuthorityNotificationWork(
                 SupervisorReplyEffect.Recycle("Unexpected authority helper result")
             }
         }
-        if (effect is SupervisorReplyEffect.SecureExecAndReply) {
+        return if (effect is SupervisorReplyEffect.SecureExecAndReply) {
             checkNotNull(effect.capturedEmptyPath) { "Authority helper omitted secure-exec snapshot" }
-            exec = replies.prepareSecureExec(effect, SupervisorReplyContext(job.notification.id, response), deadline)
-            return NotificationProgress.Await
+            val work = replies.prepareSecureExec(effect, SupervisorReplyContext(job.notification.id, response), deadline)
+            phase = Phase.PreparingExec(work)
+            NotificationProgress.Await
+        } else {
+            terminal(effect)
         }
-        return terminal(effect)
     }
 
-    context(arena: NativeArena) private fun terminal(
+    context(arena: NativeArena)
+    private fun terminal(
         effect: SupervisorReplyEffect,
         result: NotifResult = NotifResult.HANDLED,
     ): NotificationProgress {
-        val owned = SupervisorReplyHandoff(effect).also { handoff = it }
+        val owned = SupervisorReplyHandoff(effect)
+        phase = Phase.ReplyOffered(owned)
         return NotificationProgress.Ready({
             when (val outcome = owned.transferTo(replies, SupervisorReplyContext(job.notification.id, response))) {
                 ReplyExecutionResult.ReplySucceeded -> UserNotifReplyResult.Sent
@@ -100,21 +148,31 @@ internal class TraceeAuthorityNotificationWork(
         }, result)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Future callbacks capture Throwable; late disposal must report fatal cleanup too.
     override fun close() {
-        if (closed) return
-        closed = true
+        val previous = phase
+        if (previous is Phase.Closed) return
+        phase = Phase.Closed
         val cleanup = SocketCleanup()
-        cleanup.attempt { handoff?.close() }
-        cleanup.attempt { exec?.close() }
-        pending?.whenComplete { result, _ ->
+        when (previous) {
+            is Phase.AwaitingSnapshot -> disposeWhenDone(previous.pending)
+            is Phase.AwaitingVerdict -> disposeWhenDone(previous.pending)
+            is Phase.AwaitingResult -> disposeWhenDone(previous.pending)
+            is Phase.PreparingExec -> cleanup.attempt { previous.work.close() }
+            is Phase.ReplyOffered -> cleanup.attempt { previous.handoff.close() }
+            Phase.Closed -> Unit
+        }
+        cleanup.attempt(session::cancel)
+        cleanup.rethrow()
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Future callbacks capture Throwable; late disposal must report fatal cleanup too.
+    private fun disposeWhenDone(pending: CompletableFuture<SocketHelperResult>) {
+        pending.whenComplete { result, _ ->
             try {
                 result?.dispose()
             } catch (failure: Throwable) {
                 reportUncaught(failure)
             }
         }
-        cleanup.attempt(session::cancel)
-        cleanup.rethrow()
     }
 }

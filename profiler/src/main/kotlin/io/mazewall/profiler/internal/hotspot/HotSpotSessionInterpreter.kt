@@ -17,7 +17,7 @@ internal class HotSpotSessionInterpreter(
     private val machine = HotSpotSessionMachine(timing.startupNanos, timing.sessionNanos, timing.stopNanos)
     private val current = AtomicReference<HotSpotSessionState>(HotSpotSessionState.Created)
     private val protocol = HotSpotProtocol(expectedPid, expectedStartTicks, expectation)
-    private val accumulator = HotSpotEvidenceAssembler(limits, expectation).begin()
+    private val accumulator = HotSpotEvidenceAssembler(limits, expectation, expectedPid to expectedStartTicks).begin()
     private val stderr = ByteArrayOutputStream()
     private var discarded = 0L
     private var session: String? = null

@@ -224,10 +224,16 @@ public class MazewallProfiler private constructor(
             drainComplete = if (options.ebpfEventLog != null) false else merged.drainComplete,
             environment = environment,
         )
+        val boundInferred =
+            if (raw.observations.isEmpty() && options.ebpfEventLog == null && raw.coverage.matchesBehavior(raw.behavior)) {
+                inferred.boundTo(behavior)
+            } else {
+                inferred
+            }
         val result = raw
             .copy(
             behavior = behavior,
-            coverage = inferred.retainStricterPathResolution(raw.coverage),
+            coverage = boundInferred.retainStricterPathResolution(raw.coverage),
             observations = liveObservations + recordedObservations,
         ).withCoverageAugmentation(options.ebpfEventLog != null, untrappedMutations())
         lastSnapshot = ProfilingResult(

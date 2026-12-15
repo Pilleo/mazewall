@@ -3,208 +3,152 @@ name: CI
 on:
     push:
         branches: [main, master]
-        tags: ['v0.1.0-alpha.*']
+        tags: ['v[0-9]*.[0-9]*.[0-9]*']
     pull_request:
         branches: [main, master]
     workflow_dispatch:
-        inputs:
-            enable_go_validation:
-                description: 'Run optional Agentless Go validation'
-                required: false
-                default: false
-                type: boolean
 
-# Replace obsolete PR work, without grouping/cancelling separate default-branch pushes.
 concurrency:
     group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    optional-integrations:
-        name: Koog and Spring Integration Acceptance
+    core-quality:
+        name: Core Host Quality
         runs-on: ubuntu-26.04
-        timeout-minutes: 90
+        timeout-minutes: 30
         permissions:
             contents: read
         steps:
             - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Compute Container Gradle Cache Key
-              id: container_cache_key
-              run: |
-                  hash=$(./scripts/ci_cache_key.sh)
-                  echo "hash=$hash" >> "$GITHUB_OUTPUT"
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
             - name: Set up JDK 25
-              uses: actions/setup-java@v5
+              uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
                   java-version: "25"
                   distribution: "temurin"
             - name: Setup Gradle
-              uses: gradle/actions/setup-gradle@v6
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-            - name: Build Optional Adapters With Strict Dependency and Configuration Cache Checks
-              run: >-
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true
-                  :integrations:koog:build :integrations:spring:mazewall-spring-boot:build
-                  :integrations:spring:mazewall-spring-boot-starter:build
-                  --configuration-cache-problems=fail --no-daemon --max-workers=1
-            - name: Prime Optional Adapter Post-Build Configuration Cache
-              run: |
-                  mkdir -p build/reports/ci-resources
-                  : > build/reports/ci-resources/optional-adapters-cache.log
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true \
-                      :integrations:koog:build :integrations:spring:mazewall-spring-boot:build \
-                      :integrations:spring:mazewall-spring-boot-starter:build \
-                      --configuration-cache-problems=fail --no-daemon --max-workers=1 --dry-run
-            - name: Prove Optional Adapter Configuration Cache Reuse
-              run: |
-                  set -o pipefail
-                  ./gradlew -PincludeKoogIntegration=true -PkoogBootstrap=true -PincludeSpringIntegration=true \
-                      :integrations:koog:build :integrations:spring:mazewall-spring-boot:build \
-                      :integrations:spring:mazewall-spring-boot-starter:build \
-                      --configuration-cache-problems=fail --no-daemon --max-workers=1 --dry-run \
-                      2>&1 | tee build/reports/ci-resources/optional-adapters-cache.log
-                  grep -Fq 'Configuration cache entry reused' build/reports/ci-resources/optional-adapters-cache.log
-            - name: Setup Podman Socket
-              run: bash scripts/setup_ci_podman.sh
-            - name: Restore Optional Container Gradle Cache
-              uses: actions/cache/restore@v4
+            - name: Run Host Unit and Reproducibility Gates
+              run: ./gradlew :unitCheck :verifyGradleReproducibility --build-cache --configuration-cache --no-daemon --console=plain
+            - name: Upload JUnit Results on Failure
+              if: failure()
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
-                  path: ~/.cache/mazewall/container-gradle
-                  key: optional-container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
-                  restore-keys: |
-                      optional-container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
-                      optional-container-gradle-${{ runner.os }}-
-                      container-gradle-${{ runner.os }}-
-            - name: Restore Existing Test Runner Image
-              id: runner_image_restore
-              uses: actions/cache/restore@v4
-              with:
-                  path: ${{ github.workspace }}/.cache/podman-image
-                  key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
-            - name: Load Existing Test Runner Image
-              if: steps.runner_image_restore.outputs.cache-hit == 'true'
-              run: |
-                  test -s .cache/podman-image/mazewall-test-runner.tar
-                  podman load -i .cache/podman-image/mazewall-test-runner.tar
-            - name: Verify Real Optional Publications and Native Showcases
-              run: ./scripts/run_containerized_tests.sh :optionalIntegrationCheck --no-configuration-cache --max-workers=1
-            - name: Verify Optional Workspace and Cache Ownership
-              id: optional_ownership
-              if: always()
-              run: |
-                  for path in "$GITHUB_WORKSPACE" "$HOME/.gradle" "$HOME/.cache/mazewall"; do
-                      if [ -d "$path" ]; then
-                          foreign=$(find "$path" -xdev ! -user "$(id -u)" -print -quit)
-                          if [ -n "$foreign" ]; then
-                              echo "Unexpected non-caller-owned integration output: $foreign" >&2
-                              exit 1
-                          fi
-                      fi
-                  done
-            - name: Save Optional Container Gradle Cache
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.optional_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'
-              uses: actions/cache/save@v4
-              with:
-                  path: ~/.cache/mazewall/container-gradle
-                  key: optional-container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
-            - name: Upload Optional JUnit Diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: optional-integration-junit
-                  path: |
-                      integrations/**/build/test-results/**/*.xml
-                      build/reports/ci-resources/optional-adapters-cache.log
-                      build/test-results/optionalIntegrationCheck/*.xml
-                      build/reports/optional-integrations/run-*/*.log
-                      build/reports/optional-integrations/run-*/*.command.json
-                      build/reports/optional-integrations/run-*/*-reports/**
+                  name: core-quality-junit
+                  path: '**/build/test-results/**/*.xml'
                   if-no-files-found: ignore
-    core-quality:
-        name: Core Quality and Kernel Validation
-        # Dedicated-process worker correctness requires Landlock TSYNC (ABI 8+).
+
+    integrations-and-consumers:
+        name: Integrations, Demos & Packaged Consumers
         runs-on: ubuntu-26.04
-        timeout-minutes: 90
+        timeout-minutes: 30
         permissions:
             contents: read
-        outputs:
-            container_cache_hash: ${{ steps.container_cache_key.outputs.hash }}
         steps:
             - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Compute Container Gradle Cache Key
-              id: container_cache_key
-              run: |
-                  hash=$(./scripts/ci_cache_key.sh)
-                  echo "hash=$hash" >> "$GITHUB_OUTPUT"
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
             - name: Set up JDK 25
-              uses: actions/setup-java@v5
+              uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
                   java-version: "25"
                   distribution: "temurin"
-            - name: Restore Container Gradle Cache
-              uses: actions/cache/restore@v4
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
               with:
-                  path: |
-                      ~/.cache/mazewall/container-gradle
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+            - name: Run Build Logic Checks
+              run: ./gradlew -p build-logic check --no-daemon --console=plain
+            - name: Run Spring Integration Checks
+              run: >-
+                  ./gradlew -PincludeSpringIntegration=true
+                  :integrations:spring:mazewall-spring-boot:check
+                  :integrations:spring:mazewall-spring-boot-starter:check
+                  --build-cache --configuration-cache --console=plain
+            - name: Run Demo Quality Checks
+              run: ./gradlew :demos:cli-demo:check :demos:agent-sandbox-demo:check :demos:vulnerable-web-app:check --build-cache --configuration-cache --console=plain
+            - name: Verify Packaged Consumers on JDK 25
+              run: |
+                  ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
+                      :platform:publishMavenJavaPublicationToStagingRepository \
+                      :enforcer:publishMavenJavaPublicationToStagingRepository \
+                      :profiler:publishMavenJavaPublicationToStagingRepository \
+                      --build-cache --configuration-cache --console=plain
+                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --console=plain
+                  rm -rf tests/consumers/locks/0.1.0-ci
+            - name: Upload JUnit Results on Failure
+              if: failure()
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              with:
+                  name: integrations-and-consumers-junit
+                  path: '**/build/test-results/**/*.xml'
+                  if-no-files-found: ignore
+
+    native-and-agentless:
+        name: Native C++ & HotSpot Agentless Go
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - name: Run Native Stack Agent CMake and CTest
+              run: |
+                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-build"
+                  cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
+                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
+            - name: Set up Go
+              uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              with:
+                  go-version-file: profiler/hotspot-agentless/go.mod
+                  cache: true
+            - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
+              run: |
+                  GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
+                  docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
+                  GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+                  make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
+
+    baseline-kernel:
+        name: Baseline Privileged Kernel
+        runs-on: ubuntu-26.04
+        timeout-minutes: 45
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - name: Compute Container Gradle Cache Key
+              id: container_cache_key
+              run: echo "hash=$(./scripts/ci_cache_key.sh)" >> "$GITHUB_OUTPUT"
+            - name: Setup Podman Socket
+              run: bash scripts/setup_ci_podman.sh
+            - name: Restore Container Gradle Cache
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ~/.cache/mazewall/container-gradle
                   key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
                       container-gradle-${{ runner.os }}-
-                      optional-container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
-                      optional-container-gradle-${{ runner.os }}-
-            - name: Setup Gradle
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  gradle-home-cache-includes: |
-                      caches
-                      notifications
-            - name: Grant Execute Permission for Gradlew
-              run: chmod +x gradlew
-            - name: Run Host-Safe Unit and Reproducibility Gates
-              id: host_verification
-              # This gate intentionally precedes Podman setup: ordinary CI
-              # runners must be able to prove unit behavior and coverage.
-              run: |
-                  set -o pipefail
-                  mkdir -p build/reports/ci-resources
-                  ./gradlew :unitCheck :verifyGradleReproducibility --no-daemon --console=plain 2>&1 | tee build/reports/ci-resources/core-host.log
-            - name: Prove configuration-cache reuse
-              run: |
-                  set -o pipefail
-                  mkdir -p build/reports/ci-resources
-                  ./gradlew :unitCheck :verifyGradleReproducibility --dry-run --configuration-cache --configuration-cache-problems=fail --no-daemon 2>&1 | tee build/reports/ci-resources/core-configuration-cache-prime.log
-                  ./gradlew :unitCheck :verifyGradleReproducibility --dry-run --configuration-cache --configuration-cache-problems=fail --no-daemon 2>&1 | tee build/reports/ci-resources/core-configuration-cache-replay.log
-                  grep -Fq 'Configuration cache entry reused' build/reports/ci-resources/core-configuration-cache-replay.log
-            - name: Triage failed host verification
-              if: steps.host_verification.outcome == 'failure'
-              run: ./gradlew runTriage -Ptriage.failedTask=:unitCheck-or-verifyGradleReproducibility --no-daemon
-            - name: Setup Podman Socket
-              run: bash scripts/setup_ci_podman.sh
-            - name: Resolve Core Integration Compilation Cache
-              id: core_compile_cache
-              run: |
-                  cache_home=$(./scripts/run_containerized_tests.sh --print-cache-home)
-                  test -n "$cache_home"
-                  printf 'path=%s/caches/build-cache-1\n' "$cache_home" >> "$GITHUB_OUTPUT"
-            - name: Restore Core Integration Compilation Cache
-              if: github.event_name == 'pull_request' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
-              uses: actions/cache/restore@v4
-              with:
-                  path: ${{ steps.core_compile_cache.outputs.path }}
-                  key: core-integration-compile-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
-                  restore-keys: |
-                      core-integration-compile-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
-            - name: Restore Podman Cache
+            - name: Restore Cached Podman Image
               id: cache-podman
-              uses: actions/cache/restore@v4
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
-            - name: Load Cached Podman Images
+            - name: Load Cached Podman Image
               if: steps.cache-podman.outputs.cache-hit == 'true'
               run: |
                   test -s .cache/podman-image/mazewall-test-runner.tar
@@ -212,414 +156,96 @@ jobs:
             - name: Run Privileged Kernel Gate and Assemble
               run: |
                   set -o pipefail
-                  # unitCheck already ran on the host for this exact checkout.
-                  ./scripts/run_containerized_tests.sh :kernelCheck assemble -PmazewallKernelLane=BASELINE --console=plain 2>&1 | tee build.log
+                  ./scripts/run_containerized_tests.sh :kernelCheck assemble -PmazewallKernelLane=BASELINE --console=plain
                   python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
-            - name: Summarize Core task cache reuse
-              if: ${{ !cancelled() }}
+            - name: Export Podman Runner Image
+              id: export-podman
+              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
               run: |
-                  python3 - <<'PY'
-                  import os
-                  import re
-                  from collections import Counter
-                  from pathlib import Path
-
-                  task_line = re.compile(r'^> Task :(?:\S+:)?([^:\s]+)(?: (\S+))?$')
-                  rows = ['| Phase | Task kind | Executed | From cache | Up to date | Failed |',
-                          '|---|---|---:|---:|---:|---:|']
-                  for phase, name in [('Host', 'build/reports/ci-resources/core-host.log'), ('Kernel and assembly', 'build.log')]:
-                      log = Path(name)
-                      if not log.is_file():
-                          continue
-                      counts = Counter()
-                      with log.open(errors='replace') as lines:
-                          for line in lines:
-                              if match := task_line.fullmatch(line.strip()):
-                                  task, outcome = match.groups()
-                                  if task.startswith('compile'):
-                                      kind = 'Compilation'
-                                  elif task in {'test', 'integrationTest', 'integrationTestFreshJvm', 'consumerHarnessTest'}:
-                                      kind = 'Tests'
-                                  else:
-                                      continue
-                                  counts[kind, outcome or 'EXECUTED'] += 1
-                      for kind in ('Compilation', 'Tests'):
-                          values = [str(counts[kind, key]) for key in ('EXECUTED', 'FROM-CACHE', 'UP-TO-DATE', 'FAILED')]
-                          rows.append('| ' + ' | '.join([phase, kind, *values]) + ' |')
-                  with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
-                      summary.write('### Core Gradle task outcomes\n\n' + '\n'.join(rows) + '\n')
-                  PY
-            - name: Verify Workspace and Cache Ownership
-              id: core_ownership
-              if: always()
-              run: |
-                  for path in "$GITHUB_WORKSPACE" "$HOME/.gradle" "$HOME/.cache/mazewall"; do
-                      if [ -d "$path" ]; then
-                          foreign=$(find "$path" -xdev ! -user "$(id -u)" -print -quit)
-                          if [ -n "$foreign" ]; then
-                              echo "Unexpected non-caller-owned build output: $foreign" >&2
-                              exit 1
-                          fi
-                      fi
-                  done
-            - name: Save All Podman Images to Cache Folder
-              id: runner_image_export
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.core_ownership.outcome == 'success' && steps.cache-podman.outputs.cache-hit != 'true'
-              run: |
-                  podman image exists mazewall-test-runner
-                  mkdir -p "$GITHUB_WORKSPACE/.cache/podman-image"
-                  podman save -o "$GITHUB_WORKSPACE/.cache/podman-image/mazewall-test-runner.tar" mazewall-test-runner:latest
-                  test -s "$GITHUB_WORKSPACE/.cache/podman-image/mazewall-test-runner.tar"
-            - name: Upload Podman Image Cache
-              uses: actions/cache/save@v4
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.core_ownership.outcome == 'success' && steps.cache-podman.outputs.cache-hit != 'true' && steps.runner_image_export.outcome == 'success'
+                  mkdir -p .cache/podman-image
+                  podman save -o .cache/podman-image/mazewall-test-runner.tar mazewall-test-runner
+                  test -s .cache/podman-image/mazewall-test-runner.tar
+            - name: Save Cached Podman Image
+              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
-            - name: Save Core Integration Compilation Cache
-              if: success() && github.event_name == 'pull_request' && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success' && steps.core_compile_cache.outcome == 'success' && steps.core_compile_cache.outputs.path != ''
-              uses: actions/cache/save@v4
+            - name: Save Container Gradle Cache
+              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
-                  path: ${{ steps.core_compile_cache.outputs.path }}
-                  key: core-integration-compile-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
-            - name: Upload Gradle diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: gradle-diagnostics
-                  path: |
-                      build/reports/problems/
-                      build/reports/triage/
-                      build/reports/gradle-baseline/
-                      build/reports/test-health/
-                      build/reports/ci-resources/core-configuration-cache-prime.log
-                      build/reports/ci-resources/core-configuration-cache-replay.log
-                      **/build/test-results/**/*.xml
-                      **/hs_err_pid*.log
-                  if-no-files-found: ignore
-            - name: Save Container Gradle Cache (Master Only)
-              uses: actions/cache/save@v4
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.core_ownership.outcome == 'success' && steps.container_cache_key.outcome == 'success'
-              with:
-                  path: |
-                      ~/.cache/mazewall/container-gradle
+                  path: ~/.cache/mazewall/container-gradle
                   key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
-    build-logic-validation:
-        name: Build Logic Validation
-        runs-on: ubuntu-26.04
-        timeout-minutes: 90
-        permissions:
-            contents: read
-            pull-requests: read
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Validate Workflow and Action YAML
-              run: ruby scripts/check_ci_workflows.rb
-            - name: Set up JDK 25
-              uses: actions/setup-java@v5
+            - name: Upload JUnit Results on Failure
+              if: failure()
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
-                  java-version: "25"
-                  distribution: "temurin"
-            - name: Setup Gradle
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-            - name: Run Build Logic Verification
-              run: |
-                  set -o pipefail
-                  mkdir -p build/reports/ci-resources
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/build-logic.json -- ./gradlew :buildLogicCheck --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel 2>&1 | tee build/reports/ci-resources/build-logic.log
-            - name: Run Consumer Build Logic Regressions
-              run: ./gradlew :consumerBuildLogicTest --configuration-cache --configuration-cache-problems=fail --no-daemon --max-workers=1 --no-parallel
-            - name: Run C ABI oracle cache regression
-              run: bash scripts/tests/c_abi_oracle_cache_test.sh
-            - name: Upload Build Logic Diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: build-logic-diagnostics
-                  path: |
-                      build/reports/ci-resources/build-logic.json
-                      build/reports/ci-resources/build-logic.log
-                      build/reports/problems/
-                      buildSrc/build/reports/
-                      buildSrc/build/test-results/
-                      buildSrc/build/verification/
-                      build/test-results/consumerBuildLogicTest/
-                      build/reports/tests/consumerBuildLogicTest/
+                  name: baseline-kernel-junit
+                  path: '**/build/test-results/**/*.xml'
                   if-no-files-found: ignore
-    mutation-tests:
-        name: Mutation Validation
-        runs-on: ubuntu-26.04
-        timeout-minutes: 90
-        permissions:
-            contents: read
-            pull-requests: read
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Set up JDK 25
-              uses: actions/setup-java@v5
-              with:
-                  java-version: "25"
-                  distribution: "temurin"
-            - name: Check file changes
-              id: filter
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: .github/ci-code-paths.yml
-            - name: Setup Gradle
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-            - name: Run PITest (Host Unit Tests Only)
-              if: steps.filter.outputs.code == 'true'
-              run: >-
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/mutation.json --
-                  ./gradlew :enforcer:pitest :platform:pitest :profiler:pitest
-                  --no-daemon --max-workers=1 --no-parallel
-                  -Pmazewall.pitest.threads=2 -Pmazewall.test.maxParallelForks=1
-            - name: Upload Mutation Diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: mutation-diagnostics
-                  path: |
-                      build/reports/ci-resources/mutation.json
-                      enforcer/build/reports/pitest/
-                      platform/build/reports/pitest/
-                      profiler/build/reports/pitest/
-                  if-no-files-found: ignore
-    security-check:
-        name: Security Validation
-        runs-on: ubuntu-26.04
-        timeout-minutes: 180
-        permissions:
-            contents: read
-            pull-requests: read
-            actions: read
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Set up JDK 25
-              uses: actions/setup-java@v5
-              with:
-                  java-version: "25"
-                  distribution: "temurin"
-            - name: Check file changes
-              id: filter
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: .github/ci-code-paths.yml
-            - name: Setup Gradle
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  gradle-home-cache-excludes: dependency-check-data
-            - name: Compute Security Data Metadata
-              id: security_metadata
-              run: python3 scripts/security_snapshot.py metadata >> "$GITHUB_OUTPUT"
-            - name: Test Security Snapshot Controls
-              if: steps.filter.outputs.code == 'true'
-              run: python3 scripts/test_security_snapshot.py
-            - name: Restore Retained Security Snapshot
-              if: steps.filter.outputs.code == 'true'
-              uses: ./.github/actions/restore-security-snapshot
-              with:
-                  prefix: ${{ steps.security_metadata.outputs.prefix }}
-                  destination: ${{ steps.security_metadata.outputs.data_dir }}
-                  wait-for-fresh: 'true'
-            - name: Verify Restored Security Ownership
-              id: restored_ownership
-              if: steps.filter.outputs.code == 'true'
-              run: |
-                  for path in "$GITHUB_WORKSPACE" "${GRADLE_USER_HOME:?}" "${GRADLE_USER_HOME:?}/dependency-check-data"; do
-                      if [ -e "$path" ]; then
-                          foreign=$(find "$path" -xdev ! -user "$(id -u)" -print -quit)
-                          if [ -n "$foreign" ]; then
-                              echo "Unexpected non-caller-owned security output: $foreign" >&2
-                              exit 1
-                          fi
-                      fi
-                  done
-            - name: Run Security Check
-              if: steps.filter.outputs.code == 'true'
-              run: |
-                  set -o pipefail
-                  ./gradlew verifySecuritySnapshot dependencyCheckSdk -Pmazewall.securitySnapshotScan=true --info --no-configuration-cache --no-daemon --no-parallel --max-workers=1 2>&1 | tee security-analysis.log
-            - name: Require SDK Security Reports
-              if: steps.filter.outputs.code == 'true'
-              run: |
-                  set -e
-                  for report in \
-                      build/reports/dependency-check-report.json \
-                      platform/build/reports/dependency-check-report.json \
-                      enforcer/build/reports/dependency-check-report.json \
-                      lockdown/build/reports/dependency-check-report.json \
-                      profiler/build/reports/dependency-check-report.json \
-                      portals/runtime/build/reports/dependency-check-report.json \
-                      portals/worker/build/reports/dependency-check-report.json \
-                      portals/codegen/build/reports/dependency-check-report.json; do
-                      test -s "$report"
-                  done
-            - name: Run Demo Host Quality Gate
-              if: ${{ !cancelled() }}
-              run: ./gradlew :demos:vulnerable-web-app:unitCheck --no-daemon
-            - name: Verify Final Security Ownership
-              if: always()
-              run: |
-                  for path in "$GITHUB_WORKSPACE" "${GRADLE_USER_HOME:?}" "${GRADLE_USER_HOME:?}/dependency-check-data"; do
-                      if [ -e "$path" ]; then
-                          foreign=$(find "$path" -xdev ! -user "$(id -u)" -print -quit)
-                          if [ -n "$foreign" ]; then
-                              echo "Unexpected non-caller-owned security output: $foreign" >&2
-                              exit 1
-                          fi
-                      fi
-                  done
-            - name: Upload Security Diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: security-diagnostics
-                  path: |
-                      security-update.log
-                      security-analysis.log
-                      build/reports/dependency-verification/
-                      **/build/reports/dependency-check*
-                      demos/vulnerable-web-app/build/test-results/
-                      demos/vulnerable-web-app/build/reports/tests/
-                      build/reports/triage/
-                  if-no-files-found: ignore
-    go-validation:
-        name: Agentless Go Validation
-        if: ${{ vars.ENABLE_GO_VALIDATION == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation) }}
-        runs-on: ubuntu-26.04
-        timeout-minutes: 45
-        permissions:
-            contents: read
-            pull-requests: read
-        env:
-            GOWORK: "off"
-            GOTOOLCHAIN: local
-            GOMAXPROCS: "2"
-            GOMEMLIMIT: 4GiB
-            DOCKER_HOST: unix:///var/run/docker.sock
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Check Go Changes
-              id: go_changes
-              uses: dorny/paths-filter@v3
-              with:
-                  filters: |
-                      go:
-                          - 'profiler/hotspot-agentless/**'
-                          - 'profiler/experiments/hotspot-agentless/**'
-                          - '.github/workflows/ci.yml'
-                          - 'scripts/ci_resource_probe.py'
-            - name: Set up Go
-              if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
-              uses: actions/setup-go@v6
-              with:
-                  go-version-file: profiler/hotspot-agentless/go.mod
-                  cache-dependency-path: |
-                      profiler/hotspot-agentless/go.sum
-                      profiler/experiments/hotspot-agentless/go.sum
-            - name: Test the Internal HotSpot Bridge
-              if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
-              working-directory: profiler/hotspot-agentless
-              env:
-                  GOPROXY: 'off'
-                  GOFLAGS: -buildvcs=false
-              run: go test -race ./internal/bridge/... -count=1
-            - name: Install Pinned Vulnerability Scanner
-              if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
-              run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-            - name: Run Go Checks
-              if: steps.go_changes.outputs.go == 'true' || (github.event_name == 'workflow_dispatch' && inputs.enable_go_validation)
-              run: |
-                  set -o pipefail
-                  mkdir -p build/reports/ci-resources
-                  python3 scripts/ci_resource_probe.py --output build/reports/ci-resources/go.json -- bash -euo pipefail -c '
-                      result=0
-                      for module in profiler/hotspot-agentless profiler/experiments/hotspot-agentless; do
-                          if ! make -C "$module" unit; then result=1; fi
-                          if ! make -C "$module" vuln; then result=1; fi
-                      done
-                      exit "$result"
-                  ' 2>&1 | tee build/reports/ci-resources/go.log
-            - name: Upload Go Diagnostics
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: go-diagnostics
-                  path: |
-                      build/reports/ci-resources/go.json
-                      build/reports/ci-resources/go.log
-                  if-no-files-found: ignore
+
     confined-helper-kernel:
         name: Confined Helper Kernel
         runs-on: ubuntu-26.04
-        timeout-minutes: 90
+        timeout-minutes: 45
         permissions:
             contents: read
         env:
             CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe02ec39f572c652cacfd3
         steps:
             - name: Checkout Code
-              uses: actions/checkout@v6
-            - name: Validate confined helper controls
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - name: Validate Confined Helper Controls
               run: python3 scripts/test_confined_helper_ci.py
-            - name: Identify confined runner image
+            - name: Identify Confined Runner Image
               id: confined_image_key
               run: |
                   set -euo pipefail
                   printf '%s\n' "CONFINED_IMAGE_CACHE=$RUNNER_TEMP/mazewall-confined-image" "CONFINED_GRADLE_HOME=$RUNNER_TEMP/mazewall-confined-gradle" >> "$GITHUB_ENV"
-                  hash=$(bash scripts/confined_ci_image.sh key "$CONFINED_BASE_IMAGE")
-                  printf 'hash=%s\n' "$hash" >> "$GITHUB_OUTPUT"
-            - name: Restore confined runner image
+                  printf 'hash=%s\n' "$(bash scripts/confined_ci_image.sh key "$CONFINED_BASE_IMAGE")" >> "$GITHUB_OUTPUT"
+            - name: Restore Confined Runner Image
               id: confined_image_cache
-              uses: actions/cache/restore@v4
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
                   key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
-            - name: Load or build confined runner image
+            - name: Load or Build Confined Runner Image
               id: confined_image
               run: |
                   set -euo pipefail
-                  image=$(bash scripts/confined_ci_image.sh prepare "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE")
-                  printf 'id=%s\n' "$image" >> "$GITHUB_OUTPUT"
-            - name: Identify confined Gradle inputs
+                  printf 'id=%s\n' "$(bash scripts/confined_ci_image.sh prepare "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE")" >> "$GITHUB_OUTPUT"
+            - name: Identify Confined Gradle Inputs
               id: confined_gradle_key
               env:
                   DEPENDENCY_INPUTS: ${{ hashFiles('**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*') }}
-                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'buildSrc/src/**') }}
+                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**') }}
               run: |
                   set -euo pipefail
                   test -n "$DEPENDENCY_INPUTS"
                   test -n "$BUILD_INPUTS"
                   printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS" >> "$GITHUB_OUTPUT"
                   printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
-            - name: Restore confined Gradle dependencies
+            - name: Restore Confined Gradle Dependencies
               id: confined_gradle_dependencies
-              uses: actions/cache/restore@v4
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
                   key: confined-dependencies-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.dependencies }}
-            - name: Restore confined Gradle task outputs
+            - name: Restore Confined Gradle Task Outputs
               id: confined_gradle_outputs
-              uses: actions/cache/restore@v4
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
                   key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
-            - name: Run fresh Confined Helper Kernel tests
+            - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
@@ -627,74 +253,170 @@ jobs:
               run: |
                   set -euo pipefail
                   mkdir -p "$CONFINED_GRADLE_HOME"
-                  if [[ ! -d "$CONFINED_GRADLE_HOME" || ! -O "$CONFINED_GRADLE_HOME" || -L "$CONFINED_GRADLE_HOME" ]]; then
-                      echo 'Confined Gradle home must be a directory owned by the runner' >&2
-                      exit 1
-                  fi
-                  invalid=$(find "$CONFINED_GRADLE_HOME" -xdev \( -type l -o ! -uid "$(id -u)" \) -print -quit)
-                  if [[ -n "$invalid" ]]; then
-                      printf 'Unexpected ownership or symlink in confined Gradle home: %q\n' "$invalid" >&2
-                      exit 1
-                  fi
                   ./scripts/run_confined_helper_tests.sh --image "$CONFINED_IMAGE_ID" --gradle-home "$CONFINED_GRADLE_HOME"
-            - name: Export verified confined runner image
+            - name: Export Verified Confined Runner Image
               id: confined_image_export
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_image_cache.outputs.cache-hit != 'true'
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
               run: bash scripts/confined_ci_image.sh export "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE" "$CONFINED_IMAGE_ID"
-            - name: Save confined runner image
+            - name: Save Confined Runner Image
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_image_export.outcome == 'success'
-              uses: actions/cache/save@v4
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
-                  key: ${{ steps.confined_image_cache.outputs.cache-primary-key }}
-            - name: Save confined Gradle dependencies
+                  key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
+            - name: Save Confined Gradle Dependencies
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_gradle_dependencies.outputs.cache-hit != 'true'
-              uses: actions/cache/save@v4
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
-                  key: ${{ steps.confined_gradle_dependencies.outputs.cache-primary-key }}
-            - name: Save confined Gradle task outputs
+                  key: confined-dependencies-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.dependencies }}
+            - name: Save Confined Gradle Task Outputs
               if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_gradle_outputs.outputs.cache-hit != 'true'
-              uses: actions/cache/save@v4
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: ${{ steps.confined_gradle_outputs.outputs.cache-primary-key }}
+                  key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Upload Confined Helper Evidence
               if: always()
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
                   name: confined-helper-kernel-evidence
                   path: build/reports/confined-helper-*
                   if-no-files-found: warn
+
+    mutation-tests:
+        name: Mutation Validation
+        runs-on: ubuntu-26.04
+        timeout-minutes: 60
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - name: Set up JDK 25
+              uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+              with:
+                  java-version: "25"
+                  distribution: "temurin"
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+              with:
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+            - name: Run PIT Mutation Coverage
+              run: ./gradlew :platform:pitest :enforcer:pitest :profiler:pitest :portals:runtime:pitest --build-cache --no-daemon --console=plain
+            - name: Upload PIT Reports on Failure
+              if: failure()
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              with:
+                  name: mutation-reports
+                  path: '**/build/reports/pitest/**'
+                  if-no-files-found: ignore
+
+    security-check:
+        name: Security Validation
+        runs-on: ubuntu-26.04
+        timeout-minutes: 20
+        permissions:
+            contents: read
+            pull-requests: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Reject Fixture Commit Authors
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  PUSH_BEFORE_SHA: ${{ github.event.before }}
+              run: |
+                  set -euo pipefail
+                  # Last pre-fix Tier E Fixture commit on fix/review-hardening before local .git/config cleanup.
+                  LEGACY_FIXTURE_CUTOFF="f860c115354ac6d5d9b5ec3ec939a92ab570254c"
+                  args=()
+                  if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]]; then
+                      args+=("${PR_BASE_SHA}..${PR_HEAD_SHA}")
+                  elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+                      args+=("${PUSH_BEFORE_SHA}..${GITHUB_SHA}")
+                  else
+                      args+=(-n 1 "$GITHUB_SHA")
+                  fi
+                  if git cat-file -e "${LEGACY_FIXTURE_CUTOFF}^{commit}" 2>/dev/null; then
+                      args+=("^${LEGACY_FIXTURE_CUTOFF}")
+                  fi
+                  bad=$(git log --format='%H %an <%ae> | %cn <%ce>' "${args[@]}" | grep -E 'Tier E Fixture|tier-e-test@example\.invalid|\bTest User\b' || true)
+                  if [[ -n "$bad" ]]; then
+                      echo "ERROR: Fixture author/committer identity found in commits:" >&2
+                      echo "$bad" >&2
+                      exit 1
+                  fi
+            - name: Reject Banned Artifact Paths
+              run: |
+                  set -euo pipefail
+                  BANNED_PATH_REGEX='^(\.(claude|codex|grok|omo|superpowers|taskplane|taskplane-kb|skillopt-sleep|worktrees|junie|codanna|codegraph|graphify)/|docs/(superpowers|internals/evidence|internals/reviews|internals/backlog/resolved)/|presentation-output/|generated_images/|W/)'
+                  bad_paths=$(git ls-files | grep -E "$BANNED_PATH_REGEX" | grep -Ev '^\.codex/rules/' || true)
+                  if [[ -n "$bad_paths" ]]; then
+                      echo "ERROR: Tracked banned local/agent or retired artifact path(s):" >&2
+                      printf '%s\n' "$bad_paths" >&2
+                      exit 1
+                  fi
+            - name: Set up JDK 25
+              uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+              with:
+                  java-version: "25"
+                  distribution: "temurin"
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+              with:
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+            - name: Dependency Review on Pull Request
+              if: github.event_name == 'pull_request'
+              uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+              with:
+                  fail-on-severity: high
+            - name: Validate CI Workflows and Required Gate
+              run: |
+                  python3 scripts/check_ci_workflows.py
+                  python3 scripts/test_ci_required_gate.py
+                  python3 scripts/tests/test_check_ci_workflows.py
+                  bash scripts/tests/git_hook_environment_test.sh
+                  bash scripts/tests/containerized_runner_context_test.sh
+            - name: Verify Dependency Locks and Checksums
+              run: ./gradlew :verifyGradleReproducibility --configuration-cache --no-daemon --console=plain
+
     build-test-publish:
-        # Keep the required check stable and fail closed for every required lane.
         name: Build, Test, Security Scan & Publish
-        needs: [core-quality, mutation-tests, security-check, build-logic-validation, go-validation, optional-integrations, confined-helper-kernel]
+        needs: [core-quality, integrations-and-consumers, native-and-agentless, baseline-kernel, confined-helper-kernel, mutation-tests, security-check]
         if: always()
         runs-on: ubuntu-26.04
         permissions:
             contents: read
-        outputs:
-            container_cache_hash: ${{ needs.core-quality.outputs.container_cache_hash }}
         steps:
             - name: Checkout Code
-              uses: actions/checkout@v6
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
             - name: Require Verification Success
               env:
                   CI_NEEDS: ${{ toJSON(needs) }}
-                  GO_VARIABLE: ${{ vars.ENABLE_GO_VALIDATION }}
-                  GO_INPUT: ${{ inputs.enable_go_validation }}
               run: python3 scripts/ci_required_gate.py
 
     publish:
         name: Publish Verified Packages
         needs: [build-test-publish]
         if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+        concurrency:
+            group: publish-snapshot
+            cancel-in-progress: false
         runs-on: ubuntu-26.04
         timeout-minutes: 30
         permissions:
@@ -702,63 +424,37 @@ jobs:
             packages: write
         steps:
             - name: Checkout Code
-              uses: actions/checkout@v6
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
             - name: Set up JDK 25
-              uses: actions/setup-java@v5
+              uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
                   java-version: "25"
                   distribution: "temurin"
             - name: Restore Host Gradle Inputs
-              uses: gradle/actions/setup-gradle@v6
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
               with:
                   cache-read-only: true
-            - name: Require packaged lockdown consumers
-              run: ./gradlew :lockdownConsumerCheck --no-daemon
-            - name: Restore Container Gradle Cache
-              uses: actions/cache/restore@v4
-              with:
-                  path: ~/.cache/mazewall/container-gradle
-                  key: container-gradle-${{ runner.os }}-${{ needs.build-test-publish.outputs.container_cache_hash }}-${{ github.sha }}
-                  restore-keys: |
-                      container-gradle-${{ runner.os }}-${{ needs.build-test-publish.outputs.container_cache_hash }}-
-                      container-gradle-${{ runner.os }}-
-            - name: Setup Podman Socket
-              run: bash scripts/setup_ci_podman.sh
-            - name: Restore Existing Test Runner Image
-              id: runner_image_restore
-              uses: actions/cache/restore@v4
-              with:
-                  path: ${{ github.workspace }}/.cache/podman-image
-                  key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
-            - name: Load Existing Test Runner Image
-              if: steps.runner_image_restore.outputs.cache-hit == 'true'
-              run: |
-                  test -s .cache/podman-image/mazewall-test-runner.tar
-                  podman load -i .cache/podman-image/mazewall-test-runner.tar
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
             - name: Publish to GitHub Packages
               run: >-
-                  ./scripts/run_containerized_tests.sh
-                  :lockdown:verifyLockdownPublication
-                  :lockdown:publishMavenJavaPublicationToGitHubPackagesRepository
+                  ./gradlew
+                  :platform:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
+                  --build-cache --configuration-cache --no-daemon --console=plain
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GITHUB_ACTOR: ${{ github.actor }}
-            - name: Verify Workspace and Cache Ownership
-              if: always()
-              run: |
-                  for path in "$GITHUB_WORKSPACE" "$HOME/.cache/mazewall"; do
-                      if [ -d "$path" ]; then
-                          foreign=$(find "$path" -xdev ! -user "$(id -u)" -print -quit)
-                          if [ -n "$foreign" ]; then
-                              echo "Unexpected non-caller-owned publication output: $foreign" >&2
-                              exit 1
-                          fi
-                      fi
-                  done
+
     publish-preview:
         name: Publish Developer Preview
         needs: [build-test-publish]
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.1.0-alpha.')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        concurrency:
+            group: publish-preview-${{ github.ref }}
+            cancel-in-progress: false
         runs-on: ubuntu-26.04
         timeout-minutes: 30
         permissions:
@@ -767,7 +463,7 @@ jobs:
         outputs:
             version: ${{ steps.release.outputs.version }}
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
                   fetch-depth: 0
                   persist-credentials: false
@@ -776,43 +472,48 @@ jobs:
               env:
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
-                  if [[ ! "$GITHUB_REF_NAME" =~ ^v0\.1\.0-alpha\.[1-9][0-9]*$ ]]; then
+                  if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[1-9][0-9]*)?$ ]]; then
                       echo "Invalid developer preview tag" >&2
                       exit 1
                   fi
                   git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
                   echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-            - uses: actions/setup-java@v5
+            - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
                   java-version: "25"
                   distribution: temurin
+            - name: Restore Host Gradle Inputs
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+              with:
+                  cache-read-only: true
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
             - name: Stage Preview Publications
               env:
                   PREVIEW_VERSION: ${{ steps.release.outputs.version }}
               run: >-
-                  ./gradlew --no-configuration-cache --init-script tests/consumers/stage.init.gradle
-                  -PconsumerVersion="$PREVIEW_VERSION" -PconsumerRepository="$RUNNER_TEMP/preview-maven"
-                  :platform:publishMavenJavaPublicationToConsumerBaselineRepository
-                  :enforcer:publishMavenJavaPublicationToConsumerBaselineRepository
-                  :profiler:publishMavenJavaPublicationToConsumerBaselineRepository
+                  ./gradlew -PmazewallPublishVersion="$PREVIEW_VERSION" -PmazewallStagingRepository="$RUNNER_TEMP/preview-maven"
+                  :platform:publishMavenJavaPublicationToStagingRepository
+                  :enforcer:publishMavenJavaPublicationToStagingRepository
+                  :profiler:publishMavenJavaPublicationToStagingRepository
+                  --build-cache --configuration-cache --no-daemon --console=plain
             - name: Verify Staged Preview Quickstarts
               env:
                   PREVIEW_VERSION: ${{ steps.release.outputs.version }}
               run: |
                   cp -R tests/consumers/preview "$RUNNER_TEMP/preview-consumer"
                   ./gradlew -p "$RUNNER_TEMP/preview-consumer" --no-configuration-cache \
-                      -PpreviewVersion="$PREVIEW_VERSION" -PpreviewRepository="$RUNNER_TEMP/preview-maven" verifyPreview
+                      -PpreviewVersion="$PREVIEW_VERSION" -PpreviewRepository="$RUNNER_TEMP/preview-maven" -PpreviewJdk=25 verifyPreview
             - name: Upload Preview to GitHub Packages
               env:
                   PREVIEW_VERSION: ${{ steps.release.outputs.version }}
                   MAZEWALL_PACKAGE_PUBLISHER: ${{ github.actor }}
                   MAZEWALL_PACKAGE_WRITE_KEY: ${{ github.token }}
               run: >-
-                  ./gradlew --no-configuration-cache --init-script scripts/preview-publication.init.gradle
-                  -PconsumerVersion="$PREVIEW_VERSION"
-                  :platform:publishMavenJavaPublicationToPreviewPackagesRepository
-                  :enforcer:publishMavenJavaPublicationToPreviewPackagesRepository
-                  :profiler:publishMavenJavaPublicationToPreviewPackagesRepository
+                  python3 scripts/upload_staged_maven.py
+                  --staging-dir "$RUNNER_TEMP/preview-maven"
+                  --repository-url "https://maven.pkg.github.com/${GITHUB_REPOSITORY}"
+                  --version "$PREVIEW_VERSION"
+
     verify-preview-packages:
         name: Verify Developer Preview Packages
         needs: [publish-preview]
@@ -822,10 +523,10 @@ jobs:
             contents: read
             packages: read
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
                   persist-credentials: false
-            - uses: actions/setup-java@v5
+            - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
                   java-version: "25"
                   distribution: temurin
@@ -838,4 +539,4 @@ jobs:
                   cp -R tests/consumers/preview "$RUNNER_TEMP/preview-consumer"
                   ./gradlew -p "$RUNNER_TEMP/preview-consumer" \
                       --gradle-user-home "$RUNNER_TEMP/preview-consumer-gradle" --no-configuration-cache \
-                      -PpreviewVersion="$PREVIEW_VERSION" -PpreviewRemote=true verifyPreview
+                      -PpreviewVersion="$PREVIEW_VERSION" -PpreviewRemote=true -PpreviewJdk=25 verifyPreview

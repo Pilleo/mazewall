@@ -229,7 +229,8 @@ class ProfilerDaemonTest {
         for (errno in listOf(2, 1)) {
             val transport = MockTransport().apply { nextIoctlResult = LinuxNative.SyscallResult.Error(errno, -1L) }
             val reader = object : ProfilerMemoryReader {
-                context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun readStringFromProcess(
                     tid: Tid,
                     remoteAddr: Long,
                     maxLen: Int,
@@ -316,7 +317,8 @@ class ProfilerDaemonTest {
         val socket = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
         val listener = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readPathString(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readPathString(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -434,14 +436,16 @@ class ProfilerDaemonTest {
 
         fun daemon(): ProfilerDaemonEngine = ProfilerDaemonEngine("/tmp/test.sock", this, MockReader(), engine = nativeEngine)
 
-        context(arena: Arena) override fun sendTraceEvent(
+        context(arena: Arena)
+        override fun sendTraceEvent(
             socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
             event: SyscallEvent<SyscallEventState.Resolved>,
         ) {
             sentEvents.add(event)
         }
 
-        context(arena: Arena) override fun sendSeccompContinue(
+        context(arena: Arena)
+        override fun sendSeccompContinue(
             session: HandshakeSession.Success,
             resp: MemorySegment,
         ): SeccompReplyResult {
@@ -449,7 +453,8 @@ class ProfilerDaemonTest {
             return SeccompReplyResult.SENT
         }
 
-        context(arena: Arena) override fun sendSeccompError(
+        context(arena: Arena)
+        override fun sendSeccompError(
             session: HandshakeSession.Failed,
             resp: MemorySegment,
             errorNr: Int,
@@ -612,13 +617,15 @@ class ProfilerDaemonTest {
     }
 
     private class MockReader : ProfilerMemoryReader {
-        context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+        context(arena: io.mazewall.ffi.memory.NativeArena)
+        override fun readStringFromProcess(
             tid: Tid,
             remoteAddr: Long,
             maxLen: Int,
         ): String? = "/tmp/test.txt"
 
-        context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+        context(arena: io.mazewall.ffi.memory.NativeArena)
+        override fun resolveLink(
             tid: Tid,
             link: String,
         ): String? = "/proc/1/cwd"
@@ -1010,7 +1017,8 @@ class ProfilerDaemonTest {
     fun `test processNotification rethrows InterruptedException`() {
         val transport = MockTransport()
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -1018,7 +1026,8 @@ class ProfilerDaemonTest {
                 throw InterruptedException("Simulated interruption")
             }
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = null
@@ -1154,7 +1163,8 @@ class ProfilerDaemonTest {
         for (failure in listOf(IOException("failed kernel reply"), IllegalStateException("EPERM"), OutOfMemoryError("fatal reply"), null)) {
         var attempts = 0
         val transport = object : MockTransport() {
-            context(arena: Arena) override fun sendSeccompContinue(
+            context(arena: Arena)
+            override fun sendSeccompContinue(
                 session: HandshakeSession.Success,
                 resp: MemorySegment,
             ): SeccompReplyResult {
@@ -1164,13 +1174,15 @@ class ProfilerDaemonTest {
             }
         }
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
             ): String = System.getProperty("java.home") + "/lib/modules"
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = null
@@ -1251,7 +1263,8 @@ class ProfilerDaemonTest {
     @Test
     fun `test processNotification handles exception during reply transmission gracefully`() {
         val failingTransport = object : MockTransport() {
-            context(arena: Arena) override fun sendTraceEvent(
+            context(arena: Arena)
+            override fun sendTraceEvent(
                 socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
                 event: SyscallEvent<SyscallEventState.Resolved>,
             ) {
@@ -1306,7 +1319,8 @@ class ProfilerDaemonTest {
     fun `test processNotification propagates structural exception`() {
         val transport = MockTransport()
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -1314,7 +1328,8 @@ class ProfilerDaemonTest {
                 throw IllegalArgumentException("Simulated structural error")
             }
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = null
@@ -1362,7 +1377,8 @@ class ProfilerDaemonTest {
     fun `test processNotification handles recoverable IOException`() {
         val transport = MockTransport()
         val reader = object : ProfilerMemoryReader {
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
                 tid: Tid,
                 remoteAddr: Long,
                 maxLen: Int,
@@ -1370,7 +1386,8 @@ class ProfilerDaemonTest {
                 throw IOException("Simulated recoverable I/O error")
             }
 
-            context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun resolveLink(
                 tid: Tid,
                 link: String,
             ): String? = null
@@ -1429,7 +1446,8 @@ class ProfilerDaemonTest {
         io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
             // Setup notification data with a JDK noise path to bypass
             val customReader = object : ProfilerMemoryReader {
-                context(arena: io.mazewall.ffi.memory.NativeArena) override fun readStringFromProcess(
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun readStringFromProcess(
                     tid: Tid,
                     remoteAddr: Long,
                     maxLen: Int,
@@ -1437,7 +1455,8 @@ class ProfilerDaemonTest {
                     return jdkPath
                 }
 
-                context(arena: io.mazewall.ffi.memory.NativeArena) override fun resolveLink(
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun resolveLink(
                     tid: Tid,
                     link: String,
                 ): String? = null

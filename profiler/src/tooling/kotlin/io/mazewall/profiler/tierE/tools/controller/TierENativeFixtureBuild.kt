@@ -9,6 +9,7 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -28,7 +29,7 @@ public object TierENativeFixtureBuild {
         val hash = MessageDigest
             .getInstance("SHA-256")
             .digest(identity.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
             .take(16)
         return root.toRealPath().resolve("build/tier-e-native/$hash")
     }
@@ -117,7 +118,18 @@ public object TierENativeFixtureBuild {
                         validate(cache)
                         Files.writeString(marker, identity)
                     }
-                    val built = execute(listOf("cmake", "--build", directory.toString(), "-j2"), Duration.ofMinutes(2))
+                    val built = execute(
+                        listOf(
+                            "cmake",
+                            "--build",
+                            directory.toString(),
+                            "--target",
+                            "mazewall_stack_agent",
+                            "agent_workload_test_classes",
+                            "-j2",
+                        ),
+                        Duration.ofMinutes(5),
+                    )
                     check(built.exitCode == 0) { "Native fixture build failed: ${built.output}" }
                     check(Files.isRegularFile(directory.resolve("libmazewall_stack_agent.so"))) {
                         "Native fixture agent missing after build: $directory"

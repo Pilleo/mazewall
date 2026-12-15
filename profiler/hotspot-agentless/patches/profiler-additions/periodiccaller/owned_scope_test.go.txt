@@ -25,6 +25,14 @@ type testLifetime struct {
 	err     error
 }
 
+type retainedTestLifetime struct {
+	*testLifetime
+}
+
+func (l retainedTestLifetime) RetainDefinitionLifetime() (libpf.TraceDefinitionLifetime, func() error, error) {
+	return l.testLifetime, func() error { return nil }, nil
+}
+
 type fixedReadoutBudgetContext struct {
 	context.Context
 	deadline time.Time
@@ -328,8 +336,8 @@ func TestOwnedPeriodicCancellationJoinsAndRejectsManualAdmission(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("callback not started")
 	}
-	if err := s.Stop(ctx); err == nil || !strings.Contains(err.Error(), "auxiliary readout unavailable") {
-		t.Fatalf("expected auxiliary readout unavailable on Stop, got: %v", err)
+	if err := s.Stop(ctx); err == nil || !strings.Contains(err.Error(), "auxiliary stop readout unavailable") {
+		t.Fatalf("expected auxiliary stop readout unavailable on Stop, got: %v", err)
 	}
 	trigger <- true
 	select {
@@ -351,8 +359,8 @@ func TestOwnedAuxiliaryParentCancellationWakesBlockingReader(t *testing.T) {
 	cancel()
 	ctx, stop := context.WithTimeout(context.Background(), time.Second)
 	defer stop()
-	if err := s.Stop(ctx); err == nil || !strings.Contains(err.Error(), "auxiliary readout unavailable") {
-		t.Fatalf("expected auxiliary readout unavailable on Stop, got: %v", err)
+	if err := s.Stop(ctx); err == nil || !strings.Contains(err.Error(), "auxiliary stop readout unavailable") {
+		t.Fatalf("expected auxiliary stop readout unavailable on Stop, got: %v", err)
 	} else if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected parent cancellation to be preserved as Canceled: %v", err)
 	}
@@ -527,8 +535,8 @@ func TestAuxiliaryOwnerAndLifetimeMismatch(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		s := NewOwnedScope(ctx, nil)
 		_, err := s.AuxiliaryBinding()
-		if err == nil || !strings.Contains(err.Error(), "missing lifetime") {
-			t.Fatalf("expected missing lifetime error, got: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "no validated binding") {
+			t.Fatalf("expected no validated binding error, got: %v", err)
 		}
 		cancel()
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Second)
@@ -595,12 +603,12 @@ func TestAuxiliaryOwnerAndLifetimeMismatch(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		stopErr := s.Stop(ctx)
-		if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary readout unavailable") {
-			t.Fatalf("expected auxiliary readout unavailable on Stop, got: %v", stopErr)
+		if stopErr == nil || !strings.Contains(stopErr.Error(), "auxiliary stop readout unavailable") {
+			t.Fatalf("expected auxiliary stop readout unavailable on Stop, got: %v", stopErr)
 		}
 		_, obsErr := s.Observation()
-		if obsErr == nil || !strings.Contains(obsErr.Error(), "auxiliary readout unavailable") {
-			t.Fatalf("expected auxiliary readout unavailable on Observation, got: %v", obsErr)
+		if obsErr == nil || !strings.Contains(obsErr.Error(), "auxiliary stop readout unavailable") {
+			t.Fatalf("expected auxiliary stop readout unavailable on Observation, got: %v", obsErr)
 		}
 	}
 }
@@ -654,8 +662,8 @@ func TestAuxiliarySharedPeriodicCallbacksDoNotAggregate(t *testing.T) {
 	}
 
 	obs, err := stopOwned(t, s)
-	if err == nil || !strings.Contains(err.Error(), "auxiliary readout unavailable") {
-		t.Fatalf("expected auxiliary readout unavailable on Stop, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "auxiliary stop readout unavailable") {
+		t.Fatalf("expected auxiliary stop readout unavailable on Stop, got: %v", err)
 	}
 	if obs.Counts.Admitted != 0 || obs.Counts.Completed != 0 || obs.Counts.Failed != 0 || obs.Counts.Aborted != 0 || obs.Counts.InFlight != 0 {
 		t.Fatalf("unselected callback kinds aggregated: %+v", obs.Counts)
@@ -680,7 +688,7 @@ func TestAuxiliaryExplicitOperationTerminalClassification(t *testing.T) {
 			t.Fatal("normal callback rejected")
 		}
 		obs, err := stopOwned(t, s)
-		if err == nil || !strings.Contains(err.Error(), "auxiliary readout unavailable") || obs.Counts.Admitted != 1 || obs.Counts.Completed != 1 || obs.Outcome == libpf.AuxiliaryFinal {
+		if err == nil || !strings.Contains(err.Error(), "auxiliary stop readout unavailable") || obs.Counts.Admitted != 1 || obs.Counts.Completed != 1 || obs.Outcome == libpf.AuxiliaryFinal {
 			t.Fatalf("normal classification obs=%+v err=%v", obs, err)
 		}
 	})
@@ -712,7 +720,7 @@ func TestAuxiliaryExplicitOperationTerminalClassification(t *testing.T) {
 	t.Run("cancel", func(t *testing.T) {
 		parent, cancel := context.WithCancel(context.Background())
 		s := NewOwnedScope(parent, nil)
-		if err := s.BindLifetime(&testLifetime{session: "cancel-op", tgid: 77, birth: 88}); err != nil {
+		if err := s.BindLifetime(retainedTestLifetime{&testLifetime{session: "cancel-op", tgid: 77, birth: 88}}); err != nil {
 			t.Fatal(err)
 		}
 		if s.ExecuteCallbackFunc(true, func(bool) bool {
@@ -781,7 +789,7 @@ func TestAuxiliarySnapshotAfterFinalizer(t *testing.T) {
 }
 
 func TestAuxiliaryStabilityAfterError(t *testing.T) {
-	lifetime := &testLifetime{session: "error-sess", tgid: 7777, birth: 33333}
+	lifetime := retainedTestLifetime{&testLifetime{session: "error-sess", tgid: 7777, birth: 33333}}
 	s := NewOwnedScope(context.Background(), nil)
 	if err := s.BindLifetime(lifetime); err != nil {
 		t.Fatal(err)
@@ -842,18 +850,18 @@ func TestAuxiliaryValidateOutsideLockDoesNotStallOperations(t *testing.T) {
 	}
 
 	s := NewOwnedScope(context.Background(), nil)
-	normalLt := &testLifetime{session: "block-sess", tgid: 8888, birth: 9999}
+	normalLt := retainedTestLifetime{&testLifetime{session: "block-sess", tgid: 8888, birth: 9999}}
 	if err := s.BindLifetime(normalLt); err != nil {
 		t.Fatal(err)
 	}
 
-	// Swap lifetime pointer to blockingLt to exercise freeze validation
+	// Swap lifetime pointer to blockingLt to exercise stop validation outside lock
 	s.lifetime = blockingLt
 
 	bgDone := make(chan struct{})
 	go func() {
 		defer close(bgDone)
-		s.freezeSnapshot()
+		_ = s.Stop(context.Background())
 	}()
 
 	select {
@@ -881,7 +889,7 @@ func TestAuxiliaryValidateOutsideLockDoesNotStallOperations(t *testing.T) {
 }
 
 func TestAuxiliaryDeadlineErrorPersistence(t *testing.T) {
-	lifetime := &testLifetime{session: "deadline-sess", tgid: 1111, birth: 2222}
+	lifetime := retainedTestLifetime{&testLifetime{session: "deadline-sess", tgid: 1111, birth: 2222}}
 	s := NewOwnedScope(context.Background(), nil)
 	if err := s.BindLifetime(lifetime); err != nil {
 		t.Fatal(err)
@@ -944,6 +952,7 @@ func TestOwnedScope_FailureAccessor(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := NewOwnedScope(ctx, nil)
+	cleanupScopeRootTest(t, s)
 
 	if err := s.Failure(); err != nil {
 		t.Fatalf("expected nil initial failure, got: %v", err)
@@ -960,7 +969,7 @@ func TestOwnedScope_FailureAccessor(t *testing.T) {
 func TestKindLedger_PositiveAdmissionAndReconciliation(t *testing.T) {
 	parent := context.Background()
 	scope := NewOwnedScope(parent, nil)
-	lt := &testLifetime{session: "sess-1", tgid: 100, birth: 12345}
+	lt := retainedTestLifetime{&testLifetime{session: "sess-1", tgid: 100, birth: 12345}}
 	if err := scope.BindLifetime(lt); err != nil {
 		t.Fatalf("bind lifetime failed: %v", err)
 	}
@@ -994,8 +1003,8 @@ func TestKindLedger_PositiveAdmissionAndReconciliation(t *testing.T) {
 	if err := libpf.ReconcileKindLedger(obs.Counts); err != nil {
 		t.Fatalf("reconcile kind ledger failed: %v", err)
 	}
-	if obs.Outcome != libpf.SourceLocalNonfinal {
-		t.Fatalf("expected SourceLocalNonfinal, got %v", obs.Outcome)
+	if obs.Outcome != libpf.AuxiliaryFinal {
+		t.Fatalf("expected AuxiliaryFinal, got %v", obs.Outcome)
 	}
 	if obs.Binding.Source != libpf.AuxiliarySourcePeriodicMetrics || obs.Binding.Session != "sess-1" {
 		t.Fatalf("unexpected binding: %+v", obs.Binding)
@@ -1015,8 +1024,10 @@ func TestKindLedger_DuplicateTerminalRejection(t *testing.T) {
 	parent := context.Background()
 	var fatalErr error
 	scope := NewOwnedScope(parent, func(err error) { fatalErr = err })
-	lt := &testLifetime{session: "sess-1", tgid: 100, birth: 12345}
-	_ = scope.BindLifetime(lt)
+	lt := retainedTestLifetime{&testLifetime{session: "sess-1", tgid: 100, birth: 12345}}
+	if err := scope.BindLifetime(lt); err != nil {
+		t.Fatal(err)
+	}
 
 	op, err := scope.AdmitKind(libpf.AuxiliarySourceInterpreterMetrics)
 	if err != nil {
@@ -1292,7 +1303,8 @@ func TestKindLedger_RejectedAdmitDoesNotInventCounters(t *testing.T) {
 func TestKindLedger_ChangedIdentityFailsObservation(t *testing.T) {
 	parent := context.Background()
 	scope := NewOwnedScope(parent, nil)
-	lt := &testLifetime{session: "sess-1", tgid: 100, birth: 12345}
+	rawLt := &testLifetime{session: "sess-1", tgid: 100, birth: 12345}
+	lt := retainedTestLifetime{rawLt}
 	if err := scope.BindLifetime(lt); err != nil {
 		t.Fatal(err)
 	}
@@ -1303,7 +1315,7 @@ func TestKindLedger_ChangedIdentityFailsObservation(t *testing.T) {
 	if err := op.Complete(); err != nil {
 		t.Fatal(err)
 	}
-	lt.session = "sess-changed"
+	rawLt.session = "sess-changed"
 
 	stopCtx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
@@ -1327,7 +1339,7 @@ func TestKindLedger_ChangedIdentityFailsObservation(t *testing.T) {
 func TestKindLedger_SourceSeparation(t *testing.T) {
 	parent := context.Background()
 	scope := NewOwnedScope(parent, nil)
-	lt := &testLifetime{session: "sess-1", tgid: 100, birth: 12345}
+	lt := retainedTestLifetime{&testLifetime{session: "sess-1", tgid: 100, birth: 12345}}
 	if err := scope.BindLifetime(lt); err != nil {
 		t.Fatal(err)
 	}
@@ -1366,7 +1378,7 @@ func TestKindLedger_SourceSeparation(t *testing.T) {
 	if cleanup.Counts.Failed != 1 || cleanup.Counts.Completed != 0 || cleanup.Binding.Source != libpf.AuxiliarySourcePIDCleanup {
 		t.Fatalf("cleanup ledger mixed with metrics: %+v binding=%+v", cleanup.Counts, cleanup.Binding)
 	}
-	if metrics.Outcome != libpf.SourceLocalNonfinal || cleanup.Outcome != libpf.SourceLocalNonfinal {
+	if metrics.Outcome != libpf.AuxiliaryFinal || cleanup.Outcome != libpf.SourceLocalNonfinal {
 		t.Fatalf("outcomes metrics=%v cleanup=%v", metrics.Outcome, cleanup.Outcome)
 	}
 	idle, err := scope.KindObservation(libpf.AuxiliarySourceInterpreterMetrics)
@@ -1399,6 +1411,7 @@ func (q *queryCountingLifetime) Validate() error {
 func TestOwnedScopeMissingRetainerInitialZeroQueries(t *testing.T) {
 	lifetime := &queryCountingLifetime{}
 	s := NewOwnedScope(context.Background(), nil)
+	cleanupScopeRootTest(t, s)
 	err := s.BindLifetime(lifetime)
 	if err == nil {
 		t.Fatal("unretained lifetime unexpectedly admitted")
@@ -2123,6 +2136,7 @@ func TestOwnedScopeBindLifetimeRollbackJoinsReleaseError(t *testing.T) {
 	{
 		ctx := context.Background()
 		s := NewOwnedScope(ctx, nil)
+		cleanupScopeRootTest(t, s)
 		mock := &mockFailingReleaseRetainerLifetime{
 			releaseErr:  errSimulatedRelease,
 			validateErr: errSimulatedValidation,

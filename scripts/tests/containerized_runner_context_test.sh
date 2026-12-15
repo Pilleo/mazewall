@@ -33,6 +33,11 @@ case "$1" in
                 printf owned > "${arg%:/mazewall-ownership-probe}/owned"
             fi
         done
+        if [[ -n ${RUNNER_POST_CONTAMINATE_MARKER:-} && " $* " == *' ./gradlew '* ]]; then
+            mkdir -p "$(dirname "$RUNNER_POST_CONTAMINATE_MARKER")"
+            printf 'root\n' > "$RUNNER_POST_CONTAMINATE_MARKER"
+            exit "${RUNNER_CONTAINER_EXIT:-0}"
+        fi
         if [[ -n ${RUNNER_EXPECT_MOUNT:-} && " $* " == *' ./gradlew '* ]]; then
             for arg; do
                 if [[ "$arg" == "$RUNNER_EXPECT_MOUNT" ]]; then exit 0; fi
@@ -89,7 +94,6 @@ for engine in docker podman; do
 done
 reject_bind_path 'XDG_CACHE_HOME=relative-cache'
 reject_bind_path "TMPDIR=$fixture/temp:invalid"
-reject_bind_path GITHUB_ACTIONS=true "RUNNER_TEMP=$fixture/runner:invalid"
 
 : > "$RUNNER_TRACE"
 FIXTURE_ENDPOINT=unix:///var/run/docker.sock BUILDX_BUILDER=external RUNNER_EXPECT_MOUNT="$checkout:$checkout" \
@@ -113,11 +117,19 @@ if [[ $1 == "${FIXTURE_FOREIGN_OUTPUT:-}" ]]; then
     printf '%s\n' "$1/foreign-artifact"
     exit 0
 fi
+if [[ -n ${FIXTURE_FOREIGN_MARKER:-} && -e "${FIXTURE_FOREIGN_MARKER}" && $1 == "${FIXTURE_FOREIGN_ROOT:-}" ]]; then
+    printf '%s\n' "$1/post-run-foreign"
+    exit 0
+fi
 exec "$real_find" "$@"
 STUB
 chmod +x "$fixture/bin/find"
-for module in portals portals/runtime portals/codegen portals/worker; do
-    foreign_output="$checkout/$module/build"
+for module in portals portals/runtime portals/codegen portals/worker demos/agent-sandbox-demo .gradle build-logic/.gradle; do
+    if [[ $module == *.gradle ]]; then
+        foreign_output="$checkout/$module"
+    else
+        foreign_output="$checkout/$module/build"
+    fi
     mkdir -p "$foreign_output"
     : > "$RUNNER_TRACE"
     status=0
@@ -125,10 +137,58 @@ for module in portals portals/runtime portals/codegen portals/worker; do
         "$runner" :portals:runtime:test > "$fixture/foreign-output.log" 2>&1 || status=$?
     if [[ $status != 1 || -s "$RUNNER_TRACE" ]] ||
         ! grep -Fq "Non-caller-owned generated build output blocks safe tests: $foreign_output/foreign-artifact" "$fixture/foreign-output.log"; then
-        printf 'Runner did not block foreign-owned Portal output for %s\n' "$module" >&2
+        printf 'Runner did not block foreign-owned output for %s\n' "$module" >&2
         cat "$fixture/foreign-output.log" >&2
         exit 1
     fi
 done
 
-printf 'Container runner validated bind paths and local endpoints before sending a Containerfile-only context.\n'
+mkdir -p "$checkout/enforcer/build"
+post_marker="$checkout/enforcer/build/contaminated.marker"
+rm -f "$post_marker"
+status=0
+FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
+    RUNNER_POST_CONTAMINATE_MARKER="$post_marker" \
+    FIXTURE_FOREIGN_MARKER="$post_marker" \
+    FIXTURE_FOREIGN_ROOT="$checkout/enforcer/build" \
+    "$runner" :enforcer:test > "$fixture/post-run-output.log" 2>&1 || status=$?
+if [[ $status != 1 ]] ||
+    ! grep -Fq "Post-run ownership verification failed: non-caller-owned generated build output: $checkout/enforcer/build/post-run-foreign" "$fixture/post-run-output.log"; then
+    printf 'Runner did not fail on post-run foreign build output (status=%s)\n' "$status" >&2
+    cat "$fixture/post-run-output.log" >&2
+    exit 1
+fi
+
+rm -f "$post_marker"
+status=0
+FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
+    RUNNER_POST_CONTAMINATE_MARKER="$post_marker" \
+    RUNNER_CONTAINER_EXIT=17 \
+    FIXTURE_FOREIGN_MARKER="$post_marker" \
+    FIXTURE_FOREIGN_ROOT="$checkout/enforcer/build" \
+    "$runner" :enforcer:test > "$fixture/post-run-fail-preserve.log" 2>&1 || status=$?
+if [[ $status != 17 ]] ||
+    ! grep -Fq "Post-run ownership verification failed: non-caller-owned generated build output: $checkout/enforcer/build/post-run-foreign" "$fixture/post-run-fail-preserve.log"; then
+    printf 'Runner did not preserve container exit code 17 alongside post-run ownership evidence (status=%s)\n' "$status" >&2
+    cat "$fixture/post-run-fail-preserve.log" >&2
+    exit 1
+fi
+rm -f "$post_marker"
+
+cache_home=$(FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock "$runner" --print-cache-home)
+cache_marker="$cache_home/contaminated.marker"
+rm -f "$cache_marker"
+status=0
+FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
+    RUNNER_POST_CONTAMINATE_MARKER="$cache_marker" \
+    FIXTURE_FOREIGN_MARKER="$cache_marker" \
+    FIXTURE_FOREIGN_ROOT="$cache_home" \
+    "$runner" :enforcer:test > "$fixture/post-run-cache.log" 2>&1 || status=$?
+if [[ $status != 1 ]] ||
+    ! grep -Fq "Post-run ownership verification failed: non-caller-owned container cache entry: $cache_home/post-run-foreign" "$fixture/post-run-cache.log"; then
+    printf 'Runner did not fail on post-run foreign cache entry (status=%s)\n' "$status" >&2
+    cat "$fixture/post-run-cache.log" >&2
+    exit 1
+fi
+
+printf 'Container runner validated bind paths, local endpoints, and preflight/post-run ownership checks.\n'

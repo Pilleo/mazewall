@@ -25,7 +25,7 @@ excluded_paths=(
     "enforcer/src/test/kotlin/example/Test.kt"
     ".worktrees/duplicate/enforcer/src/main/kotlin/example/Duplicate.kt"
     "demos/sample/src/main/kotlin/example/Demo.kt"
-    "buildSrc/src/main/java/example/BuildLogic.java"
+    "build-logic/src/main/java/example/BuildLogic.java"
     "tools/orchestrator/src/main/kotlin/example/Orchestrator.kt"
 )
 for path in "${excluded_paths[@]}"; do
@@ -99,7 +99,7 @@ rg -q '<directory>\$\{project\.basedir\}/target</directory>' "$pom" || fail "gen
 for scope in "${scopes[@]}"; do
     rg -q "^\./$scope/src/main/" "$sources" || fail "$scope production sources were not analyzed"
 done
-if rg -q '/src/test/|^\./\.worktrees/|^\./demos/|^\./buildSrc/|^\./tools/orchestrator/' "$sources"; then
+if rg -q '/src/test/|^\./\.worktrees/|^\./demos/|^\./build-logic/|^\./tools/orchestrator/' "$sources"; then
     fail "excluded sources reached RefactorFirst"
 fi
 if find "$TMPDIR" -mindepth 1 -print -quit | grep -q .; then

@@ -145,4 +145,38 @@ class ProfilerDaemonManagerTest {
             manager.stop()
         }
     }
+
+    @Test
+    fun `stop retires socket endpoint before shutting down daemon process and skips duplicate deletion`() {
+        val events = mutableListOf<String>()
+        val mockEngine = MockNativeEngine()
+        val process = object : MockProcess(8888L, io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL + "\n") {
+            override fun destroyForcibly(): Process {
+                events.add("destroyForcibly")
+                return super.destroyForcibly()
+            }
+        }
+        val mockLauncher = object : MockProcessLauncher(process) {
+            override fun deleteIfExists(path: Path): Boolean {
+                events.add("delete:${path.fileName}")
+                return true
+            }
+        }
+        val baseSocket = MockSocketManager()
+        val mockSocket = object : SocketManager by baseSocket {
+            override fun connect(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                events.add("connect")
+                return baseSocket.connect(socketPath)
+            }
+        }
+
+        val manager = ProfilerDaemonManager(mockEngine, mockSocket, mockLauncher)
+        manager.getOrSpawnSharedDaemon()
+        manager.stop()
+
+        assertEquals(
+            listOf("connect", "delete:profiler.sock", "delete:mock-dir", "destroyForcibly"),
+            events,
+        )
+    }
 }

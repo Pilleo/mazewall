@@ -6,9 +6,12 @@ services:
             dockerfile: infra/dev/Containerfile
         volumes:
             - ../..:/workspace
-            - ${MAZEWALL_CONTAINER_CACHE_DIR:?Set a caller-owned container cache directory}:/container-gradle-home
+            - ${MAZEWALL_CONTAINER_CACHE_DIR:-${HOME}/.cache/mazewall/compose-gradle}:/container-gradle-home
         userns_mode: keep-id
-        user: "${MAZEWALL_UID:?Set MAZEWALL_UID to id -u}:${MAZEWALL_GID:?Set MAZEWALL_GID to id -g}"
+        user: "${MAZEWALL_UID:-1000}:${MAZEWALL_GID:-1000}"
+        cap_add:
+            - SYS_ADMIN
+            - SYS_PTRACE
         environment:
             - GRADLE_USER_HOME=/container-gradle-home
             - HOME=/tmp

@@ -11,6 +11,7 @@ import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
@@ -93,7 +94,7 @@ internal class ProfilerDaemonManager(
             val resources = ownedResources ?: return
             require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
             resources.use {
-                if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess)
+                if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess, resources.endpoint)
             }
             sharedDaemonContext = null
             ownedResources = null
@@ -145,6 +146,7 @@ internal class ProfilerDaemonManager(
         val lifetime = ProfilerDaemonLifetime()
         startup.registerShutdownHook {
             check(lifetime.awaitSessions(Duration.ofSeconds(SESSION_SHUTDOWN_GRACE_SECONDS))) { "Profiler sessions did not retire before daemon shutdown deadline" }
+            startup.endpoint.close()
         }
         startup.awaitReady(LATCH_TIMEOUT_SECONDS)
         val context = DaemonContext(socketPath, socketDir, daemonProcess, startup.shutdownHook, lifetime)
@@ -156,11 +158,16 @@ internal class ProfilerDaemonManager(
     private fun triggerDaemonShutdown(
         socketPath: String,
         process: Process,
+        endpoint: PrivateUnixEndpoint,
     ) {
         try {
             val fd = socketManager.connect(socketPath)
             try {
-                ProfilerNativeCommandWriter.writeByte(engine.memory, fd, SHUTDOWN_COMMAND_BYTE)
+                try {
+                    endpoint.close()
+                } finally {
+                    ProfilerNativeCommandWriter.writeByte(engine.memory, fd, SHUTDOWN_COMMAND_BYTE)
+                }
             } finally {
                 socketManager.close(fd)
             }

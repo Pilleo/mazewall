@@ -235,7 +235,7 @@ class PolicyBuilderContractTest {
             }
         assertTrue(defaultFailure.message.orEmpty().contains("Process-wide supervised"))
         assertTrue(explicitFailure.message.orEmpty().contains("Process-wide supervised"))
-        assertEquals(childrenBefore, childPids())
+        assertEquals(emptySet<Long>(), childPids() - childrenBefore)
     }
 
     private fun childPids(): Set<Long> {

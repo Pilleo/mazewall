@@ -56,7 +56,8 @@ internal class SupervisorReplyInterpreter(
     }
 
     /** Nonterminal exec injection/rewrite precedes the reactor's terminal reply lease. */
-    context(arena: NativeArena) fun prepareSecureExec(
+    context(arena: NativeArena)
+    fun prepareSecureExec(
         effect: SupervisorReplyEffect.SecureExecAndReply,
         context: SupervisorReplyContext,
         deadline: Deadline,
@@ -70,7 +71,8 @@ internal class SupervisorReplyInterpreter(
         // negative rewrite request preserves protocol framing and fails closed.
         val exchange = rewrite.begin(effect.request, -1, 0, deadline)
         return object : NotificationWork {
-            context(arena: NativeArena) override fun poll(): NotificationProgress {
+            context(arena: NativeArena)
+            override fun poll(): NotificationProgress {
                 exchange.poll() ?: return NotificationProgress.Await
                 return NotificationProgress.Ready({
                     UserNotifReply.encodeError(context.response, context.id, errno)
@@ -80,7 +82,8 @@ internal class SupervisorReplyInterpreter(
         }
     }
 
-    context(arena: NativeArena) fun execute(
+    context(arena: NativeArena)
+    fun execute(
         effect: SupervisorReplyEffect,
         context: SupervisorReplyContext,
     ): ReplyExecutionResult =
@@ -107,7 +110,8 @@ internal class SupervisorReplyInterpreter(
             ReplyExecutionResult.ReplyFailed.unconfirmed(expectedReplyFailure)
         }
 
-    context(arena: NativeArena) private fun acceptedReply(
+    context(arena: NativeArena)
+    private fun acceptedReply(
         effect: SupervisorReplyEffect.AcceptedSocket,
         context: SupervisorReplyContext,
     ): ReplyExecutionResult =
@@ -123,7 +127,8 @@ internal class SupervisorReplyInterpreter(
             }
         }
 
-    context(arena: NativeArena) private fun injectReply(
+    context(arena: NativeArena)
+    private fun injectReply(
         context: SupervisorReplyContext,
         descriptor: SupervisorOwnedFd,
         flags: NewFdFlags,
@@ -165,7 +170,8 @@ internal class SupervisorReplyInterpreter(
             is UserNotifReplyResult.Failed -> ReplyExecutionResult.ReplyFailed(IllegalStateException("Supervisor kernel reply failed with errno=${result.errno}"), result)
         }
 
-    context(arena: NativeArena) private fun inject(
+    context(arena: NativeArena)
+    private fun inject(
         id: Long,
         descriptor: SupervisorOwnedFd,
         flags: NewFdFlags,
@@ -189,7 +195,8 @@ internal class SupervisorReplyInterpreter(
         return FdInjectionResult.Failed(NativeConstants.EINTR)
     }
 
-    context(arena: NativeArena) private fun secureExec(
+    context(arena: NativeArena)
+    private fun secureExec(
         effect: SupervisorReplyEffect.SecureExecAndReply,
         context: SupervisorReplyContext,
     ): ReplyExecutionResult =
@@ -198,7 +205,8 @@ internal class SupervisorReplyInterpreter(
             is SupervisorDescriptorResult.Opened -> target.descriptor.use { abortExec(effect.request, context, NativeConstants.EPERM) }
         }
 
-    context(arena: NativeArena) private fun abortExec(
+    context(arena: NativeArena)
+    private fun abortExec(
         request: SecureExecRequest,
         context: SupervisorReplyContext,
         errno: Int,
