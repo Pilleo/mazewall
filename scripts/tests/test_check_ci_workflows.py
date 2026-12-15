@@ -9,7 +9,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "check_ci_workflows.py"
+import yaml
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+SCRIPT = SCRIPTS_DIR / "check_ci_workflows.py"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import ci_required_gate  # noqa: E402
 
 
 class CheckCiWorkflowsTest(unittest.TestCase):
@@ -79,6 +86,16 @@ class CheckCiWorkflowsTest(unittest.TestCase):
             )
             result = self.run_checker(str(workflow))
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_required_gate_lanes_match_ci_workflow(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        jobs = doc["jobs"]
+        gate = jobs["build-test-publish"]
+        expected_lanes = [lane.value for lane in ci_required_gate.Lane]
+        self.assertEqual(gate["name"], "Build, Test, Security Scan & Publish")
+        self.assertEqual(gate["needs"], expected_lanes)
+        for lane_id in expected_lanes:
+            self.assertIn(lane_id, jobs)
 
 
 if __name__ == "__main__":

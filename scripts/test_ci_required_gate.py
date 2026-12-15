@@ -15,6 +15,9 @@ from typing import Final
 
 LANES: Final = (
     "core-quality",
+    "integrations-and-consumers",
+    "native-and-agentless",
+    "baseline-kernel",
     "confined-helper-kernel",
     "mutation-tests",
     "security-check",

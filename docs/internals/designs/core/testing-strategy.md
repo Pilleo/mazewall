@@ -170,13 +170,13 @@ override that limit; retain actual tests and report cold costs instead of claimi
 a warm-cache speedup. PR-ref caches cannot seed the trusted default branch.
 
 CI computes `scripts/ci_cache_key.sh` once immediately after checkout in
-`core-quality`. Container Gradle restore/save keys share that immutable job
+`baseline-kernel`. Container Gradle restore/save keys share that immutable job
 output, retaining their OS prefixes, SHA suffixes and dedicated cache layout.
 Large archives are saved by successful default-branch pushes after checking
 cache and workspace ownership. Host caching uses the Gradle action defaults.
 
-Core searches its container cache for the matching build identity, then for a
-prior Core container-Gradle archive using the dedicated container Gradle home.
+`baseline-kernel` searches its container cache for the matching build identity, then for a
+prior `baseline-kernel` container-Gradle archive using the dedicated container Gradle home.
 
 Core PR reruns additionally restore and save only the selected container Gradle
 local task-output subtree, `caches/build-cache-1`, after Podman selects the
@@ -221,13 +221,14 @@ Contained readable regular-file aliases are supported; external, dangling, cycli
 special, unreadable or missing inputs and Git/hash errors fail without publishing
 a digest. Computation assumes an immutable checkout, not race-proof containment.
 
-The `core-quality`, `confined-helper-kernel`, `mutation-tests`, and `security-check`
+The `core-quality`, `integrations-and-consumers`, `native-and-agentless`,
+`baseline-kernel`, `confined-helper-kernel`, `mutation-tests`, and `security-check`
 jobs run independently on `ubuntu-26.04` runners and join into `build-test-publish`.
 The typed evaluator in `scripts/ci_required_gate.py` receives the complete Actions
 `needs` object over `CI_NEEDS`, requires every lane to report `success`, and fails
 closed on any missing, skipped, failed, cancelled, or unexpected job. Validate
-workflow YAML and the required-gate matrix locally with `python3 scripts/check_ci_workflows.py`
-and `python3 scripts/test_ci_required_gate.py`.
+workflow YAML and the required-gate matrix locally with `python3 scripts/check_ci_workflows.py`,
+`python3 scripts/tests/test_check_ci_workflows.py`, and `python3 scripts/test_ci_required_gate.py`.
 
 Shared test fixtures and mock runtimes live in dedicated subprojects
 (`:test-support:containers`, `:test-support:shared`, `:test-support:native-fixtures`,
@@ -236,12 +237,13 @@ Shared test fixtures and mock runtimes live in dedicated subprojects
 profiler or Portal runtime classpaths.
 
 The `core-quality` lane runs host unit and reproducibility checks (`:unitCheck`
-and `:verifyGradleReproducibility`), `./gradlew -p build-logic check`, Spring
-integration checks, native C++ CTest suites (`profiler/native`), Go unit tests
-(`make unit` in `profiler/hotspot-agentless`), demo checks (including
-`:demos:vulnerable-web-app:unitCheck`), packaged JDK 25
-`consumerCheck` / quickstart verification, and the containerized `BASELINE`
-privileged kernel gate. The live web demonstration and the CET exploit demo class
+and `:verifyGradleReproducibility`). `integrations-and-consumers` runs
+`./gradlew -p build-logic check`, Spring integration checks, demo checks
+(including `:demos:vulnerable-web-app:unitCheck`), and packaged JDK 25
+`consumerCheck` verification. `native-and-agentless` runs native C++ CTest suites
+(`profiler/native`) and Go unit and vulnerability gates (`make unit vuln` in
+`profiler/hotspot-agentless`). `baseline-kernel` runs the containerized `BASELINE`
+privileged kernel gate and assemble checks. The live web demonstration and the CET exploit demo class
 sit outside the required task graph, while Enforcer's defensive CET integration
 tests continue to exercise runtime status and policy decisions.
 
@@ -326,9 +328,9 @@ collection. The workflow-policy regression rejects removal of failure-time uploa
 
 The required check `Build, Test, Security Scan & Publish` is the
 `build-test-publish` join with
-`needs: [core-quality, confined-helper-kernel, mutation-tests, security-check]`
-and `if: always()`. It evaluates the needs object and forwards the Core
-container cache identity. Automatic Lockdown snapshots publish after this
+`needs: [core-quality, integrations-and-consumers, native-and-agentless, baseline-kernel, confined-helper-kernel, mutation-tests, security-check]`
+and `if: always()`. It evaluates the needs object cleanly across all seven required lanes.
+Automatic Lockdown snapshots publish after this
 required check succeeds on the default-branch push and the packaged Lockdown
 consumer check passes. Preview tags use the same required check and separate
 staged and remote consumer checks. Only the publication jobs can write packages.

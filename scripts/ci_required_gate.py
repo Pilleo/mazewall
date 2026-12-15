@@ -14,6 +14,9 @@ from typing import assert_never
 
 class Lane(Enum):
     CORE = "core-quality"
+    INTEGRATIONS_CONSUMERS = "integrations-and-consumers"
+    NATIVE_AGENTLESS = "native-and-agentless"
+    BASELINE_KERNEL = "baseline-kernel"
     CONFINED_HELPER = "confined-helper-kernel"
     MUTATION = "mutation-tests"
     SECURITY = "security-check"
