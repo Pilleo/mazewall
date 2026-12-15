@@ -2,7 +2,7 @@
 kotlin = "2.4.21"
 kotlinxSerializationJSON = "1.13.0"
 kotlinxCoroutines = "1.11.0"
-detekt = "2.0.0-alpha.3"
+detekt = "2.0.0-alpha.7"
 ktlint = "15.0.1"
 pitest = "1.19.0"
 pitestJunit5Plugin = "1.2.3"
