@@ -240,28 +240,39 @@ jobs:
             - name: Checkout Code
               uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
+                  fetch-depth: 0
                   persist-credentials: false
             - name: Validate Confined Helper Controls
               run: python3 scripts/test_confined_helper_ci.py
+            - name: Detect Confined Helper Changes
+              id: targets
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: python3 scripts/ci_confined_targets.py
             - name: Identify Confined Runner Image
               id: confined_image_key
+              if: steps.targets.outputs.run == 'true'
               run: |
                   set -euo pipefail
                   printf '%s\n' "CONFINED_IMAGE_CACHE=$RUNNER_TEMP/mazewall-confined-image" "CONFINED_GRADLE_HOME=$RUNNER_TEMP/mazewall-confined-gradle" >> "$GITHUB_ENV"
                   printf 'hash=%s\n' "$(bash scripts/confined_ci_image.sh key "$CONFINED_BASE_IMAGE")" >> "$GITHUB_OUTPUT"
             - name: Restore Confined Runner Image
               id: confined_image_cache
+              if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
                   key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
             - name: Load or Build Confined Runner Image
               id: confined_image
+              if: steps.targets.outputs.run == 'true'
               run: |
                   set -euo pipefail
                   printf 'id=%s\n' "$(bash scripts/confined_ci_image.sh prepare "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE")" >> "$GITHUB_OUTPUT"
             - name: Identify Confined Gradle Inputs
               id: confined_gradle_key
+              if: steps.targets.outputs.run == 'true'
               env:
                   WRAPPER_INPUTS: ${{ hashFiles('gradle/wrapper/*') }}
                   DEPENDENCY_INPUTS: ${{ hashFiles('gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
@@ -276,6 +287,7 @@ jobs:
                   printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
             - name: Restore Confined Gradle Dependencies
               id: confined_gradle_dependencies
+              if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: |
@@ -287,6 +299,7 @@ jobs:
                       confined-dependencies-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-
             - name: Restore Confined Gradle Task Outputs
               id: confined_gradle_outputs
+              if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
@@ -295,6 +308,7 @@ jobs:
                       confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
             - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
+              if: steps.targets.outputs.run == 'true'
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
                   MAZEWALL_CONFINED_GRADLE_PROFILE: "1"
@@ -330,7 +344,7 @@ jobs:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
                   key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Upload Confined Helper Evidence
-              if: always()
+              if: always() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
                   name: confined-helper-kernel-evidence
@@ -456,6 +470,7 @@ jobs:
                   python3 scripts/test_ci_required_gate.py
                   python3 scripts/tests/test_check_ci_workflows.py
                   python3 scripts/tests/test_ci_mutation_targets.py
+                  python3 scripts/tests/test_ci_confined_targets.py
                   bash scripts/tests/git_hook_environment_test.sh
                   bash scripts/tests/containerized_runner_context_test.sh
 
