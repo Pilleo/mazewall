@@ -105,7 +105,7 @@ internal object ProcessFilterInstaller {
         native: NativeEngine? = null,
         cmdlineTokens: List<String>? = null,
     ): InstalledProcessFilter =
-        synchronized(ContainmentStateRegistry.processInstallationLock) {
+        ContainmentStateRegistry.withProcessWriteLock {
             validateInstallPreconditions(policy, cmdlineTokens)
             try {
                 executeProcessInstall(policy, native)

@@ -274,7 +274,9 @@ internal enum class LandlockIpcScope(
     val kernelMask: Long,
 ) {
     NONE(0L),
+    ABSTRACT_UNIX_SOCKET(1L shl 0), // LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
     SIGNALS(1L shl 1), // LANDLOCK_SCOPE_SIGNAL
+    SIGNALS_AND_ABSTRACT_UNIX((1L shl 0) or (1L shl 1)),
 }
 
 internal class LandlockSession(
@@ -285,10 +287,14 @@ internal class LandlockSession(
     private val native: NativeEngine = LinuxNative.snapshot(),
     private val capabilities: KernelFeatureSnapshot = Platform.featureSnapshot,
     private val ipcScope: LandlockIpcScope = LandlockIpcScope.NONE,
+    private val allowThreadLocalIpcScope: Boolean = false,
 ) {
     init {
-        require(ipcScope == LandlockIpcScope.NONE || (processWide && fallback == Platform.FallbackBehavior.FAIL)) {
-            "Landlock IPC scoping requires process-wide application without fallback"
+        require(
+            ipcScope == LandlockIpcScope.NONE ||
+                (fallback == Platform.FallbackBehavior.FAIL && (processWide || allowThreadLocalIpcScope)),
+        ) {
+            "Landlock IPC scoping requires failure-closed fallback and process-wide or explicit thread-local application"
         }
     }
 

@@ -330,6 +330,37 @@ public final class io/mazewall/enforcer/api/Mazewall {
 	public static final fun currentInvocationEvidence ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
 }
 
+public abstract interface annotation class io/mazewall/enforcer/api/MazewallExperimental : java/lang/annotation/Annotation {
+}
+
+public final class io/mazewall/enforcer/api/MazewallProcess {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/MazewallProcess;
+	public static final fun builder (Ljava/nio/file/Path;Ljava/util/List;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public static final fun builder (Ljava/nio/file/Path;[Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public static final fun start (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/enforcer/api/SandboxedProcess;
+}
+
+public final class io/mazewall/enforcer/api/MazewallProcess$Builder {
+	public final fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun buildSpec ()Lio/mazewall/enforcer/api/ProcessSandboxSpec;
+	public final fun degradedPolicy (Lio/mazewall/enforcer/api/ProcessDegradedPolicy;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun inheritIO ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun passThroughEnv ([Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun redirectError (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun redirectInput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun redirectOutput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun start ()Lio/mazewall/enforcer/api/SandboxedProcess;
+	public final fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+}
+
 public final class io/mazewall/enforcer/api/OperationAdapter : java/lang/Enum {
 	public static final field CALLABLE Lio/mazewall/enforcer/api/OperationAdapter;
 	public static final field KOOG_TOOL Lio/mazewall/enforcer/api/OperationAdapter;
@@ -561,6 +592,22 @@ public abstract interface class io/mazewall/enforcer/api/PolicyState$Compiled : 
 public abstract interface class io/mazewall/enforcer/api/PolicyState$Uncompiled : io/mazewall/enforcer/api/PolicyState {
 }
 
+public final class io/mazewall/enforcer/api/ProcAccess : java/lang/Enum {
+	public static final field BASIC_SYSINFO Lio/mazewall/enforcer/api/ProcAccess;
+	public static final field NONE Lio/mazewall/enforcer/api/ProcAccess;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcAccess;
+	public static fun values ()[Lio/mazewall/enforcer/api/ProcAccess;
+}
+
+public final class io/mazewall/enforcer/api/ProcessDegradedPolicy : java/lang/Enum {
+	public static final field BEST_EFFORT_LINUX Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+	public static final field STRICT Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+	public static fun values ()[Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+}
+
 public final class io/mazewall/enforcer/api/ProcessLockdown {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/ProcessLockdown;
 	public static final fun install (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessLockdown$Installation;
@@ -579,6 +626,44 @@ public final class io/mazewall/enforcer/api/ProcessLockdown$Preset : java/lang/E
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
 	public static fun values ()[Lio/mazewall/enforcer/api/ProcessLockdown$Preset;
+}
+
+public abstract interface class io/mazewall/enforcer/api/ProcessNetworkPolicy {
+	public static final field Companion Lio/mazewall/enforcer/api/ProcessNetworkPolicy$Companion;
+	public static fun allowTcpConnect (Ljava/util/Set;)Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public static fun denyAll ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public static fun unrestricted ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+}
+
+public final class io/mazewall/enforcer/api/ProcessNetworkPolicy$AllowTcpConnect : io/mazewall/enforcer/api/ProcessNetworkPolicy {
+	public fun <init> (Ljava/util/Set;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/Set;)Lio/mazewall/enforcer/api/ProcessNetworkPolicy$AllowTcpConnect;
+	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/ProcessNetworkPolicy$AllowTcpConnect;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/enforcer/api/ProcessNetworkPolicy$AllowTcpConnect;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPorts ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ProcessNetworkPolicy$Companion {
+	public final fun allowTcpConnect (Ljava/util/Set;)Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public final fun denyAll ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public final fun unrestricted ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+}
+
+public final class io/mazewall/enforcer/api/ProcessNetworkPolicy$DenyAll : io/mazewall/enforcer/api/ProcessNetworkPolicy {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/ProcessNetworkPolicy$DenyAll;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ProcessNetworkPolicy$Unrestricted : io/mazewall/enforcer/api/ProcessNetworkPolicy {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/ProcessNetworkPolicy$Unrestricted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/mazewall/enforcer/api/ProcessPolicies {
@@ -620,6 +705,26 @@ public final class io/mazewall/enforcer/api/ProcessPolicyBuilder$Companion {
 	public final fun denyList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 }
 
+public final class io/mazewall/enforcer/api/ProcessSandboxSpec {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCommand ()Ljava/util/List;
+	public final fun getDegradedPolicy ()Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+	public final fun getEnvironment ()Ljava/util/Map;
+	public final fun getExtraExecutables ()Ljava/util/Set;
+	public final fun getIncludeSystemLibraries ()Z
+	public final fun getNetworkPolicy ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public final fun getProcAccess ()Lio/mazewall/enforcer/api/ProcAccess;
+	public final fun getReadOnlyPaths ()Ljava/util/Set;
+	public final fun getReadWritePaths ()Ljava/util/Set;
+	public final fun getRedirectErrorStream ()Z
+	public final fun getStderrRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getStdinRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getStdoutRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getWorkingDir ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/enforcer/api/ReviewedOperationArtifact {
 	public static final field Companion Lio/mazewall/enforcer/api/ReviewedOperationArtifact$Companion;
 	public final fun getBinding ()Lio/mazewall/enforcer/api/OperationBinding;
@@ -653,6 +758,12 @@ public final class io/mazewall/enforcer/api/SandboxDispatcher : java/lang/AutoCl
 public final class io/mazewall/enforcer/api/SandboxDispatcherCoroutinesKt {
 	public static final fun asDispatcher (Lio/mazewall/enforcer/api/Policy;)Lkotlinx/coroutines/CoroutineDispatcher;
 	public static final fun executeSuspend (Lio/mazewall/enforcer/api/SandboxDispatcher;Lio/mazewall/enforcer/api/Policy;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract class io/mazewall/enforcer/api/SandboxedProcess : java/lang/Process {
+	public abstract fun onExit ()Ljava/util/concurrent/CompletableFuture;
+	public abstract fun runAndWait (Ljava/time/Duration;)I
+	public abstract fun waitFor (JLjava/util/concurrent/TimeUnit;)Z
 }
 
 public final class io/mazewall/enforcer/api/SbobParser {

@@ -1,0 +1,254 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.seccomp
+
+import io.mazewall.enforcer.api.ProcessDegradedPolicy
+import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfSimulator
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
+
+internal class SubprocessSeccompComposerTest {
+    private val parentTgid = 12345
+    private val parentPgid = 54321
+
+    private companion object {
+        @JvmStatic
+        fun arches(): Stream<Arch> = Stream.of(Arch.AMD64, Arch.AARCH64)
+    }
+
+    private fun eperm(): Int = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
+
+    private fun enosys(): Int = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS
+
+    private fun simulate(
+        instructions: List<BpfInstruction>,
+        arch: Arch,
+        syscall: Syscall,
+        vararg args: Long,
+    ): Int? {
+        val nr = syscall.numberFor(arch)
+        if (nr < 0) return null
+        val fullArgs = LongArray(6) { idx -> args.getOrElse(idx) { 0L } }
+        return BpfSimulator.simulate(instructions, nr, arch.audit, fullArgs)
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `rejects wrong arch and x32 ABI and blocks clone3 and namespace clones`(arch: Arch) {
+        val insns =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    landlockAbi = 6,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                ).instructions
+
+        val wrongArch = if (arch == Arch.AMD64) Arch.AARCH64 else Arch.AMD64
+        assertEquals(
+            NativeConstants.SECCOMP_RET_KILL_PROCESS,
+            BpfSimulator.simulate(insns, Syscall.GETPID.numberFor(arch), wrongArch.audit),
+        )
+        if (arch == Arch.AMD64) {
+            assertEquals(
+                NativeConstants.SECCOMP_RET_KILL_PROCESS,
+                BpfSimulator.simulate(insns, 0x40000000 or 1, arch.audit),
+            )
+            assertEquals(
+                NativeConstants.SECCOMP_RET_KILL_PROCESS,
+                BpfSimulator.simulate(insns, 512, arch.audit),
+            )
+        }
+
+        assertEquals(enosys(), simulate(insns, arch, Syscall.CLONE3, 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x10000000L)) // CLONE_NEWUSER
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x40000000L)) // CLONE_NEWNET
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x20000000L)) // CLONE_NEWPID
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x00020000L)) // CLONE_NEWNS
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            simulate(insns, arch, Syscall.CLONE, 0x00004111L), // CLONE_VM | CLONE_VFORK | SIGCHLD
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            simulate(insns, arch, Syscall.CLONE, 0x00010000L), // CLONE_THREAD
+        )
+        assertEquals(eperm(), simulate(insns, arch, Syscall.UNSHARE, 0x10000000L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETNS, 3L, 0L))
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `blocks fileless execution, same-UID memory inspection, and high-risk kernel surface while allowing close_range`(arch: Arch) {
+        val insns =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    landlockAbi = 6,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                ).instructions
+
+        assertEquals(eperm(), simulate(insns, arch, Syscall.MEMFD_CREATE))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.MEMFD_SECRET))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.EXECVEAT, 3L, 0L, 0L, 0L, NativeConstants.AT_EMPTY_PATH.toLong()))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.EXECVEAT, -100L, 0L, 0L, 0L, 0L))
+
+        val unconditionalDenials =
+            listOf(
+                Syscall.PTRACE,
+                Syscall.PROCESS_VM_READV,
+                Syscall.PROCESS_VM_WRITEV,
+                Syscall.PIDFD_OPEN,
+                Syscall.PIDFD_GETFD,
+                Syscall.KCMP,
+                Syscall.PROCESS_MADVISE,
+                Syscall.PROCESS_MRELEASE,
+                Syscall.MOVE_PAGES,
+                Syscall.MIGRATE_PAGES,
+                Syscall.GET_MEMPOLICY,
+                Syscall.SHMGET,
+                Syscall.SHMAT,
+                Syscall.SHMCTL,
+                Syscall.PIDFD_SEND_SIGNAL,
+                Syscall.TKILL,
+                Syscall.RT_SIGQUEUEINFO,
+                Syscall.RT_TGSIGQUEUEINFO,
+                Syscall.SETSID,
+                Syscall.IOPRIO_SET,
+                Syscall.IO_URING_SETUP,
+                Syscall.IO_URING_ENTER,
+                Syscall.IO_URING_REGISTER,
+                Syscall.BPF,
+                Syscall.PERF_EVENT_OPEN,
+                Syscall.USERFAULTFD,
+                Syscall.KEYCTL,
+                Syscall.ADD_KEY,
+                Syscall.REQUEST_KEY,
+                Syscall.MOUNT,
+                Syscall.UMOUNT2,
+                Syscall.MOVE_MOUNT,
+                Syscall.FSOPEN,
+                Syscall.OPEN_TREE,
+                Syscall.PIVOT_ROOT,
+                Syscall.CHROOT,
+            )
+        for (syscall in unconditionalDenials) {
+            if (syscall.numberFor(arch) >= 0) {
+                assertEquals(eperm(), simulate(insns, arch, syscall), "Expected EPERM for $syscall on $arch")
+            }
+        }
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(insns, NativeConstants.SYS_CLOSE_RANGE.toInt(), arch.audit),
+        )
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `blocks parent signaling including 64-bit upper-word bypass, PGID re-entry, and resource DoS`(arch: Arch) {
+        val insns =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    landlockAbi = 6,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                ).instructions
+
+        // kill
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, parentTgid.toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (1L shl 32) or parentTgid.toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, -1L, 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (-parentPgid).toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (1L shl 32) or ((-parentPgid).toLong() and 0xFFFFFFFFL), 9L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.KILL, 77777L, 15L))
+
+        // tgkill
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, parentTgid.toLong(), 1L, 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, (1L shl 32) or parentTgid.toLong(), 1L, 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, 0L, 1L, 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, 0x80000000L, 1L, 9L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.TGKILL, 77777L, 77777L, 9L))
+
+        // setpgid
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SETPGID, 0L, 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETPGID, 0L, parentPgid.toLong()))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETPGID, 77777L, 0L))
+
+        // resource & scheduler DoS
+        val selfOnly = listOf(Syscall.PRLIMIT64, Syscall.SCHED_SETAFFINITY, Syscall.SCHED_SETSCHEDULER, Syscall.SCHED_SETPARAM, Syscall.SCHED_SETATTR)
+        for (syscall in selfOnly) {
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, syscall, 0L))
+            assertEquals(eperm(), simulate(insns, arch, syscall, parentTgid.toLong()))
+            assertEquals(eperm(), simulate(insns, arch, syscall, 1L shl 32 or parentTgid.toLong()))
+        }
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SETPRIORITY, 0L, 0L, 10L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETPRIORITY, 0L, parentTgid.toLong(), 10L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETPRIORITY, 1L, 0L, 10L))
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `enforces socket family, type, and protocol across network policies and Landlock ABIs`(arch: Arch) {
+        val denyAbi5 =
+            SubprocessSeccompComposer
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.DenyAll, landlockAbi = 5, ProcessDegradedPolicy.STRICT)
+                .instructions
+        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(denyAbi5, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
+        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKETPAIR, NativeConstants.AF_INET.toLong(), 1L, 0L))
+
+        val denyAbi6 =
+            SubprocessSeccompComposer
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.DenyAll, landlockAbi = 6, ProcessDegradedPolicy.STRICT)
+                .instructions
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(denyAbi6, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+
+        val tcpStrictAbi5 =
+            SubprocessSeccompComposer
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), landlockAbi = 5, ProcessDegradedPolicy.STRICT)
+                .instructions
+        val streamWithFlags = (NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC or NativeConstants.SOCK_NONBLOCK).toLong()
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), streamWithFlags, 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET6.toLong(), streamWithFlags, NativeConstants.IPPROTO_TCP.toLong()))
+        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
+        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
+        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 132L)) // IPPROTO_SCTP
+        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_NETLINK.toLong(), NativeConstants.SOCK_RAW.toLong(), 0L))
+
+        val tcpBestEffortAbi5 =
+            SubprocessSeccompComposer
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), landlockAbi = 5, ProcessDegradedPolicy.BEST_EFFORT_LINUX)
+                .instructions
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpBestEffortAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
+
+        val unrestricted =
+            SubprocessSeccompComposer
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.Unrestricted, landlockAbi = 6, ProcessDegradedPolicy.STRICT)
+                .instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            simulate(unrestricted, arch, Syscall.SOCKET, NativeConstants.AF_NETLINK.toLong(), (NativeConstants.SOCK_RAW or NativeConstants.SOCK_CLOEXEC).toLong(), 0L),
+        )
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(unrestricted, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
+        assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), (NativeConstants.SOCK_RAW or NativeConstants.SOCK_CLOEXEC).toLong(), 0L))
+        assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, NativeConstants.AF_INET6.toLong(), NativeConstants.SOCK_RAW.toLong(), 0L))
+        assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, 17L, NativeConstants.SOCK_RAW.toLong(), 0L)) // AF_PACKET
+        assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, 40L, NativeConstants.SOCK_STREAM.toLong(), 0L)) // AF_VSOCK
+    }
+}

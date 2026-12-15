@@ -1,0 +1,324 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall
+
+import io.mazewall.enforcer.api.BaseIntegrationTest
+import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import io.mazewall.enforcer.api.MazewallProcess
+import io.mazewall.enforcer.api.ProcAccess
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.PrctlCommand
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordedEvent
+import jdk.jfr.consumer.RecordingFile
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.lang.ProcessBuilder.Redirect
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+@EnabledIfLinuxAndSupported
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
+    private lateinit var probeBinary: Path
+    private lateinit var probeDir: Path
+
+    @BeforeAll
+    fun compileProbe() {
+        probeDir = Files.createTempDirectory("mazewall-lifecycle-probe")
+        probeBinary = probeDir.resolve("probe")
+        val sourceFile = probeDir.resolve("subprocess_security_probe.c")
+        val resourceStream =
+            requireNotNull(this::class.java.getResourceAsStream("/subprocess_security_probe.c")) {
+                "Missing /subprocess_security_probe.c test resource"
+            }
+        resourceStream.use { input ->
+            Files.copy(input, sourceFile)
+        }
+        val compiler = listOf("clang", "gcc", "cc").first { commandExists(it) }
+        val compile =
+            ProcessBuilder(compiler, "-O1", "-pthread", sourceFile.toString(), "-o", probeBinary.toString())
+                .redirectErrorStream(true)
+                .start()
+        val output = compile.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+        assertEquals(0, compile.waitFor(), "Failed to compile probe with $compiler: $output")
+    }
+
+    @AfterAll
+    fun cleanupProbe() {
+        if (::probeDir.isInitialized) {
+            probeDir.toFile().deleteRecursively()
+        }
+    }
+
+    private fun commandExists(cmd: String): Boolean {
+        val check = ProcessBuilder("/usr/bin/env", "which", cmd).redirectErrorStream(true).start()
+        return check.waitFor() == 0
+    }
+
+    private fun prctlDumpable(): Long {
+        val arch = Arch.current()
+        val res =
+            LinuxNative.raw.syscall(
+                arch.prctl.toLong(),
+                NativeArg.LongArg(PR_GET_DUMPABLE),
+                NativeArg.LongArg(0L),
+                NativeArg.LongArg(0L),
+                NativeArg.LongArg(0L),
+                NativeArg.LongArg(0L),
+            )
+        return res.getOrThrow("prctl(PR_GET_DUMPABLE)")
+    }
+
+    @Test
+    fun `T-01 virtual threads never pin across 50 concurrent launches and host remains unrestricted`() {
+        val commonPoolBaseline =
+            CompletableFuture
+                .supplyAsync({
+                val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
+                val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
+                val dumpable = prctlDumpable()
+                Triple(seccomp, nnp, dumpable)
+            }, ForkJoinPool.commonPool())
+                .get(10, TimeUnit.SECONDS)
+
+        // Warm up VirtualThread / MazewallProcess cold classloading before starting JFR recording.
+        val warmup = CompletableFuture<Unit>()
+        Thread.ofVirtual().start {
+            val p = MazewallProcess.builder(Path.of("/bin/cat")).start()
+            p.outputStream.use { it.write("warmup\n".toByteArray(StandardCharsets.UTF_8)) }
+            assertEquals("warmup\n", p.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            assertEquals(0, p.waitFor())
+            warmup.complete(Unit)
+        }
+        warmup.get(15, TimeUnit.SECONDS)
+
+        val jfrPath = Files.createTempFile("mazewall-t01-pinning", ".jfr")
+        try {
+            Recording().use { recording ->
+                recording.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ZERO)
+                recording.start()
+
+                val futures =
+                    (0 until 50).map { idx ->
+                        val future = CompletableFuture<Unit>()
+                        Thread.ofVirtual().start {
+                            val payload = "vt-payload-$idx\n"
+                            val proc = MazewallProcess.builder(Path.of("/bin/cat")).start()
+                            proc.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
+                            val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                            val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                            assertEquals(payload, stdout)
+                            assertEquals("", stderr)
+                            assertEquals(0, proc.waitFor())
+                            future.complete(Unit)
+                        }
+                        future
+                    }
+                futures.forEach { it.get(60, TimeUnit.SECONDS) }
+
+                recording.stop()
+                recording.dump(jfrPath)
+            }
+
+            val pinnedInLauncher = mutableListOf<RecordedEvent>()
+            RecordingFile.readAllEvents(jfrPath).forEach { event ->
+                if (event.eventType.name == "jdk.VirtualThreadPinned") {
+                    val hasMazewallFrame =
+                        event.stackTrace?.frames?.any { frame ->
+                            val owner = frame.method
+                                ?.type
+                                ?.name
+                                .orEmpty()
+                            owner.startsWith("io.mazewall.enforcer.subprocess") ||
+                                owner.startsWith("io.mazewall.platform.subprocess")
+                        } == true
+                    if (hasMazewallFrame) pinnedInLauncher += event
+                }
+            }
+            assertTrue(pinnedInLauncher.isEmpty(), "Pinned virtual threads detected: $pinnedInLauncher")
+
+            val commonPoolAfter =
+                CompletableFuture
+                    .supplyAsync({
+                    val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
+                    val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
+                    val dumpable = prctlDumpable()
+                    assertEquals(0, ProcessBuilder("/bin/true").start().waitFor())
+                    Triple(seccomp, nnp, dumpable)
+                }, ForkJoinPool.commonPool())
+                    .get(10, TimeUnit.SECONDS)
+
+            assertEquals(commonPoolBaseline, commonPoolAfter)
+            assertEquals(1L, prctlDumpable(), "Host PR_GET_DUMPABLE must stay 1")
+        } finally {
+            Files.deleteIfExists(jfrPath)
+        }
+    }
+
+    @Test
+    fun `T-02 manages isAlive, waitFor, post-waitFor readAllBytes, PGID destroyForcibly, and timeout`() {
+        // Post-waitFor readAllBytes() contract
+        val echoProc =
+            MazewallProcess
+                .builder(Path.of("/bin/sh"), "-c", "printf 'hello-sandbox\\n'; printf 'err-sandbox\\n' >&2")
+                .buildSpec()
+        val launched = MazewallProcess.start(echoProc)
+        assertEquals(0, launched.waitFor())
+        assertEquals("hello-sandbox\n", launched.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+        assertEquals("err-sandbox\n", launched.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+
+        // Process group destroyForcibly + PGID reuse safety
+        val groupProc = MazewallProcess.builder(probeBinary, "t02-group").start()
+        val firstLine = groupProc.inputStream.bufferedReader().readLine()
+        val grandchildPid = firstLine.removePrefix("child_pid=").toLong()
+        assertTrue(grandchildPid > 0L)
+        assertTrue(groupProc.isAlive)
+        assertTrue(groupProc.toHandle().isAlive)
+        val grandchildHandle = ProcessHandle.of(grandchildPid)
+        assertTrue(grandchildHandle.isPresent)
+
+        val exitFuture = groupProc.onExit()
+        groupProc.destroyForcibly()
+        assertEquals(128 + NativeConstants.SIGKILL, groupProc.waitFor())
+        assertFalse(groupProc.isAlive)
+        val completionThread =
+            exitFuture
+                .thenApply { Thread.currentThread().name }
+                .get(5, TimeUnit.SECONDS)
+        assertFalse(completionThread.startsWith("mazewall-subprocess-epoll"))
+
+        // Idempotent post-reap destroyForcibly
+        groupProc.destroy()
+        groupProc.destroyForcibly()
+
+        // Timeout teardown via runAndWait
+        val sleepy = MazewallProcess.builder(Path.of("/bin/sleep"), "60").start()
+        assertThrows<TimeoutException> { sleepy.runAndWait(Duration.ofMillis(50)) }
+        assertFalse(sleepy.isAlive)
+    }
+
+    @Test
+    fun `T-03 concurrent ProcessBuilder compatibility, redirects, and caller interruption leak safety`(
+        @TempDir tempDir: Path,
+    ) {
+        val inFile = Files.writeString(tempDir.resolve("in.txt"), "from-file-redirect\n")
+        val outFile = tempDir.resolve("out.txt")
+        val errFile = tempDir.resolve("err.txt")
+        val appendFile = Files.writeString(tempDir.resolve("append.txt"), "prefix:")
+
+        // Redirect.from + Redirect.to + Redirect.appendTo
+        val fileRedirected =
+            MazewallProcess
+                .builder(Path.of("/bin/cat"))
+                .allowReadOnly(tempDir)
+                .allowReadWrite(tempDir)
+                .redirectInput(Redirect.from(inFile.toFile()))
+                .redirectOutput(Redirect.to(outFile.toFile()))
+                .redirectError(Redirect.appendTo(errFile.toFile()))
+                .start()
+        assertEquals(0, fileRedirected.waitFor())
+        assertEquals("from-file-redirect\n", Files.readString(outFile))
+
+        // Append + redirectErrorStream
+        val appended =
+            MazewallProcess
+                .builder(Path.of("/bin/sh"), "-c", "printf 'out+'; printf 'err' >&2")
+                .allowReadWrite(tempDir)
+                .redirectOutput(Redirect.appendTo(appendFile.toFile()))
+                .redirectErrorStream(true)
+                .start()
+        assertEquals(0, appended.waitFor())
+        assertEquals("prefix:out+err", Files.readString(appendFile))
+
+        // Unread stdout/stderr must close cleanly without epoll busy-spin; DISCARD works
+        val discarded =
+            MazewallProcess
+                .builder(Path.of("/bin/sh"), "-c", "printf 'ignored-out'; printf 'ignored-err' >&2")
+                .redirectOutput(Redirect.DISCARD)
+                .redirectError(Redirect.DISCARD)
+                .start()
+        assertEquals(0, discarded.waitFor())
+
+        // Overlap MazewallProcess with normal host ProcessBuilder("/bin/cat", "/etc/hosts")
+        val gate = CountDownLatch(1)
+        val futures =
+            (0 until 10).map { i ->
+                CompletableFuture.runAsync {
+                    gate.await(5, TimeUnit.SECONDS)
+                    if (i % 2 == 0) {
+                        val p = MazewallProcess.builder(Path.of("/bin/cat")).start()
+                        p.outputStream.use { it.write("hi\n".toByteArray(StandardCharsets.UTF_8)) }
+                        assertEquals("hi\n", p.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+                        assertEquals(0, p.waitFor())
+                    } else {
+                        val hostPb = ProcessBuilder("/bin/cat", "/etc/hosts").start()
+                        hostPb.inputStream.readAllBytes()
+                        assertEquals(0, hostPb.waitFor())
+                    }
+                }
+            }
+        gate.countDown()
+        futures.forEach { it.get(30, TimeUnit.SECONDS) }
+    }
+
+    @Test
+    fun `T-08 scrubs environment by default and enforces ProcAccess NONE vs BASIC_SYSINFO`() {
+        val secretKey = "MAZEWALL_TEST_SECRET"
+        val pathKey = "PATH"
+        val baselineProc = MazewallProcess.builder(probeBinary, "t08").procAccess(ProcAccess.NONE).start()
+        val baselineOut = baselineProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+        assertEquals(0, baselineProc.waitFor())
+        val noneMap = parseKeyValues(baselineOut)
+        assertEquals("<unset>", noneMap["secret"])
+        assertEquals("<unset>", noneMap["passed"])
+        assertEquals(NativeConstants.EACCES.toString(), noneMap["proc_cpuinfo"])
+        assertEquals(NativeConstants.EACCES.toString(), noneMap["proc_self_environ"])
+
+        val sysinfoProc =
+            MazewallProcess
+                .builder(probeBinary, "t08")
+                .procAccess(ProcAccess.BASIC_SYSINFO)
+                .passThroughEnv(pathKey)
+                .env(secretKey, "explicit-only")
+                .start()
+        val sysinfoOut = sysinfoProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+        assertEquals(0, sysinfoProc.waitFor())
+        val sysMap = parseKeyValues(sysinfoOut)
+        assertEquals("explicit-only", sysMap["secret"])
+        assertEquals("0", sysMap["proc_cpuinfo"])
+        assertEquals(NativeConstants.EACCES.toString(), sysMap["proc_self_environ"])
+
+        assertEquals(0, MazewallProcess.builder(Path.of("/bin/true")).start().runAndWait(Duration.ofSeconds(5)))
+    }
+
+    private fun parseKeyValues(text: String): Map<String, String> =
+        text
+            .lineSequence()
+            .filter { '=' in it }
+            .associate { line ->
+                val idx = line.indexOf('=')
+                line.substring(0, idx) to line.substring(idx + 1)
+            }
+
+    private companion object {
+        const val PR_GET_DUMPABLE = 3L
+    }
+}

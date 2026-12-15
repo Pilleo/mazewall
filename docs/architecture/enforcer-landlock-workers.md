@@ -10,9 +10,9 @@ last_verified: 2026-12-15
 
 `io.mazewall.landlock.Landlock` builds least-privilege filesystem, TCP port, and IPC rulesets using Linux Landlock ABI versions detected at runtime (`landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`):
 
-- **Ordering invariant**: Landlock setup and `landlock_restrict_self` always execute **before** Seccomp-BPF installation (`NO_EXEC` / `STRICT` filters block `landlock_*` syscalls).
+- **Ordering invariant**: Landlock setup and `landlock_restrict_self` always execute **before** Seccomp-BPF installation (`NO_EXEC` / `STRICT` filters block `landlock_*` syscalls). Non-directory inodes (including character devices such as `/dev/null`) strip directory-only `FS_*` bits before `landlock_add_rule`.
 - **ABI capability gating**: Policies requiring unsupported features (e.g., `AllowTcpConnect` on ABI < 4, signal/abstract-UDS scoping on ABI < 6/8, or `TSYNC` on ABI < 8) fail closed unless the caller explicitly configures degraded fallback.
-- **Process-wide vs thread-local**: Linux < 6.18 / Landlock ABI < 8 restricts only the calling thread (`landlock_restrict_self`); ABI 8+ adds `TSYNC` across JVM threads (required by isolated Portal workers).
+- **Process-wide vs thread-local**: Linux < 6.18 / Landlock ABI < 8 restricts only the calling thread (`landlock_restrict_self`); ABI 8+ adds `TSYNC` across JVM threads (required by isolated Portal workers). `ContainmentStateRegistry` synchronizes process-wide installs (`writeLock`) against concurrent unfiltered subprocess spawns (`readLock`) using a bounded `ReentrantReadWriteLock`.
 
 ## FD Token Ownership
 

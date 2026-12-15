@@ -4,7 +4,10 @@ import io.mazewall.platform.lifecycle.threadLocal
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.SeccompInstallationState
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.Lock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * Internal registry for tracking seccomp and Landlock state applied globally to the process
@@ -17,7 +20,40 @@ internal object ContainmentStateRegistry {
 
     private val processStateRef = AtomicReference(ContainerState())
 
-    internal val processInstallationLock: Any = Any()
+    private const val PROCESS_LOCK_TIMEOUT_SECONDS = 30L
+    private val processLock = ReentrantReadWriteLock()
+
+    internal fun acquireProcessLock(write: Boolean): Lock {
+        val lock = if (write) processLock.writeLock() else processLock.readLock()
+        val label = if (write) "write" else "read"
+        val acquired =
+            try {
+                lock.tryLock(PROCESS_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                error("Interrupted acquiring process installation $label lock (${interrupted.message})")
+            }
+        check(acquired) { "Timed out acquiring process installation $label lock after ${PROCESS_LOCK_TIMEOUT_SECONDS}s" }
+        return lock
+    }
+
+    internal inline fun <T> withProcessWriteLock(block: () -> T): T {
+        val lock = acquireProcessLock(write = true)
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    internal inline fun <T> withProcessReadLock(block: () -> T): T {
+        val lock = acquireProcessLock(write = false)
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
 
     /**
      * The current global security state of the process.

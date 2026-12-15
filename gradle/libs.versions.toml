@@ -1,5 +1,6 @@
 [versions]
 kotlin = "2.4.21"
+jetbrainsAnnotations = "23.0.0"
 kotlinxSerializationJSON = "1.13.0"
 kotlinxCoroutines = "1.11.0"
 detekt = "2.0.0-alpha.3"
@@ -18,6 +19,7 @@ springBoot4 = "4.1.1"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+jetbrains-annotations = { module = "org.jetbrains:annotations", version.ref = "jetbrainsAnnotations" }
 detekt-gradle-plugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 detekt-core = { module = "dev.detekt:detekt-core", version.ref = "detekt" }

@@ -462,4 +462,49 @@ internal class ContainmentStateRegistryTest {
         assertEquals(SeccompAction.ACT_ALLOW, threadRestrictiveMerged.effectiveAction(Syscall.READ))
         assertEquals(setOf(Syscall.READ), threadRestrictiveMerged.allowedSyscalls)
     }
+
+    @Test
+    fun `withProcessReadLock permits concurrent readers and is mutually exclusive with withProcessWriteLock`() {
+        val readerEntered = java.util.concurrent.CountDownLatch(2)
+        val releaseReaders = java.util.concurrent.CountDownLatch(1)
+        val writerEntered = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors
+            .newFixedThreadPool(3)
+        try {
+            val f1 =
+                executor.submit<Int> {
+                    ContainmentStateRegistry.withProcessReadLock {
+                        readerEntered.countDown()
+                        releaseReaders.awaitOrFail("concurrent read locks allowed together")
+                        1
+                    }
+                }
+            val f2 =
+                executor.submit<Int> {
+                    ContainmentStateRegistry.withProcessReadLock {
+                        readerEntered.countDown()
+                        releaseReaders.awaitOrFail("second read lock allowed concurrently")
+                        2
+                    }
+                }
+            readerEntered.awaitOrFail("both readers hold readLock concurrently")
+            val fWrite =
+                executor.submit<Int> {
+                    ContainmentStateRegistry.withProcessWriteLock {
+                        writerEntered.countDown()
+                        ContainmentStateRegistry.withProcessWriteLock { 3 }
+                    }
+                }
+            assertEquals(1, writerEntered.count, "writer must wait while readers hold readLock")
+            releaseReaders.countDown()
+            assertEquals(1, f1.getOrFail("reader 1 completed"))
+            assertEquals(2, f2.getOrFail("reader 2 completed"))
+            writerEntered.awaitOrFail("writer enters once readers release")
+            assertEquals(3, fWrite.getOrFail("reentrant writeLock completed"))
+        } finally {
+            releaseReaders.countDown()
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+    }
 }

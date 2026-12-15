@@ -505,8 +505,21 @@ internal object Landlock {
             val parentNarrowing = LANDLOCK_ACCESS_FS_READ_DIR or LANDLOCK_ACCESS_FS_MAKE_DIR or LANDLOCK_ACCESS_FS_REMOVE_DIR
             return allowedAccess and parentNarrowing.inv()
         }
-        // Linux rejects any bit outside ACCESS_FILE on a non-directory.
-        if (File(resolvedPath).isFile) return allowedAccess and FILE_RULE_ACCESS
+        // Linux rejects any bit outside ACCESS_FILE on a non-directory (regular files, char devices, FIFOs, sockets),
+        // while symlinks must retain the full mask so landlock_add_rule rejects them with EINVAL before EBADF.
+        val path =
+            java.nio.file.Path
+                .of(resolvedPath)
+        val isDir =
+            java.nio.file.Files.isDirectory(
+                path,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            )
+        if (!isDir && !java.nio.file.Files
+            .isSymbolicLink(path)
+        ) {
+            return allowedAccess and FILE_RULE_ACCESS
+        }
         return allowedAccess
     }
 

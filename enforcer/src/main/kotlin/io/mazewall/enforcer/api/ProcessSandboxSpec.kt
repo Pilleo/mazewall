@@ -1,0 +1,146 @@
+package io.mazewall.enforcer.api
+
+import org.jetbrains.annotations.ApiStatus
+import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Path
+import java.util.Objects
+
+@OptIn(MazewallExperimental::class)
+internal data class ProcessPolicyOptions(
+    val includeSystemLibraries: Boolean,
+    val procAccess: ProcAccess,
+    val networkPolicy: ProcessNetworkPolicy,
+    val degradedPolicy: ProcessDegradedPolicy,
+)
+
+internal data class ProcessRedirects(
+    val stdinRedirect: Redirect,
+    val stdoutRedirect: Redirect,
+    val stderrRedirect: Redirect,
+    val redirectErrorStream: Boolean,
+)
+
+/**
+ * Immutable sandbox specification for launching an isolated external OS process via [MazewallProcess].
+ *
+ * Instances defensively copy collections at construction and redact environment values in [toString].
+ */
+@ApiStatus.Experimental
+@MazewallExperimental
+public class ProcessSandboxSpec internal constructor(
+    command: List<String>,
+    public val workingDir: Path,
+    readOnlyPaths: Set<Path>,
+    readWritePaths: Set<Path>,
+    extraExecutables: Set<Path>,
+    environment: Map<String, String>,
+    options: ProcessPolicyOptions,
+    redirects: ProcessRedirects,
+) {
+    public val command: List<String> = command.toList()
+    public val readOnlyPaths: Set<Path> = readOnlyPaths.toSet()
+    public val readWritePaths: Set<Path> = readWritePaths.toSet()
+    public val extraExecutables: Set<Path> = extraExecutables.toSet()
+    public val environment: Map<String, String> = environment.toMap()
+    public val includeSystemLibraries: Boolean = options.includeSystemLibraries
+    public val procAccess: ProcAccess = options.procAccess
+    public val networkPolicy: ProcessNetworkPolicy = options.networkPolicy
+    public val degradedPolicy: ProcessDegradedPolicy = options.degradedPolicy
+    public val stdinRedirect: Redirect = redirects.stdinRedirect
+    public val stdoutRedirect: Redirect = redirects.stdoutRedirect
+    public val stderrRedirect: Redirect = redirects.stderrRedirect
+    public val redirectErrorStream: Boolean = redirects.redirectErrorStream
+
+    init {
+        require(this.command.isNotEmpty()) { "command must not be empty" }
+        val executablePath = Path.of(this.command.first())
+        requireNoNul(this.command.first(), "executable")
+        require(executablePath.isAbsolute) { "executable must be an absolute path: ${this.command.first()}" }
+        this.command.forEachIndexed { index, arg ->
+            requireNoNul(arg, "command[$index]")
+        }
+        requireNoNul(workingDir.toString(), "workingDir")
+        require(workingDir.isAbsolute) { "workingDir must be an absolute path: $workingDir" }
+        this.readOnlyPaths.forEach { validateAbsolutePath(it, "readOnlyPath") }
+        this.readWritePaths.forEach { validateAbsolutePath(it, "readWritePath") }
+        this.extraExecutables.forEach { validateAbsolutePath(it, "extraExecutable") }
+        this.environment.forEach { (key, value) ->
+            require(key.isNotEmpty()) { "environment key must not be empty" }
+            require(!key.contains('=')) { "environment key must not contain '=': $key" }
+            requireNoNul(key, "environment key")
+            requireNoNul(value, "environment value for $key")
+        }
+    }
+
+    override fun equals(other: Any?): Boolean = this === other || (other is ProcessSandboxSpec && matchesPaths(other) && matchesOptionsAndRedirects(other))
+
+    private fun matchesPaths(other: ProcessSandboxSpec): Boolean =
+        command == other.command &&
+            workingDir == other.workingDir &&
+            readOnlyPaths == other.readOnlyPaths &&
+            readWritePaths == other.readWritePaths &&
+            extraExecutables == other.extraExecutables &&
+            environment == other.environment
+
+    private fun matchesOptionsAndRedirects(other: ProcessSandboxSpec): Boolean =
+        includeSystemLibraries == other.includeSystemLibraries &&
+            procAccess == other.procAccess &&
+            networkPolicy == other.networkPolicy &&
+            degradedPolicy == other.degradedPolicy &&
+            stdinRedirect == other.stdinRedirect &&
+            stdoutRedirect == other.stdoutRedirect &&
+            stderrRedirect == other.stderrRedirect &&
+            redirectErrorStream == other.redirectErrorStream
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            command,
+            workingDir,
+            readOnlyPaths,
+            readWritePaths,
+            extraExecutables,
+            environment,
+            includeSystemLibraries,
+            procAccess,
+            networkPolicy,
+            degradedPolicy,
+            stdinRedirect,
+            stdoutRedirect,
+            stderrRedirect,
+            redirectErrorStream,
+        )
+
+    override fun toString(): String =
+        "ProcessSandboxSpec(" +
+            "command=${command.firstOrNull()}, " +
+            "argCount=${(command.size - 1).coerceAtLeast(0)}, " +
+            "workingDir=$workingDir, " +
+            "readOnlyPaths=$readOnlyPaths, " +
+            "readWritePaths=$readWritePaths, " +
+            "extraExecutables=$extraExecutables, " +
+            "environmentKeys=${environment.keys}, " +
+            "includeSystemLibraries=$includeSystemLibraries, " +
+            "procAccess=$procAccess, " +
+            "networkPolicy=$networkPolicy, " +
+            "degradedPolicy=$degradedPolicy, " +
+            "redirectErrorStream=$redirectErrorStream" +
+            ")"
+
+    private companion object {
+        fun requireNoNul(
+            value: String,
+            label: String,
+        ) {
+            require(value.indexOf('\u0000') < 0) { "$label must not contain NUL bytes" }
+        }
+
+        fun validateAbsolutePath(
+            path: Path,
+            label: String,
+        ) {
+            val raw = path.toString()
+            requireNoNul(raw, label)
+            require(path.isAbsolute) { "$label must be an absolute path: $path" }
+        }
+    }
+}

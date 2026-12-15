@@ -895,6 +895,7 @@ class ArchitectureTest {
                         "JvmFloorWorkload" !in name &&
                         "Profiler" !in name &&
                         "SubprocessEpollPoller" !in name &&
+                        "SubprocessLauncher" !in name &&
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
@@ -1297,6 +1298,15 @@ class ArchitectureTest {
                 "io.mazewall.landlock.LandlockApplyResult\$Applied",
                 "io.mazewall.landlock.LandlockApplyResult\$Bypassed",
                 "io.mazewall.landlock.LandlockApplyResult\$Rejected",
+            ),
+            "io.mazewall.landlock.SubprocessLandlockRuleset" to setOf(
+                "io.mazewall.landlock.SubprocessLandlockRuleset\$Skipped",
+                "io.mazewall.landlock.SubprocessLandlockRuleset\$Prepared",
+            ),
+            "io.mazewall.enforcer.api.ProcessNetworkPolicy" to setOf(
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$DenyAll",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$AllowTcpConnect",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$Unrestricted",
             ),
             "io.mazewall.ffi.networking.SeccompConnection" to setOf(
                 "io.mazewall.ffi.networking.SeccompConnection\$Accepted",
