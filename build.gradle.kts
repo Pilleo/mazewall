@@ -10,6 +10,8 @@ sourceSets.test {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // SingletonProviderArchitectureTest runs ArchUnit over all six production modules simultaneously.
+    maxHeapSize = "512m"
     inputs.file(layout.projectDirectory.file("scripts/run_containerized_tests.sh")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
