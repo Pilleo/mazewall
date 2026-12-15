@@ -5,6 +5,8 @@ import java.lang.foreign.MemoryLayout
 import java.lang.foreign.StructLayout
 import java.lang.foreign.ValueLayout
 
+// @ref: docs/architecture/enforcer-bpf.md#ffm-struct-layouts — Linux UAPI struct_sock_filter and Landlock FFM layouts
+
 /**
  * Centralized registry for all Foreign Function & Memory (FFM) API memory layouts.
  *

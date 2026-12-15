@@ -13,6 +13,23 @@ mazewall is a Linux JVM sandboxing library built on Seccomp-BPF, Landlock, and t
 - Do not make breaking API changes, add dependencies, or change the core BPF linear-scan design without explicit approval.
 - Thread-scoped containment is not a complete ACE boundary. Preserve the process-wide Tier 1 baseline and document exact limitations.
 
+## Architecture routing (`read_if`) & Consult → Build → Update
+
+Follow **Consult → Build → Update** on every non-trivial change: read the matching `read_if` document before modifying a subsystem, and update that doc in the same commit whenever invariants, public APIs, or protocols change.
+
+| If your task touches… | Read first (`read_if`) |
+|---|---|
+| System topology, module boundaries, sequence overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
+| Threat model, Tier 1 vs Tier 2, `NO_EXEC_HOTSPOT`, K8s profiles | [docs/architecture/security-model.md](docs/architecture/security-model.md) & [ADR-002](docs/decisions/ADR-002-bpf-linear-scan-and-tier1-baseline.md) |
+| BPF filter compiler, JVM syscall floor, FFM `Layouts`, install order | [docs/architecture/enforcer-bpf.md](docs/architecture/enforcer-bpf.md) & [ADR-001](docs/decisions/ADR-001-landlock-before-seccomp.md) |
+| Landlock rulesets, `FileDescriptor` epochs, `ManagedRuntime` workers | [docs/architecture/enforcer-landlock-workers.md](docs/architecture/enforcer-landlock-workers.md) & [ADR-004](docs/decisions/ADR-004-usernotif-vs-tsync-and-fd-ownership.md) |
+| `SeccompNotifLoop`, `ADDFD`, `ID_VALID` TOCTOU, supervisor `connect()` | [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) |
+| Tier S `Profiler`, `BillOfBehavior`, Yama/ptrace, agentless overlays | [docs/architecture/profiler-usernotif.md](docs/architecture/profiler-usernotif.md) |
+| `:portals:*` broker/worker IPC, `Capability.ReadFd`, cgroups, reply caps | [docs/architecture/portals.md](docs/architecture/portals.md) |
+| Tier E eBPF (`MazewallContext`, `ContextId`, `--pid=host`, frozen) | [docs/architecture/profiler-tier-e.md](docs/architecture/profiler-tier-e.md) & [ADR-003](docs/decisions/ADR-003-loom-virtual-thread-prohibition.md) |
+| Build gates, 7-lane CI, `KernelEnvironmentFingerprint`, C ABI oracle | [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md) |
+| Docs budgets, `// @ref:` contract, hot backlog rules | [docs/architecture/documentation-standards.md](docs/architecture/documentation-standards.md) & [ADR-005](docs/decisions/ADR-005-living-docs-hot-backlog-and-retired-tooling.md) |
+
 ## Module boundaries
 
 Read the nearest module instructions before changing code:
@@ -38,11 +55,15 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 - A file descriptor must be owned before it is closed. Do not mint a closeable token around an invented integer.
 - Do not turn kernel, permission, or containment failures into warnings unless the operator explicitly chose that fallback.
 
-## Documentation and worktree safety
+## Documentation, context & backlog hygiene
 
+- **Context, Memory & Review Policy:**
+  - Versioned Git docs (`docs/architecture/`, `docs/decisions/`, `AGENTS.md`) are authoritative over `agentmemory` — never rely on or save code/architecture facts in `agentmemory` when they belong in versioned docs.
+  - Put ephemeral scratch, drafts, and ad-hoc dumps inside `build/scratch/` (gitignored), never in tracked paths or hidden agent directories (`.claude/`, `.codex/`, `.superpowers/`); exclude `docs/presentation/` from coding-agent context unless explicitly asked.
+  - Use `@[plugin:egm]` on-demand for Zone 0 / high-risk design changes; OpenSpec and heavy diagram/lint stacks remain deferred in [docs/plans/IDEAS.md](docs/plans/IDEAS.md).
 - Never create or use Git worktrees unless the operator explicitly authorizes their use for the current task. Work in the current checkout by default; a skill, isolation preference, or generic instruction to continue does not grant worktree permission.
-- Read the relevant design document before changing behavior, threat model, native layout, or protocol semantics.
-- Keep design documentation and public guidance accurate when behavior changes. Backlog issues track actionable in-repo bugs and debt (`open` or `blocked` with explicit `blocked_by`). Close an issue to `resolved/` immediately when the scoped fix and runnable tests land (`resolved`), when bounded by kernel/JVM physics or non-goals (`wont-fix`), or when moved to OpenSpec / `docs/plans/IDEAS.md` / an external handoff doc (`superseded`). Never hold a landed code fix open for unprovisioned hardware, passive future CI runs, or downstream release matrices (record qualification matrices in `STABILITY.md` or OpenSpec milestones).
+- Follow **Consult → Build → Update**: read the relevant `docs/architecture/` spec before changing behavior, threat model, native layout, or protocol semantics, and update it alongside your change.
+- Backlog issues (`docs/internals/backlog/issue-*.md`) are **hot-only**: only open or explicitly `blocked` actionable issues belong on `HEAD`. Delete (`git rm`) an issue in its resolving commit (or when closed as `wont-fix` / moved to `docs/plans/IDEAS.md`); historical closed issues remain preserved at tag `archive/pre-doc-prune`.
 - Treat existing uncommitted work as user-owned. Stage only files belonging to the current change.
 - Before conflict resolution or branch updates, inspect `git status` and preserve unrelated work with a recoverable stash when needed.
 
@@ -68,7 +89,7 @@ Use focused host tests while iterating:
 ./gradlew build
 ```
 
-For kernel-specific iteration, select the owning module's `integrationTest` or `freshJvmTest` task, or use `./scripts/run_containerized_tests.sh kernelCheck` in the configured container environment. For single-class kernel iteration with `--tests`, use `:enforcer:integrationTestFocused --tests <Class>` or `:enforcer:freshJvmTestFocused --tests <Class>` (same for `:profiler`) because running `--tests` on a canonical kernel task discards its local `UP-TO-DATE` history, forcing the next commit to rerun the full suite. The full build already selects integration suites; equivalent commands are alternatives, not additional completion gates. See [the testing strategy](docs/internals/designs/core/testing-strategy.md) for prerequisites and current cache behavior.
+For kernel-specific iteration, select the owning module's `integrationTest` or `freshJvmTest` task, or use `./scripts/run_containerized_tests.sh kernelCheck` in the configured container environment. For single-class kernel iteration with `--tests`, use `:enforcer:integrationTestFocused --tests <Class>` or `:enforcer:freshJvmTestFocused --tests <Class>` (same for `:profiler`) because running `--tests` on a canonical kernel task discards its local `UP-TO-DATE` history, forcing the next commit to rerun the full suite. The full build already selects integration suites; equivalent commands are alternatives, not additional completion gates. See [the testing strategy](docs/architecture/testing-strategy.md) for prerequisites and current cache behavior.
 
 Documentation-only changes need reference/link checks, `git diff --check`, and backlog validation; run compilation/tests when executable behavior or build wiring changes.
 
@@ -80,22 +101,18 @@ Verification efficiency defaults:
 
 ## Code intelligence and backlog
 
-- Use `./scripts/sg.sh` for structural search. Use `./scripts/adkw blast-radius <Symbol>` before changing public or cross-module symbols.
-- Use a file outline first for unknown or large files; it is recommended, not a pre-read gate for short or already-understood files.
-- Record discovered bugs, security gaps, and kernel nuances as a backlog issue using `./scripts/adkw new-issue`; keep `docs/internals/backlog/README.md` in sync.
+- Use `./scripts/sg.sh` (`ast-grep`) for structural searches and `jbcontext` (`code_search`) for semantic code discovery or cross-module impact mapping.
+- Inspect unfamiliar or large files targetedly before deep edits; consult `// @ref:` links in headers to locate the owning architecture spec (`./gradlew validateDocRefs` enforces them).
+- Record discovered bugs, security gaps, and kernel nuances as a hot backlog issue using `./scripts/adkw new-issue --title "<title>"`, list active items with `./scripts/adkw backlog`, and delete resolved issue files (`git rm`) on completion.
 - Before a merge or rebase, inspect `git status` and preserve unrelated work. Never use destructive resets or checkouts to discard user changes.
 
 ## Useful commands
 
 ```bash
+./scripts/adkw backlog
 ./scripts/adkw check-backlog
+./scripts/adkw new-issue --title "<title>"
 ```
-
-## Agent DevKit (ADK) commands
-
-- Outline unknown or large source files with `./scripts/adkw slice <file-or-class> [--json]` when it reduces reading.
-- Before modifying a core symbol, run `./scripts/adkw blast-radius <SymbolName>`.
-- Scaffold issues with `./scripts/adkw new-issue --title "<title>"` and run `./scripts/adkw check-backlog` before completion.
 
 <!-- jbcontext-instructions-start -->
 # Tools

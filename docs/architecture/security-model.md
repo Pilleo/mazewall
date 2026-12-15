@@ -1,0 +1,49 @@
+---
+status: active
+owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.enforcer.engine", "io.mazewall.portal"]
+last_verified: 2026-12-15
+---
+
+# Mazewall Security Model & Threat Boundaries
+
+Mazewall enforces defense-in-depth inside Linux JVMs using **Landlock LSM** (filesystem paths, TCP/IP ports on ABI v4+, IPC scope on ABI v6+/v8) and **Seccomp-BPF** (syscall filtering), extended to OS process boundaries via `:portals:*`.
+
+## Core Security Invariants
+
+1. **Fail closed always**: Never swallow, downgrade, or silently bypass `EPERM` or `EACCES`. Kernel rejections, unsupported ABIs, missing FD ownership, and integrity mismatches abort containment setup or execution unless an explicit caller opt-in requests fallback.
+2. **Landlock before Seccomp**: Always enforce Landlock rulesets before installing Seccomp-BPF so no intermediate filter can block Landlock setup syscalls or expose a partial window.
+3. **Never block JVM coordination syscalls**: Blocking `futex`, `rt_sigreturn`, safepoint signals, or memory-reclaim calls hangs the HotSpot VM. See [enforcer-bpf.md#jvm-syscall-floor](enforcer-bpf.md#jvm-syscall-floor).
+4. **Irreversibility**: Seccomp filters and Landlock domains last for the lifetime of the thread (or process under `TSYNC`). Closing a receipt or `ManagedRuntime` retires JVM bookkeeping, never kernel restrictions.
+
+## Tiered Isolation Architecture
+
+| Tier | Kernel Scope | Protected Against | Exposed / Out of Scope |
+|---|---|---|---|
+| **Tier 1 (Baseline)** | Process-wide via `SECCOMP_FILTER_FLAG_TSYNC` + Landlock ABI 8 `TSYNC` | Process creation (`NO_EXEC_HOTSPOT`), JIT/native-thread escapes using child `execve` | Ambient heap/filesystem authority needed by host JVM threads |
+| **Tier 2 (Thread-Scoped)** | Single platform thread (`ContainedExecutors`, `ManagedRuntime`) | Logical Java exploits (SSRF, arbitrary file open/write, subprocess spawn) on contained worker | Shared JVM heap, unrestricted sibling/async threads (`ForkJoinPool`, virtual-thread carriers), native ACE |
+| **Portals (`:portals:*`)** | Separate child JVM process + permanent ABI v8 baseline + optional cgroups v2 | Java RCE, native JNI/FFM ACE inside guest, host heap secret disclosure | Host-side codec/receiver bugs if host violates [portals.md#receiver-side-trust-contract](portals.md#receiver-side-trust-contract); shared pool confidentiality across calls |
+
+### Thread vs Process Isolation
+
+Because Linux threads share a single virtual address space (`CLONE_VM`), thread-scoped Seccomp/Landlock is a **logical syscall boundary**, not a hardware memory boundary:
+
+- **Java Concurrency Bypass**: Malicious Java code inside a Tier 2 thread that submits work to `CompletableFuture.runAsync()`, `ForkJoinPool.commonPool()`, `Thread.startVirtualThread()`, or another uncontained executor escapes Tier 2 unless **Tier 1 is stacked process-wide first**.
+- **Loom Carrier Contamination**: Installing Seccomp or Landlock from a Java virtual thread permanently taints its shared carrier OS thread. Containment entrypoints reject virtual threads (`Thread.isVirtual()`). See [ADR-003](../decisions/ADR-003-loom-virtual-thread-prohibition.md).
+- **Native ACE**: If guest code gains native arbitrary code execution (JNI, unchecked FFM, JVM C2 exploit) inside the same process, it can overwrite sibling thread stacks or heaps. Untrusted native/parser workloads require **Portal process isolation**.
+
+## Baseline Policy Surfaces (`NO_EXEC_HOTSPOT`)
+
+`PolicyPresets.NO_EXEC_HOTSPOT` (and `ProcessPolicies.denyProcessCreation`) blocks process-creation and asynchronous execution escape vectors across the process:
+
+- `execve`, `execveat`
+- `memfd_create`
+- `io_uring_setup`, `io_uring_enter` (prevents kernel async ring bypasses of synchronous syscall inspection)
+- `clone3` (unconditionally trapped with `ENOSYS` so `glibc`/runtimes fall back to inspectable `clone`)
+
+## Deployment & Kernel Constraints
+
+- **Kubernetes / Container `seccompProfile`**: Default `RuntimeDefault` seccomp profiles in Docker/Kubernetes often block nested `seccomp(2)` calls (`EPERM`). Deployments running Mazewall inside containers require a cluster-admin **`Localhost` seccomp profile** (e.g., via Security Profiles Operator or DaemonSet) permitting `seccomp`, `landlock_*`, and `close_range`.
+- **`NO_NEW_PRIVS`**: Installing unprivileged Seccomp or Landlock sets `PR_SET_NO_NEW_PRIVS` permanently on the calling thread/process; setuid transitions stop working as designed.
+- **Inherited File Descriptors**: Seccomp/Landlock cannot revoke already-open descriptors (`read`/`write` remain permitted). Sensitive host descriptors must carry `O_CLOEXEC` and close before child handoff; use [enforcer-landlock-workers.md](enforcer-landlock-workers.md) for scoped capability passing.
+- **SSRF & IP Filtering**: Landlock ABI v4+ filters TCP ports (`connect`/`bind`), not IP addresses or DNS names; `169.254.169.254` on an allowed port remains reachable unless blocked at network/namespace level. Experimental `USER_NOTIF` `connect()` mediation has liveness limits documented in [usernotif-liveness.md](usernotif-liveness.md).
+- **Tier E Non-Authorization**: All Tier E (`ContextId` / eBPF) telemetry is tracee-controlled and carries `policy_eligibility = false`. Never feed eBPF attribution metadata into enforcement decisions.

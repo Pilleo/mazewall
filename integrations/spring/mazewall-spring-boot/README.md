@@ -233,7 +233,7 @@ System.out.println("cancel requests=" + snapshot.getInvocations().getCancellatio
 
 Cancelled delivery and completed results are not physical retirement. A captured
 Incomplete observation never upgrades when a worker subsequently exits; canonical
-drain remains necessary. See the [diagnostics contract](../../../docs/internals/designs/core/execution-diagnostics.md)
+drain remains necessary. See the [diagnostics contract](../../../docs/architecture/enforcer-landlock-workers.md#execution-diagnostics)
 and [optional Actuator setup](../mazewall-spring-boot-starter/README.md#optional-read-only-actuator-diagnostics).
 
 The dedicated optional CI lane selects actual adapter builds, strict locks,

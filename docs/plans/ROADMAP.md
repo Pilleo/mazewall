@@ -37,7 +37,7 @@ Ship in **focused order** so external users can resolve `:enforcer` from Maven C
 * **Reconcile already-completed `:lockdown` and `:integrations:koog` removals:** Repo inspection confirmed `:lockdown` and `:integrations:koog` are already removed from [settings.gradle.kts](../../settings.gradle.kts) and [.github/workflows/ci.yml](../../.github/workflows/ci.yml), `ProcessLockdown` already lives in [ProcessLockdown.kt](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/ProcessLockdown.kt), and `Publish Verified Packages` already targets `:platform`, `:enforcer`, and `:profiler`. Clean up the residual untracked/stale `lockdown/build/` and `integrations/koog/build/` directories, remove lingering `:lockdown` / Koog doc references, and pivot `README.md` cleanly to `:enforcer`.
 * **Quarantine experimental features and fix doc drift:**
   * Remove experimental **Stacktrace-Enforced Scoping** (`vfork` / `Thread.getStackTrace()` and unimplemented live-stack hooks) from the `README.md` front door so evaluators do not mistake it for a supported boundary.
-  * Fix the KDoc/doc omission in `ProcessPolicies.kt`, `README.md`, and [security-considerations.md](../internals/designs/core/security-considerations.md) where `denyProcessCreation` / `NO_EXEC_HOTSPOT` lists `execve`, `execveat`, and `memfd_create` without mentioning `io_uring_setup` and `io_uring_enter` (which are already blocked).
+  * Fix the KDoc/doc omission in `ProcessPolicies.kt`, `README.md`, and [security-model.md](../architecture/security-model.md) where `denyProcessCreation` / `NO_EXEC_HOTSPOT` lists `execve`, `execveat`, and `memfd_create` without mentioning `io_uring_setup` and `io_uring_enter` (which are already blocked).
   * Reconcile and fix `enforcer/src/main/resources/sbob.schema.json` (invalid uppercase Draft-07 types `"OBJECT"`, `"STRING"`, `"ARRAY"`, `"BOOLEAN"` and drift from `ProfileDocument.toJson()`).
   * Document the **Kubernetes `Localhost` seccomp profile prerequisite** upfront (allowing `seccomp(2)` and `close_range` + `allowPrivilegeEscalation: false` via Security Profiles Operator / DaemonSet), and note honestly that managed serverless runtimes that forbid custom node seccomp profiles are unsupported.
 
@@ -66,9 +66,9 @@ Repo inspection confirmed `gradle.properties` already enables caching, configura
 
 ## Track 1: `MazewallProcess` Enforcement Core & Launch Wedge (`0.2.0-alpha.1`)
 
-### 1.1 `MazewallProcess` Core Only (Phases 1–4 of `sandboxed-process-launcher.md`)
+### 1.1 `MazewallProcess` Core Only (Phases 1–4 of `proposal-subprocess-launcher.md`)
 
-Ship the enforcement core of [sandboxed-process-launcher.md](../internals/designs/enforcer/sandboxed-process-launcher.md) **without** blocking on §8's four subprocess profiler flavours:
+Ship the enforcement core of [proposal-subprocess-launcher.md](../architecture/proposal-subprocess-launcher.md) **without** blocking on §8's four subprocess profiler flavours:
 
 * **`:platform` (Phase 1):** Pure-FFM `posix_spawn` (resetting `SIGPIPE` + signal mask via `POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF`) + `pidfd_open`/`waitid` + `EPOLLONESHOT` (`ReentrantLock`, waiter-before-arm, arch-dependent `epoll_event`, post-`waitFor()` `readAllBytes()` drain), ELF64 `PT_INTERP` parser, and `glibc`/`musl` symbol probing (`addchdir_np`, `addclosefrom_np`).
 * **`:enforcer` (Phases 2–3):** `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy` (`DenyAll`, `AllowTcpConnect`, `Unrestricted`), `ProcAccess { NONE, BASIC_SYSINFO }`, `ProcessDegradedPolicy`, `Landlock.kt` char-device bit-stripping fix, `ReentrantReadWriteLock` migration on `ContainmentStateRegistry`, and Seccomp denylist. Keep Virtual-Thread safety invariants intact (never hold `synchronized` monitors across `LockSupport.park()` or run blocking FFM I/O on Virtual Threads).

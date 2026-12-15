@@ -17,7 +17,7 @@ Run the host-safe unit and coverage gate first:
 ```
 
 Use the maintained container runner for kernel checks. See
-[testing prerequisites](internals/designs/core/testing-strategy.md) for engine
+[testing prerequisites](architecture/testing-strategy.md) for engine
 selection and capabilities.
 
 ```bash
@@ -42,7 +42,7 @@ Current recipe: run `./scripts/run_vulnerable_app_demo.sh` with a local rootful 
 
 A successful demonstration supports only the policy and workload that were exercised. It does not prove that all future code paths, dependency upgrades, lazy class loading, error handling, inherited file descriptors, or external process interactions are covered.
 
-Thread-scoped policies restrict direct operations made by the contained worker. They do not isolate arbitrary hostile Java code from unrestricted executors or shared JVM memory. For a full account of the boundary, read the [security considerations](internals/designs/core/security-considerations.md).
+Thread-scoped policies restrict direct operations made by the contained worker. They do not isolate arbitrary hostile Java code from unrestricted executors or shared JVM memory. For a full account of the boundary, read the [security model](architecture/security-model.md).
 
 ## Suggested Result Record
 

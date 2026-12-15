@@ -51,6 +51,8 @@ import io.mazewall.profiler.ffi.controlMemory
 import io.mazewall.profiler.internal.ProfilerBypassPaths
 import java.io.IOException
 
+// @ref: docs/architecture/profiler-usernotif.md — Profiler USER_NOTIF handshake, ACK loop, and event attribution
+
 /**
  * Copies syscall evidence before ACK/CONTINUE; malformed protocol terminates rather than authorizing work.
  */

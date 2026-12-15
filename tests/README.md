@@ -13,5 +13,5 @@ own settings and dependency locks.
 
 Use `./gradlew unitCheck` for host tests and `./gradlew kernelCheck` for
 kernel tests on a capable host. Use `./gradlew build` for the complete gate.
-See the [testing strategy](../docs/internals/designs/core/testing-strategy.md)
+See the [testing strategy](../docs/architecture/testing-strategy.md)
 for task selection and cache policy.

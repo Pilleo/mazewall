@@ -280,7 +280,7 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * doc). A throw retains the owner only while the original generation is still owned;
      * a throw after the claim is terminal. Independent resources
      * (the arena) close on terminal paths; their failure cannot replace the close failure.
-     * See docs/internals/designs/core/fd-token-ownership.md.
+     * See docs/architecture/enforcer-landlock-workers.md#fd-token-ownership.
      */
     internal fun closeResource(
         native: io.mazewall.platform.native.NativeFileSystem = LinuxNative.snapshot().fileSystem,

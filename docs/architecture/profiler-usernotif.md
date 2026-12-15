@@ -1,0 +1,39 @@
+---
+status: active
+owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
+last_verified: 2026-12-15
+---
+
+# Profiler (`USER_NOTIF` & `BillOfBehavior`)
+
+`:profiler` runs untrusted or exploratory JVM workloads under `SECCOMP_RET_USER_NOTIF` to record observed syscalls, socket families, and accessed filesystem paths into a `BillOfBehavior` (BoB) policy candidate.
+
+## Tier S Architecture
+
+- **Observer-only contract**: Unlike `:enforcer` containment profiles, `Profiler.profile` issues `SECCOMP_RET_USER_NOTIF` on monitored syscalls, inspects path/flag arguments out-of-band in `ProfilerSessionHandler`, and ACKs with `SECCOMP_USER_NOTIF_FLAG_CONTINUE`.
+- **Two-step process-wide `TSYNC`**: Because Linux forbids `SECCOMP_FILTER_FLAG_TSYNC | SECCOMP_FILTER_FLAG_NEW_LISTENER` in a single syscall (`EINVAL`), `processWide = true` runs:
+  1. `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER, realFilter)` -> yields `listenerFd`.
+  2. `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, dummyAllowFilter)` -> synchronizes the calling thread's filter tree (including Step 1's listener filter) across all pre-existing JVM GC/JIT threads.
+- **Liveness invariant**: Every received notification ID must be ACKed (`CONTINUE` or terminal cleanup on shutdown/death) by `SeccompNotifLoop`. Failing to ACK permanently deadlocks the tracee thread. See [usernotif-liveness.md](usernotif-liveness.md).
+
+## Tracee Memory Inspection & Yama `ptrace_scope`
+
+- Resolving path arguments (`openat`, `openat2`, `execve`, `statx`) reads tracee virtual memory via `process_vm_readv` or `/proc/<pid>/mem`.
+- **Yama constraint**: On hosts with `kernel.yama.ptrace_scope = 1`, cross-thread or non-child `process_vm_readv` fails with `EPERM` unless `PR_SET_PTRACER` permits the profiler daemon or same-process/unconfined read rules allow it. Kernel tests check `KernelEnvironmentFingerprint` explicitly rather than downgrading assertions.
+- **TOCTOU guard**: Always invoke `SECCOMP_IOCTL_NOTIF_ID_VALID` before and after reading tracee path strings (`ENOENT` means tracee terminated; record state and skip without failing healthy notifications).
+- **Iterative Landlock discovery**: Repeated profiling runs combine observed path/port footprints to suggest `PolicyPresets` / Landlock rules without auto-promoting unreviewed broad permissions into production enforcement.
+
+## `BillOfBehavior` Lifecycle
+
+- **`BillOfBehavior`**: Immutable value object capturing allowed/observed syscalls, filesystem read/write paths, and network intents.
+- **Monoidal composition**: Multiple observed runs compose associatively (`combine`) without losing attribution uncertainty (`PathResolutionFailure` stays explicit rather than inventing a clean path).
+- **Export / review separation**: `BobYamlExporter` serializes discovered profiles for human review. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
+
+## Upstream Status
+
+`profiler/hotspot-agentless/` implements the canonical out-of-process collector (Track 4.1, Go + eBPF) distinct from JVM `BobYamlExporter`:
+
+- **Upstream disposition (`local-only`)**: Both external upstream submissions opened during agentless profiler development are closed and archived:
+  - `kubescape/storage#455`: closed `not planned`.
+  - `golang/vulndb#6827`: closed as `superseded`.
+- **Overlay maintenance budget**: Local patches under `profiler/hotspot-agentless/patches/` are capped at one upstream pin bump per minor cycle; freeze/re-evaluate if a rebase breaks more than 3 overlay families or requires >2 engineering days. Every patch change requires `make unit` / `make upstream-test` coverage.

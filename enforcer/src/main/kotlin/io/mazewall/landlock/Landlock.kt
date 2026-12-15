@@ -39,6 +39,8 @@ import java.util.logging.Logger
 // Splitting the path wrapping, layout allocation, ABI query, and rule-building functions into
 // multiple files would severely fragment the safety-critical FFM logic and reduce readability.
 
+// @ref: docs/architecture/enforcer-landlock-workers.md — Landlock ruleset construction, ABI checks, and Landlock-before-Seccomp ordering
+
 /**
  * Unprivileged, path-aware filesystem sandbox using the Linux Landlock LSM.
  *

@@ -419,7 +419,7 @@ that the worker ran the parser or processed the original input faithfully.
 Byte and element limits cover wire data and collections. Host allocation and
 execution require separate controls. An ordinary shared worker pool is one
 confidentiality domain, including in `STATELESS` mode. Choose workloads that
-can share that domain. See the [receiver-side trust contract](../internals/designs/portal-design.md#receiver-side-trust-contract).
+can share that domain. See the [receiver-side trust contract](../architecture/portals.md#receiver-side-trust-contract).
 
 ### Verify a canonical Base64 result on the host
 
@@ -635,7 +635,7 @@ During a call, original values, encoded copies, decoded objects and retained res
 may coexist. More groups/workers and queued/retained results multiply these costs.
 Use small measured pools, bounded result windows, compact DTOs and worker-local
 intermediate computation. RSS sums can double-count shared pages; report PSS and
-cgroup usage with their scope. See the [memory model and measurement plan](../internals/designs/portal/portal-developer-experience.md#11-memory-model-and-aggregate-capacity)
+cgroup usage with their scope. See the [memory model and aggregate capacity](../architecture/portals.md#memory-model-and-aggregate-capacity)
 for the capacity contract and measurement limits.
 
 The packaged digest fixture measured these approximate warm-idle totals on

@@ -29,8 +29,8 @@ import io.mazewall.seccomp.PureJavaBpfEngine
 import java.util.concurrent.ExecutorService
 import java.util.logging.Logger
 
-// @ref: docs/internals/designs/core/security-considerations.md — Shared-memory ACE escape threat model, Tier 1/Tier 2 boundary definitions
-// @ref: docs/internals/designs/enforcer/containment-design.md — Filter installation ordering (Landlock before Seccomp), TSYNC semantics
+// @ref: docs/architecture/security-model.md — Shared-memory ACE escape threat model, Tier 1/Tier 2 boundary definitions
+// @ref: docs/architecture/enforcer-bpf.md — Filter installation ordering (Landlock before Seccomp), TSYNC semantics
 
 /**
  * Explicit permanent process/thread installation, assessment and violation detection.

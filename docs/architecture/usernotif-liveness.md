@@ -1,0 +1,37 @@
+---
+status: active
+owner_packages: ["io.mazewall.platform.seccomp.daemon", "io.mazewall.enforcer.internal.supervisor"]
+last_verified: 2026-12-15
+---
+
+# Seccomp USER_NOTIF Liveness & Supervisor Proxy
+
+`SECCOMP_RET_USER_NOTIF` pauses a tracee thread in the kernel on each matched syscall until a supervisor/profiler daemon receives the notification and replies. Losing or dropping a single notification leaves that tracee thread stuck indefinitely in uninterruptible wait.
+
+## Hard Liveness Contracts
+
+1. **ACK every notification**: Every notification ID read via `SECCOMP_IOCTL_NOTIF_RECV` **must** receive a terminal `SECCOMP_IOCTL_NOTIF_SEND` reply (`CONTINUE`, error `-EPERM`/`-EACCES`, or `ADDFD`) on every exception, cancellation, or shutdown path.
+2. **One poll / single-owner reader**: The shared `SeccompNotifLoop` owns the listener FD exclusively. Never share a single `USER_NOTIF` FD across competing pollers or retry an already-retired FD integer.
+3. **TOCTOU check via `NOTIF_ID_VALID`**: Whenever inspecting tracee memory (`/proc/<pid>/mem` or `process_vm_readv`), validate the cookie via `SECCOMP_IOCTL_NOTIF_ID_VALID` **before** and **after** dereferencing user-space pointers. If `ENOENT` indicates the notification disappeared (e.g., killed by `SIGKILL`), treat the ID as dead and release request resources cleanly without retrying the syscall.
+4. **Never inspect tracee from the tracee's own JVM safepoint-sensitive path**: `USER_NOTIF` daemon threads must run on dedicated uncontained platform threads outside any contained executor and free of Java classloading locks that a paused tracee thread might hold.
+
+## Listener Installation vs `TSYNC`
+
+- The Linux kernel rejects combining `SECCOMP_FILTER_FLAG_TSYNC` with `SECCOMP_FILTER_FLAG_NEW_LISTENER` (`EINVAL`). Never combine them in one `seccomp(2)` call.
+- **Enforcer Supervisor**: Installs thread-local `NEW_LISTENER` filters per worker or uses explicit handoff via `SCM_RIGHTS` over `PrivateUnixEndpoint`.
+- **Profiler Two-Step `TSYNC`**: For process-wide profiling, Step 1 installs the real filter with `NEW_LISTENER` (returning the listener FD), and Step 2 installs a single-instruction dummy `SECCOMP_RET_ALLOW` filter with `TSYNC` to propagate the full filter tree onto existing GC/JIT threads.
+
+## Safe `ADDFD` Mediation
+
+- When mediation grants access to a resource (e.g., supervisor broker opening a verified path), use `SECCOMP_IOCTL_NOTIF_ADDFD` with `SECCOMP_ADDFD_FLAG_SEND` so fd installation and syscall completion occur atomically inside the kernel.
+- Never allow tracee-supplied path buffers read before `ID_VALID` re-check to authorize host opens; verify canonical roots (`O_PATH` / `openat2` + `RESOLVE_BENEATH`) before issuing `ADDFD`.
+
+## Clean Shutdown & Retirement
+
+- Daemon shutdown interrupts/stops pollers using an explicit wakeup FD (`eventfd` or control pipe), drains already-dequeued in-flight requests with fail-closed `-EPERM` (supervisor) or `-ENOSYS`/error (or `CONTINUE` only for non-enforcing profiler graceful detach), and retires `FileDescriptor<SeccompNotif, ...>` ownership **only** after the worker loop exits.
+- Native `ENOENT` on `NOTIF_SEND` after tracee death is terminal completion for that notification, not a retryable error.
+
+## Experimental `connect()` Supervision Caveats
+
+- `SupervisorSessionHandler` also includes experimental `USER_NOTIF` `connect()` mediation intended for outbound IP/CIDR filtering where Landlock TCP port rules alone are too coarse.
+- **Limitations**: This path is currently unqualified for production Loom or arbitrary carrier-thread pools. Socket address structs in tracee memory remain subject to TOCTOU races if shared across threads; `ID_VALID` catches thread death, not concurrent mutation of tracee stack/heap buffers by a sibling thread unless isolated. Production workloads requiring strict host/network isolation should use `CLONE_NEWNET` or Portal worker boundaries instead.

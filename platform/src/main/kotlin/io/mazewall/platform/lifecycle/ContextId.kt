@@ -2,7 +2,7 @@ package io.mazewall.platform.lifecycle
 
 /**
  * Semantic execution context attributed to Linux syscalls by the Tier E enrichment plane
- * (`docs/internals/designs/profiler/tier-e-design.md`).
+ * (`docs/architecture/profiler-tier-e.md`).
  *
  * # UNTRUSTED ATTRIBUTION METADATA
  *

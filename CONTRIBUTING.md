@@ -17,14 +17,14 @@ As a contributor, keep the north star in mind: give developers easy-to-use tools
 | [AGENTS.md](AGENTS.md) | Hard boundaries for AI and human contributors: what never to block, what never to bypass |
 | [enforcer/AGENTS.md](enforcer/AGENTS.md) | JVM coordination syscalls, Loom carrier thread rules, FFM errno safety |
 | [profiler/AGENTS.md](profiler/AGENTS.md) | USER_NOTIF ACK loop deadlock prevention, ptrace scope, strace parsing |
-| [docs/internals/designs/core/architectural-map.md](docs/internals/designs/core/architectural-map.md) | Component diagram, the ACK loop sequence, cross-module dependencies |
-| [docs/internals/designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) | Full threat model — what mazewall stops and what it doesn't |
+| [docs/architecture/overview.md](docs/architecture/overview.md) | Component topology, trust boundaries, interaction diagram index |
+| [docs/architecture/security-model.md](docs/architecture/security-model.md) | Full threat model — what mazewall stops and what it doesn't |
 
 ---
 
 ## Architecture in One Paragraph
 
-mazewall is organized around core and portal modules: **`:platform`** (shared Linux FFM bindings, syscall metadata, and `NativeEngine` boundary), **`:enforcer`** (production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`), **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler), and **`:portals:runtime`**, **`:portals:codegen`**, and **`:portals:worker`** (process-isolated portal worker runtime and code generation). The demo subprojects in `demos/` consume these artifacts. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See `designs/core/architectural-map.md` for the full sequence diagram.
+mazewall is organized around core and portal modules: **`:platform`** (shared Linux FFM bindings, syscall metadata, and `NativeEngine` boundary), **`:enforcer`** (production runtime — BPF compilation, filter installation, Landlock, `ContainedExecutors`), **`:profiler`** (dev/test tool — `USER_NOTIF` daemon, iterative Landlock profiler, `BillOfBehavior` compiler), and **`:portals:runtime`**, **`:portals:codegen`**, and **`:portals:worker`** (process-isolated portal worker runtime and code generation). The demo subprojects in `demos/` consume these artifacts. The most critical architectural constraint is the profiler's **ACK loop**: the daemon must always ACK every intercepted syscall or the worker thread deadlocks permanently. See [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) and [docs/diagrams/user_notif_liveness.svg](docs/diagrams/user_notif_liveness.svg) for the full sequence diagram.
 
 ---
 
@@ -32,7 +32,7 @@ mazewall is organized around core and portal modules: **`:platform`** (shared Li
 
 1. **Security first:** Never implement silent fallback or bypass behavior. The default is fail-closed. See [AGENTS.md §2](AGENTS.md).
 2. **TDD:** Reproduce bugs with a failing test before fixing. New features get tests before implementation.
-3. **Log issues:** Any kernel behavior discovery, JVM quirk, or security nuance you find goes in the [`docs/internals/backlog/`](docs/internals/backlog/README.md) directory.
+3. **Log issues:** Any kernel behavior discovery, JVM quirk, or security nuance you find goes in the [`docs/internals/backlog/`](docs/internals/backlog/) directory (`./scripts/adkw new-issue`).
 4. **Discuss major changes:** Open a GitHub issue before starting large architectural or API changes.
 5. **Code quality:** Follow [the code-quality standards](.agents/CODE_QUALITY.md): sealed states/outcomes, enums for finite choices, exhaustive branches, strict domain types, pure decisions, and minimum visibility. Formatting, lint/static analysis, tests, and configured coverage thresholds are part of `./gradlew build`.
 
@@ -40,7 +40,7 @@ mazewall is organized around core and portal modules: **`:platform`** (shared Li
 
 ## Development Setup
 
-You need a **Linux host or container with kernel ≥ 6.2** for integration tests. Host-safe unit tests do not require containment privileges, but the build still requires its native toolchain: Linux headers, a C compiler, clang with a BPF backend, and LLVM tools. See [the testing strategy](docs/internals/designs/core/testing-strategy.md) for prerequisites.
+You need a **Linux host or container with kernel ≥ 6.2** for integration tests. Host-safe unit tests do not require containment privileges, but the build still requires its native toolchain: Linux headers, a C compiler, clang with a BPF backend, and LLVM tools. See [the testing strategy](docs/architecture/testing-strategy.md) for prerequisites.
 
 ### Option A: Run directly on a Linux host
 

@@ -201,7 +201,7 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAPackage("java.lang.foreign..")
-            .because("raw FFM access must be isolated to io.mazewall.ffi.. per architectural-map.md")
+            .because("raw FFM access must be isolated to io.mazewall.ffi.. per docs/architecture/overview.md")
             .check(allClasses)
     }
 

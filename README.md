@@ -25,7 +25,7 @@ and an [independent executor reading a path denied to the contained worker](enfo
 A Portal gives the worker its own address space. For direct child launch,
 require a strict profile when the child needs a fresh environment. The startup
 and replacement paths must stay eligible under the
-[Portal launch rules](docs/internals/designs/enforcer/process-portal-design.md#architecture).
+[Portal launch rules](docs/architecture/portals.md#architecture).
 Review what the worker receives at startup and in each call, and validate
 replies before using them in the host.
 
@@ -52,7 +52,7 @@ on existing and future threads. The filter is irreversible. Abort startup if
 installation throws. The filter leaves authorized file and network access,
 already-running child processes, and open descriptors in place. See the
 [Enforcer guide](enforcer/README.md#process-wide-lockdown-at-startup) and
-[threat model](docs/internals/designs/core/security-considerations.md).
+[threat model](docs/architecture/security-model.md).
 
 ## Quickstart: Profile a workload in tests
 
@@ -300,7 +300,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 | **Tier 2** | `ManagedRuntime.prepare` + `Mazewall.callContained` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
 
 > [!IMPORTANT]
-> **Stack Tier 1 first.** Tier 2 alone does not fully isolate malicious code that can use standard Java concurrency APIs (`CompletableFuture`, virtual threads) to escape to unrestricted sibling threads. See [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) for the complete threat model.
+> **Stack Tier 1 first.** Tier 2 alone does not fully isolate malicious code that can use standard Java concurrency APIs (`CompletableFuture`, virtual threads) to escape to unrestricted sibling threads. See [docs/architecture/security-model.md](docs/architecture/security-model.md) for the complete threat model.
 > Choose the baseline explicitly at trusted bootstrap. A Portal host must retain the
 > child-launch permissions it needs; do not install the diagram's no-process-creation
 > baseline and expect later worker startup or replacement to succeed.
@@ -363,7 +363,7 @@ without excluding `check`; any failed verification blocks the commit. See
 | Install and write my first policy | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Auto-generate a policy from my workload | [profiler/README.md](profiler/README.md) |
 | See it block real CVEs (Log4Shell, SSRF, XXE) | [Demo README](demos/vulnerable-web-app/README.md) |
-| Understand the threat model and what it can't stop | [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md) |
+| Understand the threat model and what it can't stop | [docs/architecture/security-model.md](docs/architecture/security-model.md) |
 | Reproduce the documented demonstrations | [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md) |
 | Read the deep-dive article series | [Article series](#article-series) |
 | Contribute or modify the codebase | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -384,7 +384,7 @@ without excluding `check`; any failed verification blocks the commit. See
 
 ---
 
-The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/internals/designs/core/security-considerations.md) and [backlog](docs/internals/backlog/README.md).
+The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
 
 ---
 

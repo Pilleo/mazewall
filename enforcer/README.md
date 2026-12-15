@@ -14,7 +14,7 @@ This subproject implements unprivileged sandboxing using Linux **Seccomp-BPF** a
 > **Choose an explicit Tier 1 process-wide baseline at trusted bootstrap.**
 > The owned example below forbids later child processes. A Portal host requires a
 > launch-compatible baseline for startup and replacement, without hidden weakening.
-> See [designs/core/security-considerations.md](../docs/internals/designs/core/security-considerations.md) for the complete threat model.
+> See [docs/architecture/security-model.md](../docs/architecture/security-model.md) for the complete threat model.
 
 ---
 
@@ -73,7 +73,7 @@ The Java-only builder and `buildProcessWide()` scope switch have been removed.
 Packaged Java/Kotlin examples and compile-time scope rejection fixtures live in
 [`tests/consumers`](../tests/consumers/README.md).
 
-For a detailed class hierarchy and structural relationship map, see the [Enforcer Module Architecture documentation](../docs/internals/designs/enforcer/enforcer-architecture.md).
+For architectural details and BPF invariants, see [docs/architecture/enforcer-bpf.md](../docs/architecture/enforcer-bpf.md) and [docs/architecture/enforcer-landlock-workers.md](../docs/architecture/enforcer-landlock-workers.md).
 
 - **FFM Native Bindings:** Uses the JDK Foreign Function & Memory API to map native Linux system calls directly from Kotlin, eliminating the need for JNI or dynamic C library dependencies.
 - **BPF Program Compilation:** Generates deterministic BPF instruction arrays. The compiler uses an inverted linear scan to handle complex syscall policies within the 8-bit seccomp relative jump limitation.

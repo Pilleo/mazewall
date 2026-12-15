@@ -1,6 +1,6 @@
 # Getting Started with mazewall
 
-Read [STABILITY.md](STABILITY.md) and the [threat model](docs/internals/designs/core/security-considerations.md) before applying any containment policy to a service.
+Read [STABILITY.md](STABILITY.md) and the [threat model](docs/architecture/security-model.md) before applying any containment policy to a service.
 
 ---
 
@@ -351,7 +351,7 @@ This is the list of "scary JVM + Linux edge cases" that mazewall deals with inte
 
 Run these commands from the library checkout, not your application project.
 Kernel integration tests require a compatible Linux host and sufficient permissions
-under its outer Seccomp profile. The [testing strategy](docs/internals/designs/core/testing-strategy.md)
+under its outer Seccomp profile. The [testing strategy](docs/architecture/testing-strategy.md)
 describes the prerequisites and the host/kernel split.
 
 ```bash
@@ -406,5 +406,5 @@ keep that evidence distinct from exception-based inference and preserve causes.
 - **Demos:** See real CVE exploits blocked live → [demos/vulnerable-web-app/README.md](demos/vulnerable-web-app/README.md)
 - **Profiler:** Automatically discover the minimal policy your workload needs → [profiler README](profiler/README.md)
 - **Enforcer API reference:** Full policy builder docs → [enforcer/README.md](enforcer/README.md)
-- **Threat model:** What mazewall stops and what it doesn't → [designs/core/security-considerations.md](docs/internals/designs/core/security-considerations.md)
+- **Threat model:** What mazewall stops and what it doesn't → [docs/architecture/security-model.md](docs/architecture/security-model.md)
 - **Reproduction guide:** Environment and expected evidence for the provided demonstrations → [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md)

@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
 
+// @ref: docs/architecture/usernotif-liveness.md — USER_NOTIF ACK liveness, ID_VALID, and ADDFD lifecycle
+
 /** Per-connection USER_NOTIF handler: issues kernel CONTINUE/EPERM/ADDFD verdicts. Coordinates one reducer/effect lifecycle per notification, including deferred socket replies. */
 internal class SupervisorSessionHandler internal constructor(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,

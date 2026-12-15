@@ -28,7 +28,7 @@ refused before any workload code runs. AUTO continues selecting USER_NOTIF.
   1. Never promote agentless observations to `policyEligibility = true` without complete loss, metadata-lifetime, and generation denominators.
   2. Never widen general JIT/GC/Loom production support beyond the pinned tuple without first passing `issue-042`'s original-attachment definition-accounting gate.
   3. Freeze or re-evaluate instead of absorbing unbounded rebase churn if an upstream `inspektor-gadget` or `opentelemetry-ebpf-profiler` pin bump breaks more than three overlay families or exceeds the per-upgrade maintenance budget in [patches/README.md](hotspot-agentless/patches/README.md).
-- **Canonical collector ownership & upstream status:** One canonical collector under `profiler/hotspot-agentless/` (Track 4.1, distinct from `BobYamlExporter`). Both external upstream submissions opened during profiler work are closed (`kubescape/storage#455` closed `not planned`; `golang/vulndb#6827` closed as superseded — see [kubescape-external-handoff.md](../docs/internals/designs/profiler/kubescape-external-handoff.md)).
+- **Canonical collector ownership & upstream status:** One canonical collector under `profiler/hotspot-agentless/` (Track 4.1, distinct from `BobYamlExporter`). Both external upstream submissions opened during profiler work are closed (`kubescape/storage#455` closed `not planned`; `golang/vulndb#6827` closed as superseded — see [profiler-usernotif.md#upstream-status](../docs/architecture/profiler-usernotif.md#upstream-status)).
 
 For ordinary tiered/G1 JVMs, use the separate explicit
 `MazewallProfiler.observeHotSpot(target, options)` entry point below. It does not
@@ -182,7 +182,7 @@ separately reviewed retention arrangement before native execution, not a second
 collector window or a hidden public hook. Offline host regressions use replay data
 and existing synthetic children only. They do not execute native acceptance or
 discharge the separate explicit
-[profiler test Detekt gate](../docs/internals/backlog/resolved/issue-20261022-221346-528-restore-profiler-test-detekt-gate-without-weakenin.md),
+profiler test Detekt gate (`issue-20261022-221346-528`, archived at `archive/pre-doc-prune`),
 which has now passed and is resolved.
 
 ## Versioned offline distribution
