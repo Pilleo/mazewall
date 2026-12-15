@@ -25,7 +25,7 @@ PR validation in `.github/workflows/ci.yml` splits verification into 7 independe
 
 1. **`core-quality`**: Host compilation, unit tests, `ktlint`, Detekt + warning ratchet, ArchUnit (`ArchitectureTest`), API surface (`verifySupportedApiSurface`), package topology, `validateBacklog`, `validateDocRefs`, and JaCoCo coverage floor enforcement.
 2. **`integrations-and-consumers`**: Spring Boot integration tests, starter checks, and standalone consumer sample builds.
-3. **`native-and-agentless`**: `tier-e` C/eBPF compilation checks and `profiler/hotspot-agentless` Go unit tests (`make unit` / `govulndb` overlay checks).
+3. **`native-and-agentless`**: `tier-e` C++ CMake/CTest (`profiler/native/**` + JNI bootstrap helpers) and `profiler/hotspot-agentless` Go `make unit vuln`. On `pull_request` events, each side runs only when its paths change (keeping the required lane green in seconds for unrelated PRs); on default-branch/tag pushes both run unconditionally with Go caches keyed on `profiler/hotspot-agentless/go.sum` and `dependencies.lock.json`.
 4. **`baseline-kernel`**: Standard unprivileged/baseline container kernel integration + fresh-JVM suite (`-PmazewallKernelLane=BASELINE`).
 5. **`confined-helper-kernel`**: Privileged `CONFINED` kernel suite (`-PmazewallKernelLane=CONFINED`) using rootful Docker (`CAP_CHECKPOINT_RESTORE` / `YAMA` checks).
 6. **`mutation-tests`**: PIT mutation testing across `:platform` and `:enforcer` critical security code.

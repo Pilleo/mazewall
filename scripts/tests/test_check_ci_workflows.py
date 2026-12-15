@@ -97,6 +97,30 @@ class CheckCiWorkflowsTest(unittest.TestCase):
         for lane_id in expected_lanes:
             self.assertIn(lane_id, jobs)
 
+    def test_native_and_agentless_path_gating_and_go_cache(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        native_job = doc["jobs"]["native-and-agentless"]
+        steps = {step.get("name"): step for step in native_job["steps"]}
+
+        self.assertEqual(steps["Checkout Code"]["with"]["fetch-depth"], 0)
+        self.assertEqual(steps["Detect Native and Agentless Go Changes"]["id"], "changes")
+        self.assertEqual(
+            steps["Run Native Stack Agent CMake and CTest"]["if"],
+            "steps.changes.outputs.native == 'true'",
+        )
+
+        setup_go = steps["Set up Go"]
+        self.assertEqual(setup_go["if"], "steps.changes.outputs.go == 'true'")
+        self.assertIs(setup_go["with"]["cache"], True)
+        cache_paths = setup_go["with"]["cache-dependency-path"]
+        self.assertIn("profiler/hotspot-agentless/go.sum", cache_paths)
+        self.assertIn("profiler/hotspot-agentless/dependencies.lock.json", cache_paths)
+
+        self.assertEqual(
+            steps["Run HotSpot Agentless Go Unit and Vulnerability Gates"]["if"],
+            "steps.changes.outputs.go == 'true'",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
