@@ -144,6 +144,54 @@ class CheckCiWorkflowsTest(unittest.TestCase):
         ):
             self.assertIn(expected, ignored)
 
+    def test_ci_80_20_efficiency_and_fail_closed_controls(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        jobs = doc["jobs"]
+
+        core_run = jobs["core-quality"]["steps"][-2]["run"]
+        for task in (
+            ":unitCheck",
+            ":verifyGradleReproducibility",
+            ":portals:runtime:assemble",
+            ":portals:codegen:assemble",
+            ":portals:worker:assemble",
+            ":profiler:assemble",
+        ):
+            self.assertIn(task, core_run)
+
+        integ_steps = {step.get("name"): step for step in jobs["integrations-and-consumers"]["steps"]}
+        self.assertIn("--build-cache", integ_steps["Run Build Logic Checks"]["run"])
+        spring_demo_run = integ_steps["Run Spring Integration and Demo Checks"]["run"]
+        self.assertIn("-PincludeSpringIntegration=true", spring_demo_run)
+        self.assertIn(":integrations:spring:mazewall-spring-boot:assemble", spring_demo_run)
+        self.assertIn(":demos:vulnerable-web-app:assemble", spring_demo_run)
+        self.assertIn("--continue", spring_demo_run)
+
+        baseline_steps = {step.get("name"): step for step in jobs["baseline-kernel"]["steps"]}
+        baseline_run = baseline_steps["Run Privileged Kernel Gate"]["run"]
+        self.assertIn("--max-workers=3", baseline_run)
+        self.assertNotIn(" assemble ", f" {baseline_run} ")
+
+        confined_steps = {step.get("name"): step for step in jobs["confined-helper-kernel"]["steps"]}
+        restore_deps = confined_steps["Restore Confined Gradle Dependencies"]["with"]
+        save_deps = confined_steps["Save Confined Gradle Dependencies"]["with"]
+        self.assertTrue(restore_deps["key"].startswith("confined-dependencies-v3-"))
+        self.assertEqual(restore_deps["key"], save_deps["key"])
+        self.assertIn("steps.confined_gradle_key.outputs.wrapper", restore_deps["restore-keys"])
+
+        mutation_steps = {step.get("name"): step for step in jobs["mutation-tests"]["steps"]}
+        self.assertEqual(mutation_steps["Checkout Code"]["with"]["fetch-depth"], 0)
+        self.assertEqual(mutation_steps["Detect Mutation Test Targets"]["id"], "targets")
+        for gated_name in ("Set up JDK 25", "Setup Gradle", "Run PIT Mutation Coverage"):
+            self.assertEqual(mutation_steps[gated_name]["if"], "steps.targets.outputs.run == 'true'")
+        self.assertIn("--max-workers=2", mutation_steps["Run PIT Mutation Coverage"]["run"])
+
+        security_steps = {step.get("name"): step for step in jobs["security-check"]["steps"]}
+        self.assertNotIn("Set up JDK 25", security_steps)
+        self.assertNotIn("Setup Gradle", security_steps)
+        self.assertNotIn("Verify Dependency Locks and Checksums", security_steps)
+        self.assertIn("scripts/tests/test_ci_mutation_targets.py", security_steps["Validate CI Workflows and Required Gate"]["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

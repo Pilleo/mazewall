@@ -30,7 +30,7 @@ if (gradle.startParameter.maxWorkerCount == availableCpus && providers.gradlePro
             ?: 8L
     gradle.startParameter.maxWorkerCount =
         if (isCi) {
-            2.coerceAtMost(availableCpus)
+            if (availableCpus >= 4 && totalMemGiB >= 12L) 4 else 2.coerceAtMost(availableCpus)
         } else {
             minOf((availableCpus / 2).coerceAtLeast(2), (totalMemGiB / 6L).toInt().coerceAtLeast(2)).coerceIn(2, 8)
         }
