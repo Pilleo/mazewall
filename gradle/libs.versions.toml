@@ -17,7 +17,7 @@ junitPlatform = "1.14.5"
 # Pinned to 3.5.6: 3.5.7+ SpringBootPropertySource breaks binary compatibility with intentional vulnerableLog4j 2.14.1
 springBoot = "3.5.6"
 springBoot4 = "4.1.1"
-langchain4j = "0.33.0"
+langchain4j = "1.25.0"
 h2 = "2.4.240"
 vulnerableLog4j = "2.14.1"
 vulnerableXstream = "1.4.17"
