@@ -9,7 +9,7 @@ import io.mazewall.seccomp.ProcessFilterInstaller
  */
 public object ProcessPolicies {
     /**
-     * Blocks `execve`, `execveat`, and `memfd_create`.
+     * Blocks `execve`, `execveat`, `memfd_create`, `io_uring_setup`, and `io_uring_enter`.
      * [RuntimeProfile.HOTSPOT_JIT] keeps executable mappings; [RuntimeProfile.NATIVE_IMAGE] does not.
      */
     @JvmStatic

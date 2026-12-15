@@ -97,6 +97,53 @@ class CheckCiWorkflowsTest(unittest.TestCase):
         for lane_id in expected_lanes:
             self.assertIn(lane_id, jobs)
 
+    def test_native_and_agentless_path_gating_and_go_cache(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        native_job = doc["jobs"]["native-and-agentless"]
+        steps = {step.get("name"): step for step in native_job["steps"]}
+
+        self.assertEqual(steps["Checkout Code"]["with"]["fetch-depth"], 0)
+        self.assertEqual(steps["Detect Native and Agentless Go Changes"]["id"], "changes")
+        self.assertEqual(
+            steps["Run Native Stack Agent CMake and CTest"]["if"],
+            "steps.changes.outputs.native == 'true'",
+        )
+
+        setup_go = steps["Set up Go"]
+        self.assertEqual(setup_go["if"], "steps.changes.outputs.go == 'true'")
+        self.assertIs(setup_go["with"]["cache"], True)
+        cache_paths = setup_go["with"]["cache-dependency-path"]
+        self.assertIn("profiler/hotspot-agentless/go.sum", cache_paths)
+        self.assertIn("profiler/hotspot-agentless/dependencies.lock.json", cache_paths)
+
+        self.assertEqual(
+            steps["Run HotSpot Agentless Go Unit and Vulnerability Gates"]["if"],
+            "steps.changes.outputs.go == 'true'",
+        )
+
+    def test_dependabot_excludes_demos_and_groups_updates(self) -> None:
+        doc = yaml.safe_load((SCRIPTS_DIR.parent / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        self.assertEqual(doc["version"], 2)
+        updates = doc["updates"]
+        self.assertTrue(all(entry.get("directory") != "/build-logic" for entry in updates))
+        self.assertTrue(all(entry.get("open-pull-requests-limit") == 1 for entry in updates))
+
+        gradle_root = next(
+            entry for entry in updates if entry.get("package-ecosystem") == "gradle" and entry.get("directory") == "/"
+        )
+        self.assertIn("demos/**", gradle_root["exclude-paths"])
+        self.assertIn("tests/consumers/**", gradle_root["exclude-paths"])
+        self.assertIn("gradle-dependencies", gradle_root["groups"])
+        ignored = {item["dependency-name"] for item in gradle_root["ignore"]}
+        for expected in (
+            "org.apache.logging.log4j:*",
+            "com.thoughtworks.xstream:*",
+            "org.yaml:snakeyaml",
+            "dev.langchain4j:*",
+            "org.springframework.boot:org.springframework.boot.gradle.plugin",
+        ):
+            self.assertIn(expected, ignored)
+
 
 if __name__ == "__main__":
     unittest.main()

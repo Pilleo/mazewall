@@ -33,6 +33,12 @@ kotlin {
 
 grantFriendAccess(setOf("test"), ":portals:runtime", ":platform")
 
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.portal.codegen")
+    }
+}
+
 dependencies {
     implementation(libs.kotlinGradlePlugin)
     compileOnly(kotlin("reflect"))

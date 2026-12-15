@@ -55,3 +55,9 @@ publishing {
         }
     }
 }
+
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.spring.boot")
+    }
+}

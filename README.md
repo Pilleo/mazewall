@@ -52,7 +52,9 @@ on existing and future threads. The filter is irreversible. Abort startup if
 installation throws. The filter leaves authorized file and network access,
 already-running child processes, and open descriptors in place. See the
 [Enforcer guide](enforcer/README.md#process-wide-lockdown-at-startup) and
-[threat model](docs/architecture/security-model.md).
+[threat model](docs/architecture/security-model.md). Inside Kubernetes or hardened
+container runtimes, `RuntimeDefault` may block nested `seccomp`/`landlock_*` setup;
+use an explicit `Localhost` seccomp profile permitting them (see [threat model](docs/architecture/security-model.md)).
 
 ## Quickstart: Profile a workload in tests
 
@@ -81,8 +83,7 @@ See the [Profiler guide](profiler/README.md#quick-start).
 
 ## Experimental containment and integrations
 
-The sections below cover experimental per-worker restrictions, stacktrace
-enforcement, and integrations.
+The sections below cover experimental per-worker restrictions and integrations.
 
 ### Who Should Care
 
@@ -296,7 +297,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 
 | Tier | API | Scope | Purpose |
 |---|---|---|---|
-| **Tier 1** | `ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)` | Entire JVM | Global backstop — no exec/memfd; HotSpot JIT may still create executable mappings |
+| **Tier 1** | `ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)` | Entire JVM | Global backstop — no `execve`/`execveat`/`memfd_create`/`io_uring_*`; HotSpot JIT may still create executable mappings |
 | **Tier 2** | `ManagedRuntime.prepare` + `Mazewall.callContained` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
 
 > [!IMPORTANT]
@@ -322,19 +323,13 @@ Implementation uses the JDK **Foreign Function & Memory API** (JDK 22+) to make 
 
 Elasticsearch pioneered a process-wide variant of this pattern in the JVM since 2015 (originally configured via `bootstrap.system_call_filter`, now a mandatory, non-configurable startup check). mazewall brings that approach to per-thread granularity, composable with standard Java executor infrastructure.
 
-### Experimental: Stacktrace-Enforced Scoping (L4 Call-Path Binding)
-In addition to static system call blocking, `mazewall` supports **Stacktrace-Enforced Scoping** (via the `StacktraceScopingPolicy` API). When a thread executes a supervised system call (such as a network `connect` or process spawning `vfork`), the kernel suspends the thread and delegates validation to the JVM. The supervisor retrieves the JVM stack trace of the blocked thread, allowing the call only if it originates from a pre-approved call path.
-
-> [!WARNING]
-> **Highly Experimental:** Stacktrace inspection requires triggering JVM safepoints. Supervising system calls that are executed while holding internal JVM monitors (e.g. `CLONE` during thread creation) causes circular JVM safepoint deadlocks. This feature is highly experimental and subject to change or removal in future versions.
-
 ---
 
 ## Built-In Policies
 
 | Policy | Blocks | Plain English | Typical use |
 |---|---|---|---|
-| `Policy.NO_EXEC_HOTSPOT` | `execve`, `execveat`, `memfd_create` (JIT `mmap(PROT_EXEC)` allowed) | No shell / memfd; HotSpot can still compile | Process-wide startup on a JIT JVM — install this first |
+| `Policy.NO_EXEC_HOTSPOT` | `execve`, `execveat`, `memfd_create`, `io_uring_setup`, `io_uring_enter` (JIT `mmap(PROT_EXEC)` allowed) | No shell / memfd / io_uring; HotSpot can still compile | Process-wide startup on a JIT JVM — install this first |
 | `Policy.NO_EXEC` | Same syscalls **plus** `PROT_EXEC` mmap/mprotect denies | W^X-style; can fatal HotSpot if installed process-wide | AOT / no further code generation only |
 | `Policy.NO_NETWORK` | `connect`, `socket`, `sendmsg`, `io_uring_*` | Denies creation and connection of new sockets on the contained thread | XML/YAML/CSV parsers, file format processors |
 | `Policy.PURE_COMPUTE` | Exec + network + filesystem writes + `mmap(PROT_EXEC)`, with JVM classpath auto-whitelisted | Reads code, touches nothing else | Image processing, crypto, ML inference |
@@ -352,7 +347,7 @@ has real assertions, a short outcome trace and its own native/resource lifetime.
 
 ### Build verification
 
-Use `./gradlew unitCheck` for host-safe tests and coverage, `./gradlew kernelCheck` for privileged kernel integration tests, and `./gradlew build` for the full merge gate. Normal verification is read-only; run `./gradlew format`, `./gradlew updateDiagrams`, or `./gradlew installGitHooks` only when those explicit maintenance actions are intended. Dependency changes require a reviewed `./gradlew dependencies --write-locks --write-verification-metadata sha256` update.
+Use `./gradlew unitCheck` for host-safe tests and coverage, `./gradlew kernelCheck` for privileged kernel integration tests, and `./gradlew build` for the full merge gate. Normal verification is read-only; run `./gradlew format` or `./gradlew installGitHooks` only when those explicit maintenance actions are intended. Dependency changes require a reviewed `./gradlew dependencies --write-locks --write-verification-metadata sha256` update.
 
 The installed version-controlled commit hook also requires the full `./gradlew build`
 without excluding `check`; any failed verification blocks the commit. See

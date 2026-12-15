@@ -65,6 +65,7 @@ replay_pid*
 /results_report.md
 /demo/vulnerable-app/results_report.md
 sbob*.json
+!enforcer/src/main/resources/sbob.schema.json
 **/implementation_plan.md
 
 ### Python ###

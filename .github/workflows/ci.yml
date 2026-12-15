@@ -100,18 +100,55 @@ jobs:
             - name: Checkout Code
               uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
+                  fetch-depth: 0
                   persist-credentials: false
+            - name: Detect Native and Agentless Go Changes
+              id: changes
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: |
+                  set -euo pipefail
+                  run_native=true
+                  run_go=true
+                  if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]] &&
+                      changed_files=$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}"); then
+                      run_native=false
+                      run_go=false
+                      while IFS= read -r path; do
+                          case "$path" in
+                              profiler/native/*|\
+                              platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java|\
+                              platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java)
+                                  run_native=true
+                                  ;;
+                              profiler/hotspot-agentless/*)
+                                  run_go=true
+                                  ;;
+                          esac
+                      done <<< "$changed_files"
+                  fi
+                  echo "native=${run_native}" >> "$GITHUB_OUTPUT"
+                  echo "go=${run_go}" >> "$GITHUB_OUTPUT"
+                  echo "Detected native=${run_native}, go=${run_go} (event=${EVENT_NAME})"
             - name: Run Native Stack Agent CMake and CTest
+              if: steps.changes.outputs.native == 'true'
               run: |
                   cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-build"
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
                   ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Set up Go
+              if: steps.changes.outputs.go == 'true'
               uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: profiler/hotspot-agentless/go.mod
                   cache: true
+                  cache-dependency-path: |
+                      profiler/hotspot-agentless/go.sum
+                      profiler/hotspot-agentless/dependencies.lock.json
             - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
+              if: steps.changes.outputs.go == 'true'
               run: |
                   GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
                   docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"

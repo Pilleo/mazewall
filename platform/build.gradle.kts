@@ -15,6 +15,12 @@ publishing {
     }
 }
 
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.platform")
+    }
+}
+
 kotlin {
     jvmToolchain(25)
     explicitApi()

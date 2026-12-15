@@ -12,14 +12,16 @@ application {
     )
 }
 
+val demoLangchain4jVersion = "0.33.0"
+
 dependencies {
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
     implementation(project(":platform"))
 
     // LangChain4j dependencies
-    implementation(libs.langchain4j)
-    implementation(libs.langchain4j.core)
+    implementation("dev.langchain4j:langchain4j:$demoLangchain4jVersion")
+    implementation("dev.langchain4j:langchain4j-core:$demoLangchain4jVersion")
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:enforcer-fixtures"))

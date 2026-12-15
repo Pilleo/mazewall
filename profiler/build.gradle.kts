@@ -21,6 +21,12 @@ kotlin {
     abiValidation()
 }
 
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.profiler")
+    }
+}
+
 application {
     mainClass.set("io.mazewall.profiler.tierE.daemon.TierEKotlinDaemonMain")
     applicationName = "tier-e-daemon"

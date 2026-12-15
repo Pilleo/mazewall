@@ -2,36 +2,46 @@ version: 2
 updates:
   - package-ecosystem: "gradle"
     directory: "/"
+    exclude-paths:
+      - "demos/**"
+      - "tests/consumers/**"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
+    groups:
+      gradle-dependencies:
+        patterns:
+          - "*"
     ignore:
+      # Safety net (including Dependabot security updates) for intentionally vulnerable / demo-only libraries
       - dependency-name: "org.apache.logging.log4j:*"
-      - dependency-name: "com.thoughtworks.xstream:xstream"
-      # Spring Boot 3.5.7+ breaks binary compatibility with intentional vulnerableLog4j 2.14.1 in :demos:vulnerable-web-app
-      - dependency-name: "org.springframework.boot:*"
-        versions: [">= 3.5.7, < 4.0.0"]
-
-  - package-ecosystem: "gradle"
-    directory: "/build-logic"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      - dependency-name: "com.thoughtworks.xstream:*"
+      - dependency-name: "org.yaml:snakeyaml"
+      - dependency-name: "dev.langchain4j:*"
+      - dependency-name: "org.springframework.boot:org.springframework.boot.gradle.plugin"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "gomod"
     directory: "/profiler/hotspot-agentless"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
+    groups:
+      hotspot-agentless-go:
+        patterns:
+          - "*"
 
   - package-ecosystem: "docker"
     directory: "/infra/dev"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
