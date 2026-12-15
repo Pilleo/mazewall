@@ -6,7 +6,7 @@ import io.mazewall.profiler.api.TraceEvent
 
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.platform.syscall.Arch
@@ -15,11 +15,11 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.getFdOrThrow
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.profiler.internal.ProfilerSocket
-import io.mazewall.ffi.networking.SupervisorSeccompNotifInstaller
-import io.mazewall.ffi.networking.SeccompInstallationGate
-import io.mazewall.ffi.networking.ListenerStartupReporter
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
+import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 
 /**
  * Internal orchestrator for installing profiling filters and initializing the listener.

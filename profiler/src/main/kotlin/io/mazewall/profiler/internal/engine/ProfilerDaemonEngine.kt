@@ -2,13 +2,13 @@ package io.mazewall.profiler.internal.engine
 
 import io.mazewall.ffi.memory.native
 import io.mazewall.platform.daemon.UnixListenDaemonState
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.Arch

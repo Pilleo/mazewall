@@ -4,12 +4,12 @@ import io.mazewall.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.engine.map
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
-import io.mazewall.platform.native.map
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

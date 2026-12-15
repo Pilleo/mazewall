@@ -2,9 +2,9 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.internal.execution.Deadline
 import io.mazewall.enforcer.internal.execution.PreparedRetirement
-import io.mazewall.ffi.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.ResourceRetirement
-import io.mazewall.platform.native.LinuxNative
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

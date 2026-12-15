@@ -7,11 +7,13 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.networking.ConfinedDeadline
-import io.mazewall.ffi.networking.ConfinedHelperChannel
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -19,8 +21,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -210,13 +210,13 @@ internal class SocketHelperProcess internal constructor(
                 process = launch(builder)
                 awaitConnection(server, connectTimeoutMillis)
                 channel = RealSocketManager.accept(server)
-                io.mazewall.ffi.networking.SupervisorHelperCredentials
+                io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
                     .verify(LinuxNative, channel, process.pid())
                 val confined = parent?.let {
                     val childPid = Pid(process.pid().toInt())
                     val child = observations.observeAncestry(childPid, Tid(childPid.value), HelperSecurityObservation.Lineage.Bootstrap)
                     observations.requirePeer(
-                        io.mazewall.ffi.networking.SupervisorHelperCredentials
+                        io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
                         .observe(native, channel),
                             child,
                     )

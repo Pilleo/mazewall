@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 
 private const val MAX_LINUX_ERRNO = 4095
 

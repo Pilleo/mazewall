@@ -1,8 +1,8 @@
 package io.mazewall.seccomp
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand

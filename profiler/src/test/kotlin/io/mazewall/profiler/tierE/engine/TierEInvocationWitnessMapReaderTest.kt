@@ -1,8 +1,8 @@
 package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows

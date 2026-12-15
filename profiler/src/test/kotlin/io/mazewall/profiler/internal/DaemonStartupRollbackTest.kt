@@ -4,8 +4,8 @@ import io.mazewall.enforcer.api.MockNativeProcess
 import io.mazewall.enforcer.api.MockProcess
 import io.mazewall.enforcer.api.MockProcessLauncher
 import io.mazewall.enforcer.api.MockSocketManager
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.profiler.api.*
@@ -321,15 +321,15 @@ class DaemonStartupRollbackTest {
         launcher: MockProcessLauncher,
     ): Driver {
         val managerClass = Class.forName("io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager")
-        val observationClass = Class.forName("io.mazewall.ffi.internal.HelperSecurityObservation")
+        val observationClass = Class.forName("io.mazewall.ffi.enforcer.internal.HelperSecurityObservation")
         val constructor = managerClass.getDeclaredConstructor(
-            io.mazewall.platform.native.NativeEngine::class.java,
+            io.mazewall.platform.engine.NativeEngine::class.java,
             io.mazewall.platform.socket.SocketManager::class.java,
             io.mazewall.platform.process.ProcessLauncher::class.java,
             observationClass,
         )
         val manager = constructor.newInstance(engine, MockSocketManager(), launcher, observationClass.getDeclaredConstructor().newInstance())
-        val start = managerClass.getDeclaredMethod("getOrSpawnSharedDaemon", io.mazewall.platform.native.NativeEngine::class.java)
+        val start = managerClass.getDeclaredMethod("getOrSpawnSharedDaemon", io.mazewall.platform.engine.NativeEngine::class.java)
         val stop = managerClass.getDeclaredMethod("stop")
         return Driver(
             start = { invokeInternal(start, manager, engine) },

@@ -1,5 +1,6 @@
 package io.mazewall.seccomp
 
+import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.Arch
 import java.util.function.Function
 

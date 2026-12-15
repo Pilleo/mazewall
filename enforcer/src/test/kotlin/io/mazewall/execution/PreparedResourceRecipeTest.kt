@@ -3,7 +3,7 @@ package io.mazewall.enforcer.api.execution
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

@@ -1,8 +1,8 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.profiler.internal.ProfilerBypassPaths
 import io.mazewall.profiler.internal.ProfilerDaemonManager
 import io.mazewall.profiler.internal.ProfilerRetentionLimits

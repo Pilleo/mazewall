@@ -239,7 +239,7 @@ final class LiveStackBootstrap {
             }
             var witnesses = java.util.Map.of(
                 "helper", List.of("io.mazewall.ffi.internal.LiveStackBootstrap", "io.mazewall.ffi.internal.RealNativeStackContexts"),
-                "enforcer", List.of("io.mazewall.ffi.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.internal.OwnedStackScopingBootstrapKt"),
+                "enforcer", List.of("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt"),
                 "kotlin_stdlib", List.of("kotlin.jvm.internal.Intrinsics"),
                 "serialization_core", List.of("kotlinx.serialization.KSerializer"),
                 "serialization_json", List.of("kotlinx.serialization.json.Json"),
@@ -250,8 +250,9 @@ final class LiveStackBootstrap {
                 for (String name : witnesses.get(role)) {
                     var type = Class.forName(name, false, ClassLoader.getSystemClassLoader());
                     checkManagedWitness(type, artifacts.get(role).canonicalPath());
+                    String expectedPackage = role.equals("enforcer") ? "io.mazewall.ffi.enforcer.internal" : LiveStackBootstrap.class.getPackageName();
                     if (List.of("helper", "enforcer", "managed_fixture").contains(role)
-                            && !type.getPackageName().equals(LiveStackBootstrap.class.getPackageName())) {
+                            && !type.getPackageName().equals(expectedPackage)) {
                         throw new UnsupportedOperationException("live deployment: managed runtime package");
                     }
                 }

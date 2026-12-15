@@ -10,8 +10,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.CleanupFailures
-import io.mazewall.platform.native.getFdOrThrow
 
 /** One immutable ruleset and pinned object set, reused by every worker in a physical generation. */
 internal class PreparedLandlock private constructor(
@@ -60,7 +60,7 @@ internal class PreparedLandlock private constructor(
         check((borrowedEnvironment === environment || ownedEnvironment === environment) && acquiredRuleset == null && ruleset == null) { "Retained Landlock shell is not ready for acquisition" }
     }
 
-    internal fun requireAcquisitionReady(): io.mazewall.platform.native.RuntimeSnapshot {
+    internal fun requireAcquisitionReady(): io.mazewall.platform.engine.RuntimeSnapshot {
         val environment = checkNotNull(borrowedEnvironment ?: ownedEnvironment)
         requireAcquisitionReady(environment)
         return environment.native
@@ -86,18 +86,18 @@ internal class PreparedLandlock private constructor(
     }
 
     internal fun mapRetainedAcquisition(
-        result: io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled>,
+        result: io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled>,
         afterTypedStore: () -> Unit,
     ): LandlockFdOutcome {
         check(directPermit == null) { "Direct shell requires its guarded operation" }
         return when (result) {
-            is io.mazewall.platform.native.LinuxNative.SyscallResult.Success -> {
+            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> {
                 val fd = result.getFdOrThrow("create ruleset", io.mazewall.platform.fd.FileDescriptorRole.Ruleset)
                 retainAcquiredRuleset(fd)
                 afterTypedStore()
                 LandlockFdOutcome.Ok(fd)
             }
-            is io.mazewall.platform.native.LinuxNative.SyscallResult.Error -> LandlockFdOutcome.Err(result.errno, result.rawValue)
+            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> LandlockFdOutcome.Err(result.errno, result.rawValue)
         }
     }
 
@@ -132,7 +132,7 @@ internal class PreparedLandlock private constructor(
                         .MemoryArg(ManagedSegment.NULL),
                 )
                 when (result) {
-                    is io.mazewall.platform.native.LinuxNative.SyscallResult.Success -> {
+                    is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> {
                         val fd = result.getFdOrThrow("create ruleset", io.mazewall.platform.fd.FileDescriptorRole.Ruleset)
                         acquiredRuleset = fd
                         directAcquisitionSettled = true
@@ -141,7 +141,7 @@ internal class PreparedLandlock private constructor(
                         ruleset = building
                         addDirectGrants()
                     }
-                    is io.mazewall.platform.native.LinuxNative.SyscallResult.Error -> {
+                    is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> {
                         directAcquisitionSettled = true
                         error("Create prepared Landlock ruleset failed with errno=${result.errno}")
                     }

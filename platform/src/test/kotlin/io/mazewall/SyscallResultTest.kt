@@ -1,9 +1,9 @@
 package io.mazewall
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

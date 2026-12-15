@@ -1,16 +1,16 @@
 package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.engine.bpf
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.recordDescriptorAcquisition
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
-import io.mazewall.platform.native.bpf
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.internal.attribution.CoverageRecoveryMode
 import io.mazewall.profiler.internal.attribution.MarkerVersion

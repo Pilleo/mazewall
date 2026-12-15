@@ -3,10 +3,10 @@ package io.mazewall.ffi.networking
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.lang.foreign.MemoryLayout

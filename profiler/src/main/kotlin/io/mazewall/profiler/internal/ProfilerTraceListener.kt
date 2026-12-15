@@ -1,17 +1,17 @@
 package io.mazewall.profiler.internal
 
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
+import io.mazewall.ffi.enforcer.networking.SeccompListenerStartup
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.networking.ListenerStartupReporter
-import io.mazewall.ffi.networking.SeccompListenerStartup
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeMemory
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeMemory
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.OpenFlagsEvidence

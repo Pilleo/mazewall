@@ -1,6 +1,7 @@
 package io.mazewall.platform.syscall
 
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.CloneFlags
 import io.mazewall.platform.lifecycle.MemoryAddress
@@ -9,7 +10,6 @@ import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Uid
-import io.mazewall.platform.native.LinuxNative
 
 /**
  * A sealed interface representing valid argument types that can be passed to native system calls.

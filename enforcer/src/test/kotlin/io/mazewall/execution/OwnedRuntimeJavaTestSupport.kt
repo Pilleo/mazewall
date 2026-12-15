@@ -4,7 +4,7 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.PrctlCommand
 import java.time.Duration
 

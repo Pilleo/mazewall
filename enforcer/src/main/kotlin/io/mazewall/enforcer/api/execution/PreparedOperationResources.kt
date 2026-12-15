@@ -11,10 +11,10 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
-import io.mazewall.ffi.internal.ImplementationArtifact
+import io.mazewall.ffi.enforcer.internal.ImplementationArtifact
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.fd.CleanupFailures
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.RuntimeSnapshot
 import java.lang.invoke.MethodType
 import java.nio.file.Path
 import java.security.MessageDigest

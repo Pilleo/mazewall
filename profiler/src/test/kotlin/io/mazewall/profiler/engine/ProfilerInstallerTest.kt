@@ -1,10 +1,10 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.ffi.networking.SeccompListenerStartup
+import io.mazewall.ffi.enforcer.networking.SeccompListenerStartup
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.TestFileDescriptors
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*

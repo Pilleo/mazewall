@@ -1,7 +1,7 @@
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.collector.CollectorDrain
 import io.mazewall.profiler.collector.ObservationMerger

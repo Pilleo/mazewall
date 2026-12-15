@@ -1,8 +1,8 @@
 package io.mazewall.profiler.tierE.ringbuf
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative.SyscallHandledState
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract

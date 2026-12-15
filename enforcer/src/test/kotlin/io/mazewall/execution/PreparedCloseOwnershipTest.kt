@@ -9,23 +9,23 @@ import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.landlock.Landlock
 import io.mazewall.landlock.LandlockFdOutcome
 import io.mazewall.landlock.LandlockRuleset
 import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.landlock.RulesetState
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.lifecycle.UsesProcessDescriptors
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
 import io.mazewall.platform.process.JvmChildProcess
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
@@ -272,7 +272,7 @@ class PreparedCloseOwnershipTest {
                 records++
                 val name = entry.javaClass.getMethod("getName").invoke(entry) as String
                 val hits = entry.javaClass.getMethod("hasHits").invoke(entry) as Boolean
-                if ((name.startsWith("io/mazewall/enforcer/api/execution/") || name.startsWith("io/mazewall/ffi/internal/PreparedPath")) && hits) ownershipHit = true
+                if ((name.startsWith("io/mazewall/enforcer/api/execution/") || name.startsWith("io/mazewall/ffi/enforcer/internal/PreparedPath")) && hits) ownershipHit = true
                 null
             }
             java.io.ByteArrayInputStream(bytes).use { stream ->
@@ -1026,7 +1026,7 @@ internal object PreparedCloseOwnershipProbe {
         val closes = java.util.Collections.synchronizedList(mutableListOf<FileDescriptor<*, FdState.Open, FdOwnership.Owned>>())
         val closeSuccess = java.util.Collections.synchronizedMap(java.util.IdentityHashMap<FileDescriptor<*, FdState.Open, FdOwnership.Owned>, Boolean>())
         val engine = object : NativeEngine by original {
-            override val raw = object : io.mazewall.platform.native.RawSyscallOperations by original.raw {
+            override val raw = object : io.mazewall.platform.engine.RawSyscallOperations by original.raw {
                 override fun syscall(
                     nr: Long,
                     a1: io.mazewall.platform.syscall.NativeArg,
@@ -1250,7 +1250,7 @@ internal object PreparedCloseOwnershipProbe {
         val realCloseSuccess = java.util.concurrent.atomic
             .AtomicBoolean()
         val engine = object : NativeEngine by original {
-            override val raw = object : io.mazewall.platform.native.RawSyscallOperations by original.raw {
+            override val raw = object : io.mazewall.platform.engine.RawSyscallOperations by original.raw {
                 override fun syscall(
                     nr: Long,
                     a1: io.mazewall.platform.syscall.NativeArg,

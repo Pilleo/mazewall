@@ -2,6 +2,7 @@ package io.mazewall.ffi.internal
 
 import io.mazewall.*
 import io.mazewall.enforcer.api.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
@@ -14,7 +15,6 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.lifecycle.Uid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

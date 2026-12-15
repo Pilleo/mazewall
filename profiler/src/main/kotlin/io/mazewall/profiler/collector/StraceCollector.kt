@@ -1,8 +1,8 @@
 package io.mazewall.profiler.collector
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.process.snapshotDescendants
 import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.ObservationSource

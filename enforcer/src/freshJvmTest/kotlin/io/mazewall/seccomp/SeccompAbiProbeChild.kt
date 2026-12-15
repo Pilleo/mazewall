@@ -4,7 +4,7 @@ import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.nio.file.Files

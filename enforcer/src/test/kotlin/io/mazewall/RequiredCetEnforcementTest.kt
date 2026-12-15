@@ -5,7 +5,7 @@ import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.writeLong
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
 import org.junit.jupiter.api.AfterEach

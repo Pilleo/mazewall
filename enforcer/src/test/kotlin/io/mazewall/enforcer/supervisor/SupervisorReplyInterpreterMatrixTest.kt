@@ -4,13 +4,13 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeByte
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.lifecycle.testAcquisition
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.socket.*

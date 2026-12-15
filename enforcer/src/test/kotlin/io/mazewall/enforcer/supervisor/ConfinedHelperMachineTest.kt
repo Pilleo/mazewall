@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperTestData.manifest
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

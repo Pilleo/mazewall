@@ -4,10 +4,10 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.native
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.lifecycle.OpenFlags
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.LinuxNative.SyscallHandledState
-import io.mazewall.platform.native.LinuxNative.SyscallResult
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
@@ -854,7 +854,7 @@ class TierEBoundaryDiagnosticsTest {
             a4: io.mazewall.platform.syscall.NativeArg,
             a5: io.mazewall.platform.syscall.NativeArg,
             a6: io.mazewall.platform.syscall.NativeArg,
-        ): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> {
+        ): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> {
             if (nr == io.mazewall.platform.syscall.Arch
                 .current()
                 .close
@@ -876,13 +876,13 @@ class TierEBoundaryDiagnosticsTest {
                 mapSizes += attr.get(java.lang.foreign.ValueLayout.JAVA_INT, 8)
                 if (mapSizes.size == 1 || (!failSecondMap && mapSizes.size == 2)) {
                     return io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
-                        val result = io.mazewall.platform.native.LinuxNative.fileSystem
+                        val result = io.mazewall.platform.engine.LinuxNative.fileSystem
                             .open(
                                 arena.allocateFrom("/dev/null"),
                                 io.mazewall.platform.lifecycle
                                 .OpenFlags(0),
                             )
-                        if (result is io.mazewall.platform.native.LinuxNative.SyscallResult.Success) acquired += result.value
+                        if (result is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success) acquired += result.value
                         result
                     }
                 }
@@ -892,7 +892,7 @@ class TierEBoundaryDiagnosticsTest {
                 attr.get(ValueLayout.ADDRESS, 16).reinterpret(128).fill(0)
                 return SyscallResult.Success(0L)
             }
-            return io.mazewall.platform.native.LinuxNative.SyscallResult
+            return io.mazewall.platform.engine.LinuxNative.SyscallResult
                 .Error(5, -1)
         }
     }

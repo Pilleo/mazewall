@@ -14,10 +14,10 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

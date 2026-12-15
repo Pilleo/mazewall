@@ -4,14 +4,14 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 

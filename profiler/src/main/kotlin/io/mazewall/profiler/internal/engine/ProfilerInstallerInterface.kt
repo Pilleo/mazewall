@@ -2,15 +2,15 @@ package io.mazewall.profiler.internal.engine
 
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.ffi.networking.ListenerStartupReporter
-import io.mazewall.ffi.networking.SeccompInstallationGate
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
+import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerSocket
 

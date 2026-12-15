@@ -10,7 +10,7 @@ import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
 import jdk.jfr.Recording

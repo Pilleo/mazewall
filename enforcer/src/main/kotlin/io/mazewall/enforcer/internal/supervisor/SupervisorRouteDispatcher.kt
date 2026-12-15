@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.NativeEngine
 import java.util.concurrent.CompletableFuture
 
 /**

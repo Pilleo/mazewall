@@ -1,9 +1,9 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeProcess
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeProcess
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test

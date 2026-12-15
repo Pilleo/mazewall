@@ -1,15 +1,15 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
-import io.mazewall.platform.native.getFdOrThrow
 
 /** Ownership originates only in a successful native descriptor-producing call. */
 internal class SupervisorOwnedFd(

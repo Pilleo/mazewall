@@ -1,15 +1,16 @@
 package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
+import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfInstruction.Jmp
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.seccomp.BpfInstruction.Jmp
 import org.junit.jupiter.api.Test
 import java.util.function.Function
 import kotlin.test.assertEquals

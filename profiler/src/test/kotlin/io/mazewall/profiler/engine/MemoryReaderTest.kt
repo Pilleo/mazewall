@@ -3,9 +3,9 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeFileSystem
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*

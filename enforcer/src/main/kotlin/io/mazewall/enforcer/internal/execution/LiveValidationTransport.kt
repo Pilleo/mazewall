@@ -2,7 +2,7 @@ package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict
 import io.mazewall.enforcer.internal.supervisor.LiveObservationRequest
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor

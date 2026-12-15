@@ -4,7 +4,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.seccomp.daemon.EventFdCompletionWakeup
 import io.mazewall.profiler.ffi.RealProfilerTransport
 import io.mazewall.profiler.ffi.TransportNativeEngine

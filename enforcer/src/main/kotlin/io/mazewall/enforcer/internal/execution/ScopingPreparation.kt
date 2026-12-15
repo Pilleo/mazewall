@@ -3,10 +3,10 @@ package io.mazewall.enforcer.internal.execution
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedStackScoping
-import io.mazewall.platform.native.Enrollment
-import io.mazewall.platform.native.InstallationOwner
-import io.mazewall.platform.native.LiveCompletion
-import io.mazewall.platform.native.LiveSetup
+import io.mazewall.platform.engine.Enrollment
+import io.mazewall.platform.engine.InstallationOwner
+import io.mazewall.platform.engine.LiveCompletion
+import io.mazewall.platform.engine.LiveSetup
 
 internal class ScopingPreparation(
     val environment: InstallationEnvironment,
@@ -153,7 +153,7 @@ internal class ScopingPreparation(
             val runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
             val policy: io.mazewall.enforcer.api.PolicyDefinition<*>,
             val limits: io.mazewall.enforcer.api.execution.DomainLimits,
-            val native: io.mazewall.platform.native.RuntimeSnapshot,
+            val native: io.mazewall.platform.engine.RuntimeSnapshot,
             val runtimeOpen: Boolean,
             val generation: Long,
             val landlock: io.mazewall.landlock.PreparedLandlock,
@@ -658,7 +658,7 @@ internal class ScopingPreparation(
         ): Boolean {
             val owner = retained.owner ?: return false
             val enrollment = retained.enrollment ?: return false
-            val sealedEnrollment = (sealed.state as? io.mazewall.platform.native.InstallationState.Sealed)?.enrollment
+            val sealedEnrollment = (sealed.state as? io.mazewall.platform.engine.InstallationState.Sealed)?.enrollment
             return sealedEnrollment === enrollment &&
                 sealed.capability === owner.capability &&
                 sealed.process == owner.process &&

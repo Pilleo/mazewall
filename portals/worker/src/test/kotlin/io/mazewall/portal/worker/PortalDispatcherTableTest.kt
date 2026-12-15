@@ -31,7 +31,7 @@ public object ClosingCapabilityPortalDispatcher {
             io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                 val buffer = arena.allocate(1)
                 check(
-                    io.mazewall.platform.native.LinuxNative.memory
+                    io.mazewall.platform.engine.LinuxNative.memory
                     .read(fd, buffer, 1)
                     .getOrThrow("guest read") == 1L,
                 )

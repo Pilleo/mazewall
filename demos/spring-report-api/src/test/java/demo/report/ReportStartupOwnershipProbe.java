@@ -95,17 +95,17 @@ public final class ReportStartupOwnershipProbe {
     }
 
     private static void postAcquisition(Path root, boolean refreshFailure, boolean cleanupFatal, boolean reentrantUnclaimed, boolean suppressionDisabled) throws Exception {
-        var linuxType = Class.forName("io.mazewall.platform.native.LinuxNative");
+        var linuxType = Class.forName("io.mazewall.platform.engine.LinuxNative");
         var linux = linuxType.getField("INSTANCE").get(null);
         linuxType.getMethod("resetToDefault").invoke(linux);
         var real = linuxType.getMethod("snapshot").invoke(linux);
-        var engineType = Class.forName("io.mazewall.platform.native.NativeEngine");
-        var rawType = Class.forName("io.mazewall.platform.native.RawSyscallOperations");
-        var processType = Class.forName("io.mazewall.platform.native.NativeProcess");
-        var fsType = Class.forName("io.mazewall.platform.native.NativeFileSystem");
-        var success = Class.forName("io.mazewall.platform.native.LinuxNative$SyscallResult$Success")
+        var engineType = Class.forName("io.mazewall.platform.engine.NativeEngine");
+        var rawType = Class.forName("io.mazewall.platform.engine.RawSyscallOperations");
+        var processType = Class.forName("io.mazewall.platform.engine.NativeProcess");
+        var fsType = Class.forName("io.mazewall.platform.engine.NativeFileSystem");
+        var success = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Success")
                 .getConstructor(Object.class, List.class, int.class);
-        var error = Class.forName("io.mazewall.platform.native.LinuxNative$SyscallResult$Error")
+        var error = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Error")
                 .getConstructor(int.class, long.class);
         var realRaw = engineType.getMethod("getRaw").invoke(real);
         var realProcess = engineType.getMethod("getProcess").invoke(real);

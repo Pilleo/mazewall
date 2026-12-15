@@ -2,8 +2,8 @@ package io.mazewall.profiler.tierE.daemon
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeFileSystem
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeFileSystem
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

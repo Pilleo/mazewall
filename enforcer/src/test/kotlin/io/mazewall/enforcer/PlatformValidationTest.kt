@@ -6,10 +6,10 @@ import io.mazewall.enforcer.api.PlatformProvider
 import io.mazewall.enforcer.api.SeccompMode
 import io.mazewall.enforcer.api.YamaPtraceScope
 import io.mazewall.enforcer.diagnostics.validateLinuxAndNotVirtual
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative.SyscallResult
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
@@ -36,7 +36,7 @@ class PlatformValidationTest {
 
             override fun getSeccompMode(): SeccompMode = SeccompMode.Disabled
 
-            override fun checkSeccompSanity(): SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> = SyscallResult.Error(38, -1)
+            override fun checkSeccompSanity(): SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> = SyscallResult.Error(38, -1)
 
             override fun isNoNewPrivsEnabled(): Boolean = false
 

@@ -10,8 +10,14 @@ import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
+import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
+import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
+import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.fd.CleanupFailures
-import io.mazewall.platform.native.LiveSetup
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
@@ -205,7 +211,7 @@ internal object OwnedStackScopingPackagedBridge {
         val valid = identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.ONLY)
         val equivalentPath = java.nio.file.Path
             .of(path.toString())
-        val owner = newCheckedRuntimeOwner(equivalentPath, valid)
+        val owner = newCheckedRuntimeOwner(equivalentPath, LiveDeploymentHandle.fromRaw(valid))
         check(owner.status() === io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.NotStarted)
         check(owner.retire(java.time.Duration.ofSeconds(1)) is io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.Complete)
         val invalid = listOf(
@@ -215,8 +221,8 @@ internal object OwnedStackScopingPackagedBridge {
             identity(listOf(agent, enforcer), listOf(257, 2), LiveStackBootstrap.Variant.ONLY),
             identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.SHARED),
         )
-        for (candidate in invalid) check(runCatching { newCheckedRuntimeOwner(path, candidate) }.exceptionOrNull() is IllegalArgumentException)
-        check(runCatching { newCheckedRuntimeOwner(path.resolveSibling("different.so"), valid) }.exceptionOrNull() is IllegalArgumentException)
+        for (candidate in invalid) check(runCatching { newCheckedRuntimeOwner(path, LiveDeploymentHandle.fromRaw(candidate)) }.exceptionOrNull() is IllegalArgumentException)
+        check(runCatching { newCheckedRuntimeOwner(path.resolveSibling("different.so"), LiveDeploymentHandle.fromRaw(valid)) }.exceptionOrNull() is IllegalArgumentException)
     }
 
     private fun protectedOwner(mode: String) {
@@ -260,7 +266,7 @@ internal object OwnedStackScopingPackagedBridge {
         check(System.`in`.read() == 71) { "missing protected parent handoff" }
         if (mode == "protected-measure") return
         val contexts = if (mode == "protected-checked") {
-            val captured = io.mazewall.platform.native.LinuxNative
+            val captured = io.mazewall.platform.engine.LinuxNative
                 .snapshot()
             val typed = RealNativeStackContexts.bootstrapChecked(agent, identity, captured)
             check(typed is RealNativeStackContexts.BootstrapResult.Checked) { "Actual checked bootstrap refused: $typed" }
@@ -280,16 +286,16 @@ internal object OwnedStackScopingPackagedBridge {
                 identity.retransformFixture(),
             )
             check(equalIdentity == identity && equalIdentity !== identity)
-            val otherSnapshot = io.mazewall.platform.native.LinuxNative
+            val otherSnapshot = io.mazewall.platform.engine.LinuxNative
                 .snapshot()
             check(otherSnapshot !== captured && otherSnapshot.engineIdentity === captured.engineIdentity)
             check(typed.revalidate(identity, captured) === typed)
             val wrongIdentity = typed.revalidate(equalIdentity, captured) as RealNativeStackContexts.BootstrapResult.Refused
-            check(wrongIdentity.failure.status == io.mazewall.platform.native.LiveFailureStatus.Unsupported)
-            check(wrongIdentity.failure.reason == io.mazewall.platform.native.LiveFailureReason.RuntimeMismatch)
+            check(wrongIdentity.failure.status == io.mazewall.platform.engine.LiveFailureStatus.Unsupported)
+            check(wrongIdentity.failure.reason == io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch)
             val wrongSnapshot = typed.revalidate(identity, otherSnapshot) as RealNativeStackContexts.BootstrapResult.Refused
-            check(wrongSnapshot.failure.status == io.mazewall.platform.native.LiveFailureStatus.Unsupported)
-            check(wrongSnapshot.failure.reason == io.mazewall.platform.native.LiveFailureReason.RuntimeMismatch)
+            check(wrongSnapshot.failure.status == io.mazewall.platform.engine.LiveFailureStatus.Unsupported)
+            check(wrongSnapshot.failure.reason == io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch)
             check(runCatching { typed.contextsFor(equalIdentity, captured) }.exceptionOrNull() is IllegalArgumentException)
             check(runCatching { typed.contextsFor(identity, otherSnapshot) }.exceptionOrNull() is IllegalArgumentException)
             println("PROTECTED_CHECKED_ORIGINAL_REFERENCES_ONLY")
@@ -298,28 +304,28 @@ internal object OwnedStackScopingPackagedBridge {
             RealNativeStackContexts.bootstrap(agent, identity)
         }
         val result = contexts.reserve(
-            io.mazewall.platform.native
+            io.mazewall.platform.engine
                 .WorkerCapacity(1),
         )
         if (mode == "protected-no-setup") {
             when (result) {
-                is io.mazewall.platform.native.LiveSetup.Ready -> {
-                    check(contexts.retireInstallation(result.value) is io.mazewall.platform.native.LiveCompletion.Complete)
+                is io.mazewall.platform.engine.LiveSetup.Ready -> {
+                    check(contexts.retireInstallation(result.value) is io.mazewall.platform.engine.LiveCompletion.Complete)
                     println("PROTECTED_NO_SETUP_READY_AND_RETIRED")
                 }
-                is io.mazewall.platform.native.LiveSetup.Refused -> println("PROTECTED_NO_SETUP_REFUSED:${result.failure}")
+                is io.mazewall.platform.engine.LiveSetup.Refused -> println("PROTECTED_NO_SETUP_REFUSED:${result.failure}")
             }
             return
         }
         if (mode.startsWith("protected-reject-") || mode == "protected-absent") {
-            check(result is io.mazewall.platform.native.LiveSetup.Refused)
+            check(result is io.mazewall.platform.engine.LiveSetup.Refused)
             val expected = when (mode) {
                 "protected-reject-agent" -> "requested agent path"
                 "protected-reject-legacy", "protected-absent" -> "identity kind does not match startup binding"
                 else -> "requested routes"
             }
-            check(result.failure.status == io.mazewall.platform.native.LiveFailureStatus.Unsupported)
-            check(result.failure.reason == io.mazewall.platform.native.LiveFailureReason.RuntimeMismatch)
+            check(result.failure.status == io.mazewall.platform.engine.LiveFailureStatus.Unsupported)
+            check(result.failure.reason == io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch)
             val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
             val causes = mutableListOf<Throwable>()
             var cause = result.failure.cause
@@ -332,17 +338,17 @@ internal object OwnedStackScopingPackagedBridge {
             return
         }
         val owner = requireReady("protected reserve", result)
-        check(contexts.retireInstallation(owner) is io.mazewall.platform.native.LiveCompletion.Complete)
+        check(contexts.retireInstallation(owner) is io.mazewall.platform.engine.LiveCompletion.Complete)
         println("PROTECTED_ORIGINAL_OWNER_RETIRED")
     }
 
     private fun <T> requireReady(
         stage: String,
-        result: io.mazewall.platform.native.LiveSetup<T>,
+        result: io.mazewall.platform.engine.LiveSetup<T>,
     ): T =
         when (result) {
-            is io.mazewall.platform.native.LiveSetup.Ready -> result.value
-            is io.mazewall.platform.native.LiveSetup.Refused ->
+            is io.mazewall.platform.engine.LiveSetup.Ready -> result.value
+            is io.mazewall.platform.engine.LiveSetup.Refused ->
                 throw IllegalStateException("fixture $stage refused: ${result.failure}", result.failure.cause)
         }
 
@@ -459,7 +465,7 @@ internal object OwnedStackScopingPackagedBridge {
             .of(checkNotNull(byRole["agent"]).canonicalPath())
             .toRealPath()
         check(agent == vmAgent) { "manifest agent does not match -agentpath: $agent vs $vmAgent" }
-        val producer = Class.forName("io.mazewall.ffi.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
+        val producer = Class.forName("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
         val producerCodeSource = producer.protectionDomain.codeSource.location
         check(
             Path
@@ -474,7 +480,7 @@ internal object OwnedStackScopingPackagedBridge {
         check(expectedClasspath == actualPaths)
         val owner = newCheckedRuntimeOwner(
             agent,
-            identity,
+            LiveDeploymentHandle.fromRaw(identity),
             TrustedHelperSupport.reviewed(support, io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters),
         )
         prepareOpenatFixture()
@@ -568,7 +574,7 @@ internal object OwnedStackScopingPackagedBridge {
                     limits,
                     resources,
                     agent,
-                    identity,
+                    LiveDeploymentHandle.fromRaw(identity),
                     listOf(entry.declaringClass, dispatcher),
                     listOf(entry, open, openat),
                     listOf(listOf(open, entry), listOf(openat, entry)),
@@ -619,10 +625,10 @@ internal object OwnedStackScopingPackagedBridge {
             val workerThread = observedField(slot, "thread") as Thread
             check(!workerThread.isAlive) { "Original worker is still alive" }
             check(observedField(slot, "registrationReserved") == true && observedField(slot, "registrationAttempted") == true)
-            check(observedField(slot, "receipt") is io.mazewall.platform.native.WorkerRegistrationReceipt)
-            check(observedField(slot, "worker") is io.mazewall.platform.native.WorkerOwner)
+            check(observedField(slot, "receipt") is io.mazewall.platform.engine.WorkerRegistrationReceipt)
+            check(observedField(slot, "worker") is io.mazewall.platform.engine.WorkerOwner)
             check(observedField(slot, "retirementAttempted") == true)
-            check(observedField(slot, "retirement") is io.mazewall.platform.native.LiveCompletion.Complete)
+            check(observedField(slot, "retirement") is io.mazewall.platform.engine.LiveCompletion.Complete)
             check((observedField(domain, "admitted") as AtomicLong).get() == 0L)
             println("PROTECTED_HELPER_SESSION_RETIRED_WORKER_JOINED")
             println("PROTECTED_HELPER_READY_AND_NO_BEGIN_SOURCE_CONTROL_FLOW_INFERENCE")
@@ -765,13 +771,13 @@ internal object OwnedStackScopingPackagedBridge {
                 identity,
         )
         val reservation = contexts.reserve(
-            io.mazewall.platform.native
+            io.mazewall.platform.engine
             .WorkerCapacity(1),
         )
         if (mode.startsWith("t4-reject-")) {
-            check(reservation is io.mazewall.platform.native.LiveSetup.Refused)
+            check(reservation is io.mazewall.platform.engine.LiveSetup.Refused)
             if (mode == "t4-reject-foreign-loader") {
-                check(reservation.failure.reason == io.mazewall.platform.native.LiveFailureReason.MissingBinding) {
+                check(reservation.failure.reason == io.mazewall.platform.engine.LiveFailureReason.MissingBinding) {
                     "foreign loader did not refuse native registration: $reservation"
                 }
                 println("MANAGED_T4_REJECTED:$mode")
@@ -819,11 +825,11 @@ internal object OwnedStackScopingPackagedBridge {
             changedIdentity,
         )
         val mismatch = mismatchedContexts.reserve(
-            io.mazewall.platform.native
+            io.mazewall.platform.engine
             .WorkerCapacity(1),
         )
         check(
-            mismatch is io.mazewall.platform.native.LiveSetup.Refused &&
+            mismatch is io.mazewall.platform.engine.LiveSetup.Refused &&
             mismatch.failure.cause
                 ?.message
                 ?.contains("checked association mismatch") == true,
@@ -838,8 +844,8 @@ internal object OwnedStackScopingPackagedBridge {
         )
         val foreignRetirement = foreignContexts.retireInstallation(owner)
         check(
-            foreignRetirement is io.mazewall.platform.native.LiveCompletion.Refused &&
-            foreignRetirement.failure.reason == io.mazewall.platform.native.LiveFailureReason.IdentityMismatch,
+            foreignRetirement is io.mazewall.platform.engine.LiveCompletion.Refused &&
+            foreignRetirement.failure.reason == io.mazewall.platform.engine.LiveFailureReason.IdentityMismatch,
         ) {
             "foreign adapter accepted original owner: $foreignRetirement"
         }
@@ -850,7 +856,7 @@ internal object OwnedStackScopingPackagedBridge {
         val ready = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
         val workerOwner = java.util.concurrent.atomic
-            .AtomicReference<io.mazewall.platform.native.WorkerOwner>()
+            .AtomicReference<io.mazewall.platform.engine.WorkerOwner>()
         val workerFailure = java.util.concurrent.atomic
             .AtomicReference<Throwable>()
         val thread = Thread.ofPlatform().unstarted {
@@ -860,7 +866,7 @@ internal object OwnedStackScopingPackagedBridge {
                 val lease = requireReady("begin", contexts.beginCurrent(worker))
                 ready.countDown()
                 check(release.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "worker handoff timed out" }
-                check(contexts.endCurrent(lease) is io.mazewall.platform.native.LiveCompletion.Complete)
+                check(contexts.endCurrent(lease) is io.mazewall.platform.engine.LiveCompletion.Complete)
             } catch (problem: Throwable) {
                 workerFailure.set(problem)
             } finally {
@@ -874,8 +880,8 @@ internal object OwnedStackScopingPackagedBridge {
             check(thread.isAlive) { "worker exited before the live-lease observation" }
             val pending = contexts.retireInstallation(sealed)
             check(
-                pending == io.mazewall.platform.native.LiveCompletion
-                .Pending(io.mazewall.platform.native.LivePendingReason.CleanupPending),
+                pending == io.mazewall.platform.engine.LiveCompletion
+                .Pending(io.mazewall.platform.engine.LivePendingReason.CleanupPending),
             ) {
                 "expected actual cleanup pending while worker lease is live: $pending"
             }
@@ -885,9 +891,9 @@ internal object OwnedStackScopingPackagedBridge {
         }
         check(!thread.isAlive) { "registered platform worker did not physically exit" }
         workerFailure.get()?.let { throw it }
-        check(contexts.retireWorker(checkNotNull(workerOwner.get())) is io.mazewall.platform.native.LiveCompletion.Complete)
-        check(contexts.invalidate(sealed) is io.mazewall.platform.native.LiveCompletion.Complete)
-        check(contexts.retireInstallation(sealed) is io.mazewall.platform.native.LiveCompletion.Complete)
+        check(contexts.retireWorker(checkNotNull(workerOwner.get())) is io.mazewall.platform.engine.LiveCompletion.Complete)
+        check(contexts.invalidate(sealed) is io.mazewall.platform.engine.LiveCompletion.Complete)
+        check(contexts.retireInstallation(sealed) is io.mazewall.platform.engine.LiveCompletion.Complete)
         println("MANAGED_T4_ACTUAL_LEASE_RETIRED")
     }
 
@@ -920,7 +926,7 @@ internal object OwnedStackScopingPackagedBridge {
         check(agent.isAbsolute && agent.toRealPath() == agent)
         val classpath = System.getProperty("java.class.path").split(java.io.File.pathSeparator)
         check(classpath.size == 7)
-        val producer = Class.forName("io.mazewall.ffi.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
+        val producer = Class.forName("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
         check(
             java.nio.file.Path
                 .of(
@@ -977,13 +983,13 @@ internal object OwnedStackScopingPackagedBridge {
                 identity.routeSubset(),
                 identity.retransformFixture(),
             )
-            check(runCatching { newCheckedRuntimeOwner(agent, missingEnforcer) }.exceptionOrNull() is IllegalArgumentException)
+            check(runCatching { newCheckedRuntimeOwner(agent, LiveDeploymentHandle.fromRaw(missingEnforcer)) }.exceptionOrNull() is IllegalArgumentException)
             if (support == null) {
-                newCheckedRuntimeOwner(agent, identity)
+                newCheckedRuntimeOwner(agent, LiveDeploymentHandle.fromRaw(identity))
             } else {
                 newCheckedRuntimeOwner(
                     agent,
-                    identity,
+                    LiveDeploymentHandle.fromRaw(identity),
                     TrustedHelperSupport.reviewed(support, io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters),
                 )
             }
@@ -1100,7 +1106,7 @@ internal object OwnedStackScopingPackagedBridge {
                         limits,
                         resources,
                         agent,
-                        identity,
+                        LiveDeploymentHandle.fromRaw(identity),
                         listOf(
                             entry.declaringClass,
                             dispatcher,
@@ -1163,10 +1169,10 @@ internal object OwnedStackScopingPackagedBridge {
                     val workerThread = observedField(slot, "thread") as Thread
                     check(!workerThread.isAlive) { "Original worker is still alive" }
                     check(observedField(slot, "registrationReserved") == true && observedField(slot, "registrationAttempted") == true)
-                    check(observedField(slot, "receipt") is io.mazewall.platform.native.WorkerRegistrationReceipt)
-                    check(observedField(slot, "worker") is io.mazewall.platform.native.WorkerOwner)
+                    check(observedField(slot, "receipt") is io.mazewall.platform.engine.WorkerRegistrationReceipt)
+                    check(observedField(slot, "worker") is io.mazewall.platform.engine.WorkerOwner)
                     check(observedField(slot, "retirementAttempted") == true)
-                    check(observedField(slot, "retirement") is io.mazewall.platform.native.LiveCompletion.Complete)
+                    check(observedField(slot, "retirement") is io.mazewall.platform.engine.LiveCompletion.Complete)
                     check((observedField(domain, "admitted") as AtomicLong).get() == 0L)
                     println("PROTECTED_HELPER_SESSION_RETIRED_WORKER_JOINED")
                     println("PROTECTED_HELPER_READY_AND_NO_BEGIN_SOURCE_CONTROL_FLOW_INFERENCE")
@@ -1343,12 +1349,12 @@ internal object OwnedStackScopingPackagedBridge {
             .single { it.name == "prepareChecked" }
             .apply { isAccessible = true }
         val observations = Class
-            .forName("io.mazewall.ffi.internal.CheckedObservations")
+            .forName("io.mazewall.ffi.enforcer.internal.CheckedObservations")
             .declaredConstructors
             .single()
             .apply { isAccessible = true }
             .newInstance(beforeClaim, afterClaim, afterReserve, beforeNotification)
-        val request = CheckedBootstrapRequest(agent, identity)
+        val request = CheckedBootstrapRequest(agent, LiveDeploymentHandle.fromRaw(identity))
         val actor = Thread.ofPlatform().unstarted {
             try {
                 outcome.set(
@@ -1520,7 +1526,7 @@ internal object OwnedStackScopingPackagedBridge {
     }
 
     private fun producerRefusal() {
-        val producer = Class.forName("io.mazewall.ffi.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
+        val producer = Class.forName("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
         val producerPath = java.nio.file.Path
             .of(
                 producer.protectionDomain.codeSource.location
@@ -1592,13 +1598,13 @@ internal object OwnedStackScopingPackagedBridge {
                     resources,
                     java.nio.file.Path
                         .of("/no-such-live-agent.so"),
-                    identity,
+                    LiveDeploymentHandle.fromRaw(identity),
                     listOf(entry.declaringClass, boundary.declaringClass),
                     listOf(entry, boundary),
                     listOf(listOf(boundary, entry)),
                     io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy,
                 )
-                check(result is io.mazewall.platform.native.LiveSetup.Refused && result.failure.status == io.mazewall.platform.native.LiveFailureStatus.Unsupported)
+                check(result is io.mazewall.platform.engine.LiveSetup.Refused && result.failure.status == io.mazewall.platform.engine.LiveFailureStatus.Unsupported)
                 check(result.failure.cause is UnsatisfiedLinkError) { "expected missing deployment JNI binding: ${result.failure.cause}" }
                 println("MANAGED_PRODUCER_ORIGIN $producerPath")
                 println("MANAGED_PRODUCER_UNSUPPORTED reason=${result.failure.reason} cause=${checkNotNull(result.failure.cause)::class.java.name}")

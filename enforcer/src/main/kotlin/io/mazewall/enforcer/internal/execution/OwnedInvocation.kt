@@ -47,10 +47,10 @@ internal class OwnedInvocation<T>(
     private val resultView = delivered.minimalCompletionStage()
     private val endView = ended.minimalCompletionStage()
     private val observedFailure = AtomicReference<Throwable?>()
-    private var taskReceipt: io.mazewall.platform.native.TaskBeginReceipt? = null
-    private var taskLease: io.mazewall.platform.native.TaskLease? = null
+    private var taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt? = null
+    private var taskLease: io.mazewall.platform.engine.TaskLease? = null
     private var taskEndAttempted = false
-    private var taskEnd: io.mazewall.platform.native.LiveCompletion? = null
+    private var taskEnd: io.mazewall.platform.engine.LiveCompletion? = null
     private val liveRunState = if (owner.scoping is FrozenStackScoping.Live) LiveRunState() else null
     private val liveCancellationFailure = if (liveRunState != null) CancellationException("Owned invocation cancellation requested") else null
 
@@ -121,7 +121,7 @@ internal class OwnedInvocation<T>(
     internal fun belongsTo(domain: OwnedDomain): Boolean = owner === domain
 
     /** Called only on the original worker; these fields are worker-owned. */
-    internal fun retainsLiveLease(lease: io.mazewall.platform.native.TaskLease): Boolean =
+    internal fun retainsLiveLease(lease: io.mazewall.platform.engine.TaskLease): Boolean =
         taskLease === lease && taskReceipt != null && !taskEndAttempted && RuntimeWorkerContext.liveWorker === lease.worker
 
     override fun requestCancellation(): CancellationDisposition {
@@ -304,7 +304,7 @@ internal class OwnedInvocation<T>(
     }
 
     @Suppress("TooGenericExceptionCaught") // Recovery stays on the Begin worker and preserves the original failure.
-    private fun beginLiveTask(state: LiveRunState): io.mazewall.platform.native.TaskLease {
+    private fun beginLiveTask(state: LiveRunState): io.mazewall.platform.engine.TaskLease {
         val slot = owner.liveTaskAdmission.claimLiveTask(this)
         state.slot = slot
         val workerOwner = checkNotNull(RuntimeWorkerContext.liveWorker)
@@ -316,8 +316,8 @@ internal class OwnedInvocation<T>(
             recoverFailedLiveBegin(slot, workerOwner, receipt, problem)
         }
         val lease = when (result) {
-            is io.mazewall.platform.native.LiveSetup.Ready -> result.value
-            is io.mazewall.platform.native.LiveSetup.Refused -> recoverFailedLiveBegin(
+            is io.mazewall.platform.engine.LiveSetup.Ready -> result.value
+            is io.mazewall.platform.engine.LiveSetup.Refused -> recoverFailedLiveBegin(
                 slot,
                 workerOwner,
                 receipt,
@@ -331,7 +331,7 @@ internal class OwnedInvocation<T>(
     }
 
     @Suppress("TooGenericExceptionCaught") // A validated lease must receive one End even if context setup fails.
-    private fun deliverLiveTask(state: LiveRunState, lease: io.mazewall.platform.native.TaskLease) {
+    private fun deliverLiveTask(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
         var contextFailure: Throwable? = null
         try {
             RuntimeWorkerContext.withInvocation(this) {
@@ -353,7 +353,7 @@ internal class OwnedInvocation<T>(
     }
 
     @Suppress("TooGenericExceptionCaught") // Delivery and End retain original body and cleanup failures.
-    private fun runLiveBody(state: LiveRunState, lease: io.mazewall.platform.native.TaskLease) {
+    private fun runLiveBody(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
         try {
             val value = action.call()
             observedFailure.get()?.let { throw it }
@@ -409,8 +409,8 @@ internal class OwnedInvocation<T>(
     @Suppress("TooGenericExceptionCaught") // Preserve the original Begin failure while recovering the exact attached task.
     private fun recoverFailedLiveBegin(
         slot: LiveWorkerSlot,
-        worker: io.mazewall.platform.native.WorkerOwner,
-        receipt: io.mazewall.platform.native.TaskBeginReceipt,
+        worker: io.mazewall.platform.engine.WorkerOwner,
+        receipt: io.mazewall.platform.engine.TaskBeginReceipt,
         original: Throwable,
     ): Nothing {
         var failure = original
@@ -421,7 +421,7 @@ internal class OwnedInvocation<T>(
             failure = CleanupFailures.merge(original, recovery)
             null
         }
-        if (recovered is io.mazewall.platform.native.LiveSetup.Ready) {
+        if (recovered is io.mazewall.platform.engine.LiveSetup.Ready) {
             if (recovered.value.worker === worker) {
                 taskLease = recovered.value
                 try {
@@ -438,7 +438,7 @@ internal class OwnedInvocation<T>(
 
     private fun endLiveTask(
         slot: LiveWorkerSlot,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ) {
         check(!taskEndAttempted && taskLease === lease && taskReceipt != null && taskEnd == null)
         owner.liveTaskAdmission.revokeLiveTask(slot, this, lease)
@@ -447,16 +447,16 @@ internal class OwnedInvocation<T>(
             .endCurrent(lease)
         taskEnd = outcome
         when (outcome) {
-            io.mazewall.platform.native.LiveCompletion.Complete -> {
+            io.mazewall.platform.engine.LiveCompletion.Complete -> {
                 slot.complete(this)
                 taskLease = null
                 taskReceipt = null
             }
-            is io.mazewall.platform.native.LiveCompletion.Pending -> {
+            is io.mazewall.platform.engine.LiveCompletion.Pending -> {
                 owner.closeLiveAdmission()
                 throw LiveTaskEndPending(outcome)
             }
-            is io.mazewall.platform.native.LiveCompletion.Refused -> {
+            is io.mazewall.platform.engine.LiveCompletion.Refused -> {
                 owner.closeLiveAdmission()
                 throw IllegalStateException("Live task end refused: ${outcome.failure}", outcome.failure.cause)
             }
@@ -472,5 +472,5 @@ private fun restoreLiveInterrupt(failure: Throwable) {
 
 /** Pending is a retained native observation, not a native failure. */
 private class LiveTaskEndPending(
-    val observation: io.mazewall.platform.native.LiveCompletion.Pending,
+    val observation: io.mazewall.platform.engine.LiveCompletion.Pending,
 ) : IllegalStateException("Live task end remains pending: ${observation.reason}")

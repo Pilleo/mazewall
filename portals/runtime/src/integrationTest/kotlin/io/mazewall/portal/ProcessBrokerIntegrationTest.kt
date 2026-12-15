@@ -1,10 +1,10 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
@@ -217,16 +217,16 @@ class ProcessBrokerIntegrationTest {
         val broker = ProcessBroker(launcher = launcher, sockets = sockets)
         broker.start()
         val child = children.single()
-        val runtime = io.mazewall.platform.native.LinuxNative
+        val runtime = io.mazewall.platform.engine.LinuxNative
             .snapshot()
         val fatal = AssertionError("fatal request write")
-        io.mazewall.platform.native.LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by runtime {
-            override val memory = object : io.mazewall.platform.native.NativeMemory by runtime.memory {
+        io.mazewall.platform.engine.LinuxNative.setEngine(object : io.mazewall.platform.engine.NativeEngine by runtime {
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by runtime.memory {
                 override fun write(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
                     buf: io.mazewall.ffi.memory.ManagedSegment,
                     count: Long,
-                ): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> = throw fatal
+                ): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> = throw fatal
             }
         })
         try {
@@ -235,7 +235,7 @@ class ProcessBrokerIntegrationTest {
             assertFalse(child.isAlive, "fatal return must not leave checked-out process alive")
             assertTrue(fatal.suppressed.contains(cleanup), "channel cleanup must preserve fatal identity")
         } finally {
-            io.mazewall.platform.native.LinuxNative
+            io.mazewall.platform.engine.LinuxNative
                 .resetToDefault()
             broker.close()
         }
@@ -783,13 +783,13 @@ class ProcessBrokerIntegrationTest {
                 }
             }
             val runtime = LinuxNative.snapshot()
-            LinuxNative.setEngine(object : io.mazewall.platform.native.NativeEngine by runtime {
-                override val memory = object : io.mazewall.platform.native.NativeMemory by runtime.memory {
+            LinuxNative.setEngine(object : io.mazewall.platform.engine.NativeEngine by runtime {
+                override val memory = object : io.mazewall.platform.engine.NativeMemory by runtime.memory {
                     override fun write(
                         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
                         buf: io.mazewall.ffi.memory.ManagedSegment,
                         count: Long,
-                    ): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> {
+                    ): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> {
                         if (Thread.currentThread() === firstThread.get() && gateOnce.compareAndSet(true, false)) {
                             firstWrite.countDown()
                             check(releaseWrite.await(2, TimeUnit.SECONDS))

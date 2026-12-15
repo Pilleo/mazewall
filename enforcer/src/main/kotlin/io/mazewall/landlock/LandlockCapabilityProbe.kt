@@ -2,8 +2,8 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.KernelCapability
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.NativeArg
 
 /** Pure classification of the Landlock ABI probe; permission failure is never capability absence. */

@@ -5,7 +5,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.test.Test
@@ -71,8 +71,8 @@ class EventFdCompletionWakeupTest {
         val original = LinuxNative.snapshot()
         val failure = IllegalStateException("reported after real eventfd close")
         var closes = 0
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -106,8 +106,8 @@ class EventFdCompletionWakeupTest {
         val error = java.util.concurrent.atomic
             .AtomicReference<Throwable?>()
         var closes = 0
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val memory = object : io.mazewall.platform.native.NativeMemory by original.memory {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by original.memory {
                 override fun write(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
                     buf: io.mazewall.ffi.memory.ManagedSegment,
@@ -118,7 +118,7 @@ class EventFdCompletionWakeupTest {
                     return original.memory.write(fd, buf, count)
                 }
             }
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -158,8 +158,8 @@ class EventFdCompletionWakeupTest {
             .AtomicReference<Throwable?>()
         val closes = java.util.concurrent.atomic
             .AtomicInteger()
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val memory = object : io.mazewall.platform.native.NativeMemory by original.memory {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by original.memory {
                 override fun read(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
                     buf: io.mazewall.ffi.memory.ManagedSegment,
@@ -170,7 +170,7 @@ class EventFdCompletionWakeupTest {
                     return original.memory.read(fd, buf, count)
                 }
             }
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -217,8 +217,8 @@ class EventFdCompletionWakeupTest {
         val original = LinuxNative.snapshot()
         val fatal = AssertionError("fatal after real close")
         var closes = 0
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -239,8 +239,8 @@ class EventFdCompletionWakeupTest {
         val original = LinuxNative.snapshot()
         val failure = IllegalStateException("synthetic failure after real close")
         var attempts = 0
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -265,8 +265,8 @@ class EventFdCompletionWakeupTest {
         val release = java.util.concurrent.CountDownLatch(1)
         val problem = java.util.concurrent.atomic
             .AtomicReference<Throwable?>()
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val memory = object : io.mazewall.platform.native.NativeMemory by original.memory {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by original.memory {
                 override fun write(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
                     buf: io.mazewall.ffi.memory.ManagedSegment,
@@ -302,8 +302,8 @@ class EventFdCompletionWakeupTest {
     fun `native close error remains unknown and is never retried`() {
         val original = LinuxNative.snapshot()
         var attempts = 0
-        val engine = object : io.mazewall.platform.native.NativeEngine by original {
-            override val fileSystem = object : io.mazewall.platform.native.NativeFileSystem by original.fileSystem {
+        val engine = object : io.mazewall.platform.engine.NativeEngine by original {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by original.fileSystem {
                 override fun close(
                     fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {

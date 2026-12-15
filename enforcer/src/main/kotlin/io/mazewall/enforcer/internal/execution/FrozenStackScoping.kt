@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
-import io.mazewall.ffi.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 
 internal sealed interface FrozenStackScoping {
     class Legacy(

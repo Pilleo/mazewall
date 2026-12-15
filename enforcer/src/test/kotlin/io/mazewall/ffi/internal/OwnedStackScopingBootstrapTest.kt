@@ -4,9 +4,16 @@ import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRefusal
+import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
+import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
+import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
+import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
+import io.mazewall.platform.engine.NativeStackContexts
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.NativeStackContexts
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
 import java.nio.file.Path
@@ -58,7 +65,7 @@ class OwnedStackScopingBootstrapTest {
             listOf(ReviewedHelperSupport(Path.of("/not-opened/support.jar"), "a".repeat(64))),
             HelperSupportLifetime.NoWriters,
         )
-        val owner = newCheckedRuntimeOwner(path, requestIdentity(path), support)
+        val owner = newCheckedRuntimeOwner(path, LiveDeploymentHandle.fromRaw(requestIdentity(path)), support)
         try {
             kotlin.test.assertIs<io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.NotStarted>(owner.status())
             val protocol = owner.javaClass
@@ -94,19 +101,19 @@ class OwnedStackScopingBootstrapTest {
 
     @Test
     fun `support present checked request refuses captured non-real engine before gettid`() {
-        val base = io.mazewall.platform.native.LinuxNative.engineIdentity as io.mazewall.platform.native.NativeEngine
+        val base = io.mazewall.platform.engine.LinuxNative.engineIdentity as io.mazewall.platform.engine.NativeEngine
         val calls = java.util.concurrent.atomic
             .AtomicInteger()
-        val stub = object : io.mazewall.platform.native.NativeEngine by base {
-            override val process = object : io.mazewall.platform.native.NativeProcess by base.process {
+        val stub = object : io.mazewall.platform.engine.NativeEngine by base {
+            override val process = object : io.mazewall.platform.engine.NativeProcess by base.process {
                 override fun gettid(): io.mazewall.platform.lifecycle.Tid {
                     calls.incrementAndGet()
                     return base.process.gettid()
                 }
             }
         }
-        val snapshot = io.mazewall.platform.native.RuntimeSnapshot::class.java
-            .getDeclaredConstructor(io.mazewall.platform.native.NativeEngine::class.java)
+        val snapshot = io.mazewall.platform.engine.RuntimeSnapshot::class.java
+            .getDeclaredConstructor(io.mazewall.platform.engine.NativeEngine::class.java)
             .apply { isAccessible = true }
             .newInstance(stub)
         val path = java.nio.file.Path
@@ -137,16 +144,16 @@ class OwnedStackScopingBootstrapTest {
             ),
             io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters,
         )
-        val failure = kotlin.test.assertFailsWith<CheckedBootstrapRefusal> { CheckedBootstrapRequest(path, identity, support).check(snapshot) }
-        kotlin.test.assertEquals(io.mazewall.platform.native.LiveFailureStatus.Unsupported, failure.failure.status)
-        kotlin.test.assertEquals(io.mazewall.platform.native.LiveFailureReason.RuntimeMismatch, failure.failure.reason)
+        val failure = kotlin.test.assertFailsWith<CheckedBootstrapRefusal> { CheckedBootstrapRequest(path, LiveDeploymentHandle.fromRaw(identity), support).check(snapshot) }
+        kotlin.test.assertEquals(io.mazewall.platform.engine.LiveFailureStatus.Unsupported, failure.failure.status)
+        kotlin.test.assertEquals(io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch, failure.failure.reason)
         kotlin.test.assertEquals(0, calls.get())
     }
 
     @Test
     fun `arbitrary context interpreter remains private with no default hook arguments`() {
         val companion = OwnedStackScopingBootstrap.Companion
-        val inputs = Class.forName("io.mazewall.ffi.internal.CaptureInputs")
+        val inputs = Class.forName("io.mazewall.ffi.enforcer.internal.CaptureInputs")
         val capture = companion.javaClass.getDeclaredMethod(
             "captureAdmitted",
             ManagedRuntime::class.java,
@@ -198,7 +205,7 @@ internal fun captureSynthetic257(
         .apply { isAccessible = true }
     val inputs = capture.invoke(
         companion,
-        identity,
+        LiveDeploymentHandle.fromRaw(identity),
         reviewed,
         io.mazewall.enforcer.api.execution
             .DomainLimits(1, 1),
@@ -212,7 +219,7 @@ internal fun captureSynthetic257(
     val interpreter = companion.javaClass.declaredMethods
         .single { it.name == "captureAdmitted" }
         .apply { isAccessible = true }
-    val ready = kotlin.test.assertIs<io.mazewall.platform.native.LiveSetup.Ready<*>>(
+    val ready = kotlin.test.assertIs<io.mazewall.platform.engine.LiveSetup.Ready<*>>(
         interpreter.invoke(companion, runtime, preparation, inputs, recording.contexts, { _: Any -> Unit }, { _: Any -> Unit }),
     )
     return preparation to kotlin.test.assertIs<io.mazewall.enforcer.api.execution.PreparedStackScoping>(ready.value)

@@ -1,3 +1,4 @@
+import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 import java.math.BigDecimal
 
@@ -15,11 +16,7 @@ publishing {
     }
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.platform")
-    }
-}
+configureJpmsModule("io.mazewall.platform")
 
 kotlin {
     jvmToolchain(25)

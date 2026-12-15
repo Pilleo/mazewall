@@ -2,7 +2,7 @@ package io.mazewall.platform.fd
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.NativeArg
 import java.util.concurrent.ConcurrentHashMap
 
@@ -283,7 +283,7 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * See docs/architecture/enforcer-landlock-workers.md#fd-token-ownership.
      */
     internal fun closeResource(
-        native: io.mazewall.platform.native.NativeFileSystem = LinuxNative.snapshot().fileSystem,
+        native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
         onTerminalFailure: (Throwable) -> Unit = {},
     ) {
         synchronized(lifecycle) {
@@ -308,7 +308,7 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * SUPPRESSION-RATIONALE: Preserve any failure while classifying the original generation.
      */
     @Suppress("TooGenericExceptionCaught")
-    private fun dispatchClose(native: io.mazewall.platform.native.NativeFileSystem): Throwable? {
+    private fun dispatchClose(native: io.mazewall.platform.engine.NativeFileSystem): Throwable? {
         val outcome = try {
             when (val result = native.close(this as FileDescriptor<*, FdState.Open, FdOwnership.Owned>)) {
                 is LinuxNative.SyscallResult.Success -> CloseOutcome.Completed
@@ -590,7 +590,7 @@ internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unh
  * @throws NativeCloseFailure if the native close(2) result is an error.
  */
 internal fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdOwnership.Owned>.close(
-    native: io.mazewall.platform.native.NativeFileSystem = LinuxNative.snapshot().fileSystem,
+    native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
 ): FileDescriptor<R, FdState.Closed, FdOwnership.Owned> {
     closeResource(native)
 
@@ -605,7 +605,7 @@ internal fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdO
  */
 @Suppress("TooGenericExceptionCaught", "ThrowingExceptionFromFinally") // Preserve the primary failure and attach a native-close failure as evidence.
 internal fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, FdOwnership.Owned>.use(
-    native: io.mazewall.platform.native.NativeFileSystem = LinuxNative.snapshot().fileSystem,
+    native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
     block: (FileDescriptor<R, S, FdOwnership.Owned>) -> T,
 ): T {
     var blockFailure: Throwable? = null

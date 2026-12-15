@@ -8,10 +8,10 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.SeccompMode
 import io.mazewall.enforcer.api.YamaPtraceScope
 import io.mazewall.ffi.internal.RealNativeEngine
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

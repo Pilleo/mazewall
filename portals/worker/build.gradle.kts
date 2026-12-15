@@ -1,3 +1,4 @@
+import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 
 plugins {
@@ -11,11 +12,7 @@ publishing {
     }
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.portal.worker")
-    }
-}
+configureJpmsModule("io.mazewall.portal.worker")
 
 kotlin {
     jvmToolchain(25)

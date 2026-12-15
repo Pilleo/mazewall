@@ -7,11 +7,11 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.SharedSegment
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.writeByte
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.OpenFlags
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand

@@ -8,7 +8,7 @@ import com.tngtech.archunit.lang.ArchCondition
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 
@@ -28,10 +28,10 @@ fun singletonProviderRule() =
         } == true
 
         // Existing compatibility APIs; new fields/setters on these facades still fail.
-        val compatibleFields = setOf("io.mazewall.enforcer.api.Platform.provider", "io.mazewall.platform.native.LinuxNative.engine")
+        val compatibleFields = setOf("io.mazewall.enforcer.api.Platform.provider", "io.mazewall.platform.engine.LinuxNative.engine")
         val compatibleSetterPrefixes = setOf(
             "io.mazewall.enforcer.api.Platform.setProvider",
-            "io.mazewall.platform.native.LinuxNative.setEngine",
+            "io.mazewall.platform.engine.LinuxNative.setEngine",
         )
         item.fields
             .filter { field ->

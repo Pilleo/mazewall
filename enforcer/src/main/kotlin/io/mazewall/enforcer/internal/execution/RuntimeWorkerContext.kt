@@ -5,26 +5,26 @@ internal object RuntimeWorkerContext {
     private class WorkerBinding(
         val owner: OwnedDomain,
         val scoping: FrozenStackScoping,
-        var worker: io.mazewall.platform.native.WorkerOwner? = null,
+        var worker: io.mazewall.platform.engine.WorkerOwner? = null,
     )
 
     private val domain = ThreadLocal<WorkerBinding>()
     private val operation = ThreadLocal<OwnedInvocation<*>>()
-    private val task = ThreadLocal<io.mazewall.platform.native.TaskLease>()
+    private val task = ThreadLocal<io.mazewall.platform.engine.TaskLease>()
     val current: OwnedDomain? get() = domain.get()?.owner
     val invocation: OwnedInvocation<*>? get() = operation.get()
     val scoping: FrozenStackScoping? get() = domain.get()?.scoping
-    val liveWorker: io.mazewall.platform.native.WorkerOwner? get() = domain.get()?.worker
-    val liveTask: io.mazewall.platform.native.TaskLease? get() = task.get()
+    val liveWorker: io.mazewall.platform.engine.WorkerOwner? get() = domain.get()?.worker
+    val liveTask: io.mazewall.platform.engine.TaskLease? get() = task.get()
 
-    fun bindLiveWorker(worker: io.mazewall.platform.native.WorkerOwner) {
+    fun bindLiveWorker(worker: io.mazewall.platform.engine.WorkerOwner) {
         val binding = checkNotNull(domain.get())
         check(binding.scoping is FrozenStackScoping.Live && binding.worker == null)
         binding.worker = worker
     }
 
     fun <T> withLiveTask(
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
         action: () -> T,
     ): T {
         check(liveWorker === lease.worker && liveTask == null)

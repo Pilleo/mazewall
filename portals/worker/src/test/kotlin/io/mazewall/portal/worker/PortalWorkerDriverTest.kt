@@ -2,14 +2,14 @@ package io.mazewall.portal.worker
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.TestFileDescriptors
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalFrame

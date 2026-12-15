@@ -1,7 +1,7 @@
 package io.mazewall.profiler.tierE.ringbuf
 
-import io.mazewall.platform.native.NativeMapping
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.NativeMapping
+import io.mazewall.platform.engine.RawSyscallOperations
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout

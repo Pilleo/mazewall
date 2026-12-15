@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.NativeEngine
 
 /** Imports an owned local reference; the tracee's integer is never treated as local ownership. */
 internal class TraceeDescriptorImporter(

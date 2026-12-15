@@ -2,8 +2,8 @@ package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.profiler.internal.attribution.TierEEventReadiness
 import java.lang.foreign.Arena
 import java.util.concurrent.TimeUnit

@@ -2,13 +2,13 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.diagnostics.validateNotVirtual
-import io.mazewall.ffi.networking.SeccompInstallationGate
+import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler

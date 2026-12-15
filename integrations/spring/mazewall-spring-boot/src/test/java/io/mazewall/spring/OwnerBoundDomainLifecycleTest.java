@@ -70,17 +70,17 @@ class OwnerBoundDomainLifecycleTest {
     @Test void stopWinsWhileGenuinePrepareIsHeldThenOriginalCallerHandsOff(@TempDir Path dir) throws Exception {
         var capability = RealPlatformProvider.INSTANCE.getLandlockCapability();
         assumeTrue(capability instanceof KernelCapability.Available<?> available && ((Number) available.getValue()).intValue() >= 3);
-        var linuxType = Class.forName("io.mazewall.platform.native.LinuxNative");
+        var linuxType = Class.forName("io.mazewall.platform.engine.LinuxNative");
         var linux = linuxType.getField("INSTANCE").get(null);
         linuxType.getMethod("resetToDefault").invoke(linux);
         var real = linuxType.getMethod("snapshot").invoke(linux);
-        var nativeEngine = Class.forName("io.mazewall.platform.native.NativeEngine");
-        var rawType = Class.forName("io.mazewall.platform.native.RawSyscallOperations");
-        var processType = Class.forName("io.mazewall.platform.native.NativeProcess");
-        var fileSystemType = Class.forName("io.mazewall.platform.native.NativeFileSystem");
-        var success = Class.forName("io.mazewall.platform.native.LinuxNative$SyscallResult$Success")
+        var nativeEngine = Class.forName("io.mazewall.platform.engine.NativeEngine");
+        var rawType = Class.forName("io.mazewall.platform.engine.RawSyscallOperations");
+        var processType = Class.forName("io.mazewall.platform.engine.NativeProcess");
+        var fileSystemType = Class.forName("io.mazewall.platform.engine.NativeFileSystem");
+        var success = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Success")
                 .getConstructor(Object.class, List.class, int.class);
-        var nativeError = Class.forName("io.mazewall.platform.native.LinuxNative$SyscallResult$Error")
+        var nativeError = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Error")
                 .getConstructor(int.class, long.class);
         var realRaw = nativeEngine.getMethod("getRaw").invoke(real);
         var realProcess = nativeEngine.getMethod("getProcess").invoke(real);

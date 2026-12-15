@@ -2,15 +2,15 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeFileSystem
-import io.mazewall.ffi.networking.SeccompInstallHandshake
-import io.mazewall.ffi.networking.SeccompInstallStage
-import io.mazewall.ffi.networking.SupervisorSeccompNotifInstaller
+import io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake
+import io.mazewall.ffi.enforcer.networking.SeccompInstallStage
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CountDownLatch
@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 /** Exercises the installer's private ownership aggregator without fabricating descriptors. */
 class CoordinatorCleanupTest {
-    private val type = Class.forName("io.mazewall.ffi.networking.SupervisorSeccompNotifInstaller\$CoordinatorCleanup")
+    private val type = Class.forName("io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller\$CoordinatorCleanup")
 
     private fun owner(): Any =
         type

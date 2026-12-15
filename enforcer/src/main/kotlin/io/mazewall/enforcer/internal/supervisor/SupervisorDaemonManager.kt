@@ -2,15 +2,15 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.memory.writeByte
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.process.ChildProcessResources
 import io.mazewall.platform.process.ChildStartupTransaction
 import io.mazewall.platform.process.DaemonPtracer

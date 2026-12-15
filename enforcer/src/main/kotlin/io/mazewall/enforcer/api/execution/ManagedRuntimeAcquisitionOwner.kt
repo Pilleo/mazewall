@@ -35,7 +35,7 @@ public class RuntimeAcquisitionUnknownException(
 
 /** Owns the canonical HotSpot process baseline and its original managed runtime. */
 public class ManagedRuntimeAcquisitionOwner private constructor(
-    request: io.mazewall.ffi.internal.CheckedBootstrapRequest?,
+    request: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest?,
 ) : AutoCloseable {
     private val protocol = ManagedRuntime.newCanonicalAcquisition(request)
 
@@ -45,7 +45,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         @JvmStatic
         public fun create(): ManagedRuntimeAcquisitionOwner = ManagedRuntimeAcquisitionOwner()
 
-        internal fun createChecked(request: io.mazewall.ffi.internal.CheckedBootstrapRequest): ManagedRuntimeAcquisitionOwner = ManagedRuntimeAcquisitionOwner(request)
+        internal fun createChecked(request: io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest): ManagedRuntimeAcquisitionOwner = ManagedRuntimeAcquisitionOwner(request)
     }
 
     public fun start(

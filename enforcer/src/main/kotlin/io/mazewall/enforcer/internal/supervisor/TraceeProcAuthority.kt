@@ -1,12 +1,12 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.TraceeProcMemory
+import io.mazewall.ffi.enforcer.internal.TraceeProcMemory
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.OpenFlags
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
 import java.io.ByteArrayOutputStream
 
 internal class TraceeAuthorityFailure(

@@ -5,7 +5,7 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
-import io.mazewall.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
 

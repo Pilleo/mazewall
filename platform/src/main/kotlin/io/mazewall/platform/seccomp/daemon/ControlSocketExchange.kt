@@ -4,15 +4,15 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMemory
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeMemory
-import io.mazewall.platform.native.RawSyscallOperations
 
 @MazewallInternal
 internal class ControlSocketFailure(

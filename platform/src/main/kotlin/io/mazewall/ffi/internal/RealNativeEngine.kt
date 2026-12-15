@@ -4,6 +4,8 @@ import io.mazewall.ffi.LayoutValidator
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.*
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.isBpfFdReturningCommand
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -13,11 +15,9 @@ import io.mazewall.platform.fd.ebadfUnlessDirfd
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.fd.ebadfUnlessMmapBacking
 import io.mazewall.platform.fd.recordDescriptorAcquisition
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.isBpfFdReturningCommand
 import io.mazewall.platform.process.*
+import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.*
-import io.mazewall.seccomp.BpfInstruction
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker

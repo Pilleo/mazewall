@@ -2,9 +2,9 @@ package io.mazewall.portal
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
 import io.mazewall.platform.socket.RealSocketManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

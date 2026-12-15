@@ -1,11 +1,11 @@
 package io.mazewall.profiler.internal
 
 import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.NativeEngine
 
 internal object ProfilerSocket {
     fun connectDescriptorWithRetry(

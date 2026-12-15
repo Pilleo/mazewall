@@ -2,17 +2,17 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeFileSystem
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.networking.ConfinedDeadline
-import io.mazewall.ffi.networking.ConfinedHelperChannel
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
-import io.mazewall.platform.native.getFdOrThrow
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CountDownLatch

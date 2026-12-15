@@ -1,22 +1,22 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readString
-import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.AccessDeniedException
@@ -46,7 +46,7 @@ class ConfinedHelperConfinementTest {
         for (errno in listOf(1, 13, 5)) {
             var reads = 0
             val engine = object : NativeEngine by real {
-                override val memory = object : io.mazewall.platform.native.NativeMemory by real.memory {
+                override val memory = object : io.mazewall.platform.engine.NativeMemory by real.memory {
                     override fun read(
                         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
                         buf: ManagedSegment,
@@ -81,12 +81,12 @@ class ConfinedHelperConfinementTest {
                     ConfinedHelperConfinement(native, observer, -1).use { confinement ->
                         confinement.adopt(
                             capabilities[0],
-                            io.mazewall.ffi.internal
+                            io.mazewall.ffi.enforcer.internal
                             .duplicateHelperResource(root.descriptor, native),
                         )
                         confinement.adopt(
                             capabilities[1],
-                            io.mazewall.ffi.internal
+                            io.mazewall.ffi.enforcer.internal
                             .duplicateHelperResource(runtime.descriptor, native),
                         )
                         val caught = assertFails {
@@ -315,7 +315,7 @@ class ConfinedHelperConfinementTest {
         val observations = HelperSecurityObservation()
         PreparedPath.open(file, native).use { pin ->
             PreparedPath.open(Path.of("/proc/self/fd"), native).use { proc ->
-                val reopen = io.mazewall.ffi.internal
+                val reopen = io.mazewall.ffi.enforcer.internal
                     .OwnedProcFdReopen(native) { Files.readAttributes(it, java.nio.file.attribute.BasicFileAttributes::class.java) }
                 val result = reopen.reopenRegular(SupervisorOwnedFd(pin.descriptor, native.fileSystem), SupervisorOwnedFd(proc.descriptor, native.fileSystem)) as SupervisorDescriptorResult.Opened
                 result.descriptor.use {

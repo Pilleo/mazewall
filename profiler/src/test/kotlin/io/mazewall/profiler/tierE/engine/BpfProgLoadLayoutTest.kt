@@ -2,11 +2,11 @@ package io.mazewall.profiler.tierE.engine
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.memory.native
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
+import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.lifecycle.testAcquisition
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative.SyscallHandledState
-import io.mazewall.platform.native.LinuxNative.SyscallResult
-import io.mazewall.platform.native.RawSyscallOperations
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
@@ -196,7 +196,7 @@ class BpfProgLoadLayoutTest {
             }
             if (command !in listOf(0L, 5L, 17L, 18L)) return SyscallResult.Success(0)
             return io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
-                io.mazewall.platform.native.LinuxNative.fileSystem
+                io.mazewall.platform.engine.LinuxNative.fileSystem
                     .open(
                     arena.allocateFrom("/dev/null"),
                     io.mazewall.platform.lifecycle

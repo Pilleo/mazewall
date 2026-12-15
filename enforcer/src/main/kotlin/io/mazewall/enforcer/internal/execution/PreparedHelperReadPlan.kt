@@ -7,12 +7,12 @@ import io.mazewall.enforcer.internal.supervisor.HelperCapability
 import io.mazewall.enforcer.internal.supervisor.HelperPurpose
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.internal.PreparedPath
-import io.mazewall.ffi.internal.duplicateHelperResource
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.ffi.enforcer.internal.duplicateHelperResource
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import java.nio.file.Files

@@ -1,17 +1,17 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.memory.writeInt
-import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
-import io.mazewall.ffi.networking.SupervisorHelperCredentials
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

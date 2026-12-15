@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 

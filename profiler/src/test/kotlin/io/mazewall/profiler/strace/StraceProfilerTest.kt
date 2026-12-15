@@ -1,6 +1,6 @@
 package io.mazewall.profiler.strace
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract

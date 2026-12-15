@@ -1,8 +1,8 @@
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PolicyPresets
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract

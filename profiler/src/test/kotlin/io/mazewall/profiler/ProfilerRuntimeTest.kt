@@ -5,13 +5,16 @@ import io.mazewall.enforcer.api.MockNativeNetworking
 import io.mazewall.enforcer.api.MockPlatformProvider
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.networking.NativeDescriptorInputStream
-import io.mazewall.ffi.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -19,9 +22,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
+import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.api.*
@@ -31,7 +32,6 @@ import io.mazewall.profiler.internal.ProfilerDaemonManager
 import io.mazewall.profiler.internal.TraceListenerProtocolException
 import io.mazewall.profiler.internal.engine.RealProfilerInstaller
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
-import io.mazewall.seccomp.BpfInstruction
 import io.mazewall.seccomp.BpfProgram
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout

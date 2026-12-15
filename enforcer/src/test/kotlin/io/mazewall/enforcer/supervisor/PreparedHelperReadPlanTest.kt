@@ -14,19 +14,19 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ControlTa
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
-import io.mazewall.ffi.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.memory.ManagedSegment
-import io.mazewall.ffi.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.NativeFileSystem
-import io.mazewall.platform.native.RawSyscallOperations
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -276,7 +276,7 @@ class PreparedHelperReadPlanTest {
             }
         }
         try {
-            val deadline = io.mazewall.ffi.networking
+            val deadline = io.mazewall.ffi.enforcer.networking
                 .ConfinedDeadline(100)
             assertFails { pool.reserveConfined(plan, deadline) }
             plan.validate()
@@ -691,7 +691,7 @@ class PreparedHelperReadPlanTest {
                 assertEquals(manifest.capabilities.map { it.identity }, duplicates.map { HelperSecurityObservation().observeRoot(it.handle) })
                 val frame = ConfinedHelperProtocol.Frame.Setup(
                     manifest,
-                    io.mazewall.ffi.networking
+                    io.mazewall.ffi.enforcer.networking
                     .ConfinedDeadline(19),
                 )
                 assertEquals(manifest.binding, ConfinedHelperProtocol.decode(ConfinedHelperProtocol.encode(frame)).binding)

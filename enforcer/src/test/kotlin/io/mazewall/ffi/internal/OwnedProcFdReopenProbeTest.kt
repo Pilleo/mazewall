@@ -5,13 +5,14 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult
 import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.internal.OwnedProcFdReopen
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.readString
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.OpenFlags
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.getFdOrThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf

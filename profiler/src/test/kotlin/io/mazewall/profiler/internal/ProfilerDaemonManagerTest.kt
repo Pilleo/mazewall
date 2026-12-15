@@ -4,11 +4,11 @@ import io.mazewall.enforcer.api.MockProcess
 import io.mazewall.enforcer.api.MockProcessLauncher
 import io.mazewall.enforcer.api.MockSocketManager
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.platform.engine.*
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.native.*
-import io.mazewall.platform.native.LinuxNative
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.*

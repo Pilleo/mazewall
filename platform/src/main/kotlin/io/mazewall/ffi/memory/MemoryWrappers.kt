@@ -3,7 +3,7 @@ package io.mazewall.ffi.memory
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.threadLocal
-import io.mazewall.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfInstruction
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout

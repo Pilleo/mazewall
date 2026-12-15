@@ -1,10 +1,10 @@
 package io.mazewall.platform.socket
 
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.getFdOrThrow
 
 /**
  * Interface for socket creation and connection handling.

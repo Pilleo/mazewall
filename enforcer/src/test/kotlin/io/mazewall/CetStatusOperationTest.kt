@@ -2,7 +2,7 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.writeLong
-import io.mazewall.platform.native.LinuxNative
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test

@@ -1,10 +1,12 @@
 package io.mazewall.ffi.networking
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake
+import io.mazewall.ffi.enforcer.networking.SeccompInstallStage
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*

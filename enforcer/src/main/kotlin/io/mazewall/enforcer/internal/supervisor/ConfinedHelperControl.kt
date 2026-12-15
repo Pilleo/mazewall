@@ -1,10 +1,11 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.execution.HelperBinding
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.networking.ConfinedDeadline
-import io.mazewall.ffi.networking.ConfinedHelperChannel
-import io.mazewall.ffi.networking.SupervisorHelperCredentials
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
+import io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -12,7 +13,6 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.NativeEngine
 import io.mazewall.platform.seccomp.daemon.LiveListenerAdmission
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome

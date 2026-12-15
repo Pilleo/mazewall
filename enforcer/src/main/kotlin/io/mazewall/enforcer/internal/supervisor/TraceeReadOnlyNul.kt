@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.SupervisorProcessMemoryReader
 import io.mazewall.platform.lifecycle.Tid
 import java.io.File
 

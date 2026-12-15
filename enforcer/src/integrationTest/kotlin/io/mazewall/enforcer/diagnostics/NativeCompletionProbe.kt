@@ -3,11 +3,11 @@ package io.mazewall.enforcer.diagnostics
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMapping
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeMapping
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path

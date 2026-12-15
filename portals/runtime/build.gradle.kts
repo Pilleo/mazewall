@@ -1,4 +1,5 @@
 import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
@@ -16,11 +17,7 @@ publishing {
     }
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.portal.runtime")
-    }
-}
+configureJpmsModule("io.mazewall.portal.runtime")
 
 kotlin {
     jvmToolchain(25)

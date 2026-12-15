@@ -13,9 +13,14 @@ import io.mazewall.enforcer.api.execution.InvocationHandle
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
 import io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
-import io.mazewall.ffi.internal.HelperSecurityObservation
-import io.mazewall.ffi.internal.PreparedPath
-import io.mazewall.ffi.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.PreparedPath
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.platform.engine.LiveCompletion
+import io.mazewall.platform.engine.LiveSetup
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.WorkerOwner
+import io.mazewall.platform.engine.WorkerRegistrationReceipt
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -23,11 +28,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.native.LiveCompletion
-import io.mazewall.platform.native.LiveSetup
-import io.mazewall.platform.native.NativeEngine
-import io.mazewall.platform.native.WorkerOwner
-import io.mazewall.platform.native.WorkerRegistrationReceipt
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -816,7 +816,7 @@ internal class OwnedDomain(
         internal fun publishLiveTask(
             slot: LiveWorkerSlot,
             invocation: OwnedInvocation<*>,
-            lease: io.mazewall.platform.native.TaskLease,
+            lease: io.mazewall.platform.engine.TaskLease,
         ) {
             synchronized(lock) {
                 val live = scoping as FrozenStackScoping.Live
@@ -845,7 +845,7 @@ internal class OwnedDomain(
         internal fun registerLiveCleanup(
             slot: LiveWorkerSlot,
             invocation: OwnedInvocation<*>,
-            lease: io.mazewall.platform.native.TaskLease,
+            lease: io.mazewall.platform.engine.TaskLease,
         ) {
             synchronized(lock) {
                 check(liveWorkers.owns(slot) && slot.activeTask === invocation && slot.worker === lease.worker && !slot.hasPublication())
@@ -884,12 +884,12 @@ internal class OwnedDomain(
         }
 
         private fun secondLiveSnapshot(
-            lease: io.mazewall.platform.native.TaskLease,
-            first: io.mazewall.platform.native.LiveSnapshot,
-        ): io.mazewall.platform.native.LiveSnapshot? {
+            lease: io.mazewall.platform.engine.TaskLease,
+            first: io.mazewall.platform.engine.LiveSnapshot,
+        ): io.mazewall.platform.engine.LiveSnapshot? {
             val second = (
                 lease.worker.owner.capability
-                    .copy(lease, first.invocation) as? io.mazewall.platform.native.LiveRead.Available
+                    .copy(lease, first.invocation) as? io.mazewall.platform.engine.LiveRead.Available
             )?.snapshot
             return if (second != null && sameLiveSnapshots(lease, first, second)) second else null
         }
@@ -905,10 +905,10 @@ internal class OwnedDomain(
                 if (claim != null && plan != null && live != null) Triple(claim, plan, live) else null
             }
 
-        private fun firstLiveSnapshot(lease: io.mazewall.platform.native.TaskLease): io.mazewall.platform.native.LiveSnapshot? {
+        private fun firstLiveSnapshot(lease: io.mazewall.platform.engine.TaskLease): io.mazewall.platform.engine.LiveSnapshot? {
             val first = (
                 lease.worker.owner.capability
-                    .copy(lease) as? io.mazewall.platform.native.LiveRead.Available
+                    .copy(lease) as? io.mazewall.platform.engine.LiveRead.Available
             )?.snapshot
             return if (first != null && first.task === lease && (scoping as FrozenStackScoping.Live).bootstrap.matchesObservation(first)) first else null
         }
@@ -928,9 +928,9 @@ internal class OwnedDomain(
         }
 
         private fun sameLiveSnapshots(
-            lease: io.mazewall.platform.native.TaskLease,
-            first: io.mazewall.platform.native.LiveSnapshot,
-            second: io.mazewall.platform.native.LiveSnapshot,
+            lease: io.mazewall.platform.engine.TaskLease,
+            first: io.mazewall.platform.engine.LiveSnapshot,
+            second: io.mazewall.platform.engine.LiveSnapshot,
         ): Boolean =
             second.task === lease &&
                 first.invocation == second.invocation &&
@@ -951,7 +951,7 @@ internal class OwnedDomain(
         internal fun revokeLiveTask(
             slot: LiveWorkerSlot,
             invocation: OwnedInvocation<*>,
-            lease: io.mazewall.platform.native.TaskLease,
+            lease: io.mazewall.platform.engine.TaskLease,
         ) {
             synchronized(lock) {
                 check(liveWorkers.owns(slot) && slot.activeTask === invocation)
@@ -968,7 +968,7 @@ internal class OwnedDomain(
         private fun canRetainCleanup(
             slot: LiveWorkerSlot,
             invocation: OwnedInvocation<*>,
-            lease: io.mazewall.platform.native.TaskLease,
+            lease: io.mazewall.platform.engine.TaskLease,
         ): Boolean {
             val originalWorker = slot.thread === Thread.currentThread() && slot.worker === lease.worker
             val noConflict = !slot.hasCleanup() && !slot.wasRevokedFor(invocation)
@@ -1066,7 +1066,7 @@ internal class OwnedDomain(
                 progress = progress.copy(invalidate = ScopingPreparation.ReleaseStep.Unknown)
                 val outcome = owner.capability.invalidate(owner)
                 progress = observeLiveInvalidation(progress, outcome)
-                if (outcome !is io.mazewall.platform.native.LiveCompletion.Complete) return
+                if (outcome !is io.mazewall.platform.engine.LiveCompletion.Complete) return
             }
             val workerOutcome = liveWorkers.retire(live)
             if (workerOutcome is LiveCompletion.Complete) {
@@ -1074,7 +1074,7 @@ internal class OwnedDomain(
                     progress = progress.copy(installation = ScopingPreparation.ReleaseStep.Unknown)
                     val outcome = owner.capability.retireInstallation(owner)
                     progress = observeLiveRetirement(progress, outcome)
-                    if (outcome !is io.mazewall.platform.native.LiveCompletion.Complete) return
+                    if (outcome !is io.mazewall.platform.engine.LiveCompletion.Complete) return
                 }
                 liveHelperRetirement.close()
                 if (progress.landlock == ScopingPreparation.ReleaseStep.NotAttempted) {
@@ -1385,7 +1385,7 @@ internal class LiveWorkerSlot(
     var endpoint: LiveEndpointState = LiveEndpointState.NotInstalled
     private var publication: LiveTaskPublication? = null
     private var revokedPublication: LiveTaskPublication? = null
-    private var cleanupLease: io.mazewall.platform.native.TaskLease? = null
+    private var cleanupLease: io.mazewall.platform.engine.TaskLease? = null
 
     fun hasPublication(): Boolean = publication != null
 
@@ -1393,7 +1393,7 @@ internal class LiveWorkerSlot(
 
     fun retainCleanup(
         invocation: OwnedInvocation<*>,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ) {
         check(Thread.holdsLock(gate) && thread === Thread.currentThread() && activeTask === invocation && worker === lease.worker)
         check(invocation.retainsLiveLease(lease) && !hasCleanup())
@@ -1402,7 +1402,7 @@ internal class LiveWorkerSlot(
 
     fun publishRetained(
         invocation: OwnedInvocation<*>,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ) {
         check(Thread.holdsLock(gate) && thread === Thread.currentThread() && activeTask === invocation && worker === lease.worker)
         check(cleanupMatches(invocation, lease) && endpoint !is LiveEndpointState.Lost && !hasPublication())
@@ -1438,7 +1438,7 @@ internal class LiveWorkerSlot(
 
     fun publishedMatches(
         invocation: OwnedInvocation<*>,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ): Boolean {
         val current = publication ?: return false
         return current.invocation === invocation && current.lease === lease
@@ -1446,7 +1446,7 @@ internal class LiveWorkerSlot(
 
     fun revokedMatches(
         invocation: OwnedInvocation<*>,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ): Boolean {
         val previous = revokedPublication ?: return false
         return previous.invocation === invocation && previous.lease === lease
@@ -1459,7 +1459,7 @@ internal class LiveWorkerSlot(
 
     fun cleanupMatches(
         invocation: OwnedInvocation<*>,
-        lease: io.mazewall.platform.native.TaskLease,
+        lease: io.mazewall.platform.engine.TaskLease,
     ): Boolean = activeTask === invocation && cleanupLease === lease
 
     fun revokePublication() {
@@ -1481,7 +1481,7 @@ internal class LiveWorkerSlot(
 
 internal class LiveTaskPublication(
     val invocation: OwnedInvocation<*>,
-    val lease: io.mazewall.platform.native.TaskLease,
+    val lease: io.mazewall.platform.engine.TaskLease,
 )
 
 internal sealed interface LiveEndpointState {
@@ -1587,7 +1587,7 @@ private data class LiveRelease(
     val installation: ScopingPreparation.ReleaseStep = ScopingPreparation.ReleaseStep.NotAttempted,
     val landlock: ScopingPreparation.ReleaseStep = ScopingPreparation.ReleaseStep.NotAttempted,
     val resources: ScopingPreparation.ReleaseStep = ScopingPreparation.ReleaseStep.NotAttempted,
-    val nativeOutcome: io.mazewall.platform.native.LiveCompletion? = null,
+    val nativeOutcome: io.mazewall.platform.engine.LiveCompletion? = null,
     val failure: Throwable? = null,
     val earlyInvalidateAttempted: Boolean = false,
 ) {
@@ -1626,12 +1626,12 @@ private fun recordCleanupFailure(
 
 private fun observeLiveInvalidation(
     progress: LiveRelease,
-    outcome: io.mazewall.platform.native.LiveCompletion,
+    outcome: io.mazewall.platform.engine.LiveCompletion,
 ): LiveRelease =
     when (outcome) {
-        io.mazewall.platform.native.LiveCompletion.Complete -> progress.copy(invalidate = ScopingPreparation.ReleaseStep.Complete, nativeOutcome = null)
-        is io.mazewall.platform.native.LiveCompletion.Pending -> progress.copy(invalidate = ScopingPreparation.ReleaseStep.NotAttempted, nativeOutcome = outcome)
-        is io.mazewall.platform.native.LiveCompletion.Refused -> progress.copy(
+        io.mazewall.platform.engine.LiveCompletion.Complete -> progress.copy(invalidate = ScopingPreparation.ReleaseStep.Complete, nativeOutcome = null)
+        is io.mazewall.platform.engine.LiveCompletion.Pending -> progress.copy(invalidate = ScopingPreparation.ReleaseStep.NotAttempted, nativeOutcome = outcome)
+        is io.mazewall.platform.engine.LiveCompletion.Refused -> progress.copy(
             invalidate = ScopingPreparation.ReleaseStep.NotAttempted,
             nativeOutcome = outcome,
             failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native invalidation refused: ${outcome.failure}", outcome.failure.cause)),
@@ -1640,12 +1640,12 @@ private fun observeLiveInvalidation(
 
 private fun observeLiveRetirement(
     progress: LiveRelease,
-    outcome: io.mazewall.platform.native.LiveCompletion,
+    outcome: io.mazewall.platform.engine.LiveCompletion,
 ): LiveRelease =
     when (outcome) {
-        io.mazewall.platform.native.LiveCompletion.Complete -> progress.copy(installation = ScopingPreparation.ReleaseStep.Complete, nativeOutcome = null)
-        is io.mazewall.platform.native.LiveCompletion.Pending -> progress.copy(installation = ScopingPreparation.ReleaseStep.NotAttempted, nativeOutcome = outcome)
-        is io.mazewall.platform.native.LiveCompletion.Refused -> progress.copy(
+        io.mazewall.platform.engine.LiveCompletion.Complete -> progress.copy(installation = ScopingPreparation.ReleaseStep.Complete, nativeOutcome = null)
+        is io.mazewall.platform.engine.LiveCompletion.Pending -> progress.copy(installation = ScopingPreparation.ReleaseStep.NotAttempted, nativeOutcome = outcome)
+        is io.mazewall.platform.engine.LiveCompletion.Refused -> progress.copy(
             installation = ScopingPreparation.ReleaseStep.NotAttempted,
             nativeOutcome = outcome,
             failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native retirement refused: ${outcome.failure}", outcome.failure.cause)),

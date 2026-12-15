@@ -3,13 +3,13 @@ package io.mazewall.ffi.networking
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMemory
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.close
-import io.mazewall.platform.native.LinuxNative
-import io.mazewall.platform.native.NativeMemory
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 import java.io.InputStream

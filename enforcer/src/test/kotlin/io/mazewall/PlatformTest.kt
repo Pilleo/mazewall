@@ -1,9 +1,9 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.native.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
@@ -88,8 +88,8 @@ class PlatformTest {
 
             override fun getSeccompMode(): SeccompMode = SeccompMode.Disabled
 
-            override fun checkSeccompSanity(): io.mazewall.platform.native.LinuxNative.SyscallResult<Long, io.mazewall.platform.native.LinuxNative.SyscallHandledState.Unhandled> =
-                io.mazewall.platform.native.LinuxNative.SyscallResult
+            override fun checkSeccompSanity(): io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled> =
+                io.mazewall.platform.engine.LinuxNative.SyscallResult
                 .Error(38, -1)
 
             override fun isNoNewPrivsEnabled(): Boolean = false

@@ -1,9 +1,9 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
+import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryWriter
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.SupervisorProcessMemoryReader
-import io.mazewall.ffi.memory.SupervisorProcessMemoryWriter
 import io.mazewall.platform.lifecycle.Tid
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

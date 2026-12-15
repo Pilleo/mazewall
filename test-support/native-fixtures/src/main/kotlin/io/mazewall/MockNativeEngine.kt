@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.platform.native.*
+import io.mazewall.platform.engine.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 
@@ -21,7 +21,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.seccomp.BpfInstruction
+import io.mazewall.platform.seccomp.BpfInstruction
 
 /**
  * A mock implementation of [NativeEngine] for testing fault injection.
