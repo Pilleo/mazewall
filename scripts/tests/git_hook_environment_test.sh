@@ -309,6 +309,49 @@ GRADLE
   echo "PASS: fixture-identity — Tier E Fixture / Test User rejected before Gradle; Hook Fixture permitted"
 }
 
+run_banned_path_cases() {
+  local case_dir="$FIXTURE/banned-paths" status
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf '// baseline\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+touch "$CASE_DIR/gradle-invoked"
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
+
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+  export CASE_DIR="$case_dir"
+
+  for bad_path in ".claude/session.json" ".codex/agents/sub.toml" "docs/internals/evidence/old.md" "presentation-output/slide.html"; do
+    mkdir -p "$case_dir/repo/$(dirname "$bad_path")"
+    printf 'banned\n' > "$case_dir/repo/$bad_path"
+    git -C "$case_dir/repo" add -- "$bad_path"
+    rm -f "$case_dir/gradle-invoked"
+    set +e
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "reject $bad_path" > "$case_dir/commit.log" 2>&1
+    status=$?
+    set -e
+    [[ $status == 1 ]] || fail "banned-path guard allowed $bad_path"
+    [[ ! -e $case_dir/gradle-invoked ]] || fail "Gradle ran despite banned path ($bad_path)"
+    grep -Fq 'Refusing commit with banned local/agent or retired artifact path' "$case_dir/commit.log" || fail "missing banned-path diagnostic for $bad_path"
+    git -C "$case_dir/repo" reset -q HEAD -- "$bad_path"
+  done
+
+  mkdir -p "$case_dir/repo/.codex/rules"
+  printf 'allow rule\n' > "$case_dir/repo/.codex/rules/jbcontext.rules"
+  git -C "$case_dir/repo" add -- .codex/rules/jbcontext.rules
+  rm -f "$case_dir/gradle-invoked"
+  git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "allow .codex/rules" > "$case_dir/commit.log" 2>&1
+  [[ -e $case_dir/gradle-invoked ]] || fail ".codex/rules/jbcontext.rules was rejected by banned-path guard"
+  echo "PASS: banned-paths — .claude/.codex-agents/evidence/presentation-output rejected; .codex/rules permitted"
+}
+
 run_confined_case() {
   local label=$1 mode=$2 runner_status=$3
   local case_dir="$FIXTURE/$label" status
@@ -425,6 +468,7 @@ run_case staged-audit included 0 reject
 run_case alternate-index-audit included 0 alternate-reject
 run_audit_v2_cases
 run_fixture_identity_cases
+run_banned_path_cases
 cap_eff=$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)
 if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   run_confined_case enforcer-confined-unavailable unavailable 0

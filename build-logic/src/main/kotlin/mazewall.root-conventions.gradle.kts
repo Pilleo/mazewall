@@ -56,6 +56,7 @@ tasks.register("unitCheck") {
                             "detektMain",
                             "detektWarningRatchet",
                             "validateBacklog",
+                            "validateDocRefs",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
                         )
@@ -382,6 +383,43 @@ val validateBacklog =
         doLast(WriteStampAction(stamp.get().asFile))
     }
 
+val validateDocRefs =
+    tasks.register("validateDocRefs") {
+        group = "verification"
+        description = "Validates repository-relative // @ref: doc pointers without capturing Project"
+        val repoRoot = layout.projectDirectory.asFile
+        val sourceRootNames =
+            listOf(
+                "platform/src",
+                "enforcer/src",
+                "profiler/src",
+                "portals/runtime/src",
+                "portals/codegen/src",
+                "portals/worker/src",
+                "integrations/spring",
+                "demos",
+            )
+        val sourceRoots = sourceRootNames.map { layout.projectDirectory.dir(it).asFile }
+        val sourceInputs =
+            sourceRootNames.map { rootName ->
+                fileTree(layout.projectDirectory.dir(rootName)) {
+                    exclude("**/build/**", "**/.gradle/**")
+                    include("**/*.kt", "**/*.java", "**/*.c", "**/*.h", "**/*.cpp", "**/*.hpp", "**/*.go")
+                }
+            }
+        val docInputs =
+            listOf("docs/architecture", "docs/decisions", "docs/internals/research").map { dirName ->
+                fileTree(layout.projectDirectory.dir(dirName)) {
+                    include("**/*.md")
+                }
+            }
+        val stamp = layout.buildDirectory.file("verification-stamps/validate-doc-refs.stamp")
+        inputs.files(sourceInputs, docInputs).withPropertyName("docRefSourcesAndTargets").withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.file(stamp)
+        doLast(io.mazewall.build.ValidateDocRefsAction(repoRoot, sourceRoots))
+        doLast(WriteStampAction(stamp.get().asFile))
+    }
+
 val refactorFirstVersion = "0.10.0"
 val refactorFirstSourceRoots =
     listOf(
@@ -545,6 +583,7 @@ tasks.named("check") {
     dependsOn(
         detektWarningRatchet,
         validateBacklog,
+        validateDocRefs,
         verifySupportedApiSurface,
         verifyPackageTopology,
         ":platform:checkKotlinAbi",

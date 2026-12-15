@@ -27,6 +27,16 @@ if grep -Eq 'Tier E Fixture|tier-e-test@example\.invalid|\bTest User\b' <<< "${A
   exit 1
 fi
 
+# 0b. Reject staged agent session dumps, retired cold docs, and temporary artifact paths
+BANNED_PATH_REGEX='^(\.(claude|codex|grok|omo|superpowers|taskplane|taskplane-kb|skillopt-sleep|worktrees|junie|codanna|codegraph|graphify)/|docs/(superpowers|internals/evidence|internals/reviews|internals/backlog/resolved)/|presentation-output/|generated_images/|W/)'
+BANNED_STAGED="$(git diff --cached --name-only --diff-filter=ACR | grep -E "$BANNED_PATH_REGEX" | grep -Ev '^\.codex/rules/' || true)"
+if [[ -n "$BANNED_STAGED" ]]; then
+  echo "ERROR: Refusing commit with banned local/agent or retired artifact path(s):" >&2
+  printf '%s\n' "$BANNED_STAGED" >&2
+  echo "       Write ephemeral scratch outputs to build/scratch/ (gitignored) instead." >&2
+  exit 1
+fi
+
 # 1. Check for unauthorized seccomp/bypass modifications in source files
 FORBIDDEN_PATTERNS=(
   "FallbackBehavior.WARN_AND_BYPASS"

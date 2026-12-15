@@ -118,9 +118,15 @@ target/
 /presentation-output/
 
 ### Local Agent Session Artifacts ###
+/.claude/
+/.codex/*
+!/.codex/rules/
+/.grok/
 /.omo/
 /.superpowers/
+/.taskplane/
 /.skillopt-sleep/
+/.junie/
 /.junie/plans/
 /skills/system/run-workflow/
 

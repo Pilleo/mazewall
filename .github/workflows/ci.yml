@@ -359,6 +359,16 @@ jobs:
                       echo "$bad" >&2
                       exit 1
                   fi
+            - name: Reject Banned Artifact Paths
+              run: |
+                  set -euo pipefail
+                  BANNED_PATH_REGEX='^(\.(claude|codex|grok|omo|superpowers|taskplane|taskplane-kb|skillopt-sleep|worktrees|junie|codanna|codegraph|graphify)/|docs/(superpowers|internals/evidence|internals/reviews|internals/backlog/resolved)/|presentation-output/|generated_images/|W/)'
+                  bad_paths=$(git ls-files | grep -E "$BANNED_PATH_REGEX" | grep -Ev '^\.codex/rules/' || true)
+                  if [[ -n "$bad_paths" ]]; then
+                      echo "ERROR: Tracked banned local/agent or retired artifact path(s):" >&2
+                      printf '%s\n' "$bad_paths" >&2
+                      exit 1
+                  fi
             - name: Set up JDK 25
               uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
               with:
