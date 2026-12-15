@@ -1,8 +1,13 @@
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.DetektWarningRatchetAction
+import io.mazewall.build.JacocoCoveragePolicy
+import io.mazewall.build.PackageTopologyPolicy
+import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.ValidateBacklogAction
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.VerifyJpmsModules
+import io.mazewall.build.VerifyPackageTopology
+import io.mazewall.build.VerifySupportedApiSurface
 import io.mazewall.build.WriteStampAction
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
@@ -232,177 +237,28 @@ val detektWarningRatchet =
     }
 
 val verifySupportedApiSurface =
-    tasks.register("verifySupportedApiSurface") {
+    tasks.register<VerifySupportedApiSurface>("verifySupportedApiSurface") {
         group = "verification"
         description = "Rejects implementation packages and types from published Kotlin ABI snapshots"
         dependsOn(":platform:checkKotlinAbi", ":enforcer:checkKotlinAbi", ":profiler:checkKotlinAbi")
-        val portalArtifacts = listOf("runtime", "codegen", "worker")
-        dependsOn(portalArtifacts.map { ":portals:$it:checkKotlinAbi" })
-        val portalImplementationPackages =
-            listOf(
-                "io/mazewall/ffi/",
-                "io/mazewall/seccomp/",
-                "io/mazewall/enforcer/engine/",
-                "io/mazewall/profiler/engine/",
-                "java/lang/foreign/",
-            )
-        val supportedPlatformTypes =
-            setOf(
-                "io/mazewall/platform/lifecycle/Pid",
-                "io/mazewall/platform/lifecycle/SandboxedPath",
-                "io/mazewall/platform/syscall/Arch",
-                "io/mazewall/platform/syscall/SeccompAction",
-                "io/mazewall/platform/syscall/Syscall",
-            )
-        val portalRuntimeSnapshot = file("portals/runtime/api/runtime.api")
-        val portalLaunchPreparation = "io/mazewall/platform/process/JvmLaunchPreparation"
-        val snapshots =
-            mapOf(
-                file("enforcer/api/enforcer.api") to
-                    listOf(
-                        "io/mazewall/enforcer/supervisor/",
-                        "io/mazewall/ffi/",
-                        "io/mazewall/landlock/",
-                        "io/mazewall/seccomp/",
-                        "io/mazewall/enforcer/engine/",
-                    ),
-                file("profiler/api/profiler.api") to
-                    listOf(
-                        "io/mazewall/profiler/engine/",
-                        "io/mazewall/profiler/collector/",
-                        "io/mazewall/profiler/compiler/",
-                        "io/mazewall/profiler/iterative/",
-                        "io/mazewall/profiler/strace/",
-                        "io/mazewall/profiler/triage/",
-                        "io/mazewall/profiler/tierE/",
-                        "io/mazewall/profiler/ffi/",
-                        "io/mazewall/ffi/",
-                        "io/mazewall/seccomp/",
-                    ),
-            ) + portalArtifacts.associate { file("portals/$it/api/$it.api") to portalImplementationPackages }
-        val internalLauncher = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
-        val platformSnapshot = file("platform/api/platform.api")
-        val platformForbiddenSymbols =
-            listOf(
-                "io/mazewall/ffi/",
-                "io/mazewall/platform/engine/",
-                "io/mazewall/platform/native/",
-                "io/mazewall/seccomp/",
-                "java/lang/foreign/",
-            )
-        val stamp = layout.buildDirectory.file("verification-stamps/supported-api-surface.stamp")
-        val stampFile = stamp.get().asFile
-        inputs.files(snapshots.keys + platformSnapshot).withPropertyName("apiSnapshots").withPathSensitivity(PathSensitivity.RELATIVE)
-        outputs.file(stamp)
-        doLast {
-            val violations =
-                snapshots
-                    .flatMap { (snapshot, forbiddenSymbols) ->
-                        val content = snapshot.readText().replace(internalLauncher, "")
-                        forbiddenSymbols.filter(content::contains).map { "$snapshot exposes $it" }
-                    }.toMutableList()
-            val platformContent = platformSnapshot.readText()
-            platformForbiddenSymbols
-                .filter(platformContent::contains)
-                .forEach { violations.add("$platformSnapshot exposes $it") }
-            val platformTypePattern = Regex("""io/mazewall/platform/[\w/$]+""")
-            snapshots.keys.forEach { snapshot ->
-                val allowed =
-                    if (snapshot == portalRuntimeSnapshot) {
-                        supportedPlatformTypes + portalLaunchPreparation
-                    } else {
-                        supportedPlatformTypes
-                    }
-                platformTypePattern
-                    .findAll(snapshot.readText())
-                    .map { it.value.substringBefore('$') }
-                    .distinct()
-                    .filterNot { it in allowed }
-                    .forEach { violations.add("$snapshot exposes unsupported platform type $it") }
-            }
-            check(violations.isEmpty()) {
-                "Published API contains implementation declarations:\n${violations.joinToString("\n")}"
-            }
-            stampFile.parentFile.mkdirs()
-            stampFile.writeText("ok\n")
-        }
+        dependsOn(SupportedApiSurfacePolicy.PORTAL_ARTIFACTS.map { ":portals:$it:checkKotlinAbi" })
+        val snapshotRelPaths = SupportedApiSurfacePolicy.MODULE_FORBIDDEN_SYMBOLS.keys.toList()
+        platformSnapshot.set(layout.projectDirectory.file(SupportedApiSurfacePolicy.PLATFORM_SNAPSHOT_RELATIVE_PATH))
+        moduleSnapshots.from(snapshotRelPaths.map(layout.projectDirectory::file))
+        moduleSnapshotRelativePaths.set(snapshotRelPaths)
+        repositoryRoot.set(layout.projectDirectory)
+        stampFile.set(layout.buildDirectory.file("verification-stamps/supported-api-surface.stamp"))
     }
 
 val verifyPackageTopology =
-    tasks.register("verifyPackageTopology") {
+    tasks.register<VerifyPackageTopology>("verifyPackageTopology") {
         group = "verification"
         description = "Rejects retired flat packages, split packages across published modules, and Java keywords"
-        val moduleRoots =
-            linkedMapOf(
-                ":platform" to listOf("platform/src/main/kotlin", "platform/src/main/java").map(::file),
-                ":enforcer" to listOf("enforcer/src/main/kotlin", "enforcer/src/main/java").map(::file),
-                ":profiler" to listOf("profiler/src/main/kotlin", "profiler/src/main/java").map(::file),
-                ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java").map(::file),
-                ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java").map(::file),
-                ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java").map(::file),
-            )
-        val repositoryRoot = layout.projectDirectory.asFile
-        val retiredPackages =
-            setOf(
-                "io.mazewall",
-                "io.mazewall.core",
-                "io.mazewall.enforcer.supervisor",
-                "io.mazewall.profiler",
-                "io.mazewall.profiler.engine",
-                "io.mazewall.profiler.attribution",
-            )
-        val javaKeywords =
-            setOf(
-                "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-                "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-                "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
-                "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
-                "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
-                "volatile", "while", "true", "false", "null", "_",
-            )
-        val stamp = layout.buildDirectory.file("verification-stamps/package-topology.stamp")
-        val stampFile = stamp.get().asFile
-        inputs
-            .files(moduleRoots.values.flatten())
-            .withPropertyName("productionSourceRoots")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-        outputs.file(stamp)
-        doLast {
-            val packagePattern = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*;?\\s*$")
-            val packageOwners = linkedMapOf<String, LinkedHashSet<String>>()
-            val violations = mutableListOf<String>()
-            for ((modulePath, roots) in moduleRoots) {
-                for (root in roots) {
-                    if (!root.exists()) continue
-                    root
-                        .walkTopDown()
-                        .filter { it.isFile && (it.extension == "kt" || it.extension == "java") && it.name != "module-info.java" }
-                        .forEach { source ->
-                            val packageName = packagePattern.find(source.readText())?.groupValues?.get(1)
-                                ?: return@forEach
-                            val rel = source.relativeTo(repositoryRoot)
-                            if (packageName in retiredPackages) {
-                                violations += "$rel declares retired package $packageName"
-                            }
-                            val badSegments = packageName.split('.').filter(javaKeywords::contains)
-                            if (badSegments.isNotEmpty()) {
-                                violations += "$rel declares package '$packageName' containing Java keyword(s): $badSegments"
-                            }
-                            packageOwners.getOrPut(packageName) { linkedSetOf() }.add(modulePath)
-                        }
-                }
-            }
-            for ((pkg, owners) in packageOwners) {
-                if (owners.size > 1) {
-                    violations += "Split package '$pkg' across published modules ${owners.sorted()}"
-                }
-            }
-            check(violations.isEmpty()) {
-                "Package topology violations:\n${violations.joinToString("\n")}"
-            }
-            stampFile.parentFile.mkdirs()
-            stampFile.writeText("ok\n")
-        }
+        val moduleRoots = PackageTopologyPolicy.PUBLISHED_MODULE_ROOTS
+        productionSourceRoots.from(moduleRoots.values.flatten().map(layout.projectDirectory::dir))
+        moduleRelativeRoots.set(moduleRoots)
+        repositoryRoot.set(layout.projectDirectory)
+        stampFile.set(layout.buildDirectory.file("verification-stamps/package-topology.stamp"))
     }
 
 val jpmsModulePaths = setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
@@ -588,15 +444,7 @@ tasks.register<Delete>("cleanAllTestResults") {
 
 if (findProject(":platform") != null && findProject(":enforcer") != null) {
     val rootKernelLane = resolveKernelLane()
-    val kernelExecIncludes =
-        buildList {
-            add("integrationTest.exec")
-            add("freshJvmTest.exec")
-            add("rootfulContainerTest.exec")
-            if (rootKernelLane != "BASELINE") {
-                add("confinedIntegrationTest.exec")
-            }
-        }
+    val kernelExecIncludes = JacocoCoveragePolicy.kernelExecIncludes(rootKernelLane)
     val platformMainClasses =
         files(
             fileTree(layout.projectDirectory.dir("platform/build/classes/kotlin/main")),
@@ -679,30 +527,15 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
             classDirectories.setFrom(platformMainClasses)
             executionData.setFrom(platformKernelExec)
             violationRules {
-                rule {
-                    element = "CLASS"
-                    includes = listOf("io.mazewall.platform.engine.LinuxNative")
-                    limit {
-                        counter = "INSTRUCTION"
-                        value = "COVEREDRATIO"
-                        minimum = "0.78".toBigDecimal()
-                    }
-                }
-                rule {
-                    element = "CLASS"
-                    includes =
-                        listOf(
-                            "io.mazewall.ffi.Layouts",
-                            "io.mazewall.ffi.LayoutValidator",
-                            "io.mazewall.ffi.memory.SegmentPool",
-                            "io.mazewall.ffi.memory.NativeArena",
-                            "io.mazewall.ffi.internal.RealNativeFileSystem",
-                            "io.mazewall.ffi.internal.RealNativeProcess",
-                        )
-                    limit {
-                        counter = "INSTRUCTION"
-                        value = "COVEREDRATIO"
-                        minimum = "0.70".toBigDecimal()
+                for (classFloor in JacocoCoveragePolicy.PLATFORM_KERNEL_CLASS_FLOORS) {
+                    rule {
+                        element = "CLASS"
+                        includes = classFloor.includes
+                        limit {
+                            counter = "INSTRUCTION"
+                            value = "COVEREDRATIO"
+                            minimum = classFloor.minimum.toBigDecimal()
+                        }
                     }
                 }
             }
