@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <linux/filter.h>
@@ -7,15 +10,22 @@
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
 #include <poll.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include "live_stack_context_abi.h"
 #include "live_stack_match_abi.h"
 
 #define SIZE(type) printf("size." #type "=%zu\n", sizeof(struct type))
 #define OFFSET(type, member) printf("offset." #type "." #member "=%zu\n", offsetof(struct type, member))
 #define ALIGN(type) printf("align." #type "=%zu\n", _Alignof(struct type))
+#define TYPE_SIZE(type) printf("size." #type "=%zu\n", sizeof(type))
+#define TYPE_OFFSET(type, member) printf("offset." #type "." #member "=%zu\n", offsetof(type, member))
+#define TYPE_ALIGN(type) printf("align." #type "=%zu\n", _Alignof(type))
+#define CONST(name) printf("const." #name "=%ld\n", (long)(name))
 #define RECORD(type) SIZE(type); ALIGN(type)
 #define HEADER(type) OFFSET(type, abi_version); OFFSET(type, struct_bytes); OFFSET(type, status); OFFSET(type, reason)
 #define IDENTITIES(type) OFFSET(type, process_cookie); OFFSET(type, process_start_ticks); OFFSET(type, installation_id); OFFSET(type, worker_id); OFFSET(type, task_id); OFFSET(type, code_generation); OFFSET(type, invocation_id)
@@ -41,7 +51,25 @@ int main(void) {
     OFFSET(landlock_ruleset_attr, scoped);
 #endif
     SIZE(landlock_path_beneath_attr); OFFSET(landlock_path_beneath_attr, allowed_access); OFFSET(landlock_path_beneath_attr, parent_fd);
+#ifdef LANDLOCK_ACCESS_NET_BIND_TCP
+    SIZE(landlock_net_port_attr); OFFSET(landlock_net_port_attr, allowed_access); OFFSET(landlock_net_port_attr, port);
+#endif
     SIZE(open_how); OFFSET(open_how, flags); OFFSET(open_how, mode); OFFSET(open_how, resolve);
+    TYPE_SIZE(siginfo_t); TYPE_ALIGN(siginfo_t);
+    TYPE_OFFSET(siginfo_t, si_signo); TYPE_OFFSET(siginfo_t, si_errno); TYPE_OFFSET(siginfo_t, si_code);
+    TYPE_OFFSET(siginfo_t, si_pid); TYPE_OFFSET(siginfo_t, si_uid); TYPE_OFFSET(siginfo_t, si_status);
+    SIZE(epoll_event); ALIGN(epoll_event); OFFSET(epoll_event, events); OFFSET(epoll_event, data);
+    TYPE_SIZE(posix_spawnattr_t); TYPE_ALIGN(posix_spawnattr_t);
+    TYPE_SIZE(posix_spawn_file_actions_t); TYPE_ALIGN(posix_spawn_file_actions_t);
+    TYPE_SIZE(sigset_t); TYPE_ALIGN(sigset_t);
+    CONST(POSIX_SPAWN_RESETIDS); CONST(POSIX_SPAWN_SETPGROUP); CONST(POSIX_SPAWN_SETSIGDEF);
+    CONST(POSIX_SPAWN_SETSIGMASK); CONST(POSIX_SPAWN_USEVFORK); CONST(POSIX_SPAWN_SETSID);
+    CONST(EPOLL_CLOEXEC); CONST(EPOLL_CTL_ADD); CONST(EPOLL_CTL_DEL); CONST(EPOLL_CTL_MOD);
+    CONST(EPOLLIN); CONST(EPOLLOUT); CONST(EPOLLERR); CONST(EPOLLHUP); CONST(EPOLLRDHUP); CONST(EPOLLONESHOT);
+    CONST(P_PID); CONST(P_PGID); CONST(P_PIDFD); CONST(WEXITED); CONST(WNOHANG);
+    CONST(CLD_EXITED); CONST(CLD_KILLED); CONST(CLD_DUMPED);
+    CONST(SIGPIPE); CONST(EPIPE); CONST(ECHILD); CONST(EEXIST);
+    CONST(EFD_NONBLOCK); CONST(EFD_CLOEXEC);
     RECORD(mw_live_request_v1);
     OFFSET(mw_live_request_v1, abi_version); OFFSET(mw_live_request_v1, struct_bytes); OFFSET(mw_live_request_v1, operation); OFFSET(mw_live_request_v1, reserved0);
     IDENTITIES(mw_live_request_v1);

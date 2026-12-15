@@ -290,3 +290,21 @@ internal fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdOr
         is LinuxNative.SyscallResult.Success -> takeDescriptorReceipt().consume(role)
         is LinuxNative.SyscallResult.Error -> throwErrno(context)
     }
+
+/** Consumes two native acquisition receipts (e.g., from pipe2 or socketpair) safely. */
+internal fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdPairOrThrow(
+    context: String,
+    role: R,
+    native: NativeFileSystem = LinuxNative.snapshot().fileSystem,
+): Pair<FileDescriptor<R, FdState.Open, FdOwnership.Owned>, FileDescriptor<R, FdState.Open, FdOwnership.Owned>> =
+    when (this) {
+        is LinuxNative.SyscallResult.Success -> {
+            val first = takeDescriptorReceipt().consume(role)
+            val second = ResourceRetirement.runWithRollback(
+                action = { takeDescriptorReceipt().consume(role) },
+                rollback = { first.close(native) },
+            )
+            first to second
+        }
+        is LinuxNative.SyscallResult.Error -> throwErrno(context)
+    }

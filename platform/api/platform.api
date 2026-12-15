@@ -335,7 +335,7 @@ public final class io/mazewall/platform/syscall/Arch {
 	public static final field AUDIT_ARCH_AARCH64 I
 	public static final field AUDIT_ARCH_X86_64 I
 	public static final field Companion Lio/mazewall/platform/syscall/Arch$Companion;
-	public fun <init> (Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)V
+	public fun <init> (Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()I
 	public final fun component100 ()I
@@ -354,9 +354,42 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun component112 ()I
 	public final fun component113 ()I
 	public final fun component114 ()I
+	public final fun component115 ()I
+	public final fun component116 ()I
+	public final fun component117 ()I
+	public final fun component118 ()I
+	public final fun component119 ()I
 	public final fun component12 ()I
+	public final fun component120 ()I
+	public final fun component121 ()I
+	public final fun component122 ()I
+	public final fun component123 ()I
+	public final fun component124 ()I
+	public final fun component125 ()I
+	public final fun component126 ()I
+	public final fun component127 ()I
+	public final fun component128 ()I
+	public final fun component129 ()I
 	public final fun component13 ()I
+	public final fun component130 ()I
+	public final fun component131 ()I
+	public final fun component132 ()I
+	public final fun component133 ()I
+	public final fun component134 ()I
+	public final fun component135 ()I
+	public final fun component136 ()I
+	public final fun component137 ()I
+	public final fun component138 ()I
+	public final fun component139 ()I
 	public final fun component14 ()I
+	public final fun component140 ()I
+	public final fun component141 ()I
+	public final fun component142 ()I
+	public final fun component143 ()I
+	public final fun component144 ()I
+	public final fun component145 ()I
+	public final fun component146 ()I
+	public final fun component147 ()I
 	public final fun component15 ()I
 	public final fun component16 ()I
 	public final fun component17 ()I
@@ -450,11 +483,12 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun component97 ()I
 	public final fun component98 ()I
 	public final fun component99 ()I
-	public final fun copy (Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)Lio/mazewall/platform/syscall/Arch;
-	public static synthetic fun copy$default (Lio/mazewall/platform/syscall/Arch;Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIILjava/lang/Object;)Lio/mazewall/platform/syscall/Arch;
+	public final fun copy (Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)Lio/mazewall/platform/syscall/Arch;
+	public static synthetic fun copy$default (Lio/mazewall/platform/syscall/Arch;Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIILjava/lang/Object;)Lio/mazewall/platform/syscall/Arch;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccept ()I
 	public final fun getAccept4 ()I
+	public final fun getAddKey ()I
 	public final fun getArchPrctl ()I
 	public final fun getAudit ()I
 	public final fun getBind ()I
@@ -481,11 +515,13 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getFdatasync ()I
 	public final fun getFinitModule ()I
 	public final fun getFork ()I
+	public final fun getFsopen ()I
 	public final fun getFstat ()I
 	public final fun getFstatat ()I
 	public final fun getFsync ()I
 	public final fun getFtruncate ()I
 	public final fun getFutex ()I
+	public final fun getGetMempolicy ()I
 	public final fun getGetcwd ()I
 	public final fun getGetegid ()I
 	public final fun getGeteuid ()I
@@ -500,8 +536,13 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getGetuid ()I
 	public final fun getInitModule ()I
 	public final fun getIoUringEnter ()I
+	public final fun getIoUringRegister ()I
 	public final fun getIoUringSetup ()I
 	public final fun getIoctl ()I
+	public final fun getIoprioSet ()I
+	public final fun getKcmp ()I
+	public final fun getKeyctl ()I
+	public final fun getKill ()I
 	public final fun getLchown ()I
 	public final fun getLink ()I
 	public final fun getLinkat ()I
@@ -509,25 +550,34 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getLseek ()I
 	public final fun getMadvise ()I
 	public final fun getMemfdCreate ()I
+	public final fun getMemfdSecret ()I
+	public final fun getMigratePages ()I
 	public final fun getMkdir ()I
 	public final fun getMkdirat ()I
 	public final fun getMmap ()I
 	public final fun getMount ()I
+	public final fun getMoveMount ()I
+	public final fun getMovePages ()I
 	public final fun getMprotect ()I
 	public final fun getMunmap ()I
 	public final fun getName ()Ljava/lang/String;
 	public final fun getNanosleep ()I
 	public final fun getOpen ()I
+	public final fun getOpenTree ()I
 	public final fun getOpenat ()I
 	public final fun getOpenat2 ()I
 	public final fun getPause ()I
 	public final fun getPerfEventOpen ()I
 	public final fun getPidfdGetFd ()I
 	public final fun getPidfdOpen ()I
+	public final fun getPidfdSendSignal ()I
 	public final fun getPivotRoot ()I
 	public final fun getPkeyMprotect ()I
 	public final fun getPrctl ()I
 	public final fun getPread64 ()I
+	public final fun getPrlimit64 ()I
+	public final fun getProcessMadvise ()I
+	public final fun getProcessMrelease ()I
 	public final fun getProcessVmReadv ()I
 	public final fun getProcessVmWritev ()I
 	public final fun getPtrace ()I
@@ -540,21 +590,37 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getRename ()I
 	public final fun getRenameat ()I
 	public final fun getRenameat2 ()I
+	public final fun getRequestKey ()I
 	public final fun getRmdir ()I
+	public final fun getRtSigqueueinfo ()I
+	public final fun getRtTgsigqueueinfo ()I
 	public final fun getRt_sigaction ()I
 	public final fun getRt_sigprocmask ()I
 	public final fun getRt_sigreturn ()I
+	public final fun getSchedSetaffinity ()I
+	public final fun getSchedSetattr ()I
+	public final fun getSchedSetparam ()I
+	public final fun getSchedSetscheduler ()I
 	public final fun getSched_yield ()I
 	public final fun getSeccompSyscallNumber ()I
 	public final fun getSendmmsg ()I
 	public final fun getSendmsg ()I
 	public final fun getSendto ()I
 	public final fun getSetns ()I
+	public final fun getSetpgid ()I
+	public final fun getSetpriority ()I
+	public final fun getSetsid ()I
 	public final fun getSetsockopt ()I
+	public final fun getShmat ()I
+	public final fun getShmctl ()I
+	public final fun getShmget ()I
 	public final fun getSocket ()I
+	public final fun getSocketpair ()I
 	public final fun getStatx ()I
 	public final fun getSymlink ()I
 	public final fun getSymlinkat ()I
+	public final fun getTgkill ()I
+	public final fun getTkill ()I
 	public final fun getTruncate ()I
 	public final fun getUmask ()I
 	public final fun getUmount2 ()I
@@ -713,6 +779,7 @@ public final class io/mazewall/platform/syscall/SeccompAction$DefaultImpls {
 public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field ACCEPT Lio/mazewall/platform/syscall/Syscall;
 	public static final field ACCEPT4 Lio/mazewall/platform/syscall/Syscall;
+	public static final field ADD_KEY Lio/mazewall/platform/syscall/Syscall;
 	public static final field ARCH_PRCTL Lio/mazewall/platform/syscall/Syscall;
 	public static final field BIND Lio/mazewall/platform/syscall/Syscall;
 	public static final field BPF Lio/mazewall/platform/syscall/Syscall;
@@ -739,6 +806,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field FDATASYNC Lio/mazewall/platform/syscall/Syscall;
 	public static final field FINIT_MODULE Lio/mazewall/platform/syscall/Syscall;
 	public static final field FORK Lio/mazewall/platform/syscall/Syscall;
+	public static final field FSOPEN Lio/mazewall/platform/syscall/Syscall;
 	public static final field FSTAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field FSTATAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field FSYNC Lio/mazewall/platform/syscall/Syscall;
@@ -756,10 +824,16 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field GETSOCKOPT Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETTID Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETUID Lio/mazewall/platform/syscall/Syscall;
+	public static final field GET_MEMPOLICY Lio/mazewall/platform/syscall/Syscall;
 	public static final field INIT_MODULE Lio/mazewall/platform/syscall/Syscall;
 	public static final field IOCTL Lio/mazewall/platform/syscall/Syscall;
+	public static final field IOPRIO_SET Lio/mazewall/platform/syscall/Syscall;
 	public static final field IO_URING_ENTER Lio/mazewall/platform/syscall/Syscall;
+	public static final field IO_URING_REGISTER Lio/mazewall/platform/syscall/Syscall;
 	public static final field IO_URING_SETUP Lio/mazewall/platform/syscall/Syscall;
+	public static final field KCMP Lio/mazewall/platform/syscall/Syscall;
+	public static final field KEYCTL Lio/mazewall/platform/syscall/Syscall;
+	public static final field KILL Lio/mazewall/platform/syscall/Syscall;
 	public static final field LCHOWN Lio/mazewall/platform/syscall/Syscall;
 	public static final field LINK Lio/mazewall/platform/syscall/Syscall;
 	public static final field LINKAT Lio/mazewall/platform/syscall/Syscall;
@@ -767,23 +841,33 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field LSEEK Lio/mazewall/platform/syscall/Syscall;
 	public static final field MADVISE Lio/mazewall/platform/syscall/Syscall;
 	public static final field MEMFD_CREATE Lio/mazewall/platform/syscall/Syscall;
+	public static final field MEMFD_SECRET Lio/mazewall/platform/syscall/Syscall;
+	public static final field MIGRATE_PAGES Lio/mazewall/platform/syscall/Syscall;
 	public static final field MKDIR Lio/mazewall/platform/syscall/Syscall;
 	public static final field MKDIRAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field MMAP Lio/mazewall/platform/syscall/Syscall;
 	public static final field MOUNT Lio/mazewall/platform/syscall/Syscall;
+	public static final field MOVE_MOUNT Lio/mazewall/platform/syscall/Syscall;
+	public static final field MOVE_PAGES Lio/mazewall/platform/syscall/Syscall;
 	public static final field MPROTECT Lio/mazewall/platform/syscall/Syscall;
 	public static final field MUNMAP Lio/mazewall/platform/syscall/Syscall;
 	public static final field NANOSLEEP Lio/mazewall/platform/syscall/Syscall;
 	public static final field OPEN Lio/mazewall/platform/syscall/Syscall;
 	public static final field OPENAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field OPENAT2 Lio/mazewall/platform/syscall/Syscall;
+	public static final field OPEN_TREE Lio/mazewall/platform/syscall/Syscall;
 	public static final field PAUSE Lio/mazewall/platform/syscall/Syscall;
+	public static final field PERF_EVENT_OPEN Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIDFD_GETFD Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIDFD_OPEN Lio/mazewall/platform/syscall/Syscall;
+	public static final field PIDFD_SEND_SIGNAL Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIVOT_ROOT Lio/mazewall/platform/syscall/Syscall;
 	public static final field PKEY_MPROTECT Lio/mazewall/platform/syscall/Syscall;
 	public static final field PRCTL Lio/mazewall/platform/syscall/Syscall;
 	public static final field PREAD64 Lio/mazewall/platform/syscall/Syscall;
+	public static final field PRLIMIT64 Lio/mazewall/platform/syscall/Syscall;
+	public static final field PROCESS_MADVISE Lio/mazewall/platform/syscall/Syscall;
+	public static final field PROCESS_MRELEASE Lio/mazewall/platform/syscall/Syscall;
 	public static final field PROCESS_VM_READV Lio/mazewall/platform/syscall/Syscall;
 	public static final field PROCESS_VM_WRITEV Lio/mazewall/platform/syscall/Syscall;
 	public static final field PTRACE Lio/mazewall/platform/syscall/Syscall;
@@ -796,20 +880,36 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field RENAME Lio/mazewall/platform/syscall/Syscall;
 	public static final field RENAMEAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field RENAMEAT2 Lio/mazewall/platform/syscall/Syscall;
+	public static final field REQUEST_KEY Lio/mazewall/platform/syscall/Syscall;
 	public static final field RMDIR Lio/mazewall/platform/syscall/Syscall;
 	public static final field RT_SIGACTION Lio/mazewall/platform/syscall/Syscall;
 	public static final field RT_SIGPROCMASK Lio/mazewall/platform/syscall/Syscall;
+	public static final field RT_SIGQUEUEINFO Lio/mazewall/platform/syscall/Syscall;
 	public static final field RT_SIGRETURN Lio/mazewall/platform/syscall/Syscall;
+	public static final field RT_TGSIGQUEUEINFO Lio/mazewall/platform/syscall/Syscall;
+	public static final field SCHED_SETAFFINITY Lio/mazewall/platform/syscall/Syscall;
+	public static final field SCHED_SETATTR Lio/mazewall/platform/syscall/Syscall;
+	public static final field SCHED_SETPARAM Lio/mazewall/platform/syscall/Syscall;
+	public static final field SCHED_SETSCHEDULER Lio/mazewall/platform/syscall/Syscall;
 	public static final field SCHED_YIELD Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDMMSG Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDMSG Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDTO Lio/mazewall/platform/syscall/Syscall;
 	public static final field SETNS Lio/mazewall/platform/syscall/Syscall;
+	public static final field SETPGID Lio/mazewall/platform/syscall/Syscall;
+	public static final field SETPRIORITY Lio/mazewall/platform/syscall/Syscall;
+	public static final field SETSID Lio/mazewall/platform/syscall/Syscall;
 	public static final field SETSOCKOPT Lio/mazewall/platform/syscall/Syscall;
+	public static final field SHMAT Lio/mazewall/platform/syscall/Syscall;
+	public static final field SHMCTL Lio/mazewall/platform/syscall/Syscall;
+	public static final field SHMGET Lio/mazewall/platform/syscall/Syscall;
 	public static final field SOCKET Lio/mazewall/platform/syscall/Syscall;
+	public static final field SOCKETPAIR Lio/mazewall/platform/syscall/Syscall;
 	public static final field STATX Lio/mazewall/platform/syscall/Syscall;
 	public static final field SYMLINK Lio/mazewall/platform/syscall/Syscall;
 	public static final field SYMLINKAT Lio/mazewall/platform/syscall/Syscall;
+	public static final field TGKILL Lio/mazewall/platform/syscall/Syscall;
+	public static final field TKILL Lio/mazewall/platform/syscall/Syscall;
 	public static final field TRUNCATE Lio/mazewall/platform/syscall/Syscall;
 	public static final field UMASK Lio/mazewall/platform/syscall/Syscall;
 	public static final field UMOUNT2 Lio/mazewall/platform/syscall/Syscall;

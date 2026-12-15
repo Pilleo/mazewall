@@ -39,6 +39,12 @@ internal sealed interface FileDescriptorRole {
     /** A pidfd from pidfd_open(2). */
     public data object Pid : FileDescriptorRole
 
+    /** A pipe end from pipe2(2). */
+    public data object Pipe : FileDescriptorRole
+
+    /** An epoll instance from epoll_create1(2). */
+    public data object Epoll : FileDescriptorRole
+
     /**
      * A descriptor granted by a more-privileged process over `SCM_RIGHTS`
      * (broker → worker). Not a seccomp listener.
@@ -456,6 +462,16 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             value: Int,
             arena: NativeArena? = null,
         ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Pid, FdOwnership.Unowned)
+
+        public fun pipe(
+            value: Int,
+            arena: NativeArena? = null,
+        ): FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Pipe, FdOwnership.Unowned)
+
+        public fun epoll(
+            value: Int,
+            arena: NativeArena? = null,
+        ): FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Epoll, FdOwnership.Unowned)
 
         public fun granted(
             value: Int,

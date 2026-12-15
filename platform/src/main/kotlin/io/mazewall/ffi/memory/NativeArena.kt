@@ -4,6 +4,7 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
 
 /**
  * An opaque wrapper for [java.lang.foreign.Arena] to isolate FFM from domain logic.
@@ -23,6 +24,11 @@ internal class NativeArena internal constructor(
 
     public fun allocate(byteSize: Long): ManagedSegment = wrap(arena.allocate(byteSize))
 
+    public fun allocate(
+        byteSize: Long,
+        byteAlignment: Long,
+    ): ManagedSegment = wrap(arena.allocate(byteSize, byteAlignment))
+
     public fun allocate(layout: MemoryLayout): ManagedSegment = wrap(arena.allocate(layout))
 
     public fun allocate(
@@ -31,6 +37,16 @@ internal class NativeArena internal constructor(
     ): ManagedSegment = wrap(arena.allocate(layout, count))
 
     public fun allocateFrom(value: String): ManagedSegment = wrap(arena.allocateFrom(value))
+
+    public fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
+        val ptrSize = ValueLayout.ADDRESS.byteSize()
+        val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
+        elements.forEachIndexed { index, element ->
+            array.set(ValueLayout.ADDRESS, index.toLong() * ptrSize, element.native)
+        }
+        array.set(ValueLayout.ADDRESS, elements.size.toLong() * ptrSize, MemorySegment.NULL)
+        return wrap(array)
+    }
 
     public companion object {
         public fun ofConfined(): NativeArena = NativeArena(Arena.ofConfined(), isShared = false)

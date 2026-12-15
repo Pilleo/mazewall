@@ -29,6 +29,18 @@ internal class SyscallNumberResolverTest {
                 Arguments.of("network getpeername", Syscall.GETPEERNAME, Arch.AMD64, 52),
                 Arguments.of("unsupported open", Syscall.OPEN, Arch.AARCH64, -1),
                 Arguments.of("unsupported fork", Syscall.FORK, Arch.AARCH64, -1),
+                Arguments.of("signal kill", Syscall.KILL, Arch.AMD64, 62),
+                Arguments.of("signal kill", Syscall.KILL, Arch.AARCH64, 129),
+                Arguments.of("pidfd_send_signal", Syscall.PIDFD_SEND_SIGNAL, Arch.AMD64, 424),
+                Arguments.of("pidfd_send_signal", Syscall.PIDFD_SEND_SIGNAL, Arch.AARCH64, 424),
+                Arguments.of("prlimit64", Syscall.PRLIMIT64, Arch.AMD64, 302),
+                Arguments.of("prlimit64", Syscall.PRLIMIT64, Arch.AARCH64, 261),
+                Arguments.of("socketpair", Syscall.SOCKETPAIR, Arch.AMD64, 53),
+                Arguments.of("socketpair", Syscall.SOCKETPAIR, Arch.AARCH64, 199),
+                Arguments.of("perf_event_open", Syscall.PERF_EVENT_OPEN, Arch.AMD64, 298),
+                Arguments.of("perf_event_open", Syscall.PERF_EVENT_OPEN, Arch.AARCH64, 241),
+                Arguments.of("setpgid", Syscall.SETPGID, Arch.AMD64, 109),
+                Arguments.of("setpgid", Syscall.SETPGID, Arch.AARCH64, 154),
             )
     }
 

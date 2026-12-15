@@ -514,6 +514,12 @@ class FileDescriptorTest {
                 FileDescriptorRole.Bpf ->
                     TestFileDescriptors
                     .adopt(realFd(), FileDescriptorRole.Bpf)
+                FileDescriptorRole.Pipe ->
+                    TestFileDescriptors
+                    .adopt(realFd(), FileDescriptorRole.Pipe)
+                FileDescriptorRole.Epoll ->
+                    TestFileDescriptors
+                    .adopt(realFd(), FileDescriptorRole.Epoll)
             }
             assertTrue(fd.isValid, roleName)
             assertFalse(fd.isInvalid, roleName)

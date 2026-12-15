@@ -894,6 +894,7 @@ class ArchitectureTest {
                         "JVMValidationListener" !in name &&
                         "JvmFloorWorkload" !in name &&
                         "Profiler" !in name &&
+                        "SubprocessEpollPoller" !in name &&
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
@@ -965,7 +966,8 @@ class ArchitectureTest {
             .resideInAPackage("io.mazewall..")
             .and(object : DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("is not SyscallInvoker") {
                 override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean {
-                    return input.name != "io.mazewall.ffi.internal.SyscallInvoker"
+                    return input.name != "io.mazewall.ffi.internal.SyscallInvoker" &&
+                        input.name != "io.mazewall.ffi.internal.SubprocessSyscallInvoker"
                 }
             })
             .should()

@@ -365,6 +365,6 @@ internal object OtherSyscallMapper {
             Syscall.NANOSLEEP -> arch.nanosleep
             Syscall.INIT_MODULE -> arch.initModule
             Syscall.FINIT_MODULE -> arch.finitModule
-            else -> -1
+            else -> SubprocessSyscallMapper.numberFor(syscall, arch)
         }
 }
