@@ -16,6 +16,12 @@ publishing {
     }
 }
 
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.portal.runtime")
+    }
+}
+
 kotlin {
     jvmToolchain(25)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)

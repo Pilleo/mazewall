@@ -22,6 +22,12 @@ kotlin {
     abiValidation()
 }
 
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Automatic-Module-Name" to "io.mazewall.enforcer")
+    }
+}
+
 sourceSets {
     create("integrationTest") {
         kotlin.exclude("**/CetExploitDemoTest.kt")
