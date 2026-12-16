@@ -2,6 +2,7 @@ package io.mazewall.enforcer.api
 
 import com.tngtech.archunit.base.DescribedPredicate
 import com.tngtech.archunit.core.domain.JavaMethodCall
+import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
@@ -29,6 +30,10 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * ArchUnit's stock test filter recognizes conventional source locations but not Gradle's
@@ -72,22 +77,34 @@ class ArchitectureTest {
         }
     }
 
+    private class UnrelatedThreadPoolExecutorSpawn {
+        fun unrelated() = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()).shutdown()
+    }
+
+    private class UnrelatedForkJoinPoolSpawn {
+        fun unrelated() = ForkJoinPool(1).shutdown()
+    }
+
+    private fun importNegativeControl(vararg types: Class<*>): com.tngtech.archunit.core.domain.JavaClasses = NEGATIVE_CONTROL_IMPORTER.importClasses(*types)
+
     @org.junit.jupiter.api.Test
     fun `carrier helper exception does not exempt unrelated generic catches`() {
-        val classes = com.tngtech.archunit.core.importer
-            .ClassFileImporter()
-            .importClasses(UnrelatedCarrierCatch::class.java)
+        val classes = importNegativeControl(UnrelatedCarrierCatch::class.java)
         org.junit.jupiter.api
             .assertThrows<AssertionError> { noGenericExceptionCatchingInEnforcer(classes) }
     }
 
     @org.junit.jupiter.api.Test
     fun `thread and standard executor ban detects raw thread and executor usage`() {
-        val classes = com.tngtech.archunit.core.importer
-            .ClassFileImporter()
-            .importClasses(UnrelatedThreadSpawn::class.java)
-        org.junit.jupiter.api
-            .assertThrows<AssertionError> { javaLangThreadAndStandardExecutorsAreBannedInProductionCode(classes) }
+        for (fixture in listOf(
+            UnrelatedThreadSpawn::class.java,
+            UnrelatedThreadPoolExecutorSpawn::class.java,
+            UnrelatedForkJoinPoolSpawn::class.java,
+        )) {
+            val classes = importNegativeControl(fixture)
+            org.junit.jupiter.api
+                .assertThrows<AssertionError> { javaLangThreadAndStandardExecutorsAreBannedInProductionCode(classes) }
+        }
     }
 
     @org.junit.jupiter.api.Test
@@ -939,32 +956,11 @@ class ArchitectureTest {
             ).check(allClasses)
     }
 
-    @ArchTest
-    fun ffmApiMustBeIsolatedToFfiPackage(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        noClasses()
-            .that()
-            .resideOutsideOfPackage("io.mazewall.ffi..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAPackage("java.lang.foreign..")
-            .because("The FFM API usage must be isolated to the io.mazewall.ffi package to maintain compile-time safety and architectural boundaries.")
-            .check(allClasses)
-    }
-
     @org.junit.jupiter.api.Test
     fun ffmApiMustBeIsolatedToFfiPackageRuleDetectsViolation() {
-        val rule = noClasses()
-            .that()
-            .resideOutsideOfPackage("io.mazewall.ffi..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAPackage("java.lang.foreign..")
-
-        val classes = com.tngtech.archunit.core.importer
-            .ClassFileImporter()
-            .importClasses(dummy.violator.DummyViolatingClass::class.java)
+        val classes = importNegativeControl(dummy.violator.DummyViolatingClass::class.java)
         org.junit.jupiter.api.assertThrows<AssertionError> {
-            rule.check(classes)
+            rawFfmTypesMustResideInFfiPackages(classes)
         }
     }
 
@@ -1436,5 +1432,9 @@ class ArchitectureTest {
                 "Use role-specific factories (generic, unixSocket, ruleset, oPath, seccompNotif, pid) or adopt() for kernel-reused FDs. " +
                     "unsafe() creates non-live tokens for retired FDs.",
             ).check(allClasses)
+    }
+
+    companion object {
+        private val NEGATIVE_CONTROL_IMPORTER = ClassFileImporter()
     }
 }

@@ -316,5 +316,58 @@ class PathRouterTest {
         val failClosed = PathRouter.classify(PrDiffResult.FailClosed("non-PR"))
         assertEquals(listOf(BaselineKernelTarget.FULL), failClosed.baselineKernelTasks)
         assertTrue(failClosed.verifyBaselineResults)
+        assertTrue(failClosed.runBuildLogic && failClosed.runToolsCi && failClosed.runSpringDemos && failClosed.runConsumers)
+    }
+
+    @Test
+    fun `integrations scope routes build-logic, tools-ci, spring-demos, consumers, and safe-skips fail-closed`() {
+        val safeSkip = PathRouter.classifyPaths(
+            listOf(
+                "docs/architecture/testing-strategy.md",
+                "README.md",
+                "infra/dev/Containerfile",
+                "scripts/ci_cache_key.sh",
+                "profiler/hotspot-agentless/main.go",
+                "profiler/native/src/agent.cpp",
+                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
+                ".github/workflows/_publish-preview.yml",
+            ),
+        )
+        assertEquals(
+            listOf("build_logic" to "false", "tools_ci" to "false", "spring_demos" to "false", "consumers" to "false", "any" to "false"),
+            safeSkip.githubOutputPairs(RoutingScope.INTEGRATIONS),
+        )
+
+        val consumerOnly = PathRouter.classifyPaths(listOf("tests/consumers/kotlin-api/build.gradle"))
+        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runToolsCi || consumerOnly.runSpringDemos)
+        assertTrue(consumerOnly.runConsumers)
+
+        val demosOnly = PathRouter.classifyPaths(listOf("demos/cli-demo/src/main/kotlin/Main.kt"))
+        assertFalse(demosOnly.runBuildLogic || demosOnly.runToolsCi || demosOnly.runConsumers)
+        assertTrue(demosOnly.runSpringDemos)
+
+        val coreModule = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt"))
+        assertFalse(coreModule.runBuildLogic || coreModule.runToolsCi)
+        assertTrue(coreModule.runSpringDemos && coreModule.runConsumers)
+
+        val buildLogic = PathRouter.classifyPaths(listOf("build-logic/src/main/kotlin/BuildPolicy.kt"))
+        assertTrue(buildLogic.runBuildLogic && buildLogic.runSpringDemos && buildLogic.runConsumers)
+        assertFalse(buildLogic.runToolsCi)
+
+        for (allTrue in listOf(
+            "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
+            ".github/workflows/ci.yml",
+            ".github/workflows/cache-cleanup.yml",
+            "gradle/libs.versions.toml",
+            "gradlew",
+            "unexpected-root.txt",
+            "../escape",
+        )) {
+            val d = PathRouter.classifyPaths(listOf(allTrue))
+            assertTrue(
+                d.runBuildLogic && d.runToolsCi && d.runSpringDemos && d.runConsumers,
+                "Expected all integration flags true for $allTrue",
+            )
+        }
     }
 }

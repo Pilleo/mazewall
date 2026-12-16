@@ -5,6 +5,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
@@ -140,6 +141,7 @@ object TestReflectionRatchetPolicy {
 }
 
 /** Rejects unallowlisted `java.lang.reflect` references and stale allowlist entries in core test roots. */
+@CacheableTask
 abstract class VerifyTestReflectionRatchet : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)

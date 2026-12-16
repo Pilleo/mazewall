@@ -7,6 +7,7 @@ internal enum class RoutingScope(
     MUTATION("mutation"),
     CONFINED("confined"),
     BASELINE_KERNEL("baseline-kernel"),
+    INTEGRATIONS("integrations"),
     ;
 
     companion object {
@@ -39,6 +40,10 @@ internal data class RoutingDecision(
     val mutationTasks: List<PitModule>,
     val baselineKernelTasks: List<BaselineKernelTarget>,
     val verifyBaselineResults: Boolean,
+    val runBuildLogic: Boolean = true,
+    val runToolsCi: Boolean = true,
+    val runSpringDemos: Boolean = true,
+    val runConsumers: Boolean = true,
     val reason: String,
 ) {
     fun githubOutputPairs(scope: RoutingScope): List<Pair<String, String>> =
@@ -62,6 +67,13 @@ internal data class RoutingDecision(
                     "verify_baseline" to verifyBaselineResults.toString(),
                 )
             }
+            RoutingScope.INTEGRATIONS -> listOf(
+                "build_logic" to runBuildLogic.toString(),
+                "tools_ci" to runToolsCi.toString(),
+                "spring_demos" to runSpringDemos.toString(),
+                "consumers" to runConsumers.toString(),
+                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+            )
         }
 
     fun summaryLine(scope: RoutingScope): String =
@@ -79,6 +91,8 @@ internal data class RoutingDecision(
                 val tasksStr = normalized.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 "Detected baseline kernel targets: run=${normalized.isNotEmpty()}, tasks=$tasksStr, verify_baseline=$verifyBaselineResults ($reason)"
             }
+            RoutingScope.INTEGRATIONS ->
+                "Detected integration targets: build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers ($reason)"
         }
 
     private fun normalizedBaselineTasks(): List<BaselineKernelTarget> =
@@ -97,6 +111,16 @@ internal object PathRouter {
 
     private val CI_TOOLING_TRIGGER_EXACT = setOf(
         ".github/workflows/ci.yml",
+        ".github/workflows/cache-cleanup.yml",
+    )
+
+    private val INTEGRATIONS_SAFE_SKIP_PREFIXES = listOf(
+        "docs/",
+        ".agents/",
+        "infra/",
+        "scripts/",
+        "profiler/hotspot-agentless/",
+        "profiler-tier-e/",
     )
 
     private val PUBLISH_ONLY_EXACT = setOf(
@@ -221,6 +245,10 @@ internal object PathRouter {
         var runNative = false
         var runGo = false
         var runConfined = false
+        var runBuildLogic = false
+        var runToolsCi = false
+        var runSpringDemos = false
+        var runConsumers = false
         val pitSet = linkedSetOf<PitModule>()
         val baselineSet = linkedSetOf<BaselineKernelTarget>()
 
@@ -233,6 +261,10 @@ internal object PathRouter {
                     mutationTasks = PitModule.entries,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                     verifyBaselineResults = true,
+                    runBuildLogic = true,
+                    runToolsCi = true,
+                    runSpringDemos = true,
+                    runConsumers = true,
                     reason = "malformed changed path",
                 )
             }
@@ -241,6 +273,10 @@ internal object PathRouter {
                 runNative = true
                 runGo = true
                 runConfined = true
+                runBuildLogic = true
+                runToolsCi = true
+                runSpringDemos = true
+                runConsumers = true
                 pitSet.addAll(PitModule.entries)
                 baselineSet.add(BaselineKernelTarget.FULL)
                 continue
@@ -259,6 +295,11 @@ internal object PathRouter {
 
             pitSet.addAll(classifyMutationPath(rawPath))
             baselineSet.addAll(classifyBaselineKernelPath(rawPath))
+            val integrationsFlags = classifyIntegrationsPath(rawPath)
+            runBuildLogic = runBuildLogic || integrationsFlags.first
+            runToolsCi = runToolsCi || integrationsFlags.second
+            runSpringDemos = runSpringDemos || integrationsFlags.third
+            runConsumers = runConsumers || integrationsFlags.fourth
 
             if (triggersConfined(rawPath)) {
                 runConfined = true
@@ -280,8 +321,54 @@ internal object PathRouter {
             mutationTasks = orderedMutation,
             baselineKernelTasks = orderedBaseline,
             verifyBaselineResults = BaselineKernelTarget.FULL in orderedBaseline,
+            runBuildLogic = runBuildLogic,
+            runToolsCi = runToolsCi,
+            runSpringDemos = runSpringDemos,
+            runConsumers = runConsumers,
             reason = reason,
         )
+    }
+
+    private data class IntegrationsFlags(
+        val first: Boolean,
+        val second: Boolean,
+        val third: Boolean,
+        val fourth: Boolean,
+    )
+
+    private fun classifyIntegrationsPath(path: String): IntegrationsFlags {
+        if (path == "gradlew" || path == "gradlew.bat" || path.startsWith("gradle/")) {
+            return IntegrationsFlags(true, true, true, true)
+        }
+        if (path.startsWith("build-logic/")) {
+            return IntegrationsFlags(true, false, true, true)
+        }
+        if (
+            path in MUTATION_ALL_EXACT ||
+            path.startsWith("detekt-rules/") ||
+            path.startsWith("config/") ||
+            path.startsWith("profiler/native/include/") ||
+            path.startsWith("platform/") ||
+            path.startsWith("enforcer/") ||
+            path.startsWith("test-support/") ||
+            (path.startsWith("profiler/") && !path.startsWith("profiler/hotspot-agentless/") && !path.startsWith("profiler/native/"))
+        ) {
+            return IntegrationsFlags(false, false, true, true)
+        }
+        if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/")) {
+            return IntegrationsFlags(false, false, true, false)
+        }
+        if (path.startsWith("tests/consumers/") || path.startsWith("tests/repository/")) {
+            return IntegrationsFlags(false, false, false, true)
+        }
+        if (
+            path in SAFE_SKIP_EXACT ||
+            path.startsWith("profiler/native/") ||
+            INTEGRATIONS_SAFE_SKIP_PREFIXES.any(path::startsWith)
+        ) {
+            return IntegrationsFlags(false, false, false, false)
+        }
+        return IntegrationsFlags(true, true, true, true)
     }
 
     private fun isProfilerKernelPath(path: String): Boolean =

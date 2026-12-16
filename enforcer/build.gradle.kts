@@ -150,6 +150,8 @@ tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
         rootProject.file("scripts/verify_confined_helper_results.py"),
         rootProject.file("scripts/capture_confined_build_log.py"),
         rootProject.file("infra/dev/Containerfile"),
+        rootProject.file("infra/dev/Containerfile.confined"),
+        rootProject.file("scripts/confined_ci_image.sh"),
         rootProject.file("infra/dev/confined-helper-seccomp.json"),
         rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
         layout.projectDirectory.file("build.gradle.kts"),
@@ -346,7 +348,11 @@ tasks.named<Test>("test") {
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
-    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", probeParallelism.toString())
+    jvmArgumentProviders.add(
+        objects.newInstance(io.mazewall.build.ProbeParallelismArgumentProvider::class.java).also {
+            it.parallelism.set(probeParallelism)
+        },
+    )
     filter {
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture proves checked original native ownership")
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects invalid actual associations")

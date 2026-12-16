@@ -139,6 +139,7 @@ internal object WorkflowValidator {
         validateKernelAndMutationWiring(ciJobs, violations)
         validateSecurityCheckWiring(ciJobs, violations)
         validatePublishWiring(ciJobs, publishDoc, violations)
+        validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
 
@@ -207,15 +208,13 @@ internal object WorkflowValidator {
         if (outputs?.containsKey("jar_sha256") != true) {
             violations.add("ci.yml: prepare-ci-tool must export outputs.jar_sha256")
         }
-        for (criticalJob in listOf("core-quality", "integrations-and-consumers")) {
-            val job = asStringMap(ciJobs[criticalJob])
-            if (job == null) {
-                violations.add("ci.yml: missing job '$criticalJob'")
-            } else if ("needs" in job && asStringList(job["needs"]).isNotEmpty()) {
-                violations.add("ci.yml: '$criticalJob' must start at t=0 without needs dependencies")
-            }
+        val coreJob = asStringMap(ciJobs["core-quality"])
+        if (coreJob == null) {
+            violations.add("ci.yml: missing job 'core-quality'")
+        } else if ("needs" in coreJob && asStringList(coreJob["needs"]).isNotEmpty()) {
+            violations.add("ci.yml: 'core-quality' must start at t=0 without needs dependencies")
         }
-        for (consumerJob in listOf("baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
+        for (consumerJob in listOf("integrations-and-consumers", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {
@@ -244,6 +243,32 @@ internal object WorkflowValidator {
         }
 
         val integSteps = stepsByName(ciJobs["integrations-and-consumers"])
+        if (asIntOrNull(asStringMap(integSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("ci.yml: integrations-and-consumers Checkout Code must use fetch-depth: 0")
+        }
+        val integRoute = integSteps["Detect Integration and Consumer Changes"]
+        val integRouteWith = asStringMap(integRoute?.get("with"))
+        if (integRoute?.get("id") != "changes" ||
+            integRouteWith?.get("command") != "route" ||
+            integRouteWith["scope"] != "integrations"
+        ) {
+            violations.add("ci.yml: integrations-and-consumers must route changes via id 'changes' and scope 'integrations'")
+        }
+        if (integSteps["Setup JDK 25 & Gradle"]?.get("if") != "steps.changes.outputs.any == 'true'") {
+            violations.add("ci.yml: integrations-and-consumers Setup JDK 25 & Gradle must gate on steps.changes.outputs.any == 'true'")
+        }
+        val expectedIntegGates = mapOf(
+            "Run Build Logic Checks" to "steps.changes.outputs.build_logic == 'true'",
+            "Run Tools CI Checks" to "steps.changes.outputs.tools_ci == 'true'",
+            "Run Spring Integration and Demo Checks" to "steps.changes.outputs.spring_demos == 'true'",
+            "Verify Packaged Consumers on JDK 25" to "steps.changes.outputs.consumers == 'true'",
+            "Upload JUnit Results on Failure" to "failure() && steps.changes.outputs.any == 'true'",
+        )
+        for ((stepName, expectedIf) in expectedIntegGates) {
+            if (integSteps[stepName]?.get("if") != expectedIf) {
+                violations.add("ci.yml: integrations-and-consumers '$stepName' must gate on '$expectedIf'")
+            }
+        }
         val buildLogicRun = integSteps["Run Build Logic Checks"]?.get("run") as? String ?: ""
         if ("--build-cache" !in buildLogicRun || "-p build-logic check" !in buildLogicRun) {
             violations.add("ci.yml: integrations-and-consumers 'Run Build Logic Checks' must run '-p build-logic check --build-cache'")
@@ -262,6 +287,10 @@ internal object WorkflowValidator {
             if (token !in springDemoRun) {
                 violations.add("ci.yml: integrations-and-consumers Spring/demo step missing '$token'")
             }
+        }
+        val consumerRun = integSteps["Verify Packaged Consumers on JDK 25"]?.get("run") as? String ?: ""
+        if ("--build-cache" !in consumerRun) {
+            violations.add("ci.yml: integrations-and-consumers consumerCheck must pass --build-cache")
         }
     }
 
@@ -564,9 +593,13 @@ internal object WorkflowValidator {
         val setupStep = asListOfMaps(runs?.get("steps")).firstOrNull { it["name"] == "Setup Gradle" }
         val setupWith = asStringMap(setupStep?.get("with"))
         val readOnlyExpr = setupWith?.get("cache-read-only") as? String ?: ""
-        if ("github.event.repository.default_branch" !in readOnlyExpr || "inputs.cache-read-only" !in readOnlyExpr) {
+        if ("github.event.repository.default_branch" !in readOnlyExpr ||
+            "inputs.cache-read-only" !in readOnlyExpr ||
+            "!github.event.pull_request.head.repo.fork" !in readOnlyExpr ||
+            "dependabot[bot]" !in readOnlyExpr
+        ) {
             violations.add(
-                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must default to read-only outside default-branch pushes",
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must allow writes only on default-branch pushes and non-fork, non-Dependabot PRs",
             )
         }
         val excludes = (setupWith?.get("gradle-home-cache-excludes") as? String)
@@ -579,6 +612,52 @@ internal object WorkflowValidator {
             violations.add(
                 ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-excludes must exclude caches/mazewall-test-kit",
             )
+        }
+    }
+
+    internal fun validateCacheSaveAndCleanup(
+        repoRoot: Path,
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        for ((jobId, rawJob) in ciJobs) {
+            for (step in stepsByName(rawJob).values) {
+                val uses = step["uses"] as? String ?: continue
+                if (!uses.startsWith("actions/cache/save@")) continue
+                val stepName = step["name"] as? String ?: "<unnamed>"
+                val cond = step["if"] as? String ?: ""
+                if (stepName in setOf("Save Cached Podman Image", "Save Confined Runner Image")) {
+                    if ("github.event_name == 'push'" !in cond ||
+                        "github.event.repository.default_branch" !in cond ||
+                        "pull_request" in cond
+                    ) {
+                        violations.add("ci.yml: $jobId '$stepName' must remain default-branch push only")
+                    }
+                } else if ("github.event.repository.default_branch" !in cond ||
+                    "!github.event.pull_request.head.repo.fork" !in cond ||
+                    "dependabot[bot]" !in cond
+                ) {
+                    violations.add(
+                        "ci.yml: $jobId '$stepName' must restrict cache saves to default branch or non-fork, non-Dependabot PRs",
+                    )
+                }
+            }
+        }
+
+        val cleanupPath = repoRoot.resolve(".github/workflows/cache-cleanup.yml")
+        val cleanupDoc = loadSingleYamlMapping(cleanupPath, ".github/workflows/cache-cleanup.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing cache-cleanup.yml")
+                return
+            }
+        val cleanupOn = asStringMap(cleanupDoc["on"])
+        val prTypes = asStringList(asStringMap(cleanupOn?.get("pull_request"))?.get("types"))
+        if ("closed" !in prTypes) {
+            violations.add("cache-cleanup.yml: must trigger on pull_request types: [closed]")
+        }
+        val perms = asStringMap(cleanupDoc["permissions"]) ?: emptyMap()
+        if (perms["actions"] != "write" || "contents" in perms || "packages" in perms) {
+            violations.add("cache-cleanup.yml: permissions must scope strictly to actions: write")
         }
     }
 

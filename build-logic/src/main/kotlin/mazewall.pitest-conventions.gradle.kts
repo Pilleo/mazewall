@@ -25,6 +25,7 @@ val pitestThreads =
 val pitestExtension = extensions.getByType<PitestPluginExtension>()
 pitestExtension.apply {
     junit5PluginVersion.set(libs.findVersion("pitestJunit5Plugin").get().requiredVersion)
+    timestampedReports.set(false)
     threads.set(pitestThreads)
     mainProcessJvmArgs.set(
         listOf("-Xms128m", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
@@ -41,15 +42,15 @@ val inventoryGate =
         val mutationTask = tasks.named<PitestTask>("pitest").get()
         targetClasses.set(mutationTask.targetClasses)
         targetTests.set(
-            providers.provider {
-                val tests = mutationTask.targetTests.getOrElse(emptySet())
-                tests.ifEmpty { mutationTask.targetClasses.get() }
+            mutationTask.targetTests.zip(mutationTask.targetClasses) { tests, classes ->
+                tests.ifEmpty { classes }
             },
         )
         excludedClasses.set(mutationTask.excludedClasses.orElse(emptySet()))
         excludedTestClasses.set(mutationTask.excludedTestClasses.orElse(emptySet()))
         mainClasses.from(mutationTask.mutableCodePaths)
         testClasses.from(pitestExtension.testSourceSets.map { sets -> sets.map { it.output.classesDirs } })
+        stampFile.set(layout.buildDirectory.file("verification-stamps/pitest-target-inventory.stamp"))
         dependsOn(pitestExtension.mainSourceSets.map { sets -> sets.map { it.classesTaskName } })
         dependsOn(pitestExtension.testSourceSets.map { sets -> sets.map { it.classesTaskName } })
     }

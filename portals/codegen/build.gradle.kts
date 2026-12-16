@@ -103,7 +103,19 @@ val stageTestKitMavenRepo =
 
 tasks.test {
     useJUnitPlatform()
-    maxParallelForks = 1
+    include("**/*Test.class", "**/*Tests.class")
+    exclude("**/*\$*.class")
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    maxParallelForks =
+        io.mazewall.build.BuildPolicy
+            .adaptiveFreshJvmForks(
+                isCi,
+                Runtime.getRuntime().availableProcessors(),
+                io.mazewall.build.BuildPolicy
+                    .hostMemoryGiB(),
+            )
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
 
     fun runtimeProjectJar(projectPath: String): FileCollection =

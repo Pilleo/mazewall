@@ -108,12 +108,22 @@ class WorkflowValidatorTest {
         val validViolations = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
-                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}",
                 "  caches/mazewall-test-kit  \ncaches/keyrings\n",
             ),
             validViolations,
         )
         assertEquals(emptyList<String>(), validViolations)
+
+        val forkAllowed = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(
+                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                "caches/mazewall-test-kit",
+            ),
+            forkAllowed,
+        )
+        assertTrue(forkAllowed.single().contains("cache-read-only"))
 
         val missingReadOnly = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
@@ -124,7 +134,10 @@ class WorkflowValidatorTest {
 
         val missingExcludes = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
-            actionDoc("inputs.cache-read-only github.event.repository.default_branch", "caches/keyrings\n"),
+            actionDoc(
+                "inputs.cache-read-only github.event.repository.default_branch !github.event.pull_request.head.repo.fork dependabot[bot]",
+                "caches/keyrings\n",
+            ),
             missingExcludes,
         )
         assertTrue(missingExcludes.single().contains("caches/mazewall-test-kit"))

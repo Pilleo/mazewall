@@ -7,7 +7,7 @@ inputs:
         required: false
         default: ""
     cache-read-only:
-        description: Whether Gradle cache writes are disabled (defaults to read-only outside default-branch pushes)
+        description: Whether Gradle cache writes are disabled (defaults to read-only outside default-branch pushes and trusted non-fork, non-Dependabot PRs)
         required: false
         default: ""
 
@@ -22,7 +22,7 @@ runs:
         - name: Setup Gradle
           uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
           with:
-              cache-read-only: ${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch) }}
+              cache-read-only: ${{ inputs.cache-read-only != '' && inputs.cache-read-only || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}
               cache-encryption-key: ${{ inputs.cache-encryption-key }}
               # setup-gradle@v6 runs on-success cleanup vacuously when an early crash emits 0 build results,
               # wiping restored dependencies/build-cache. Calendar-bounded retention is configured below via init.d.

@@ -168,7 +168,7 @@ class ResultsTest(unittest.TestCase):
         self.all_suites()
         retained = self.path / "retained"
         results.verify("confined", self.path, 0, retained)
-        self.assertEqual(3, len(list(retained.glob("TEST-*.xml"))))
+        self.assertEqual(len(results.CLASSES), len(list(retained.glob("TEST-*.xml"))))
         for copy in retained.glob("TEST-*.xml"):
             self.assertEqual((self.path / copy.name).read_bytes(), copy.read_bytes())
 
@@ -192,7 +192,7 @@ class ResultsTest(unittest.TestCase):
         self.assertFalse(retained.exists(), "A failed XML copy kept its partial destination")
         results.verify("confined", self.path, 0, retained)
         original = {path.name: path.read_bytes() for path in retained.iterdir()}
-        self.assertEqual(len(original), 3)
+        self.assertEqual(len(original), len(results.CLASSES))
         with self.assertRaises(FileExistsError):
             results.verify("confined", self.path, 0, retained)
         self.assertEqual({path.name: path.read_bytes() for path in retained.iterdir()}, original)

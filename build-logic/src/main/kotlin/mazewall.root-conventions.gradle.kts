@@ -15,6 +15,7 @@ import io.mazewall.build.WriteStampAction
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
 import org.gradle.api.plugins.ExtensionAware
+import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.Exec
@@ -275,6 +276,7 @@ val detektWarningRatchet =
         inputs.files(detektWarningReports.values).withPropertyName("detektReports").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.files(detektWarningInventories.values).withPropertyName("detektInventories").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
+        outputs.cacheIf(Specs.SATISFIES_ALL)
         doLast(DetektWarningRatchetAction(detektWarningReports, detektWarningInventories))
         doLast(WriteStampAction(stamp.get().asFile))
     }
@@ -378,12 +380,12 @@ val verifyJpmsModules =
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
             ),
         )
-        javaHome.set(
-            javaToolchains
-                .launcherFor {
-                    languageVersion.set(JavaLanguageVersion.of(BuildPolicy.TOOLCHAIN_VERSION))
-                }.map { it.metadata.installationPath.asFile.absolutePath },
-        )
+        val launcher =
+            javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(BuildPolicy.TOOLCHAIN_VERSION))
+            }
+        javaVersion.set(launcher.map { it.metadata.languageVersion.asInt().toString() })
+        javaHome.set(launcher.map { it.metadata.installationPath.asFile.absolutePath })
         workDir.set(layout.buildDirectory.dir("jpms-verification"))
         stampFile.set(layout.buildDirectory.file("verification-stamps/jpms-modules.stamp"))
     }
@@ -397,6 +399,7 @@ val validateBacklog =
         val stamp = layout.buildDirectory.file("verification-stamps/validate-backlog.stamp")
         inputs.files(issues).withPropertyName("backlogEntries").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
+        outputs.cacheIf(Specs.SATISFIES_ALL)
         doLast(ValidateBacklogAction(backlogDir))
         doLast(WriteStampAction(stamp.get().asFile))
     }
@@ -435,6 +438,7 @@ val validateDocRefs =
         val stamp = layout.buildDirectory.file("verification-stamps/validate-doc-refs.stamp")
         inputs.files(sourceInputs, docInputs).withPropertyName("docRefSourcesAndTargets").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
+        outputs.cacheIf(Specs.SATISFIES_ALL)
         doLast(io.mazewall.build.ValidateDocRefsAction(repoRoot, sourceRoots))
         doLast(WriteStampAction(stamp.get().asFile))
     }

@@ -27,6 +27,7 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.lifecycle.UsesProcessDescriptors
 import io.mazewall.platform.process.JvmChildProcess
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -50,59 +51,37 @@ class PreparedCloseOwnershipTest {
     @TempDir lateinit var directory: Path
 
     @Test
-    fun `failed acquisition retains its original manager and ruleset until explicit drain`() {
-        runProbe("legacy338")
-    }
+    fun `failed acquisition retains its original manager and ruleset until explicit drain`() = runProbe("legacy338")
 
     @Test
-    fun `suppression disabled startup fatal retains distinct owned ruleset close fatal`() {
-        runProbe("legacy338suppression")
-    }
+    fun `suppression disabled startup fatal retains distinct owned ruleset close fatal`() = runProbe("legacy338suppression")
 
     @Test
-    fun `dispatched uncertain ruleset close is never replayed after descriptor reuse`() {
-        runProbe("legacy338unknown")
-    }
+    fun `dispatched uncertain ruleset close is never replayed after descriptor reuse`() = runProbe("legacy338unknown")
 
     @Test
-    fun `confined Legacy acquisition retains its ruleset through manager drain`() {
-        runProbe("legacy338confined")
-    }
+    fun `confined Legacy acquisition retains its ruleset through manager drain`() = runProbe("legacy338confined")
 
     @Test
-    fun `owned acquisition rejects wrong resource policy and engine before effects`() {
-        runProbe("legacy338provenance")
-    }
+    fun `owned acquisition rejects wrong resource policy and engine before effects`() = runProbe("legacy338provenance")
 
     @Test
-    fun `claimed origin accepts separate snapshots of the original engine and retires aggregate once`() {
-        runProbe("legacy338claimed")
-    }
+    fun `claimed origin accepts separate snapshots of the original engine and retires aggregate once`() = runProbe("legacy338claimed")
 
     @Test
-    fun `concurrent drains share the original manager cleanup pass`() {
-        runProbe("legacy338concurrent")
-    }
+    fun `concurrent drains share the original manager cleanup pass`() = runProbe("legacy338concurrent")
 
     @Test
-    fun `cancelled running and queued preparations retain manager until their real boundaries exit`() {
-        runProbe("legacy338cancel")
-    }
+    fun `cancelled running and queued preparations retain manager until their real boundaries exit`() = runProbe("legacy338cancel")
 
     @Test
-    fun `interrupted caller preserves its flag while actual manager retains acquisition`() {
-        runProbe("legacy338interrupt")
-    }
+    fun `interrupted caller preserves its flag while actual manager retains acquisition`() = runProbe("legacy338interrupt")
 
     @Test
-    fun `failed actual domain construction consumes its reserved generation`() {
-        runProbe("legacy338generation")
-    }
+    fun `failed actual domain construction consumes its reserved generation`() = runProbe("legacy338generation")
 
     @Test
-    fun `drain after actual generation reservation prevents domain commit without reusing the ticket`() {
-        runProbe("legacy338generationrace")
-    }
+    fun `drain after actual generation reservation prevents domain commit without reusing the ticket`() = runProbe("legacy338generationrace")
 
     @Test
     fun `predispatch close retains owner while dispatched close is terminal`() = runProbe("path")
@@ -111,9 +90,7 @@ class PreparedCloseOwnershipTest {
     fun `helper plan retries retained support without closing borrowed roots`() = runProbe("plan")
 
     @Test
-    fun `claimed manager rollback retires exact artifact and grants once after ruleset`() {
-        runProbe("legacy338claimedmanager")
-    }
+    fun `claimed manager rollback retires exact artifact and grants once after ruleset`() = runProbe("legacy338claimedmanager")
 
     @Test
     fun `direct manager rejects process-only adapter before owner transfer`() = runProbe("direct-binding-koog")
@@ -143,19 +120,13 @@ class PreparedCloseOwnershipTest {
     fun `direct add rule denial retains the real ruleset for original manager rollback`() = runProbe("direct338-addrule")
 
     @Test
-    fun `direct result manager rollback retires original artifact after ruleset`() {
-        runProbe("direct338claimedmanager")
-    }
+    fun `direct result manager rollback retires original artifact after ruleset`() = runProbe("direct338claimedmanager")
 
     @Test
-    fun `direct unknown ruleset close retains pins and never closes reused descriptor`() {
-        runProbe("direct338unknown")
-    }
+    fun `direct unknown ruleset close retains pins and never closes reused descriptor`() = runProbe("direct338unknown")
 
     @Test
-    fun `direct dispatched slot close throwing pending remains unknown and never replays`() {
-        runProbe("direct338pendingslot")
-    }
+    fun `direct dispatched slot close throwing pending remains unknown and never replays`() = runProbe("direct338pendingslot")
 
     @Test
     fun `operation resources retry a retained grant after closing artifact`() = runProbe("operation")
@@ -167,106 +138,88 @@ class PreparedCloseOwnershipTest {
     fun `landlock owner retries retained ruleset and closes independent grants`() = runProbe("landlock")
 
     @Test
-    fun `manager retains pre-return path cleanup after second open fails`() {
-        runProbe("legacy338prereturn")
-    }
+    fun `manager retains pre-return path cleanup after second open fails`() = runProbe("legacy338prereturn")
 
     @Test
-    fun `uncertain pre-return close is not replayed after descriptor reuse`() {
-        runProbe("legacy338prereturn-reuse")
-    }
+    fun `uncertain pre-return close is not replayed after descriptor reuse`() = runProbe("legacy338prereturn-reuse")
 
     @Test
-    fun `stored pre-return owner survives caller cancellation until manager exits`() {
-        runProbe("legacy338prereturn-race")
-    }
+    fun `stored pre-return owner survives caller cancellation until manager exits`() = runProbe("legacy338prereturn-race")
 
     @Test
-    fun `pre-return path close pre-dispatch failure retries on original manager`() {
-        runProbe("legacy338prereturn-predispatch")
-    }
+    fun `pre-return path close pre-dispatch failure retries on original manager`() = runProbe("legacy338prereturn-predispatch")
 
     private fun runProbe(mode: String) {
-        val agent = System.getProperty("mazewall.test.childCoverage.agent")
-        val coverageDirectory = System.getProperty("mazewall.test.childCoverage.directory")
-        check((agent == null) == (coverageDirectory == null)) { "Owned child coverage requires both agent and output directory" }
-        val coverageFile = coverageDirectory?.let {
-            check(it.isNotBlank()) { "Empty owned child coverage directory" }
-            val outputDirectory = Path.of(it)
-            check(outputDirectory.isAbsolute && Files.isDirectory(outputDirectory) && !Files.isSymbolicLink(outputDirectory))
-            val expectedDirectory = Path.of(System.getProperty("user.dir")).toRealPath().resolve("build/jacoco/unit-children")
-            check(outputDirectory.toRealPath() == outputDirectory && outputDirectory == expectedDirectory)
-            outputDirectory.resolve("ownership-${java.util.UUID.randomUUID()}.exec").also { path ->
-                check(!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            }
-        }
-        val coverageArguments = if (coverageFile == null) {
-            emptyList()
+        if (mode in isolatedModes) {
+            runIsolatedProbe(directory, mode)
         } else {
-            val agentPath = Path.of(checkNotNull(agent))
-            check(agentPath.isAbsolute && Files.isRegularFile(agentPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            check(agentPath == Path.of(checkNotNull(coverageDirectory)).resolve("jacocoagent.jar"))
-            listOf("-javaagent:$agentPath=destfile=$coverageFile,append=false,includes=io.mazewall.*")
-        }
-        val builder = ProcessBuilder(
-            listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString()) +
-                coverageArguments +
-                listOf(
-                    "-XX:TieredStopAtLevel=1",
-                    "-Xmx256m",
-                    "-Xms64m",
-                    "--enable-native-access=ALL-UNNAMED",
-                    "-cp",
-                    System.getProperty("java.class.path"),
-                    PreparedCloseOwnershipProbe::class.java.name,
-                    directory.toString(),
-                    mode,
-                ),
-        )
-        JvmChildProcess.stripInheritedJvmOptions(builder.environment())
-        val log = directory.resolve("close-ownership-$mode.log")
-        val process = TestProcessLauncher.startWithLog(builder, log)
-        try {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "Close ownership probe must finish")
-            Assertions.assertEquals(0, process.exitValue()) { TestProcessLauncher.readLog(log) }
-            if (coverageFile != null) validateOwnedCoverage(coverageFile, Path.of(checkNotNull(agent)))
-        } finally {
-            if (process.isAlive) process.destroyForcibly()
-            assertTrue(process.waitFor(5, TimeUnit.SECONDS), "Probe child must be reaped")
+            pool.run(directory, mode)
         }
     }
 
-    private fun validateOwnedCoverage(
-        file: Path,
-        agent: Path,
-    ) {
-        check(Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "Missing owned child coverage" }
-        val size = Files.size(file)
-        check(size in 1L..8_388_608L) { "Invalid owned child coverage size" }
-        val bytes = Files.readAllBytes(file)
-        check(bytes.size.toLong() == size) { "Owned child coverage changed while reading" }
-        val prefix = java.util.zip.ZipFile(agent.toFile()).use { archive ->
-            val matches = archive
-                .entries()
-                .asSequence()
-                .map { it.name }
-                .filter { it.startsWith("org/jacoco/agent/rt/internal_") && it.endsWith("/core/data/ExecutionDataReader.class") }
-                .toList()
-            check(matches.size == 1) { "Unsupported JaCoCo reader" }
-            matches.single().removeSuffix("/core/data/ExecutionDataReader.class").replace('/', '.')
+    companion object {
+        private val isolatedModes = setOf("legacy338suppression")
+
+        private val pool = ChildProbePool(PreparedCloseOwnershipProbe::class.java.name, "ownership", timeoutSeconds = 20L)
+
+        private var cachedLoader: URLClassLoader? = null
+        private var readerClass: Class<*>? = null
+        private var sessionVisitorClass: Class<*>? = null
+        private var dataVisitorClass: Class<*>? = null
+        private val validatorLock = Any()
+
+        private fun ensureCoverageClasses(agent: Path) {
+            synchronized(validatorLock) {
+                if (cachedLoader != null) return
+                val prefix = java.util.zip.ZipFile(agent.toFile()).use { archive ->
+                    archive
+                        .entries()
+                        .asSequence()
+                        .map { it.name }
+                        .filter { it.startsWith("org/jacoco/agent/rt/internal_") && it.endsWith("/core/data/ExecutionDataReader.class") }
+                        .single()
+                        .removeSuffix("/core/data/ExecutionDataReader.class")
+                        .replace('/', '.')
+                }
+                val loader = URLClassLoader(arrayOf(agent.toUri().toURL()), null)
+                cachedLoader = loader
+                readerClass = loader.loadClass("$prefix.core.data.ExecutionDataReader")
+                sessionVisitorClass = loader.loadClass("$prefix.core.data.ISessionInfoVisitor")
+                dataVisitorClass = loader.loadClass("$prefix.core.data.IExecutionDataVisitor")
+            }
         }
-        URLClassLoader(arrayOf(agent.toUri().toURL()), null).use { loader ->
-            val readerClass = loader.loadClass("$prefix.core.data.ExecutionDataReader")
-            val sessionVisitor = loader.loadClass("$prefix.core.data.ISessionInfoVisitor")
-            val dataVisitor = loader.loadClass("$prefix.core.data.IExecutionDataVisitor")
+
+        private fun runIsolatedProbe(
+            directory: Path,
+            mode: String,
+        ) {
+            val coverageFile = ChildProbePool.runIsolated(PreparedCloseOwnershipProbe::class.java.name, "ownership", directory, mode, "close-ownership-$mode.log", timeoutSeconds = 20L)
+            if (coverageFile != null) {
+                validateOwnedCoverage(coverageFile, Path.of(requireNotNull(System.getProperty("mazewall.test.childCoverage.agent"))))
+            }
+        }
+
+        private fun validateOwnedCoverage(
+            file: Path,
+            agent: Path,
+        ) {
+            check(Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "Missing owned child coverage" }
+            val size = Files.size(file)
+            check(size in 1L..8_388_608L) { "Invalid owned child coverage size" }
+            val bytes = Files.readAllBytes(file)
+            check(bytes.size.toLong() == size) { "Owned child coverage changed while reading" }
+            ensureCoverageClasses(agent)
+            val loader = requireNotNull(cachedLoader)
+            val readerType = requireNotNull(readerClass)
+            val sessionVisitor = requireNotNull(sessionVisitorClass)
+            val dataVisitor = requireNotNull(dataVisitorClass)
             var sessions = 0
             var records = 0
             var ownershipHit = false
-            val sessionProxy = java.lang.reflect.Proxy
-                .newProxyInstance(loader, arrayOf(sessionVisitor)) { _, _, _ ->
-                    sessions++
-                    null
-                }
+            val sessionProxy = java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(sessionVisitor)) { _, _, _ ->
+                sessions++
+                null
+            }
             val dataProxy = java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(dataVisitor)) { _, _, args ->
                 val entry = checkNotNull(args).single()
                 records++
@@ -276,13 +229,25 @@ class PreparedCloseOwnershipTest {
                 null
             }
             java.io.ByteArrayInputStream(bytes).use { stream ->
-                val reader = readerClass.getConstructor(java.io.InputStream::class.java).newInstance(stream)
-                readerClass.getMethod("setSessionInfoVisitor", sessionVisitor).invoke(reader, sessionProxy)
-                readerClass.getMethod("setExecutionDataVisitor", dataVisitor).invoke(reader, dataProxy)
-                val read = readerClass.getMethod("read")
+                val reader = readerType.getConstructor(java.io.InputStream::class.java).newInstance(stream)
+                readerType.getMethod("setSessionInfoVisitor", sessionVisitor).invoke(reader, sessionProxy)
+                readerType.getMethod("setExecutionDataVisitor", dataVisitor).invoke(reader, dataProxy)
+                val read = readerType.getMethod("read")
                 while (read.invoke(reader) as Boolean) { /* consume complete blocks */ }
                 check(stream.available() == 0 && sessions > 0 && records > 0 && ownershipHit) { "Incomplete owned child coverage" }
             }
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun shutdownPool() {
+            val coverageFiles = pool.shutdownAndCollectCoverage()
+            val agent = System.getProperty("mazewall.test.childCoverage.agent")?.let(Path::of)
+            if (agent != null) {
+                coverageFiles.forEach { validateOwnedCoverage(it, agent) }
+            }
+            cachedLoader?.close()
+            cachedLoader = null
         }
     }
 }
@@ -290,37 +255,65 @@ class PreparedCloseOwnershipTest {
 internal object PreparedCloseOwnershipProbe {
     @JvmStatic
     fun main(args: Array<String>) {
-        if (args[1] == "direct-binding-koog") return directBindingRefusal(Path.of(args[0]), false)
-        if (args[1] == "direct-binding-spring") return directBindingRefusal(Path.of(args[0]), true)
-        if (args[1] == "direct-binding-inherited") return directBindingRefusal(Path.of(args[0]), false, true)
-        if (args[1] == "direct-binding-digest") return directBindingRefusal(Path.of(args[0]), false, mismatch = "digest")
-        if (args[1] == "direct-binding-generation") return directBindingRefusal(Path.of(args[0]), false, mismatch = "generation")
-        if (args[1] == "direct-binding-missing") return directBindingRefusal(Path.of(args[0]), false, missing = true)
-        if (args[1] == "direct-binding-abi2-write") return directBindingRefusal(Path.of(args[0]), false, abi2 = true, writeGrant = true)
-        if (args[1] == "direct-binding-abi2") return directBindingRefusal(Path.of(args[0]), false, abi2 = true)
-        if (args[1] == "direct338-addrule") return directAddRule338(Path.of(args[0]))
-        if (args[1] == "legacy338suppression") return legacyAcquisition338(Path.of(args[0]), true, false, false, true)
-        if (args[1] == "legacy338prereturn-race") return legacyPreReturnRace338(Path.of(args[0]))
-        if (args[1] == "legacy338prereturn") return legacyPreReturn338(Path.of(args[0]), false, false)
-        if (args[1] == "legacy338prereturn-reuse") return legacyPreReturn338(Path.of(args[0]), true, false)
-        if (args[1] == "legacy338prereturn-predispatch") return legacyPreReturn338(Path.of(args[0]), false, true)
-        if (args[1] == "legacy338provenance") return legacyProvenance338(Path.of(args[0]))
-        if (args[1] == "legacy338claimed") return legacyClaimed338(Path.of(args[0]))
-        if (args[1] == "legacy338claimedmanager") return legacyClaimedManager338(Path.of(args[0]), false)
-        if (args[1] == "direct338claimedmanager") return legacyClaimedManager338(Path.of(args[0]), true)
-        if (args[1] == "direct338unknown") return legacyClaimedManager338(Path.of(args[0]), true, true)
-        if (args[1] == "direct338pendingslot") return legacyClaimedManager338(Path.of(args[0]), true, false, true)
-        if (args[1] == "legacy338cancel") return legacyCancel338(Path.of(args[0]))
-        if (args[1] == "legacy338interrupt") return legacyInterrupt338(Path.of(args[0]))
-        if (args[1] == "legacy338generation") return legacyGeneration338()
-        if (args[1] == "legacy338generationrace") return legacyGenerationRace338()
-        if (args[1].startsWith("legacy338")) return legacyAcquisition338(Path.of(args[0]), args[1] == "legacy338unknown", args[1] == "legacy338confined", args[1] == "legacy338concurrent")
-        if (args[1] == "plan") return plan(Path.of(args[0]))
-        if (args[1] == "operation" || args[1] == "operation-unknown") {
-            return operation(Path.of(args[0]), unknown = args[1] == "operation-unknown")
+        if (args.firstOrNull() == ChildProbePool.BATCH_ARG) {
+            ChildProbePool.serve { directory, mode -> runModeSafely(directory, mode) }
+            kotlin.system.exitProcess(0)
         }
-        if (args[1] == "landlock") return landlock(Path.of(args[0]))
-        val path = Files.writeString(Path.of(args[0]).resolve("resource"), "resource")
+        runModeSafely(Path.of(args[0]), args[1])
+    }
+
+    private fun runModeSafely(
+        directory: Path,
+        mode: String,
+    ) {
+        val previousEngine = LinuxNative.engineIdentity as NativeEngine
+        try {
+            dispatchMode(directory, mode)
+        } finally {
+            LinuxNative.setEngine(previousEngine)
+            io.mazewall.enforcer.api.Platform
+                .resetToDefault()
+        }
+    }
+
+    private fun dispatchMode(
+        dir: Path,
+        mode: String,
+    ) {
+        val handlers: Map<String, () -> Unit> =
+            mapOf(
+                "direct-binding-koog" to { directBindingRefusal(dir, false) },
+                "direct-binding-spring" to { directBindingRefusal(dir, true) },
+                "direct-binding-inherited" to { directBindingRefusal(dir, false, true) },
+                "direct-binding-digest" to { directBindingRefusal(dir, false, mismatch = "digest") },
+                "direct-binding-generation" to { directBindingRefusal(dir, false, mismatch = "generation") },
+                "direct-binding-missing" to { directBindingRefusal(dir, false, missing = true) },
+                "direct-binding-abi2-write" to { directBindingRefusal(dir, false, abi2 = true, writeGrant = true) },
+                "direct-binding-abi2" to { directBindingRefusal(dir, false, abi2 = true) },
+                "direct338-addrule" to { directAddRule338(dir) },
+                "legacy338suppression" to { legacyAcquisition338(dir, true, false, false, true) },
+                "legacy338prereturn-race" to { legacyPreReturnRace338(dir) },
+                "legacy338prereturn" to { legacyPreReturn338(dir, false, false) },
+                "legacy338prereturn-reuse" to { legacyPreReturn338(dir, true, false) },
+                "legacy338prereturn-predispatch" to { legacyPreReturn338(dir, false, true) },
+                "legacy338provenance" to { legacyProvenance338(dir) },
+                "legacy338claimed" to { legacyClaimed338(dir) },
+                "legacy338claimedmanager" to { legacyClaimedManager338(dir, false) },
+                "direct338claimedmanager" to { legacyClaimedManager338(dir, true) },
+                "direct338unknown" to { legacyClaimedManager338(dir, true, true) },
+                "direct338pendingslot" to { legacyClaimedManager338(dir, true, false, true) },
+                "legacy338cancel" to { legacyCancel338(dir) },
+                "legacy338interrupt" to { legacyInterrupt338(dir) },
+                "legacy338generation" to { legacyGeneration338() },
+                "legacy338generationrace" to { legacyGenerationRace338() },
+                "plan" to { plan(dir) },
+                "operation" to { operation(dir, unknown = false) },
+                "operation-unknown" to { operation(dir, unknown = true) },
+                "landlock" to { landlock(dir) },
+            )
+        handlers[mode]?.let { return it() }
+        if (mode.startsWith("legacy338")) return legacyAcquisition338(dir, mode == "legacy338unknown", mode == "legacy338confined", mode == "legacy338concurrent")
+        val path = Files.writeString(dir.resolve("resource"), "resource")
         val real = LinuxNative.snapshot()
         val failure = IllegalStateException("before dispatch")
         var target = -1

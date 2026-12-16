@@ -6,9 +6,11 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
@@ -22,6 +24,7 @@ import java.nio.file.Path
  * Verifies compiled JPMS `module-info.class` descriptors across all runtime library JARs
  * and compiles + executes a JDK 25 modular consumer with `--enable-native-access`.
  */
+@CacheableTask
 abstract class VerifyJpmsModules : DefaultTask() {
     @get:InputFiles
     @get:Classpath
@@ -35,6 +38,9 @@ abstract class VerifyJpmsModules : DefaultTask() {
     abstract val expectedPublicExports: MapProperty<String, Set<String>>
 
     @get:Input
+    abstract val javaVersion: Property<String>
+
+    @get:Internal
     abstract val javaHome: Property<String>
 
     @get:OutputDirectory

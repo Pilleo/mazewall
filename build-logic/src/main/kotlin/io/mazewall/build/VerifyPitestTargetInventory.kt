@@ -3,13 +3,15 @@ package io.mazewall.build
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.SetProperty
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
-import org.gradle.work.DisableCachingByDefault
 import java.io.File
 import java.nio.file.Files
 import java.util.TreeSet
@@ -17,7 +19,7 @@ import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 import java.util.zip.ZipFile
 
-@DisableCachingByDefault(because = "Checks the current compiled inventory before every PIT invocation")
+@CacheableTask
 abstract class VerifyPitestTargetInventory : DefaultTask() {
     @get:Input
     abstract val targetClasses: SetProperty<String>
@@ -39,10 +41,16 @@ abstract class VerifyPitestTargetInventory : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val testClasses: ConfigurableFileCollection
 
+    @get:OutputFile
+    abstract val stampFile: RegularFileProperty
+
     @TaskAction
     fun verifyInventory() {
         verifySelectors("targetClasses", targetClasses.get(), excludedClasses.get(), mainClasses.files)
         verifySelectors("targetTests", targetTests.get(), excludedTestClasses.get(), testClasses.files)
+        val stamp = stampFile.asFile.get().toPath()
+        Files.createDirectories(stamp.parent)
+        Files.writeString(stamp, "ok\n")
     }
 
     private fun verifySelectors(

@@ -128,17 +128,17 @@ class SubprocessObservedLauncherTest {
 
             val engine = MockNativeEngine()
             engine.fcntlResult =
-                LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(97L)
+                LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(900_097L)
             engine.process.onGetpgid = { LinuxNative.SyscallResult.Success(1L) }
             engine.onSyscall = { nr, _, _, _, _, _, _ ->
                 when (nr) {
                     NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
-                        LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(88L).testAcquisition()
+                        LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(900_088L).testAcquisition()
                     else -> LinuxNative.SyscallResult.Success(0L)
                 }
             }
             engine.fileSystem.onOpen = { _, _, _ ->
-                LinuxNative.SyscallResult.Success(19L, listOf(NativeDescriptorReceipt.acquired(19)))
+                LinuxNative.SyscallResult.Success(900_019L, listOf(NativeDescriptorReceipt.acquired(900_019)))
             }
             engine.subprocess.onPosixSpawn = { _, _, _, _, _, _ -> throw AssertionError("uncaught-spawn-error") }
 
