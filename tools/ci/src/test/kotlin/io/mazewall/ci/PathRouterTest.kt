@@ -429,10 +429,18 @@ class PathRouterTest {
                 "GETTING_STARTED.md",
                 "SECURITY.md",
                 "AGENTS.md",
-                "CLAUDE.md",
             )
+        val outcome = GitProcess.runGit(root, "-c", "core.quotePath=false", "ls-files", "-z")
+        assertEquals(0, outcome.exitCode, "git ls-files failed")
+        val trackedFiles = splitNullDelimitedStrictUtf8(outcome.stdout).getOrThrow().toSet()
         for (rel in expectedPaths) {
-            assertTrue(Files.exists(root.resolve(rel.trimEnd('/'))), "Stale PathRouter reference in repo: $rel")
+            val matched =
+                if (rel.endsWith("/")) {
+                    trackedFiles.any { it.startsWith(rel) }
+                } else {
+                    rel in trackedFiles
+                }
+            assertTrue(matched, "Stale PathRouter reference in git index: $rel")
         }
     }
 }
