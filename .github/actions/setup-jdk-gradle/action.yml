@@ -24,3 +24,28 @@ runs:
           with:
               cache-read-only: ${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch) }}
               cache-encryption-key: ${{ inputs.cache-encryption-key }}
+              # setup-gradle@v6 runs on-success cleanup vacuously when an early crash emits 0 build results,
+              # wiping restored dependencies/build-cache. Calendar-bounded retention is configured below via init.d.
+              cache-cleanup: never
+              gradle-home-cache-excludes: |
+                  caches/mazewall-test-kit
+        - name: Configure CI Gradle Cache Retention
+          shell: bash
+          run: |
+              set -euo pipefail
+              mkdir -p "${GRADLE_USER_HOME}/init.d"
+              cat <<'EOF' > "${GRADLE_USER_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"
+              import org.gradle.api.cache.Cleanup
+
+              beforeSettings {
+                  caches {
+                      cleanup.set(Cleanup.DEFAULT)
+                      releasedWrappers.setRemoveUnusedEntriesAfterDays(7)
+                      snapshotWrappers.setRemoveUnusedEntriesAfterDays(3)
+                      downloadedResources.setRemoveUnusedEntriesAfterDays(14)
+                      createdResources.setRemoveUnusedEntriesAfterDays(3)
+                      buildCache.setRemoveUnusedEntriesAfterDays(3)
+                      daemonLogs.setRemoveUnusedEntriesAfterDays(1)
+                  }
+              }
+              EOF

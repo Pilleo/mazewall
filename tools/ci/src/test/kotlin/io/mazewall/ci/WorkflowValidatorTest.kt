@@ -82,4 +82,51 @@ class WorkflowValidatorTest {
         assertTrue(discoveredErrors.any { "actions/checkout@v6" in it })
         assertTrue(discoveredErrors.any { "secrets" in it })
     }
+
+    @Test
+    fun `setup-jdk-gradle policy requires default-branch read-only fallback and TestKit cache exclusion`() {
+        fun actionDoc(
+            readOnlyExpr: String,
+            excludes: String?,
+        ): Map<String, Any?> {
+            val withMap = linkedMapOf<String, Any?>("cache-read-only" to readOnlyExpr)
+            if (excludes != null) {
+                withMap["gradle-home-cache-excludes"] = excludes
+            }
+            return mapOf(
+                "runs" to mapOf(
+                    "steps" to listOf(
+                        mapOf(
+                            "name" to "Setup Gradle",
+                            "with" to withMap,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        val validViolations = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(
+                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                "  caches/mazewall-test-kit  \ncaches/keyrings\n",
+            ),
+            validViolations,
+        )
+        assertEquals(emptyList<String>(), validViolations)
+
+        val missingReadOnly = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc("false", "caches/mazewall-test-kit"),
+            missingReadOnly,
+        )
+        assertTrue(missingReadOnly.single().contains("cache-read-only"))
+
+        val missingExcludes = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc("inputs.cache-read-only github.event.repository.default_branch", "caches/keyrings\n"),
+            missingExcludes,
+        )
+        assertTrue(missingExcludes.single().contains("caches/mazewall-test-kit"))
+    }
 }

@@ -515,16 +515,28 @@ internal object WorkflowValidator {
         }
     }
 
-    private fun validateSetupJdkGradleAction(
+    internal fun validateSetupJdkGradleAction(
         setupActionDoc: Map<String, Any?>,
         violations: MutableList<String>,
     ) {
         val runs = asStringMap(setupActionDoc["runs"])
         val setupStep = asListOfMaps(runs?.get("steps")).firstOrNull { it["name"] == "Setup Gradle" }
-        val readOnlyExpr = asStringMap(setupStep?.get("with"))?.get("cache-read-only") as? String ?: ""
+        val setupWith = asStringMap(setupStep?.get("with"))
+        val readOnlyExpr = setupWith?.get("cache-read-only") as? String ?: ""
         if ("github.event.repository.default_branch" !in readOnlyExpr || "inputs.cache-read-only" !in readOnlyExpr) {
             violations.add(
                 ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must default to read-only outside default-branch pushes",
+            )
+        }
+        val excludes = (setupWith?.get("gradle-home-cache-excludes") as? String)
+            ?.lineSequence()
+            ?.map(String::trim)
+            ?.filter(String::isNotEmpty)
+            ?.toSet()
+            ?: emptySet()
+        if ("caches/mazewall-test-kit" !in excludes) {
+            violations.add(
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-excludes must exclude caches/mazewall-test-kit",
             )
         }
     }

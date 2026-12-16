@@ -537,5 +537,5 @@ class PortalConventionsFunctionalTest {
             .create()
             .withProjectDir(projectDir.toFile())
             .withPluginClasspath()
-            .withArguments(*tasks, "--configuration-cache", "--offline", "--max-workers=1", "--stacktrace")
+            .withArguments(*tasks, "--configuration-cache", "--max-workers=1", "--stacktrace")
 }
