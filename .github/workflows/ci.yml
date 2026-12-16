@@ -201,7 +201,7 @@ jobs:
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
                   ccache --show-stats
-                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
+                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Save Native Ccache
               if: success() && steps.changes.outputs.native == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-ccache.outputs.cache-hit != 'true'
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -237,9 +237,9 @@ jobs:
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**') }}
+                  key: go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
                   restore-keys: |
-                      go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+                      go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
               if: steps.changes.outputs.go == 'true'
               env:
@@ -273,7 +273,7 @@ jobs:
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**') }}
+                  key: go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
 
     baseline-kernel:
         name: Baseline Privileged Kernel
@@ -308,12 +308,15 @@ jobs:
                   set -euo pipefail
                   cache_hash="$(./scripts/ci_cache_key.sh)"
                   cache_home="$(./scripts/run_containerized_tests.sh --print-cache-home)"
+                  kernel_id="$(./scripts/ci_cache_key.sh --host-kernel-id)"
                   test -n "$cache_hash"
                   test -n "$cache_home"
+                  test -n "$kernel_id"
                   test -n "$WRAPPER_HASH"
                   test -n "$DEPS_HASH"
                   printf 'hash=%s\n' "$cache_hash" >> "$GITHUB_OUTPUT"
                   printf 'cache_home=%s\n' "$cache_home" >> "$GITHUB_OUTPUT"
+                  printf 'kernel=%s\n' "$kernel_id" >> "$GITHUB_OUTPUT"
                   printf 'wrapper=%s\n' "$WRAPPER_HASH" >> "$GITHUB_OUTPUT"
                   printf 'deps=%s\n' "$DEPS_HASH" >> "$GITHUB_OUTPUT"
             - name: Restore Container Gradle Dependencies
@@ -334,10 +337,11 @@ jobs:
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
-                  key: container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  key: container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
-                      container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-
-                      container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-
+                      container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-
+                      container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-
+                      container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Restore Cached Podman Image
               id: cache-podman
               if: steps.targets.outputs.run == 'true'
@@ -430,7 +434,7 @@ jobs:
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
-                  key: container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  key: container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
               if: failure() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -492,12 +496,15 @@ jobs:
                   BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**', '!tools/ci/**') }}
               run: |
                   set -euo pipefail
+                  kernel_id="$(./scripts/ci_cache_key.sh --host-kernel-id)"
                   test -n "$WRAPPER_INPUTS"
                   test -n "$DEPENDENCY_INPUTS"
                   test -n "$BUILD_INPUTS"
+                  test -n "$kernel_id"
                   printf 'wrapper=%s\n' "$WRAPPER_INPUTS" >> "$GITHUB_OUTPUT"
                   printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS" >> "$GITHUB_OUTPUT"
                   printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+                  printf 'kernel=%s\n' "$kernel_id" >> "$GITHUB_OUTPUT"
             - name: Restore Confined Gradle Dependencies
               id: confined_gradle_dependencies
               if: steps.targets.outputs.run == 'true'
@@ -516,10 +523,11 @@ jobs:
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  key: confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
-                      confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
-                      confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-
+                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
+                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-
+                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
               if: steps.targets.outputs.run == 'true'
@@ -572,7 +580,7 @@ jobs:
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  key: confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Upload Confined Helper Evidence
               if: always() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

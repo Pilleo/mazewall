@@ -353,8 +353,13 @@ internal object WorkflowValidator {
         val saveBaselineOutputs = asStringMap(baselineSteps["Save Container Gradle Task Outputs"]?.get("with"))
         val restoreBaselineOutputsKey = restoreBaselineOutputs?.get("key") as? String ?: ""
         val saveBaselineOutputsKey = saveBaselineOutputs?.get("key") as? String ?: ""
-        if (!restoreBaselineOutputsKey.startsWith("container-gradle-build-cache-v1-") || restoreBaselineOutputsKey != saveBaselineOutputsKey) {
-            violations.add("ci.yml: baseline-kernel build-cache restore/save keys must match container-gradle-build-cache-v1-*")
+        if (!restoreBaselineOutputsKey.startsWith("container-gradle-build-cache-v2-") ||
+            "\${{ steps.container_cache_key.outputs.kernel }}" !in restoreBaselineOutputsKey ||
+            restoreBaselineOutputsKey != saveBaselineOutputsKey
+        ) {
+            violations.add(
+                "ci.yml: baseline-kernel build-cache restore/save keys must match container-gradle-build-cache-v2-* with host kernel ID",
+            )
         }
         val expectedBaselineBuildCachePath = "$baselineCacheBase/caches/build-cache-1"
         if (restoreBaselineOutputs?.get("path") != expectedBaselineBuildCachePath ||
@@ -392,6 +397,18 @@ internal object WorkflowValidator {
         if (nativeSteps["Run HotSpot Agentless Go Unit and Vulnerability Gates"]?.get("if") != "steps.changes.outputs.go == 'true'") {
             violations.add("ci.yml: Go unit/vuln step must gate on steps.changes.outputs.go == 'true'")
         }
+        val restoreGoBuild = asStringMap(nativeSteps["Restore Go Build and Test Cache"]?.get("with"))
+        val saveGoBuild = asStringMap(nativeSteps["Save Go Build and Test Cache"]?.get("with"))
+        val restoreGoBuildKey = restoreGoBuild?.get("key") as? String ?: ""
+        val saveGoBuildKey = saveGoBuild?.get("key") as? String ?: ""
+        if (!restoreGoBuildKey.startsWith("go-build-cache-v2-") ||
+            "!profiler/hotspot-agentless/build/**" !in restoreGoBuildKey ||
+            restoreGoBuildKey != saveGoBuildKey
+        ) {
+            violations.add(
+                "ci.yml: native-and-agentless Go build-cache restore/save keys must match go-build-cache-v2-* and exclude build/**",
+            )
+        }
 
         val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
         if (asIntOrNull(asStringMap(confinedSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
@@ -428,8 +445,20 @@ internal object WorkflowValidator {
             violations.add("ci.yml: confined-helper-kernel BUILD_INPUTS must exclude '!tools/ci/**'")
         }
         val restoreConfinedOutputs = asStringMap(confinedSteps["Restore Confined Gradle Task Outputs"]?.get("with"))
+        val saveConfinedOutputs = asStringMap(confinedSteps["Save Confined Gradle Task Outputs"]?.get("with"))
+        val restoreConfinedOutputsKey = restoreConfinedOutputs?.get("key") as? String ?: ""
+        val saveConfinedOutputsKey = saveConfinedOutputs?.get("key") as? String ?: ""
+        if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v2-") ||
+            "\${{ steps.confined_gradle_key.outputs.kernel }}" !in restoreConfinedOutputsKey ||
+            restoreConfinedOutputsKey != saveConfinedOutputsKey
+        ) {
+            violations.add(
+                "ci.yml: confined-helper-kernel Restore/Save Confined Gradle Task Outputs keys must match confined-task-outputs-v2-* with host kernel ID",
+            )
+        }
         val confinedOutputsRestoreKeys = restoreConfinedOutputs?.get("restore-keys") as? String ?: ""
-        val expectedConfinedFallback = "confined-task-outputs-v1-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.confined_image.outputs.id }}-"
+        val expectedConfinedFallback =
+            "confined-task-outputs-v2-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.confined_gradle_key.outputs.kernel }}-\${{ steps.confined_image.outputs.id }}-"
         if (expectedConfinedFallback !in confinedOutputsRestoreKeys.lines().map(String::trim)) {
             violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must include image-scoped fallback '$expectedConfinedFallback'")
         }
