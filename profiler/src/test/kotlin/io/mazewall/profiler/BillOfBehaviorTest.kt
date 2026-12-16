@@ -604,4 +604,20 @@ class BillOfBehaviorTest {
         val policy = bob.toPolicyAllowingIncomplete(coverage = coverage)
         assertTrue(policy.isSyscallAllowed(Syscall.READ))
     }
+
+    @Test
+    fun `JSON roundtrip preserves unix abstract digit-hex netlink and tagged udp endpoints`() {
+        val original =
+            BillOfBehavior(
+                connects =
+                    setOf(
+                        NetworkEndpoint("unix:/var/run/service.sock", null),
+                        NetworkEndpoint("unix-abstract:0102", null),
+                        NetworkEndpoint("netlink:", null),
+                        NetworkEndpoint("udp:127.0.0.53", 53),
+                    ),
+            )
+        val parsed = BillOfBehavior.fromJson(original.toJson())
+        assertEquals(original.connects, parsed.connects)
+    }
 }

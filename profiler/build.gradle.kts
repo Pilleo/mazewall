@@ -453,6 +453,7 @@ dependencies {
     api(project(":enforcer"))
     api(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
+    compileOnly(libs.jetbrains.annotations)
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))

@@ -221,4 +221,57 @@ class SubprocessFdPlanTest {
             fallback.closeRange(3, 10, 0),
         )
     }
+
+    @Test
+    fun `spawnWithCloseSink registers extra closes only under ExplicitCloses`() {
+        val engine = MockNativeEngine()
+        val extraClosed = mutableListOf<Int>()
+        engine.subprocess.spawnedPid = 4321
+        engine.subprocess.onPosixSpawnFileActionsAddClose = { _, fd ->
+            extraClosed += fd
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        val explicitReq =
+            SubprocessSpawnRequest(
+                engine = engine,
+                executablePath = "/bin/true",
+                argvStrings = listOf("/bin/true"),
+                envpStrings = emptyList(),
+                fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.ExplicitCloses(listOf(5))),
+            )
+        val pidExplicit =
+            SubprocessSpawnHelper.spawnWithCloseSink(explicitReq) { sink ->
+                sink.addExtraClose(9)
+            }
+        assertEquals(4321, pidExplicit)
+        assertEquals(listOf(5, 9), extraClosed)
+
+        extraClosed.clear()
+        val closeFromReq =
+            explicitReq.copy(
+                fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseFrom()),
+            )
+        SubprocessSpawnHelper.spawnWithCloseSink(closeFromReq) { sink ->
+            sink.addExtraClose(9)
+        }
+        assertEquals(emptyList<Int>(), extraClosed)
+    }
+
+    @Test
+    fun `SubprocessEpollPoller enqueueUnrestrictedTask dispatches off the poller wakeup path`() {
+        val seenThreads = mutableListOf<String>()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val executor =
+            java.util.concurrent.Executor { runnable ->
+                seenThreads += Thread.currentThread().name
+                runnable.run()
+                latch.countDown()
+            }
+        SubprocessEpollPoller(RealNativeEngine, executor, threadName = "test-poller-unrestricted").use { poller ->
+            poller.enqueueUnrestrictedTask {}
+            assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf("test-poller-unrestricted"), seenThreads)
+        }
+    }
 }

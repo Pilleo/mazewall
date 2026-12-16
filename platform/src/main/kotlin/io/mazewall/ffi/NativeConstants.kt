@@ -144,6 +144,11 @@ internal object NativeConstants {
     const val USER_REGS_X86_64_ORIG_RAX = 120L
 
     // Socket options
+    const val SOL_SOCKET = 1
+    const val SO_TYPE = 3
+    const val SO_PROTOCOL = 38
+    const val SO_DOMAIN = 39
+    const val AF_UNSPEC = 0
     const val AF_UNIX = 1
     const val AF_INET = 2
     const val AF_INET6 = 10
@@ -151,9 +156,12 @@ internal object NativeConstants {
     const val SOCK_STREAM = 1
     const val SOCK_DGRAM = 2
     const val SOCK_RAW = 3
+    const val SOCK_SEQPACKET = 5
     const val SOCK_NONBLOCK = 0x800
     const val SOCK_CLOEXEC = 0x00080000
     const val IPPROTO_TCP = 6
+    const val IPPROTO_UDP = 17
+    const val IPPROTO_SCTP = 132
 
     // Scheduler / priority / clone flags
     const val PRIO_PROCESS = 0

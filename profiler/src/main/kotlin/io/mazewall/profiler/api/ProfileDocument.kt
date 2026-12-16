@@ -25,6 +25,20 @@ public class ProfileDocument private constructor(
 ) {
     public fun toJson(): String = serializer.encodeToString(JsonObject.serializer(), encoded())
 
+    @io.mazewall.enforcer.api.MazewallExperimental
+    @org.jetbrains.annotations.ApiStatus.Experimental
+    @JvmOverloads
+    public fun toProcessSandboxSpec(
+        base: io.mazewall.enforcer.api.ProcessSandboxSpec,
+        allowUnrestrictedNetworkFallback: Boolean = false,
+    ): ProcessSandboxCompilation =
+        io.mazewall.profiler.compiler.SubprocessSpecCompiler.compile(
+            behavior = behavior,
+            coverage = coverage,
+            base = base,
+            allowUnrestrictedNetworkFallback = allowUnrestrictedNetworkFallback,
+        )
+
     private fun encoded(): JsonObject =
         buildJsonObject {
             put("formatVersion", formatVersion)

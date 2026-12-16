@@ -32,6 +32,23 @@ class CAbiLayoutOracleTest {
         }
         assertLandlockRulesetPrefix(actual)
         assertSubprocessOracleContracts(actual)
+        assertStage5ProfilerOracleConstants(actual)
+    }
+
+    private fun assertStage5ProfilerOracleConstants(actual: Map<String, Long>) {
+        assertEquals(NativeConstants.SOL_SOCKET.toLong(), actual.getValue("const.SOL_SOCKET"))
+        assertEquals(NativeConstants.SO_TYPE.toLong(), actual.getValue("const.SO_TYPE"))
+        assertEquals(NativeConstants.SO_PROTOCOL.toLong(), actual.getValue("const.SO_PROTOCOL"))
+        assertEquals(NativeConstants.SO_DOMAIN.toLong(), actual.getValue("const.SO_DOMAIN"))
+        assertEquals(NativeConstants.AF_UNSPEC.toLong(), actual.getValue("const.AF_UNSPEC"))
+        assertEquals(NativeConstants.AF_NETLINK.toLong(), actual.getValue("const.AF_NETLINK"))
+        assertEquals(NativeConstants.SOCK_SEQPACKET.toLong(), actual.getValue("const.SOCK_SEQPACKET"))
+        assertEquals(NativeConstants.IPPROTO_UDP.toLong(), actual.getValue("const.IPPROTO_UDP"))
+        assertEquals(NativeConstants.IPPROTO_SCTP.toLong(), actual.getValue("const.IPPROTO_SCTP"))
+        assertEquals(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID, actual.getValue("const.SECCOMP_IOCTL_NOTIF_ID_VALID"))
+        actual["const.PIDFD_THREAD"]?.let { pidfdThread ->
+            assertEquals(NativeConstants.PIDFD_THREAD.toLong(), pidfdThread)
+        }
     }
 
     private fun assertSubprocessOracleContracts(actual: Map<String, Long>) {

@@ -244,9 +244,9 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         strings = [
             "MKDIR", "MKDIRAT", "RMDIR", "UNLINK", "UNLINKAT",
             "RENAME", "RENAMEAT", "RENAMEAT2", "LINK", "LINKAT",
-            "SYMLINK", "SYMLINKAT", "CHMOD", "FCHMODAT", "CHOWN",
+            "SYMLINK", "SYMLINKAT", "CHMOD", "FCHMODAT", "FCHMODAT2", "CHOWN",
             "LCHOWN", "FCHOWNAT", "CREAT", "TRUNCATE", "FTRUNCATE",
-            "UTIME", "UTIMES", "UTIMENSAT",
+            "UTIME", "UTIMES", "UTIMENSAT", "MKNOD", "MKNODAT",
         ],
     )
     fun `test file system mutation syscalls complete`(syscallName: String) {
@@ -271,6 +271,9 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         "OPEN, 2, true, false", // O_RDWR
         "OPEN, 64, true, false", // O_CREAT
         "OPEN, 512, true, false", // O_TRUNC
+        "OPEN, 1024, true, false", // O_APPEND
+        "OPEN, 4259840, true, false", // O_TMPFILE (0x410000)
+        "OPEN, 65536, false, true", // O_DIRECTORY alone (0x10000) is read
         "OPEN, 2097152, false, false", // Linux O_PATH (octal 010000000)
         // OPENAT variants (flags at arg index 2)
         "OPENAT, 0, false, true", // O_RDONLY
@@ -278,6 +281,9 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         "OPENAT, 2, true, false", // O_RDWR
         "OPENAT, 64, true, false", // O_CREAT
         "OPENAT, 512, true, false", // O_TRUNC
+        "OPENAT, 1024, true, false", // O_APPEND
+        "OPENAT, 4259840, true, false", // O_TMPFILE (0x410000)
+        "OPENAT, 65536, false, true", // O_DIRECTORY alone (0x10000) is read
         "OPENAT, 2097152, false, false", // Linux O_PATH (octal 010000000)
     )
     fun `test OPEN and OPENAT flags classification`(

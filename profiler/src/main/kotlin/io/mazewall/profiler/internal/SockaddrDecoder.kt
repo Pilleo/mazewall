@@ -17,8 +17,10 @@ internal object SockaddrDecoder {
     private const val IPV6_SCOPE_OFFSET = 24
     private const val IPV4_ADDRESS_OFFSET = 4
     private const val IPV4_ADDRESS_END = 8
+    private const val AF_UNSPEC = 0
     private const val AF_INET = 2
     private const val AF_INET6 = 10
+    private const val AF_NETLINK = 16
     private const val AF_UNIX = 1
     private const val FAMILY_BYTES = 2
     private const val FAMILY_MASK = 0xffff
@@ -32,6 +34,7 @@ internal object SockaddrDecoder {
         val buffer = ByteBuffer.wrap(bytes).order(order)
         val family = buffer.short.toInt() and FAMILY_MASK
         return when (family) {
+            AF_UNSPEC -> ConnectResolution.NotApplicable
             AF_INET -> if (bytes.size < INET_BYTES) truncated() else endpoint(InetAddress.getByAddress(bytes.copyOfRange(IPV4_ADDRESS_OFFSET, IPV4_ADDRESS_END)).hostAddress, port(bytes))
             AF_INET6 -> if (bytes.size < INET6_BYTES) {
                 truncated()
@@ -41,21 +44,30 @@ internal object SockaddrDecoder {
                 endpoint(if (scope == 0) host else "$host%${Integer.toUnsignedString(scope)}", port(bytes))
             }
             AF_UNIX -> unix(bytes)
+            AF_NETLINK -> endpoint("netlink:", null)
             else -> failed(ConnectResolution.Reason.UNSUPPORTED_FAMILY, "unsupported CONNECT address family $family")
         }
     }
 
-    private fun unix(bytes: ByteArray): ConnectResolution {
-        if (bytes.size !in (FAMILY_BYTES + 1)..UNIX_BYTES) return failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "invalid Unix socket address size")
-        val path = bytes.copyOfRange(FAMILY_BYTES, bytes.size)
-        if (path[0] == 0.toByte()) return endpoint("unix-abstract:${HexFormat.of().formatHex(path, 1, path.size)}", null)
-        val end = path.indexOf(0).takeIf { it >= 0 } ?: path.size
-        return try {
-            endpoint("unix:${decodeTraceUtf8(path.copyOf(end))}", null)
-        } catch (_: java.nio.charset.CharacterCodingException) {
-            failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "Unix socket pathname is not valid UTF-8")
+    private fun unix(bytes: ByteArray): ConnectResolution =
+        when {
+            bytes.size == FAMILY_BYTES -> endpoint("unix-abstract:", null)
+            bytes.size !in (FAMILY_BYTES + 1)..UNIX_BYTES ->
+                failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "invalid Unix socket address size")
+            else -> {
+                val path = bytes.copyOfRange(FAMILY_BYTES, bytes.size)
+                if (path[0] == 0.toByte()) {
+                    endpoint("unix-abstract:${HexFormat.of().formatHex(path, 1, path.size)}", null)
+                } else {
+                    val end = path.indexOf(0).takeIf { it >= 0 } ?: path.size
+                    try {
+                        endpoint("unix:${decodeTraceUtf8(path.copyOf(end))}", null)
+                    } catch (_: java.nio.charset.CharacterCodingException) {
+                        failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "Unix socket pathname is not valid UTF-8")
+                    }
+                }
+            }
         }
-    }
 
     private fun port(bytes: ByteArray): Int = ((bytes[FAMILY_BYTES].toInt() and BYTE_MASK) shl Byte.SIZE_BITS) or (bytes[FAMILY_BYTES + 1].toInt() and BYTE_MASK)
 

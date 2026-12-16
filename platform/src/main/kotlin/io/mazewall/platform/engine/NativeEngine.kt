@@ -220,6 +220,15 @@ internal interface NativeNetworking {
         len: Long,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
+
+    fun getsockopt(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        level: Int,
+        optname: Int,
+        optval: ManagedSegment,
+        optlen: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
 internal interface NativeProcess {

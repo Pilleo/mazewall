@@ -64,6 +64,7 @@ internal object LinuxNative : NativeEngine {
     override val networking: NativeNetworking get() = engine.networking
     override val process: NativeProcess get() = engine.process
     override val memory: NativeMemory get() = engine.memory
+    override val subprocess: NativeSubprocess get() = engine.subprocess
     override val raw: RawSyscallOperations get() = engine.raw
     override val bpf: NativeBpf get() = engine.bpf
 

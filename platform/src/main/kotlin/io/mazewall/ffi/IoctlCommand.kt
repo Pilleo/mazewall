@@ -7,6 +7,8 @@ internal sealed interface IoctlPayload {
 
     public interface SeccompNotifResp : IoctlPayload
 
+    public interface SeccompNotifId : IoctlPayload
+
     public interface SeccompNotifAddFd : IoctlPayload
 }
 
@@ -26,6 +28,9 @@ internal class IoctlCommand<Req, Res>(
 
         public val SECCOMP_IOCTL_NOTIF_SEND: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifResp>, TypedSegment<IoctlPayload.SeccompNotifResp>> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND)
+
+        public val SECCOMP_IOCTL_NOTIF_ID_VALID: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifId>, TypedSegment<IoctlPayload.SeccompNotifId>> =
+            IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID)
 
         public val SECCOMP_IOCTL_NOTIF_ADDFD: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifAddFd>, TypedSegment<IoctlPayload.SeccompNotifAddFd>> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_ADDFD)

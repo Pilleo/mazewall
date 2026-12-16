@@ -123,10 +123,10 @@ internal object SubprocessLandlockComposer {
     private const val ABI_NET = 4
     private const val ABI_IPC_SCOPING = 6
 
-    private val SYSTEM_LIB_DIRS = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
-    private val LD_SO_CACHE = Path.of("/etc/ld.so.cache")
-    private val SAFE_CHAR_DEVICES = listOf("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random").map(Path::of)
-    private val PROC_SYSINFO_FILES = listOf("/proc/cpuinfo", "/proc/meminfo").map(Path::of)
+    internal val SYSTEM_LIB_DIRS: List<Path> = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
+    internal val LD_SO_CACHE: Path = Path.of("/etc/ld.so.cache")
+    internal val SAFE_CHAR_DEVICES: List<Path> = listOf("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random").map(Path::of)
+    internal val PROC_SYSINFO_FILES: List<Path> = listOf("/proc/cpuinfo", "/proc/meminfo").map(Path::of)
 
     private val logger = Logger.getLogger(SubprocessLandlockComposer::class.java.name)
 

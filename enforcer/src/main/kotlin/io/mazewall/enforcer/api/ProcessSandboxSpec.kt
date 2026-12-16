@@ -72,6 +72,36 @@ public class ProcessSandboxSpec internal constructor(
         }
     }
 
+    internal fun withCompiledRules(
+        readOnlyPaths: Set<Path>,
+        readWritePaths: Set<Path>,
+        extraExecutables: Set<Path>,
+        procAccess: ProcAccess,
+        networkPolicy: ProcessNetworkPolicy,
+    ): ProcessSandboxSpec =
+        ProcessSandboxSpec(
+            command = command,
+            workingDir = workingDir,
+            readOnlyPaths = readOnlyPaths,
+            readWritePaths = readWritePaths,
+            extraExecutables = extraExecutables,
+            environment = environment,
+            options =
+                ProcessPolicyOptions(
+                    includeSystemLibraries = includeSystemLibraries,
+                    procAccess = procAccess,
+                    networkPolicy = networkPolicy,
+                    degradedPolicy = degradedPolicy,
+                ),
+            redirects =
+                ProcessRedirects(
+                    stdinRedirect = stdinRedirect,
+                    stdoutRedirect = stdoutRedirect,
+                    stderrRedirect = stderrRedirect,
+                    redirectErrorStream = redirectErrorStream,
+                ),
+        )
+
     override fun equals(other: Any?): Boolean = this === other || (other is ProcessSandboxSpec && matchesPaths(other) && matchesOptionsAndRedirects(other))
 
     private fun matchesPaths(other: ProcessSandboxSpec): Boolean =

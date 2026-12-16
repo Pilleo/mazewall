@@ -471,6 +471,19 @@ internal object RealNativeNetworking : NativeNetworking {
             ),
             Linker.Option.captureCallState("errno"),
         )
+    private val GETSOCKOPT: MethodHandle =
+        RealNativeHelper.downcall(
+            "getsockopt",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
 
     override fun socketpair(
         domain: Int,
@@ -577,6 +590,18 @@ internal object RealNativeNetworking : NativeNetworking {
         NativeTransfer.bytes(buf, len, writable = true)
         sockfd.ebadfUnlessLive()?.let { return it }
         return SyscallInvoker.recv(RECV, sockfd.value, buf.native, len, flags)
+    }
+
+    override fun getsockopt(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        level: Int,
+        optname: Int,
+        optval: ManagedSegment,
+        optlen: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.socketAddress(optval, optlen)
+        sockfd.ebadfUnlessLive()?.let { return it }
+        return SubprocessSyscallInvoker.getsockopt(GETSOCKOPT, sockfd.value, level, optname, optval.native, optlen.native)
     }
 }
 

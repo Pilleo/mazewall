@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +43,7 @@ internal class SubprocessEpollPoller internal constructor(
     threadName: String = "mazewall-subprocess-epoll",
 ) : AutoCloseable {
     private val registrations = ConcurrentHashMap<Long, PollerRegistration>()
+    private val pendingUnrestrictedTasks = ConcurrentLinkedQueue<Runnable>()
     private val nextToken = AtomicLong(FIRST_USER_TOKEN)
     private val stopped = AtomicBoolean(false)
 
@@ -102,6 +104,23 @@ internal class SubprocessEpollPoller internal constructor(
         completionExecutor.execute(action)
     }
 
+    /**
+     * Enqueues cleanup/completion work to be dispatched from the unrestricted epoll thread onto
+     * [completionExecutor], avoiding lazy pool worker creation on seccomp-restricted spawn threads.
+     */
+    fun enqueueUnrestrictedTask(action: () -> Unit) {
+        val task = Runnable(action)
+        if (stopped.get()) {
+            completionExecutor.execute(task)
+            return
+        }
+        pendingUnrestrictedTasks.add(task)
+        signalWakeup()
+        if (stopped.get() && pendingUnrestrictedTasks.remove(task)) {
+            completionExecutor.execute(task)
+        }
+    }
+
     private fun controlEpoll(
         op: Int,
         fd: Int,
@@ -121,10 +140,16 @@ internal class SubprocessEpollPoller internal constructor(
             val events = EpollEventSegment.allocateArray(arena, MAX_EVENTS)
             val wakeupDrainBuf = arena.allocate(WAKEUP_COUNTER_BYTES)
             while (!stopped.get()) {
+                drainPendingUnrestrictedTasks()
                 val readyCount = waitForEvents(events)
-                if (readyCount < 0) return
+                if (readyCount < 0) {
+                    drainPendingUnrestrictedTasks()
+                    return
+                }
                 dispatchReadyEvents(events, readyCount, wakeupDrainBuf)
+                drainPendingUnrestrictedTasks()
             }
+            drainPendingUnrestrictedTasks()
         }
     }
 
@@ -162,15 +187,23 @@ internal class SubprocessEpollPoller internal constructor(
     }
 
     private fun drainWakeup(buffer: ManagedSegment) {
-        while (true) {
+        var keepReading = true
+        while (keepReading) {
             when (val res = engine.memory.read(wakeupFd, buffer, WAKEUP_COUNTER_BYTES)) {
                 is LinuxNative.SyscallResult.Success -> continue
                 is LinuxNative.SyscallResult.Error -> {
-                    if (res.errno == NativeConstants.EAGAIN || res.errno == NativeConstants.EBADF) return
                     if (res.errno == NativeConstants.EINTR) continue
-                    return
+                    keepReading = false
                 }
             }
+        }
+        drainPendingUnrestrictedTasks()
+    }
+
+    private fun drainPendingUnrestrictedTasks() {
+        while (true) {
+            val task = pendingUnrestrictedTasks.poll() ?: return
+            completionExecutor.execute(task)
         }
     }
 
