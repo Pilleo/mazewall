@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.api
 
-import io.kotest.matchers.shouldBe
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.arbitrary.boolean
@@ -16,6 +15,8 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PolicyCombinePropertyTest {
     // Generator for valid absolute Linux paths
@@ -45,7 +46,7 @@ class PolicyCombinePropertyTest {
 
             // If none of the policies enforce landlock, the combined shouldn't (unless one has paths)
             val expectedEnforce = p1.enforceLandlock || p2.enforceLandlock || p3.enforceLandlock
-            combined.enforceLandlock shouldBe expectedEnforce
+            assertEquals(expectedEnforce, combined.enforceLandlock)
 
             // For paths, if ANY policy has paths, the result must be an intersection.
             // If the intersection is empty but Landlock is enforced, it means they contradicted.
@@ -61,7 +62,7 @@ class PolicyCombinePropertyTest {
                         val isAllowed = inputPolicy.allowedFsReadPaths.any { inputPath ->
                             isParentOrEqual(inputPath, combinedPath)
                         }
-                        isAllowed shouldBe true
+                        assertTrue(isAllowed)
                     }
                 }
             }

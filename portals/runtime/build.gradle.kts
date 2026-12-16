@@ -132,7 +132,6 @@ fun Test.configurePortalIntegrationSuite() {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
-    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
     forkEvery = 1
     maxParallelForks = 1
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
@@ -173,7 +172,6 @@ tasks.register<Test>("isolatedLauncherQualification") {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
-    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }
@@ -182,7 +180,6 @@ tasks.register<Test>("isolatedLauncherQualification") {
 tasks.test {
     useJUnitPlatform()
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }
 
@@ -196,7 +193,6 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
-    testImplementation(libs.kotest.assertions)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
     add("integrationTestImplementation", kotlin("test"))
