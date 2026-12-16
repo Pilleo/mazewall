@@ -22,3 +22,11 @@ Pre-existing findings from the custom `mazewall.LongIfElseChain` and
 `mazewall.EnumStateWithNullablePayload` rules (19 findings across `enforcer`, `platform`,
 `portals-runtime`, and `profiler`) were independently reviewed and added to those inventories so
 any future additions fail the ratchet while existing reductions remain visible.
+
+During Phase 2A signal tuning, the inventories were refreshed from verified reports after disabling
+duplicate `WildcardImport` warnings, excluding UAPI bitfield/constant tables from `MagicNumber`,
+promoting zero-debt rules (`EmptyCatchBlock`, `ForbiddenImport`, `potential-bugs`, and
+`coroutines` cancellation/finally checks) to `severity: error`, and adopting 61 existing
+`CognitiveComplexMethod` (> 15) findings into the shrinking warning ratchet (197 total warnings
+across `enforcer`, `platform`, `portals-runtime`, `portals-worker`, `portals-codegen`, and
+`profiler`).

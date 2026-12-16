@@ -1,0 +1,31 @@
+# Shrinking ratchet allowlist for `java.lang.reflect` usages in core test source roots.
+# New reflection usages fail `verifyTestReflectionRatchet`. Remove an entry in the same commit
+# when a test file is migrated to direct APIs or internal visibility (stale entries fail verification).
+enforcer/src/test/kotlin/io/mazewall/enforcer/ContainedExecutorsStateTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/CoordinatorCleanupTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveAuthorizationFlowTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveInstallationLifetimeTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonManagerTest.kt
+enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt
+enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt
+enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt
+enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt
+enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingBootstrapTest.kt
+enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt
+enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt
+enforcer/src/test/kotlin/io/mazewall/testing/GlobalTestStateExtensionTest.kt
+enforcer/src/test/kotlin/io/mazewall/testing/ResetGlobalsExtension.kt
+platform/src/test/kotlin/io/mazewall/core/FileDescriptorTest.kt
+platform/src/test/kotlin/io/mazewall/ffi/internal/LiveManagedLayoutTest.kt
+platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt
+platform/src/test/kotlin/io/mazewall/ffi/memory/MemoryWrappersTest.kt
+platform/src/test/kotlin/io/mazewall/ffi/networking/SupervisorSocketUtilsTest.kt
+platform/src/test/kotlin/io/mazewall/platform/engine/NativeBpfTest.kt
+platform/src/test/kotlin/io/mazewall/platform/engine/NativeMappingTest.kt
+platform/src/test/kotlin/io/mazewall/platform/seccomp/daemon/SeccompDaemonEngineTest.kt
+portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt
+portals/runtime/src/test/kotlin/io/mazewall/portal/PreparedPortalOperationVisibilityTest.kt
+portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerDriverTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/engine/ProfilerDaemonTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/internal/DaemonStartupRollbackTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/internal/ProfilerTraceListenerTest.kt

@@ -160,7 +160,11 @@ internal object PortalIsolatedLauncherMain {
         try {
             service.run()
         } finally {
-            runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook)
+            } catch (_: IllegalStateException) {
+                // JVM shutdown is already executing this hook.
+            }
         }
     }
 }

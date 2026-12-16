@@ -343,13 +343,9 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
 
         // Verify filter is actually installed
         var verifyResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
-        while (true) {
+        do {
             verifyResult = native.process.prctl(PrctlCommand.GetSeccomp)
-            if (verifyResult is LinuxNative.SyscallResult.Error && verifyResult.errno == NativeConstants.EINTR) {
-                continue
-            }
-            break
-        }
+        } while (verifyResult is LinuxNative.SyscallResult.Error && verifyResult.errno == NativeConstants.EINTR)
         val mode = verifyResult.getOrThrow("prctl(PR_GET_SECCOMP)")
         if (mode != 2L) {
             throw IllegalStateException(

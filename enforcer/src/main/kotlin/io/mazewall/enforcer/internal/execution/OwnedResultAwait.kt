@@ -16,7 +16,8 @@ import kotlin.coroutines.resumeWithException
 internal class OwnedResultAwait<R>(
     private val handle: InvocationHandle<R>,
 ) {
-    @Suppress("TooGenericExceptionCaught") // Request failure stays on this waiter, including Error. Never dropped.
+    // Request failure stays on this waiter, including Error; CancellationException is preserved directly or as suppressed.
+    @Suppress("TooGenericExceptionCaught", "SuspendFunSwallowedCancellation")
     suspend fun await(): R {
         val caller = currentCoroutineContext()
         try {
