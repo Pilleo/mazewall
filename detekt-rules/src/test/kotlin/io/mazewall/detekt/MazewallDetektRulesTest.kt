@@ -221,7 +221,33 @@ class MazewallDetektRulesTest {
         assertEquals(emptyList<Issue>(), issues)
     }
 
-    private fun analyzeSource(source: String): List<Issue> {
+    @Test
+    fun `MaxFileLength allows files at or below threshold and flags longer files`() {
+        val atThreshold = (1..5).joinToString("\n") { "val line$it = $it" } + "\n"
+        assertEquals(
+            emptyList<Issue>(),
+            analyzeSource(atThreshold, maxFileLength = 5).filter { it.ruleInstance.id == "MaxFileLength" },
+        )
+
+        val aboveThreshold = (1..6).joinToString("\n") { "val line$it = $it" } + "\n"
+        val issues = analyzeSource(aboveThreshold, maxFileLength = 5).filter { it.ruleInstance.id == "MaxFileLength" }
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("File has 6 lines (max 5)"))
+    }
+
+    @Test
+    fun `MaxFileLength respects file-level Suppress when justified`() {
+        val suppressed =
+            "@file:Suppress(\"MaxFileLength\")\n" +
+                (1..6).joinToString("\n") { "val line$it = $it" } + "\n"
+        val issues = analyzeSource(suppressed, maxFileLength = 5).filter { it.ruleInstance.id == "MaxFileLength" }
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    private fun analyzeSource(
+        source: String,
+        maxFileLength: Int = 800,
+    ): List<Issue> {
         val sourceFile = tempDir.resolve("Sample.kt")
         val configFile = tempDir.resolve("detekt.yml")
         Files.writeString(sourceFile, source)
@@ -236,6 +262,9 @@ class MazewallDetektRulesTest {
                     threshold: 4
                 EnumStateWithNullablePayload:
                     active: true
+                MaxFileLength:
+                    active: true
+                    threshold: $maxFileLength
             """.trimIndent(),
         )
 

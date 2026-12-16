@@ -5,10 +5,12 @@ reports. The original reports were verified against all six SHA-256 fingerprints
 `build.gradle.kts` before converting this inventory. No newly reported finding was adopted.
 
 `detektWarningRatchet` ignores source line/column movement and XML whitespace, retains complete
-multiline messages and duplicate findings, and prints every added or removed finding. Additions
-fail verification. Reductions remain visible against the reviewed inventory; a lower total does
-not authorize a different warning. The two existing platform reductions are deliberately retained
-as reductions rather than absorbed into a new budget.
+multiline messages and duplicate findings, and fails on any **added** or **removed** (stale)
+finding across all 15 monitored inventories (`detektMain` x6, secondary `profiler:tooling` /
+`profiler:triage` / `portals:worker:profileDiagnostics`, and core `detektTest` x6). Additions fail
+verification immediately; once you eliminate existing warnings cleanly without adding new ones, run
+`./gradlew shrinkDetektWarningInventories` to prune stale entries atomically so cleaned debt cannot
+leak back in.
 
 Update these files only from independently reviewed reports. A compatibility exception belongs
 on the exact declaration with a rationale and a reviewed suppression entry, never in a larger
@@ -30,3 +32,13 @@ promoting zero-debt rules (`EmptyCatchBlock`, `ForbiddenImport`, `potential-bugs
 `CognitiveComplexMethod` (> 15) findings into the shrinking warning ratchet (197 total warnings
 across `enforcer`, `platform`, `portals-runtime`, `portals-worker`, `portals-codegen`, and
 `profiler`).
+
+During Phase 2B monotonic hardening:
+- Retired `CyclomaticComplexMethod` (covered by `CognitiveComplexMethod`, `NestedBlockDepth`, and
+  `mazewall.LongIfElseChain` without penalizing exhaustive `when` tables) and promoted
+  `ForbiddenSuppress` to `severity: error`.
+- Added suppressible `mazewall.MaxFileLength` (`800` lines in `detekt.yml`, `1000` lines in
+  `detekt-test.yml`), adding 11 legacy production files over 800 lines.
+- Enabled strict bidirectional ratcheting (`removed > 0` fails until locked in with
+  `./gradlew shrinkDetektWarningInventories`) and extended inventories from 6 `detektMain` reports
+  to all 15 targets (`316` normalized warnings across production, secondary, and core test suites).

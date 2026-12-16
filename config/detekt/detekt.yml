@@ -6,6 +6,9 @@ mazewall:
         threshold: 4
     EnumStateWithNullablePayload:
         active: true
+    MaxFileLength:
+        active: true
+        threshold: 800
 
 config:
     validation: true
@@ -98,7 +101,7 @@ complexity:
         includePrivateDeclarations: false
         ignoreOverloaded: false
     CyclomaticComplexMethod:
-        active: true
+        active: false
         allowedComplexity: 15
     LabeledExpression:
         active: false
@@ -686,18 +689,23 @@ style:
         # types/control flow instead of silenced locally; security-boundary catches are audited
         # separately while their narrower typed alternatives are introduced.
         active: true
+        severity: error
         rules:
             - "UNCHECKED_CAST"
             - "MagicNumber"
             - "ReturnCount"
             - "ThrowsCount"
-            - "CyclomaticComplexMethod"
+            - "LargeClass"
+            - "ComplexCondition"
             - "LongMethod"
             - "NestedBlockDepth"
             - "LongParameterList"
             - "TooManyFunctions"
             - "LoopWithTooManyJumpStatements"
             - "CognitiveComplexMethod"
+            - "LongIfElseChain"
+            - "EnumStateWithNullablePayload"
+            - "ForbiddenMethodCall"
     ForbiddenVoid:
         active: true
         ignoreOverridden: false

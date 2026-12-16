@@ -102,4 +102,30 @@ class VerifyTestReflectionRatchetTest {
         assertEquals(emptyList<String>(), evaluation.staleAllowlistEntries)
         assertEquals(listOf(ktRel), evaluation.duplicateAllowlistEntries)
     }
+
+    @Test
+    fun `unallowlisted declared member lookup, accessibility toggle, privateLookupIn, or kotlin reflect fails`() {
+        val declaredField = "enforcer/src/test/kotlin/DeclaredFieldTest.kt"
+        val accessible = "enforcer/src/test/kotlin/AccessibleTest.kt"
+        val setAccessible = "enforcer/src/test/java/SetAccessibleTest.java"
+        val lookup = "platform/src/test/kotlin/LookupTest.kt"
+        val kotlinReflect = "portals/codegen/src/test/kotlin/KotlinReflectTest.kt"
+        val evaluation =
+            TestReflectionRatchetPolicy.evaluate(
+                filesByRelativePath =
+                    mapOf(
+                        declaredField to "val f = Foo::class.java.getDeclaredField(\"bar\")\n",
+                        accessible to "f.isAccessible = true\n",
+                        setAccessible to "f.setAccessible(true);\n",
+                        lookup to "val l = MethodHandles.privateLookupIn(Foo::class.java, MethodHandles.lookup())\n",
+                        kotlinReflect to "import kotlin.reflect.full.memberProperties\n",
+                    ),
+                allowlistLines = emptyList(),
+            )
+        assertTrue(evaluation.hasViolations)
+        assertEquals(
+            listOf(setAccessible, accessible, declaredField, lookup, kotlinReflect).sorted(),
+            evaluation.unallowlisted,
+        )
+    }
 }

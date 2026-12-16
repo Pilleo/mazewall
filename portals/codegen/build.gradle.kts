@@ -12,6 +12,7 @@ plugins {
 }
 
 kotlin {
+    explicitApi()
     jvmToolchain(25)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {

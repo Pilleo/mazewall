@@ -2,7 +2,6 @@
 <SmellBaseline>
   <!-- Reviewed native/helper boundaries only; see native-helper-exceptions.md. -->
   <ManuallySuppressedIssues>
-    <ID>CyclomaticComplexMethod:RawNativeTransfer.kt:RawNativeTransfer$fun validate</ID>
     <ID>MagicNumber:RawNativeTransfer.kt:RawNativeTransfer$16</ID>
     <ID>MagicNumber:RawNativeTransfer.kt:RawNativeTransfer$199L</ID>
     <ID>MagicNumber:RawNativeTransfer.kt:RawNativeTransfer$212L</ID>

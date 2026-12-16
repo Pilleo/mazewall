@@ -38,7 +38,7 @@ public abstract class PortalWorkerBundleTask : DefaultTask() {
     public abstract val digestFile: RegularFileProperty
 
     @TaskAction
-    public fun bundle() = bundle { outputs -> GeneratedOutputPublisher.publish(outputs) }
+    public fun bundle(): Unit = bundle { outputs -> GeneratedOutputPublisher.publish(outputs) }
 
     internal fun bundle(
         openJar: (Path) -> InputStream = { Files.newInputStream(it) },

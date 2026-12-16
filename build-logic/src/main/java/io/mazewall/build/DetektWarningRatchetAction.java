@@ -10,13 +10,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.xml.sax.InputSource;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
 import org.gradle.api.Task;
+import org.xml.sax.InputSource;
 
 /** Captures only immutable file locations, so execution never reaches a Gradle project. */
 public final class DetektWarningRatchetAction implements Action<Task> {
@@ -33,23 +34,37 @@ public final class DetektWarningRatchetAction implements Action<Task> {
 
     @Override
     public void execute(Task task) {
+        verify(reports, inventories, message -> task.getLogger().lifecycle("{}", message));
+    }
+
+    static void verify(Map<String, File> reports, Map<String, File> inventories, Consumer<String> log) {
         int additions = 0;
-        for (Map.Entry<String, File> report : reports.entrySet()) {
+        int removals = 0;
+        for (Map.Entry<String, File> report : new TreeMap<>(reports).entrySet()) {
+            String key = report.getKey();
+            File inventoryFile = inventories.get(key);
+            if (inventoryFile == null) {
+                throw new GradleException("Missing Detekt warning inventory mapping for " + key);
+            }
             try {
-                List<String> expected = Files.readAllLines(inventories.get(report.getKey()).toPath(), StandardCharsets.UTF_8);
+                List<String> expected = Files.readAllLines(inventoryFile.toPath(), StandardCharsets.UTF_8);
                 List<String> actual = normalize(Files.readAllLines(report.getValue().toPath(), StandardCharsets.UTF_8));
                 List<String> added = subtract(actual, expected);
                 List<String> removed = subtract(expected, actual);
-                task.getLogger().lifecycle("{}: {} added, {} removed normalized Detekt warnings", report.getKey(), added.size(), removed.size());
-                added.forEach(finding -> task.getLogger().lifecycle("  ADDED {}", finding));
-                removed.forEach(finding -> task.getLogger().lifecycle("  REMOVED {}", finding));
+                log.accept(key + ": " + added.size() + " added, " + removed.size() + " removed normalized Detekt warnings");
+                added.forEach(finding -> log.accept("  ADDED " + finding));
+                removed.forEach(finding -> log.accept("  REMOVED " + finding));
                 additions += added.size();
+                removals += removed.size();
             } catch (IOException failure) {
-                throw new GradleException("Cannot read Detekt warning inventory for " + report.getKey(), failure);
+                throw new GradleException("Cannot read Detekt warning inventory for " + key, failure);
             }
         }
         if (additions != 0) {
             throw new GradleException("Detekt warning ratchet exceeded: " + additions + " added normalized findings. Remove new warnings; reviewed inventories must not grow.");
+        }
+        if (removals != 0) {
+            throw new GradleException("Detekt warning ratchet has " + removals + " stale (removed) entries. Run './gradlew shrinkDetektWarningInventories' to lock in your cleanup.");
         }
     }
 

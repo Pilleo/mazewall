@@ -57,10 +57,16 @@ class InvocationHandleCoroutinesTest {
         val handle = FakeHandle(fatal)
         val observed = CompletableFuture<Throwable>()
         val waiter = async(start = CoroutineStart.UNDISPATCHED) {
-            observed.complete(runCatching { handle.awaitResult() }.exceptionOrNull())
+            try {
+                handle.awaitResult()
+                observed.completeExceptionally(AssertionError("expected awaitResult failure"))
+            } catch (failure: AssertionError) {
+                observed.complete(failure)
+            }
         }
         waiter.cancel()
         waiter.join()
+        assertTrue(observed.isDone)
         val failure = observed.join()
         assertSame(fatal, failure)
         assertTrue(failure!!.suppressed.single() is CancellationException)

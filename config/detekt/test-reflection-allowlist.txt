@@ -1,31 +1,60 @@
-# Shrinking ratchet allowlist for `java.lang.reflect` usages in core test source roots.
-# New reflection usages fail `verifyTestReflectionRatchet`. Remove an entry in the same commit
+# Shrinking ratchet allowlist for reflection usages in core test source roots
+# (java.lang.reflect.*, getDeclared*, setAccessible/isAccessible, privateLookupIn, kotlin.reflect.*).
+# New reflection usages fail verifyTestReflectionRatchet. Remove an entry in the same commit
 # when a test file is migrated to direct APIs or internal visibility (stale entries fail verification).
+enforcer/src/confinedIntegrationTest/kotlin/io/mazewall/enforcer/supervisor/ConfinedHelperReadinessIntegrationTest.kt
+enforcer/src/freshJvmTest/kotlin/io/mazewall/seccomp/SupervisorProxyIntegrationTest.kt
+enforcer/src/integrationTest/kotlin/io/mazewall/PreparedOperationNativeTest.kt
+enforcer/src/integrationTest/kotlin/io/mazewall/enforcer/supervisor/ConfinedRealHookChild.kt
+enforcer/src/test/java/io/mazewall/MazewallJavaApiTest.java
 enforcer/src/test/kotlin/io/mazewall/enforcer/ContainedExecutorsStateTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/ContainmentStateRegistryTest.kt
 enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/CoordinatorCleanupTest.kt
 enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveAuthorizationFlowTest.kt
 enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveInstallationLifetimeTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonEngineTest.kt
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonManagerTest.kt
+enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorPrewarmBudgetTest.kt
 enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt
 enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt
 enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingBootstrapTest.kt
+enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedAccessTest.kt
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt
+enforcer/src/test/kotlin/io/mazewall/landlock/SubprocessLandlockComposerTest.kt
 enforcer/src/test/kotlin/io/mazewall/testing/GlobalTestStateExtensionTest.kt
 enforcer/src/test/kotlin/io/mazewall/testing/ResetGlobalsExtension.kt
+platform/src/test/java/io/mazewall/ffi/networking/NativeDescriptorConstructorContract.java
 platform/src/test/kotlin/io/mazewall/core/FileDescriptorTest.kt
 platform/src/test/kotlin/io/mazewall/ffi/internal/LiveManagedLayoutTest.kt
 platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt
 platform/src/test/kotlin/io/mazewall/ffi/memory/MemoryWrappersTest.kt
+platform/src/test/kotlin/io/mazewall/ffi/networking/SeccompConnectionMachineTest.kt
 platform/src/test/kotlin/io/mazewall/ffi/networking/SupervisorSocketUtilsTest.kt
+platform/src/test/kotlin/io/mazewall/platform/daemon/UnixListenDaemonMachineTest.kt
 platform/src/test/kotlin/io/mazewall/platform/engine/NativeBpfTest.kt
 platform/src/test/kotlin/io/mazewall/platform/engine/NativeMappingTest.kt
+platform/src/test/kotlin/io/mazewall/platform/engine/NativeStackContextCompatibilityTest.kt
+platform/src/test/kotlin/io/mazewall/platform/engine/NativeStackContextsTest.kt
 platform/src/test/kotlin/io/mazewall/platform/seccomp/daemon/SeccompDaemonEngineTest.kt
 portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt
+portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalStubGeneratorTest.kt
+portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/WorkerPhysicalReceiptLifetimeTest.kt
 portals/runtime/src/test/kotlin/io/mazewall/portal/PreparedPortalOperationVisibilityTest.kt
 portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerDriverTest.kt
+portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerStartupTest.kt
+profiler/src/test/java/io/mazewall/profiler/ProfilerJavaApiTest.java
+profiler/src/test/java/io/mazewall/profiler/api/ObservationConstructorContract.java
+profiler/src/test/kotlin/io/mazewall/profiler/ProfileObservationCompatibilityTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/ProfilerCleanupTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/ProfilerSessionApiTest.kt
 profiler/src/test/kotlin/io/mazewall/profiler/engine/ProfilerDaemonTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/engine/ProfilerSessionMachineTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/hotspot/HotSpotEvidenceAssemblerTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/hotspot/HotSpotResultCompatibilityTest.kt
 profiler/src/test/kotlin/io/mazewall/profiler/internal/DaemonStartupRollbackTest.kt
 profiler/src/test/kotlin/io/mazewall/profiler/internal/ProfilerTraceListenerTest.kt
+profiler/src/test/kotlin/io/mazewall/profiler/internal/engine/SyscallEventConstructorContract.kt
+profiler/src/test/kotlin/io/mazewall/profiler/iterative/IterativeProfilerParsingTest.kt
