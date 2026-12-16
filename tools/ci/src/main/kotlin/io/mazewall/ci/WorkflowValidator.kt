@@ -328,15 +328,7 @@ internal object WorkflowValidator {
             violations.add("ci.yml: baseline-kernel build-cache path must equal $expectedBaselineBuildCachePath")
         }
         val baselineRun = baselineSteps["Run Privileged Kernel Gate"]?.get("run") as? String ?: ""
-        if (
-            "set -euo pipefail" !in baselineRun ||
-            "--max-workers=3" !in baselineRun ||
-            " assemble " in " $baselineRun " ||
-            ":kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck" !in baselineRun ||
-            "VERIFY_BASELINE" !in baselineRun
-        ) {
-            violations.add("ci.yml: baseline-kernel gate must use set -euo pipefail, --max-workers=3 without assemble, task allowlist, and VERIFY_BASELINE check")
-        }
+        validateBaselineKernelRunScript(baselineRun, violations)
 
         val nativeSteps = stepsByName(ciJobs["native-and-agentless"])
         if (asIntOrNull(asStringMap(nativeSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
@@ -540,6 +532,27 @@ internal object WorkflowValidator {
             if (expected !in ignoredNames) {
                 violations.add(".github/dependabot.yml: missing ignored vulnerable/demo dependency '$expected'")
             }
+        }
+    }
+
+    internal fun validateBaselineKernelRunScript(
+        baselineRun: String,
+        violations: MutableList<String>,
+    ) {
+        if (
+            "set -euo pipefail" !in baselineRun ||
+            "--max-workers=2" !in baselineRun ||
+            " assemble " in " $baselineRun " ||
+            ":kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck" !in baselineRun ||
+            "VERIFY_BASELINE" !in baselineRun ||
+            "mazewall-ci-cache-retention.init.gradle.kts" !in baselineRun ||
+            "workflow_dispatch" !in baselineRun ||
+            "refs/tags/*" !in baselineRun ||
+            "-Pmazewall.freshKernelEvidence=true" !in baselineRun
+        ) {
+            violations.add(
+                "ci.yml: baseline-kernel gate must configure cache retention init script, set -euo pipefail, --max-workers=2 without assemble, task allowlist, tag/dispatch freshKernelEvidence, and VERIFY_BASELINE check",
+            )
         }
     }
 

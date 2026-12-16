@@ -1,6 +1,8 @@
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.KernelEnvironmentFingerprint
 import org.gradle.api.logging.LogLevel
+import org.gradle.api.specs.Specs
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
@@ -49,12 +51,31 @@ val unitTestForks =
                 ).toString(),
         ).get()
         .toInt()
-val forceFreshKernel =
+val freshJvmForks =
+    BuildPolicy.adaptiveFreshJvmForks(
+        isCi,
+        Runtime.getRuntime().availableProcessors(),
+        totalMemGiB,
+    )
+val freshKernelProp =
     providers
         .gradleProperty("mazewall.freshKernelEvidence")
         .map { it.equals("true", ignoreCase = true) }
         .orElse(false)
-        .get() || isCi
+        .get()
+val freshKernelEnv =
+    providers
+        .environmentVariable("MAZEWALL_FRESH_KERNEL_EVIDENCE")
+        .map { it == "1" || it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
+val forceFreshKernel = freshKernelProp || freshKernelEnv
+val inContainer =
+    providers
+        .environmentVariable("MAZEWALL_IN_CONTAINER")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
 val kernelEnvironment = providers.of(KernelEnvironmentFingerprint::class.java) {}
 val isVerbose = gradle.startParameter.logLevel in listOf(LogLevel.INFO, LogLevel.DEBUG)
 val isJitpack = providers.environmentVariable("JITPACK").orNull == "true"
@@ -72,7 +93,12 @@ tasks.withType<Test>().configureEach {
     if (isJitpack) {
         enabled = false
     }
-    maxParallelForks = if (name == "test") unitTestForks else 1
+    if (maxParallelForks == 1) {
+        when {
+            name == "test" -> maxParallelForks = unitTestForks
+            name.startsWith("freshJvmTest") -> maxParallelForks = freshJvmForks
+        }
+    }
     minHeapSize = testMinHeap
     maxHeapSize = testHeap
     systemProperty("io.mazewall.test", "true")
@@ -91,10 +117,36 @@ tasks.withType<Test>().configureEach {
         name == "confinedIntegrationTest" ||
         name == "rootfulContainerTest"
     ) {
+        // Filter helper/inner classes out of JUnit Platform filenameScan() so forkEvery=1
+        // does not spawn empty JVMs and maxParallelForks>1 does not skew round-robin parity.
+        include("**/*Test.class", "**/*Tests.class", "**/*Spec.class")
+        exclude("**/*\$*.class")
         inputs.property("kernelEnvironment", kernelEnvironment)
-        outputs.doNotCacheIf("Kernel integration evidence must reflect the live kernel or explicit local skip") { true }
+        if (inContainer) {
+            inputs
+                .files(
+                    rootProject.fileTree(rootProject.layout.projectDirectory.dir("infra/dev")) {
+                        include("podman-seccomp.json", "Containerfile")
+                    },
+                ).withPropertyName("containerRunnerConfig")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            inputs
+                .files(
+                    rootProject.fileTree(rootProject.layout.projectDirectory.dir("scripts")) {
+                        include("run_containerized_tests.sh", "setup_ci_podman.sh")
+                    },
+                ).withPropertyName("containerRunnerScripts")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        val alwaysUncachedKernel =
+            name == "confinedIntegrationTest" ||
+                name == "rootfulContainerTest" ||
+                name.endsWith("Focused")
+        if (alwaysUncachedKernel || forceFreshKernel) {
+            outputs.doNotCacheIf("Kernel integration evidence requires live-kernel execution or is focused", Specs.SATISFIES_ALL)
+        }
         if (forceFreshKernel) {
-            outputs.upToDateWhen { false }
+            outputs.upToDateWhen(Specs.SATISFIES_NONE)
         }
     }
 

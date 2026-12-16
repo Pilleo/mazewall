@@ -1,3 +1,4 @@
+import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
 import io.mazewall.build.ConfinedLaneFingerprintTask
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
@@ -157,6 +158,10 @@ tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
     fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
 }
 
+val isCi =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+
 fun Test.configureBaselineLane() {
     configureEnforcerSuite("integrationTest")
     inputs.property("mazewallKernelLane", mazewallKernelLane)
@@ -165,26 +170,21 @@ fun Test.configureBaselineLane() {
     }
     description = "Kernel tests that do not install on the JUnit worker JVM"
     forkEvery = 0
-    maxParallelForks = 1
+    maxParallelForks =
+        io.mazewall.build.BuildPolicy
+            .adaptiveFreshJvmForks(
+                isCi,
+                Runtime.getRuntime().availableProcessors(),
+                io.mazewall.build.BuildPolicy
+                    .hostMemoryGiB(),
+            )
 }
-
-val isCi =
-    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
-val freshJvmForks =
-    io.mazewall.build.BuildPolicy
-        .adaptiveFreshJvmForks(
-            isCi,
-            Runtime.getRuntime().availableProcessors(),
-            io.mazewall.build.BuildPolicy
-                .hostMemoryGiB(),
-        )
 
 fun Test.configureFreshJvmLane() {
     configureEnforcerSuite("freshJvmTest")
+    inputs.property("mazewallKernelLane", mazewallKernelLane)
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
-    maxParallelForks = freshJvmForks
 }
 
 val integrationTest =
@@ -198,13 +198,50 @@ val freshJvmTest =
         mustRunAfter(integrationTest)
     }
 
+val compileConfinedOperationFixture =
+    tasks.register<JavaCompile>("compileConfinedOperationFixture") {
+        source(layout.projectDirectory.file("src/confinedIntegrationTest/resources/fixture/Operation.java"))
+        classpath = files()
+        destinationDirectory.set(layout.buildDirectory.dir("classes/java/confinedOperationFixture"))
+        options.release.set(io.mazewall.build.BuildPolicy.RELEASE_VERSION)
+        javaCompiler.set(
+            javaToolchains.compilerFor {
+                languageVersion.set(JavaLanguageVersion.of(io.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
+            },
+        )
+    }
+
+val confinedOperationFixtureJar =
+    tasks.register<Jar>("confinedOperationFixtureJar") {
+        dependsOn(compileConfinedOperationFixture)
+        archiveClassifier.set("confined-operation-fixture")
+        from(compileConfinedOperationFixture.flatMap { it.destinationDirectory })
+    }
+
+val confinedChildEffectsFixtureJar =
+    tasks.register<Jar>("confinedChildEffectsFixtureJar") {
+        dependsOn(tasks.named("compileConfinedIntegrationTestKotlin"))
+        archiveClassifier.set("confined-child-effects-fixture")
+        from(sourceSets["confinedIntegrationTest"].output.classesDirs)
+    }
+
 tasks.register<Test>("confinedIntegrationTest") {
     configureEnforcerSuite("confinedIntegrationTest")
     description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
+    dependsOn(tasks.named("jar"), confinedChildEffectsFixtureJar, confinedOperationFixtureJar)
     doFirst(MapFilesAccessCheckAction())
     outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
     forkEvery = 0
-    maxParallelForks = 1
+    maxParallelForks = if (Runtime.getRuntime().availableProcessors() >= 4) 2 else 1
+    jvmArgumentProviders.add(
+        objects.newInstance(ConfinedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
+            fixtureArgs.platformJar.from(resolvedPlatformJar)
+            fixtureArgs.enforcerJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+            fixtureArgs.childEffectsFixtureJar.set(confinedChildEffectsFixtureJar.flatMap { it.archiveFile })
+            fixtureArgs.operationFixtureJar.set(confinedOperationFixtureJar.flatMap { it.archiveFile })
+            fixtureArgs.runtimeFiles.from(configurations.named("confinedIntegrationTestRuntimeClasspath"))
+        },
+    )
     mustRunAfter(freshJvmTest)
 }
 

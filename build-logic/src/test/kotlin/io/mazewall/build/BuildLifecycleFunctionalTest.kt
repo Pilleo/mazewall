@@ -1,11 +1,14 @@
 package io.mazewall.build
 
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 import org.gradle.testkit.runner.UnexpectedBuildFailure
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -216,6 +219,162 @@ class BuildLifecycleFunctionalTest {
                 run("help")
             }
         assertTrue(failure.buildResult.output.contains("repository 'MavenRepo' was added by build file"))
+    }
+
+    @Test
+    fun `baseline kernel tasks cache across clean builds in CI while fresh-evidence and confined tasks stay uncached`() {
+        val junitJars =
+            System
+                .getProperty("java.class.path")
+                .split(File.pathSeparator)
+                .filter { entry ->
+                    val name = Path.of(entry).fileName?.toString().orEmpty()
+                    entry.endsWith(".jar") &&
+                        (name.startsWith("junit-") || name.startsWith("opentest4j-") || name.startsWith("apiguardian-"))
+                }.map { it.replace("\\", "/") }
+        assertTrue(junitJars.isNotEmpty(), "Expected offline JUnit jars on test classpath")
+        val filesExpr = junitJars.joinToString(", ") { "\"$it\"" }
+
+        Files.writeString(
+            projectDir.resolve("settings.gradle.kts"),
+            """
+            buildCache {
+                local {
+                    directory = file("local-build-cache")
+                }
+            }
+            rootProject.name = "cache-fixture"
+            """.trimIndent(),
+        )
+        Files.createDirectories(projectDir.resolve("src/test/java/example"))
+        Files.writeString(
+            projectDir.resolve("src/test/java/example/SampleTest.java"),
+            """
+            package example;
+            import org.junit.jupiter.api.Test;
+            public class SampleTest {
+                @Test void ok() {}
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(
+            projectDir.resolve("build.gradle.kts"),
+            """
+            plugins {
+                id("mazewall.java-conventions")
+                base
+            }
+            dependencies {
+                testImplementation(files($filesExpr))
+            }
+            val suiteDirs = sourceSets["test"].output.classesDirs
+            val suiteCp = sourceSets["test"].runtimeClasspath
+            for (taskName in listOf("integrationTest", "freshJvmTest", "confinedIntegrationTest", "rootfulContainerTest", "integrationTestFocused")) {
+                tasks.register<org.gradle.api.tasks.testing.Test>(taskName) {
+                    testClassesDirs = suiteDirs
+                    classpath = suiteCp
+                    if (taskName == "confinedIntegrationTest") {
+                        maxParallelForks = 2
+                        doFirst {
+                            println(
+                                "FORKS:${'$'}name=${'$'}maxParallelForks INCLUDES=${'$'}includes EXCLUDES=${'$'}excludes",
+                            )
+                        }
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(
+            projectDir.resolve("gradle.properties"),
+            "org.gradle.jvmargs=-Xms256m -XX:MaxRAMPercentage=12.0 -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED\n",
+        )
+
+        fun runEnv(
+            env: Map<String, String>,
+            vararg args: String,
+        ): org.gradle.testkit.runner.BuildResult {
+            val baseEnv =
+                System
+                    .getenv()
+                    .toMutableMap()
+                    .apply {
+                        remove("CI")
+                        remove("GITHUB_ACTIONS")
+                        remove("MAZEWALL_FRESH_KERNEL_EVIDENCE")
+                        remove("MAZEWALL_IN_CONTAINER")
+                        putAll(env)
+                    }
+            return GradleRunner
+                .create()
+                .withProjectDir(projectDir.toFile())
+                .withPluginClasspath()
+                .withEnvironment(baseEnv)
+                .withArguments(*args, "--build-cache", "--configuration-cache", "--stacktrace")
+                .build()
+        }
+
+        // 1. Seed build cache with baseline, freshJvm, confined, rootful, focused
+        val seed =
+            runEnv(
+                mapOf("CI" to "true"),
+                "integrationTest",
+                "freshJvmTest",
+                "confinedIntegrationTest",
+                "rootfulContainerTest",
+                "integrationTestFocused",
+            )
+        assertEquals(TaskOutcome.SUCCESS, seed.task(":integrationTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, seed.task(":freshJvmTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, seed.task(":confinedIntegrationTest")?.outcome)
+        assertTrue(seed.output.contains("FORKS:confinedIntegrationTest=2"))
+        assertTrue(seed.output.contains("**/*\$*.class"))
+
+        // 2. After clean, baseline & freshJvm hit FROM-CACHE even in CI=true, while confined/rootful/focused stay uncached
+        assertEquals(TaskOutcome.SUCCESS, runEnv(mapOf("CI" to "true"), "clean").task(":clean")?.outcome)
+        val cached =
+            runEnv(
+                mapOf("CI" to "true"),
+                "integrationTest",
+                "freshJvmTest",
+                "confinedIntegrationTest",
+                "rootfulContainerTest",
+                "integrationTestFocused",
+            )
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":integrationTest")?.outcome)
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":freshJvmTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, cached.task(":confinedIntegrationTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, cached.task(":rootfulContainerTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, cached.task(":integrationTestFocused")?.outcome)
+
+        // 3. Explicit fresh-evidence property & env bypass both cache and up-to-date
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            runEnv(mapOf("CI" to "true"), "integrationTest", "-Pmazewall.freshKernelEvidence=true").task(":integrationTest")?.outcome,
+        )
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            runEnv(mapOf("CI" to "true", "MAZEWALL_FRESH_KERNEL_EVIDENCE" to "1"), "integrationTest").task(":integrationTest")?.outcome,
+        )
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            runEnv(mapOf("CI" to "true", "MAZEWALL_FRESH_KERNEL_EVIDENCE" to "true"), "integrationTest").task(":integrationTest")?.outcome,
+        )
+
+        // 4. Container mode works without infra/dev/, hits FROM-CACHE after clean, and misses when podman-seccomp.json changes
+        assertEquals(TaskOutcome.SUCCESS, runEnv(mapOf("MAZEWALL_IN_CONTAINER" to "true"), "integrationTest").task(":integrationTest")?.outcome)
+        runEnv(mapOf("MAZEWALL_IN_CONTAINER" to "true"), "clean")
+        assertEquals(
+            TaskOutcome.FROM_CACHE,
+            runEnv(mapOf("MAZEWALL_IN_CONTAINER" to "true"), "integrationTest").task(":integrationTest")?.outcome,
+        )
+        Files.createDirectories(projectDir.resolve("infra/dev"))
+        Files.writeString(projectDir.resolve("infra/dev/podman-seccomp.json"), "{}\n")
+        runEnv(mapOf("MAZEWALL_IN_CONTAINER" to "true"), "clean")
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            runEnv(mapOf("MAZEWALL_IN_CONTAINER" to "true"), "integrationTest").task(":integrationTest")?.outcome,
+        )
     }
 
     private fun run(vararg arguments: String): org.gradle.testkit.runner.BuildResult {

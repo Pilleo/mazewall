@@ -244,6 +244,7 @@ CONTAINER_ARGS=(
     -e QEMU_CPU="${QEMU_CPU:-host}"
     -e CI="${CI:-false}"
     -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-false}"
+    -e MAZEWALL_FRESH_KERNEL_EVIDENCE
     -e LANG=C.UTF-8
     -e LC_ALL=C.UTF-8
     -e GITHUB_TOKEN

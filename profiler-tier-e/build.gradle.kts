@@ -1,4 +1,3 @@
-import io.mazewall.build.BuildPolicy
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.GenerateInvocationStateBtf
 import io.mazewall.build.grantFriendAccess
@@ -285,17 +284,6 @@ fun Test.configureTierEFreshJvmLane() {
     configureTierESuite("freshJvmTest")
     description = "Tier E kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
-    val isCi =
-        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
-    maxParallelForks =
-        BuildPolicy
-            .adaptiveFreshJvmForks(
-                isCi,
-                Runtime.getRuntime().availableProcessors(),
-                BuildPolicy
-                    .hostMemoryGiB(),
-            )
     outputs.cacheIf { false }
 }
 

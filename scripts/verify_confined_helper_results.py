@@ -36,8 +36,12 @@ def check_host(config: dict, policy: dict) -> None:
             config.get("PidMode") == "host" or config.get("IpcMode") == "host" or config.get("LxcConf") or
             config.get("Init") is not True):
         raise ValueError("unexpected privileged container configuration")
+    nano_cpus = config.get("NanoCpus")
+    if (isinstance(nano_cpus, bool) or not isinstance(nano_cpus, int) or
+            nano_cpus < 1_000_000_000 or nano_cpus > 4_000_000_000 or nano_cpus % 1_000_000_000 != 0):
+        raise ValueError("unexpected container isolation or resources")
     if (config.get("UsernsMode") != "host" or config.get("NetworkMode") != "bridge" or
-            config.get("ReadonlyRootfs") is not True or config.get("NanoCpus") != 2000000000 or
+            config.get("ReadonlyRootfs") is not True or
             config.get("Memory") != 8589934592 or config.get("PidsLimit") != 1024 or
             config.get("Tmpfs") != {"/tmp": "rw,nosuid,nodev,exec,size=1g"} or
             config.get("Ulimits") != [{"Name": "core", "Hard": 0, "Soft": 0}]):

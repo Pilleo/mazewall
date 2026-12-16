@@ -129,4 +129,25 @@ class WorkflowValidatorTest {
         )
         assertTrue(missingExcludes.single().contains("caches/mazewall-test-kit"))
     }
+
+    @Test
+    fun `baseline-kernel gate policy requires max-workers 2, cache retention, and tag or dispatch fresh evidence`() {
+        val valid = """
+            set -euo pipefail
+            mazewall-ci-cache-retention.init.gradle.kts
+            :kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck
+            workflow_dispatch refs/tags/* -Pmazewall.freshKernelEvidence=true
+            --max-workers=2
+            VERIFY_BASELINE
+        """.trimIndent()
+        val ok = mutableListOf<String>()
+        WorkflowValidator.validateBaselineKernelRunScript(valid, ok)
+        assertEquals(emptyList<String>(), ok)
+
+        for (missing in listOf("--max-workers=2", "mazewall-ci-cache-retention.init.gradle.kts", "-Pmazewall.freshKernelEvidence=true")) {
+            val violations = mutableListOf<String>()
+            WorkflowValidator.validateBaselineKernelRunScript(valid.replace(missing, ""), violations)
+            assertEquals(1, violations.size, "Expected violation when missing $missing")
+        }
+    }
 }

@@ -1,7 +1,6 @@
 package io.mazewall.ffi.networking
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.HelperBinding
@@ -10,6 +9,7 @@ import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.supervisor.*
+import io.mazewall.enforcer.supervisor.ConfinedFixtureSupport
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
@@ -38,6 +38,8 @@ import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -57,6 +59,23 @@ import java.util.jar.JarOutputStream
 
 /** Irreversible restrictions run only in an owned disposable helper under the isolated runner. */
 class ConfinedHelperProcessIntegrationTest {
+    companion object {
+        private var digestCacheFile: Path? = null
+
+        @JvmStatic
+        @BeforeAll
+        fun prepareDigestCache() {
+            digestCacheFile = ConfinedFixtureSupport.prepareDigestCache()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun cleanupDigestCache() {
+            ConfinedFixtureSupport.cleanupDigestCache(digestCacheFile)
+            digestCacheFile = null
+        }
+    }
+
     @Test
     fun `child observation validates isolated timeout before launch`() {
         check(observationTimeout(null) == 120L)
@@ -220,7 +239,7 @@ class ConfinedHelperProcessIntegrationTest {
     fun `actual owned helper child startup observation`() {
         observationTimeout(System.getProperty("io.mazewall.isolatedTestTimeoutSeconds"))
         check(!hasInjectedJvmOptions(System.getenv())) { "Injected JVM option environment is present" }
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyObservedAllowed")
+        ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyObservedAllowed")
     }
 
     private fun readOwnedProc(
@@ -279,7 +298,7 @@ class ConfinedHelperProcessIntegrationTest {
 
     @Test
     fun `mapped support includes read only shared regular files`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifySharedMappedSupport")
+        ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifySharedMappedSupport")
     }
 
     private fun verifySharedMappedSupport() {
@@ -352,23 +371,29 @@ class ConfinedHelperProcessIntegrationTest {
     @ParameterizedTest
     @EnumSource(value = Case::class, mode = EnumSource.Mode.EXCLUDE, names = ["ForbiddenPreopen", "ForbiddenPinnedReopen", "ChildGc", "KernelBackpressure", "ResultCloseFailure", "OwnerDeath"])
     internal fun `real prestarted helper qualifies each control and retires the same child`(case: Case) {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
+        ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
     }
 
     @ParameterizedTest
     @EnumSource(value = Case::class, names = ["ForbiddenPreopen", "ForbiddenPinnedReopen", "ChildGc", "KernelBackpressure", "ResultCloseFailure", "OwnerDeath"])
     internal fun nativeChildControls(case: Case) {
         if (case == Case.OwnerDeath) {
-            IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyOwnerDeath")
+            ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyOwnerDeath")
         } else {
-            IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
+            ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
         }
     }
 
     private fun verifyOwnerDeath() {
-        val owner = ProcessBuilder(JvmChildProcess.commandLine(JvmChildSpec(OwnerFixture::class.java.name, javaAgents = JavaAgentSelection.None)))
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        val ownerCommand =
+            JvmChildProcess.commandLine(
+                JvmChildSpec(
+                    OwnerFixture::class.java.name,
+                    extraJvmArgs = ConfinedFixtureSupport.forwardedJvmArgs(),
+                    javaAgents = JavaAgentSelection.None,
+                ),
+            )
+        val owner = ProcessBuilder(ownerCommand).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         var helper: ProcessHandle? = null
         val cleanup = SocketCleanup()
         cleanup.attempt {
@@ -871,7 +896,7 @@ class ConfinedHelperProcessIntegrationTest {
         directory: Path,
         childEffects: Boolean,
     ): List<Path> =
-        (
+        ConfinedFixtureSupport.prebuiltHelperClasspath(childEffects) ?: (
         listOf(
         SocketHelperMain::class.java,
             LinuxNative::class.java,
@@ -907,16 +932,5 @@ class ConfinedHelperProcessIntegrationTest {
         }
     }
 
-    private fun digest(path: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { stream ->
-            val buffer = ByteArray(65536)
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
+    private fun digest(path: Path): String = ConfinedFixtureSupport.digest(path)
 }
