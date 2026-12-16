@@ -20,11 +20,9 @@ public abstract class ConsumerCheckArgumentProvider implements CommandLineArgume
     @Internal
     public abstract DirectoryProperty getConsumerWorkspace();
 
-    @Optional
     @Internal
     public abstract Property<String> getConsumerRepositoryPath();
 
-    @Optional
     @Internal
     public abstract DirectoryProperty getConsumerOfflineRepo();
 
