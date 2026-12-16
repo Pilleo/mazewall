@@ -1,4 +1,6 @@
+import io.mazewall.build.StageTestKitMavenRepoTask
 import io.mazewall.build.grantFriendAccess
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.file.FileCollection
@@ -71,6 +73,33 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-parameters")
 }
 
+val stageTestKitMavenRepo =
+    tasks.register<StageTestKitMavenRepoTask>("stageTestKitMavenRepo") {
+        val sourceConfigs =
+            listOf(
+                "kotlinBuildToolsApiClasspath",
+                "kotlinCompilerClasspath",
+                "kotlinCompilerPluginClasspathMain",
+                "runtimeClasspath",
+            ).mapNotNull { configurations.findByName(it) }
+        sourceConfigs.forEach { cfg ->
+            resolvedArtifacts.from(
+                cfg.incoming
+                    .artifactView {
+                        componentFilter { id -> id is ModuleComponentIdentifier }
+                    }.files,
+            )
+            coordinates.addAll(
+                cfg.incoming.resolutionResult.rootComponent.map { root ->
+                    StageTestKitMavenRepoTask.extractCoordinates(root)
+                },
+            )
+        }
+        gradleUserHomeDir.set(gradle.gradleUserHomeDir)
+        outputRepoDir.set(layout.buildDirectory.dir("testkit-m2"))
+        manifestFile.set(layout.buildDirectory.file("testkit-m2-manifest.txt"))
+    }
+
 tasks.test {
     useJUnitPlatform()
     maxParallelForks = 1
@@ -94,6 +123,8 @@ tasks.test {
             portalJar.from(runtimeProjectJar(":portals:runtime"))
             platformJar.from(runtimeProjectJar(":platform"))
             enforcerJar.from(runtimeProjectJar(":enforcer"))
+            offlineMavenManifest.set(stageTestKitMavenRepo.flatMap { it.manifestFile })
+            offlineMavenRepo.set(stageTestKitMavenRepo.flatMap { it.outputRepoDir })
         }
     jvmArgumentProviders.add(fixtureArgs)
 }

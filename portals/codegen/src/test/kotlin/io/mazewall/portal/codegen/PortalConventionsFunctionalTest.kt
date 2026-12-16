@@ -346,7 +346,7 @@ class PortalConventionsFunctionalTest {
                 `java-library`
                 id("io.mazewall.portal.codegen")
             }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             val producer = rootProject.tasks.named<Jar>("jar").flatMap { it.archiveFile }
             val apiJar = rootProject.tasks.named<Jar>("portalApiJar").flatMap { it.archiveFile }
             dependencies { api(files(apiJar, "$runtime", "$platform")) }
@@ -360,7 +360,7 @@ class PortalConventionsFunctionalTest {
             "client/build.gradle.kts",
             """
             plugins { java }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             dependencies { implementation(project(":catalog")) }
             """.trimIndent(),
         )
@@ -456,7 +456,7 @@ class PortalConventionsFunctionalTest {
                 java
                 id("io.mazewall.portal.codegen")
             }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             portalCodegen {
                 services {
                     register("digest") {
@@ -508,7 +508,7 @@ class PortalConventionsFunctionalTest {
                 id("org.jetbrains.kotlin.jvm")
                 id("io.mazewall.portal.codegen")
             }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             $service
             dependencies {
                 add("portalApiImplementation", files("$runtime", "$platform"))
@@ -532,10 +532,26 @@ class PortalConventionsFunctionalTest {
         path.writeText(contents)
     }
 
+    private fun offlineRepositoriesBlock(): String {
+        val repo = requireNotNull(System.getProperty("portal.codegen.offlineRepo")) { "Missing portal.codegen.offlineRepo system property" }
+        val repoUri = Path.of(repo).toUri()
+        return """
+            repositories {
+                maven {
+                    url = uri("$repoUri")
+                    metadataSources {
+                        gradleMetadata()
+                        mavenPom()
+                    }
+                }
+            }
+            """.trimIndent()
+    }
+
     private fun runner(vararg tasks: String): GradleRunner =
         GradleRunner
             .create()
             .withProjectDir(projectDir.toFile())
             .withPluginClasspath()
-            .withArguments(*tasks, "--configuration-cache", "--max-workers=1", "--stacktrace")
+            .withArguments(*tasks, "--offline", "--configuration-cache", "--max-workers=1", "--stacktrace")
 }
