@@ -21,7 +21,13 @@ class PackagedConsumerMatrixTest {
         val compiler = System.getProperty("consumerKotlinVersion", "2.4.21")
         val consumerJdk = System.getProperty("consumerJdk", "25")
         val includeProfilerApi = System.getProperty("includeProfilerApi", "true") != "false"
+        val offlineRepo = System.getProperty("consumerOfflineRepo")?.takeIf(String::isNotBlank)?.let(Path::of)
         require(repository.isAbsolute && Files.isDirectory(repository)) { "An existing absolute publication repository is required" }
+        if (offlineRepo != null) {
+            require(offlineRepo.isAbsolute && Files.isDirectory(offlineRepo)) {
+                "An existing absolute offline consumer repository is required: $offlineRepo"
+            }
+        }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+[-.a-zA-Z0-9]*").matches(version)) { "Invalid pinned candidate version" }
         require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(compiler)) { "Consumer compiler must be a stable pinned release" }
         val evidence = Path.of(System.getProperty("consumerEvidence", root.resolve("build/consumer-evidence-${System.nanoTime()}").toString()))
@@ -61,6 +67,7 @@ class PackagedConsumerMatrixTest {
                     System.getProperty("consumerWriteLocks") == "true",
                     consumerJdk,
                     includeProfilerApi,
+                    offlineRepo,
                 )
             runPackagedConsumer(root, evidence, arguments, Duration.ofMinutes(6), consumerJdk)
         }
@@ -77,6 +84,7 @@ internal fun packagedConsumerArguments(
     writeLocks: Boolean,
     consumerJdk: String = "25",
     includeProfilerApi: Boolean = true,
+    offlineRepo: Path? = null,
 ): List<String> =
     buildList {
         add(root.resolve("gradlew").toString())
@@ -86,6 +94,10 @@ internal fun packagedConsumerArguments(
         add("--no-daemon")
         add("--no-build-cache")
         add("--no-configuration-cache")
+        if (offlineRepo != null) {
+            add("--offline")
+            add("-PconsumerOfflineRepo=$offlineRepo")
+        }
         add("-PconsumerRepository=$repository")
         add("-PconsumerVersion=$version")
         add("-PconsumerKotlinVersion=$compiler")

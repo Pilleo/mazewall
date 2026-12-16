@@ -16,10 +16,14 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.w3c.dom.Element
+import org.w3c.dom.Node
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** Stages verified Gradle module cache entries into a local offline Maven repository for TestKit. */
 abstract class StageTestKitMavenRepoTask : DefaultTask() {
@@ -57,11 +61,7 @@ abstract class StageTestKitMavenRepoTask : DefaultTask() {
     companion object {
         private val MODULE_REDIRECT_REGEX =
             Regex(""""url"\s*:\s*"\.\./\.\./([^/"]+)/([^/"]+)/[^"]+\.module"""")
-        private val PARENT_BLOCK_REGEX =
-            Regex("""<parent>(.*?)</parent>""", setOf(RegexOption.DOT_MATCHES_ALL))
-        private val GROUP_ID_REGEX = Regex("""<groupId>\s*([^<\s]+)\s*</groupId>""")
-        private val ARTIFACT_ID_REGEX = Regex("""<artifactId>\s*([^<\s]+)\s*</artifactId>""")
-        private val VERSION_REGEX = Regex("""<version>\s*([^<\s]+)\s*</version>""")
+        private val PROPERTY_REF_REGEX = Regex("""\$\{([^}]+)}""")
 
         fun extractCoordinates(root: ResolvedComponentResult): Set<String> {
             val result = sortedSetOf<String>()
@@ -218,17 +218,124 @@ abstract class StageTestKitMavenRepoTask : DefaultTask() {
                     .toList()
             }
             if (fileName.endsWith(".pom")) {
-                val content = Files.readString(file)
-                val parentBlock = PARENT_BLOCK_REGEX.find(content)?.groupValues?.get(1) ?: return emptyList()
-                val parentGroup = GROUP_ID_REGEX.find(parentBlock)?.groupValues?.get(1)
-                val parentArtifact = ARTIFACT_ID_REGEX.find(parentBlock)?.groupValues?.get(1)
-                val parentVersion = VERSION_REGEX.find(parentBlock)?.groupValues?.get(1)
-                if (parentGroup != null && parentArtifact != null && parentVersion != null) {
-                    return listOf("$parentGroup:$parentArtifact:$parentVersion")
-                }
+                return discoverPomCoordinates(file)
             }
             return emptyList()
         }
+
+        private fun discoverPomCoordinates(file: Path): List<String> {
+            val root =
+                Files.newInputStream(file).use { input ->
+                    safeDocumentBuilderFactory().newDocumentBuilder().parse(input).documentElement
+                }
+            val coordinates = mutableListOf<String>()
+            val parentEl = directChildElements(root, "parent").firstOrNull()
+            val parentGroup = parentEl?.let { childText(it, "groupId") }
+            val parentArtifact = parentEl?.let { childText(it, "artifactId") }
+            val parentVersion = parentEl?.let { childText(it, "version") }
+            if (parentGroup != null && parentArtifact != null && parentVersion != null) {
+                coordinates.add("$parentGroup:$parentArtifact:$parentVersion")
+            }
+
+            val props = buildPomProperties(root, parentGroup, parentVersion)
+            for (dm in directChildElements(root, "dependencyManagement")) {
+                for (deps in directChildElements(dm, "dependencies")) {
+                    for (dep in directChildElements(deps, "dependency")) {
+                        extractImportedBomCoordinate(dep, props)?.let(coordinates::add)
+                    }
+                }
+            }
+            return coordinates
+        }
+
+        private fun buildPomProperties(
+            root: Element,
+            parentGroup: String?,
+            parentVersion: String?,
+        ): Map<String, String> {
+            val props = linkedMapOf<String, String>()
+            for (propsEl in directChildElements(root, "properties")) {
+                for (entry in directChildElements(propsEl)) {
+                    props[entry.tagName] = entry.textContent.trim()
+                }
+            }
+            val projectGroup = childText(root, "groupId") ?: parentGroup
+            val projectVersion = childText(root, "version") ?: parentVersion
+            projectGroup?.let {
+                props["project.groupId"] = it
+                props["pom.groupId"] = it
+            }
+            projectVersion?.let {
+                props["project.version"] = it
+                props["pom.version"] = it
+            }
+            parentGroup?.let { props["project.parent.groupId"] = it }
+            parentVersion?.let { props["project.parent.version"] = it }
+            return props
+        }
+
+        private fun extractImportedBomCoordinate(
+            dep: Element,
+            props: Map<String, String>,
+        ): String? {
+            if (childText(dep, "scope") != "import") return null
+            val depType = childText(dep, "type")
+            if (depType != null && depType != "pom") return null
+            val g = childText(dep, "groupId")?.let { resolvePlaceholders(it, props) } ?: return null
+            val a = childText(dep, "artifactId")?.let { resolvePlaceholders(it, props) } ?: return null
+            val v = childText(dep, "version")?.let { resolvePlaceholders(it, props) } ?: return null
+            if (g.isBlank() || a.isBlank() || v.isBlank()) return null
+            if ("\${" in g || "\${" in a || "\${" in v) return null
+            return "$g:$a:$v"
+        }
+
+        private fun resolvePlaceholders(
+            raw: String,
+            props: Map<String, String>,
+        ): String {
+            var current = raw
+            repeat(3) {
+                val updated =
+                    PROPERTY_REF_REGEX.replace(current) { match ->
+                        props[match.groupValues[1]] ?: match.value
+                    }
+                if (updated == current) return current
+                current = updated
+            }
+            return current
+        }
+
+        private fun directChildElements(
+            parent: Element,
+            tagName: String? = null,
+        ): List<Element> {
+            val children = parent.childNodes
+            val result = mutableListOf<Element>()
+            for (i in 0 until children.length) {
+                val node = children.item(i)
+                if (node.nodeType == Node.ELEMENT_NODE && node is Element) {
+                    if (tagName == null || node.tagName == tagName) {
+                        result.add(node)
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun childText(
+            parent: Element,
+            tagName: String,
+        ): String? = directChildElements(parent, tagName).firstOrNull()?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+        private fun safeDocumentBuilderFactory(): DocumentBuilderFactory =
+            DocumentBuilderFactory.newInstance().apply {
+                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                isNamespaceAware = false
+                isExpandEntityReferences = false
+            }
 
         private fun deleteRecursively(root: Path) {
             if (!Files.exists(root)) return
