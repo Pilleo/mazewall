@@ -388,11 +388,12 @@ class ResultsTest(unittest.TestCase):
             seccomp_src = repo_src / "infra/dev/confined-helper-seccomp.json"
             seccomp_dst = repo / "infra/dev/confined-helper-seccomp.json"
             seccomp_dst.write_bytes(seccomp_src.read_bytes())
+            (repo / ".gitignore").write_text("build/\n", encoding="utf-8")
 
             subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
             subprocess.run(["git", "-C", str(repo), "config", "user.name", "Confined Test"], check=True)
             subprocess.run(["git", "-C", str(repo), "config", "user.email", "confined@example.invalid"], check=True)
-            subprocess.run(["git", "-C", str(repo), "add", "scripts", "infra/dev/confined-helper-seccomp.json"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", ".gitignore", "scripts", "infra/dev/confined-helper-seccomp.json"], check=True)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True)
 
             create_argv_file = work / "create-argv.json"
@@ -463,7 +464,7 @@ elif cmd == "inspect":
             "OOMKilled": False, "Dead": False, "Error": ""
         }}))
 elif cmd == "start":
-    pathlib.Path({str(stale_existed_at_start)!r}).write_text(str({str(stale_xml)!r} in [str(stale_xml)] and pathlib.Path({str(stale_xml)!r}).exists()))
+    pathlib.Path({str(stale_existed_at_start)!r}).write_text(str(pathlib.Path({str(stale_xml)!r}).exists()))
     argv = json.loads(pathlib.Path({str(create_argv_file)!r}).read_text(encoding="utf-8"))
     env_pairs = {{}}
     for idx, tok in enumerate(argv):
