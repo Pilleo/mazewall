@@ -328,6 +328,12 @@ class ResultsTest(unittest.TestCase):
         )
         self.assertEqual(2, process.returncode)
 
+    def test_runner_forwards_sanitized_ci_env_for_mirror(self) -> None:
+        runner_source = Path(__file__).with_name("run_confined_helper_tests.sh").read_text()
+        self.assertIn('if [[ "${CI:-}" == "true" ]]; then ci_env=true; fi', runner_source)
+        self.assertIn('if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then github_actions_env=true; fi', runner_source)
+        self.assertIn('--env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env"', runner_source)
+
 
 class ContainerRetirementTest(unittest.TestCase):
     def setUp(self):
