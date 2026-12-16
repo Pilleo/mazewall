@@ -14,6 +14,10 @@ image=$2
 gradle_home=$4
 gradle_profile=${MAZEWALL_CONFINED_GRADLE_PROFILE:-0}
 [[ "$gradle_profile" == 0 || "$gradle_profile" == 1 ]] || exit 2
+ci_env=false
+if [[ "${CI:-}" == "true" ]]; then ci_env=true; fi
+github_actions_env=false
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then github_actions_env=true; fi
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ && "$gradle_home" == /* && -d "$gradle_home" && ! -L "$gradle_home" ]] || exit 2
 gradle_home=$(cd "$gradle_home" && pwd -P)
 [[ "$root" != *','* && "$gradle_home" != *','* && "$root" != *$'\n'* && "$gradle_home" != *$'\n'* && "$root" != *$'\r'* && "$gradle_home" != *$'\r'* ]] || {
@@ -75,6 +79,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
     --pids-limit 1024 --memory 8g --cpus 2 --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
     --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
+    --env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env" \
     --mount "type=bind,src=$root,dst=$root" --mount "type=bind,src=$gradle_home,dst=/container-gradle-home" \
     --workdir "$root" --entrypoint /usr/bin/timeout "$image" --signal=TERM --kill-after=15s 2700s \
     /bin/sh -c '

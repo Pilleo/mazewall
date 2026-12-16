@@ -279,7 +279,8 @@ internal object WorkflowValidator {
         for (gatedName in listOf(
             "Setup Podman Socket",
             "Compute Container Gradle Cache Key",
-            "Restore Container Gradle Cache",
+            "Restore Container Gradle Dependencies",
+            "Restore Container Gradle Task Outputs",
             "Restore Cached Podman Image",
             "Run Privileged Kernel Gate",
         )) {
@@ -293,17 +294,38 @@ internal object WorkflowValidator {
         if (baselineSteps["Upload JUnit Results on Failure"]?.get("if") != "failure() && steps.targets.outputs.run == 'true'") {
             violations.add("ci.yml: baseline-kernel Upload JUnit Results on Failure must gate on failure() && steps.targets.outputs.run == 'true'")
         }
-        val restoreBaselineCache = asStringMap(baselineSteps["Restore Container Gradle Cache"]?.get("with"))
-        val saveBaselineCache = asStringMap(baselineSteps["Save Container Gradle Cache"]?.get("with"))
-        val restoreBaselineKey = restoreBaselineCache?.get("key") as? String ?: ""
-        val saveBaselineKey = saveBaselineCache?.get("key") as? String ?: ""
-        if (!restoreBaselineKey.startsWith("container-gradle-v2-") || restoreBaselineKey != saveBaselineKey) {
-            violations.add("ci.yml: baseline-kernel container cache restore/save keys must match container-gradle-v2-*")
+        val restoreBaselineDeps = asStringMap(baselineSteps["Restore Container Gradle Dependencies"]?.get("with"))
+        val saveBaselineDeps = asStringMap(baselineSteps["Save Container Gradle Dependencies"]?.get("with"))
+        val restoreBaselineDepsKey = restoreBaselineDeps?.get("key") as? String ?: ""
+        val saveBaselineDepsKey = saveBaselineDeps?.get("key") as? String ?: ""
+        if (!restoreBaselineDepsKey.startsWith("container-gradle-deps-v3-") || restoreBaselineDepsKey != saveBaselineDepsKey || "github.sha" in saveBaselineDepsKey) {
+            violations.add("ci.yml: baseline-kernel dependency cache restore/save keys must match container-gradle-deps-v3-* without github.sha")
         }
-        if (restoreBaselineCache?.get("path") != "\${{ steps.container_cache_key.outputs.cache_home }}" ||
-            saveBaselineCache?.get("path") != "\${{ steps.container_cache_key.outputs.cache_home }}"
+        val saveBaselineDepsIf = baselineSteps["Save Container Gradle Dependencies"]?.get("if") as? String ?: ""
+        if ("steps.container_gradle_deps.outputs.cache-hit != 'true'" !in saveBaselineDepsIf) {
+            violations.add("ci.yml: baseline-kernel Save Container Gradle Dependencies must gate on cache-hit != 'true'")
+        }
+        val baselineCacheBase = "\${{ steps.container_cache_key.outputs.cache_home }}"
+        val restoreBaselineDepsPath = restoreBaselineDeps?.get("path") as? String ?: ""
+        val saveBaselineDepsPath = saveBaselineDeps?.get("path") as? String ?: ""
+        for (requiredSubdir in listOf("wrapper/dists", "caches/modules-2/files-2.1", "caches/modules-2/metadata-*")) {
+            val expectedPath = "$baselineCacheBase/$requiredSubdir"
+            if (expectedPath !in restoreBaselineDepsPath || expectedPath !in saveBaselineDepsPath) {
+                violations.add("ci.yml: baseline-kernel dependency cache paths must include $expectedPath")
+            }
+        }
+        val restoreBaselineOutputs = asStringMap(baselineSteps["Restore Container Gradle Task Outputs"]?.get("with"))
+        val saveBaselineOutputs = asStringMap(baselineSteps["Save Container Gradle Task Outputs"]?.get("with"))
+        val restoreBaselineOutputsKey = restoreBaselineOutputs?.get("key") as? String ?: ""
+        val saveBaselineOutputsKey = saveBaselineOutputs?.get("key") as? String ?: ""
+        if (!restoreBaselineOutputsKey.startsWith("container-gradle-build-cache-v1-") || restoreBaselineOutputsKey != saveBaselineOutputsKey) {
+            violations.add("ci.yml: baseline-kernel build-cache restore/save keys must match container-gradle-build-cache-v1-*")
+        }
+        val expectedBaselineBuildCachePath = "$baselineCacheBase/caches/build-cache-1"
+        if (restoreBaselineOutputs?.get("path") != expectedBaselineBuildCachePath ||
+            saveBaselineOutputs?.get("path") != expectedBaselineBuildCachePath
         ) {
-            violations.add("ci.yml: baseline-kernel container cache path must point to steps.container_cache_key.outputs.cache_home")
+            violations.add("ci.yml: baseline-kernel build-cache path must equal $expectedBaselineBuildCachePath")
         }
         val baselineRun = baselineSteps["Run Privileged Kernel Gate"]?.get("run") as? String ?: ""
         if (
@@ -377,6 +399,12 @@ internal object WorkflowValidator {
         val buildInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("BUILD_INPUTS") as? String ?: ""
         if ("!tools/ci/**" !in buildInputs) {
             violations.add("ci.yml: confined-helper-kernel BUILD_INPUTS must exclude '!tools/ci/**'")
+        }
+        val restoreConfinedOutputs = asStringMap(confinedSteps["Restore Confined Gradle Task Outputs"]?.get("with"))
+        val confinedOutputsRestoreKeys = restoreConfinedOutputs?.get("restore-keys") as? String ?: ""
+        val expectedConfinedFallback = "confined-task-outputs-v1-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.confined_image.outputs.id }}-"
+        if (expectedConfinedFallback !in confinedOutputsRestoreKeys.lines().map(String::trim)) {
+            violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must include image-scoped fallback '$expectedConfinedFallback'")
         }
 
         val mutationSteps = stepsByName(ciJobs["mutation-tests"])

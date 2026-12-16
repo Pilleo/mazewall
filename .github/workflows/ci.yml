@@ -211,23 +211,43 @@ jobs:
             - name: Compute Container Gradle Cache Key
               id: container_cache_key
               if: steps.targets.outputs.run == 'true'
+              env:
+                  WRAPPER_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*') }}
+                  DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
               run: |
                   set -euo pipefail
                   cache_hash="$(./scripts/ci_cache_key.sh)"
                   cache_home="$(./scripts/run_containerized_tests.sh --print-cache-home)"
                   test -n "$cache_hash"
                   test -n "$cache_home"
+                  test -n "$WRAPPER_HASH"
+                  test -n "$DEPS_HASH"
                   printf 'hash=%s\n' "$cache_hash" >> "$GITHUB_OUTPUT"
                   printf 'cache_home=%s\n' "$cache_home" >> "$GITHUB_OUTPUT"
-            - name: Restore Container Gradle Cache
+                  printf 'wrapper=%s\n' "$WRAPPER_HASH" >> "$GITHUB_OUTPUT"
+                  printf 'deps=%s\n' "$DEPS_HASH" >> "$GITHUB_OUTPUT"
+            - name: Restore Container Gradle Dependencies
+              id: container_gradle_deps
               if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
-                  path: ${{ steps.container_cache_key.outputs.cache_home }}
-                  key: container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  path: |
+                      ${{ steps.container_cache_key.outputs.cache_home }}/wrapper/dists
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/files-2.1
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/metadata-*
+                  key: container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.deps }}
                   restore-keys: |
-                      container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-
-                      container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-
+                      container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-
+            - name: Restore Container Gradle Task Outputs
+              id: container_gradle_outputs
+              if: steps.targets.outputs.run == 'true'
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                  key: container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  restore-keys: |
+                      container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-
+                      container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-
             - name: Restore Cached Podman Image
               id: cache-podman
               if: steps.targets.outputs.run == 'true'
@@ -285,12 +305,21 @@ jobs:
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
-            - name: Save Container Gradle Cache
-              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+            - name: Save Container Gradle Dependencies
+              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.container_gradle_deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
-                  path: ${{ steps.container_cache_key.outputs.cache_home }}
-                  key: container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  path: |
+                      ${{ steps.container_cache_key.outputs.cache_home }}/wrapper/dists
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/files-2.1
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/metadata-*
+                  key: container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.deps }}
+            - name: Save Container Gradle Task Outputs
+              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.container_gradle_outputs.outputs.cache-hit != 'true'
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                  key: container-gradle-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
               if: failure() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -379,6 +408,7 @@ jobs:
                   key: confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
+                      confined-task-outputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-
             - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
               if: steps.targets.outputs.run == 'true'
