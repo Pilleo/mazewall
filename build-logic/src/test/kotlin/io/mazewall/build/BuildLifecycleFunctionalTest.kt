@@ -153,7 +153,7 @@ class BuildLifecycleFunctionalTest {
             """
             plugins { id("mazewall.root-conventions") }
             dependencies {
-                testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.5")
+                testImplementation("org.junit.jupiter:junit-jupiter-api:6.0.3")
             }
             """.trimIndent(),
         )

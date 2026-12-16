@@ -25,18 +25,20 @@ public class TierERootfulExtension :
     ExecutionCondition,
     ParameterResolver {
     private fun selection(context: ExtensionContext): EndpointSelection =
-        context.root
-        .getStore(ExtensionContext.Namespace.create(TierERootfulExtension::class.java))
-        .getOrComputeIfAbsent(TierERootfulExtension::class.java.name, {
-            try {
-                val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-                    .first { Files.exists(it.resolve("profiler/config/tier-e/smoke.json")) }
-                val settings = TierERunConfiguration.load(root.resolve("profiler/config/tier-e/smoke.json")).container
-                ContainerEndpointDiscovery().discover(EndpointConfig(ContainerEngine.valueOf(settings.engine.uppercase()), settings.uri))
-            } catch (error: Exception) {
-                EndpointSelection.Skipped("invalid Tier E profile/endpoint: ${error.message}")
-            }
-        }, EndpointSelection::class.java)
+        checkNotNull(
+            context.root
+                .getStore(ExtensionContext.Namespace.create(TierERootfulExtension::class.java))
+                .getOrComputeIfAbsent(TierERootfulExtension::class.java.name, {
+                    try {
+                        val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+                            .first { Files.exists(it.resolve("profiler/config/tier-e/smoke.json")) }
+                        val settings = TierERunConfiguration.load(root.resolve("profiler/config/tier-e/smoke.json")).container
+                        ContainerEndpointDiscovery().discover(EndpointConfig(ContainerEngine.valueOf(settings.engine.uppercase()), settings.uri))
+                    } catch (error: Exception) {
+                        EndpointSelection.Skipped("invalid Tier E profile/endpoint: ${error.message}")
+                    }
+                }, EndpointSelection::class.java),
+        )
 
     override fun evaluateExecutionCondition(context: ExtensionContext): ConditionEvaluationResult =
         when (val selected = selection(context)) {

@@ -44,13 +44,15 @@ private class HotSpotRootfulExtension :
     ExecutionCondition,
     ParameterResolver {
     private fun selection(context: ExtensionContext): EndpointSelection =
-        context.root
-            .getStore(ExtensionContext.Namespace.create(HotSpotRootfulExtension::class.java))
-            .getOrComputeIfAbsent(
-                HotSpotRootfulExtension::class.java.name,
-                { ContainerEndpointDiscovery().discover() },
-                EndpointSelection::class.java,
-            )
+        checkNotNull(
+            context.root
+                .getStore(ExtensionContext.Namespace.create(HotSpotRootfulExtension::class.java))
+                .getOrComputeIfAbsent(
+                    HotSpotRootfulExtension::class.java.name,
+                    { ContainerEndpointDiscovery().discover() },
+                    EndpointSelection::class.java,
+                ),
+        )
 
     override fun evaluateExecutionCondition(context: ExtensionContext): ConditionEvaluationResult =
         when (val selected = selection(context)) {

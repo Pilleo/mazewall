@@ -18,9 +18,11 @@ public class RootfulContainerExtension :
     private val key: String = RootfulContainerExtension::class.java.name
 
     private fun selection(context: ExtensionContext): EndpointSelection =
-        context.root
-            .getStore(ExtensionContext.Namespace.create(RootfulContainerExtension::class.java))
-            .getOrComputeIfAbsent(key, { ContainerEndpointDiscovery().discover() }, EndpointSelection::class.java)
+        checkNotNull(
+            context.root
+                .getStore(ExtensionContext.Namespace.create(RootfulContainerExtension::class.java))
+                .getOrComputeIfAbsent(key, { ContainerEndpointDiscovery().discover() }, EndpointSelection::class.java),
+        )
 
     override fun evaluateExecutionCondition(context: ExtensionContext): ConditionEvaluationResult =
         when (val selected = selection(context)) {
