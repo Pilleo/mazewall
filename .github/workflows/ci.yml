@@ -187,6 +187,7 @@ jobs:
 
     baseline-kernel:
         name: Baseline Privileged Kernel
+        needs: [prepare-ci-tool]
         runs-on: ubuntu-26.04
         timeout-minutes: 45
         permissions:
@@ -195,57 +196,103 @@ jobs:
             - name: Checkout Code
               uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
+                  fetch-depth: 0
                   persist-credentials: false
+            - name: Detect Baseline Kernel Targets
+              id: targets
+              uses: ./.github/actions/run-ci-tool
+              with:
+                  command: route
+                  scope: baseline-kernel
+                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
+            - name: Setup Podman Socket
+              if: steps.targets.outputs.run == 'true'
+              run: bash scripts/setup_ci_podman.sh
             - name: Compute Container Gradle Cache Key
               id: container_cache_key
-              run: echo "hash=$(./scripts/ci_cache_key.sh)" >> "$GITHUB_OUTPUT"
-            - name: Setup Podman Socket
-              run: bash scripts/setup_ci_podman.sh
+              if: steps.targets.outputs.run == 'true'
+              run: |
+                  set -euo pipefail
+                  cache_hash="$(./scripts/ci_cache_key.sh)"
+                  cache_home="$(./scripts/run_containerized_tests.sh --print-cache-home)"
+                  test -n "$cache_hash"
+                  test -n "$cache_home"
+                  printf 'hash=%s\n' "$cache_hash" >> "$GITHUB_OUTPUT"
+                  printf 'cache_home=%s\n' "$cache_home" >> "$GITHUB_OUTPUT"
             - name: Restore Container Gradle Cache
+              if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
-                  path: ~/.cache/mazewall/container-gradle
-                  key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  path: ${{ steps.container_cache_key.outputs.cache_home }}
+                  key: container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
-                      container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-
-                      container-gradle-${{ runner.os }}-
+                      container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-
+                      container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-
             - name: Restore Cached Podman Image
               id: cache-podman
+              if: steps.targets.outputs.run == 'true'
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
             - name: Load Cached Podman Image
-              if: steps.cache-podman.outputs.cache-hit == 'true'
+              if: steps.targets.outputs.run == 'true' && steps.cache-podman.outputs.cache-hit == 'true'
               run: |
                   test -s .cache/podman-image/mazewall-test-runner.tar
                   podman load -i .cache/podman-image/mazewall-test-runner.tar
             - name: Run Privileged Kernel Gate
+              if: steps.targets.outputs.run == 'true'
+              env:
+                  KERNEL_TASKS: ${{ steps.targets.outputs.tasks }}
+                  VERIFY_BASELINE: ${{ steps.targets.outputs.verify-baseline }}
               run: |
-                  set -o pipefail
-                  ./scripts/run_containerized_tests.sh :kernelCheck -PmazewallKernelLane=BASELINE --max-workers=3 --console=plain
-                  python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
+                  set -euo pipefail
+                  read -r -a tasks <<< "$KERNEL_TASKS"
+                  if [[ ${#tasks[@]} -eq 0 ]]; then
+                      echo "ERROR: KERNEL_TASKS resolved empty while run == 'true'" >&2
+                      exit 1
+                  fi
+                  for task in "${tasks[@]}"; do
+                      case "$task" in
+                          :kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck) ;;
+                          *)
+                              echo "ERROR: Unexpected baseline kernel task: $task" >&2
+                              exit 1
+                              ;;
+                      esac
+                  done
+                  ./scripts/run_containerized_tests.sh "${tasks[@]}" -PmazewallKernelLane=BASELINE --max-workers=3 --console=plain
+                  case "$VERIFY_BASELINE" in
+                      true)
+                          python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
+                          ;;
+                      false) ;;
+                      *)
+                          echo "ERROR: Unexpected VERIFY_BASELINE value: $VERIFY_BASELINE" >&2
+                          exit 1
+                          ;;
+                  esac
             - name: Export Podman Runner Image
               id: export-podman
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
+              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
               run: |
                   mkdir -p .cache/podman-image
                   podman save -o .cache/podman-image/mazewall-test-runner.tar mazewall-test-runner
                   test -s .cache/podman-image/mazewall-test-runner.tar
             - name: Save Cached Podman Image
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
+              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
             - name: Save Container Gradle Cache
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
-                  path: ~/.cache/mazewall/container-gradle
-                  key: container-gradle-${{ runner.os }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
+                  path: ${{ steps.container_cache_key.outputs.cache_home }}
+                  key: container-gradle-v2-${{ runner.os }}-${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/gradle-wrapper.properties') }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
-              if: failure()
+              if: failure() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
                   name: baseline-kernel-junit

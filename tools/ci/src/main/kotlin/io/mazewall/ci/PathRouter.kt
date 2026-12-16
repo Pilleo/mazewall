@@ -6,6 +6,7 @@ internal enum class RoutingScope(
     NATIVE_GO("native-go"),
     MUTATION("mutation"),
     CONFINED("confined"),
+    BASELINE_KERNEL("baseline-kernel"),
     ;
 
     companion object {
@@ -22,11 +23,22 @@ internal enum class PitModule(
     PORTALS_RUNTIME(":portals:runtime:pitest"),
 }
 
+internal enum class BaselineKernelTarget(
+    val taskPath: String,
+) {
+    FULL(":kernelCheck"),
+    PROFILER(":profiler:kernelCheck"),
+    PORTALS_WORKER(":portals:worker:kernelCheck"),
+    PORTALS_RUNTIME(":portals:runtime:kernelCheck"),
+}
+
 internal data class RoutingDecision(
     val runNative: Boolean,
     val runGo: Boolean,
     val runConfined: Boolean,
     val mutationTasks: List<PitModule>,
+    val baselineKernelTasks: List<BaselineKernelTarget>,
+    val verifyBaselineResults: Boolean,
     val reason: String,
 ) {
     fun githubOutputPairs(scope: RoutingScope): List<Pair<String, String>> =
@@ -42,6 +54,14 @@ internal data class RoutingDecision(
             RoutingScope.CONFINED -> listOf(
                 "run" to runConfined.toString(),
             )
+            RoutingScope.BASELINE_KERNEL -> {
+                val normalized = normalizedBaselineTasks()
+                listOf(
+                    "run" to normalized.isNotEmpty().toString(),
+                    "tasks" to normalized.joinToString(" ") { it.taskPath },
+                    "verify_baseline" to verifyBaselineResults.toString(),
+                )
+            }
         }
 
     fun summaryLine(scope: RoutingScope): String =
@@ -54,6 +74,18 @@ internal data class RoutingDecision(
             }
             RoutingScope.CONFINED ->
                 "Detected confined helper target state: run=$runConfined ($reason)"
+            RoutingScope.BASELINE_KERNEL -> {
+                val normalized = normalizedBaselineTasks()
+                val tasksStr = normalized.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
+                "Detected baseline kernel targets: run=${normalized.isNotEmpty()}, tasks=$tasksStr, verify_baseline=$verifyBaselineResults ($reason)"
+            }
+        }
+
+    private fun normalizedBaselineTasks(): List<BaselineKernelTarget> =
+        if (BaselineKernelTarget.FULL in baselineKernelTasks) {
+            listOf(BaselineKernelTarget.FULL)
+        } else {
+            baselineKernelTasks
         }
 }
 
@@ -140,6 +172,19 @@ internal object PathRouter {
         "test-support/containers/",
     )
 
+    private val BASELINE_KERNEL_SAFE_SKIP_PREFIXES = listOf(
+        "docs/",
+        ".agents/",
+        "demos/",
+        "integrations/",
+        "detekt-rules/",
+        "config/",
+        "tests/",
+        "portals/codegen/",
+        "profiler/hotspot-agentless/",
+        "profiler/native/",
+    )
+
     private val SAFE_SKIP_EXACT = setOf(
         ".github/dependabot.yml",
         ".gitignore",
@@ -160,6 +205,8 @@ internal object PathRouter {
                 runGo = true,
                 runConfined = true,
                 mutationTasks = PitModule.entries,
+                baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
+                verifyBaselineResults = true,
                 reason = diff.reason,
             )
             is PrDiffResult.Verified -> classifyVerifiedPaths(diff.paths)
@@ -172,6 +219,7 @@ internal object PathRouter {
         var runGo = false
         var runConfined = false
         val pitSet = linkedSetOf<PitModule>()
+        val baselineSet = linkedSetOf<BaselineKernelTarget>()
 
         for (rawPath in paths) {
             if (GitDiff.isMalformedPath(rawPath)) {
@@ -180,6 +228,8 @@ internal object PathRouter {
                     runGo = true,
                     runConfined = true,
                     mutationTasks = PitModule.entries,
+                    baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
+                    verifyBaselineResults = true,
                     reason = "malformed changed path",
                 )
             }
@@ -189,6 +239,7 @@ internal object PathRouter {
                 runGo = true
                 runConfined = true
                 pitSet.addAll(PitModule.entries)
+                baselineSet.add(BaselineKernelTarget.FULL)
                 continue
             }
 
@@ -204,6 +255,7 @@ internal object PathRouter {
             }
 
             pitSet.addAll(classifyMutationPath(rawPath))
+            baselineSet.addAll(classifyBaselineKernelPath(rawPath))
 
             if (triggersConfined(rawPath)) {
                 runConfined = true
@@ -211,14 +263,54 @@ internal object PathRouter {
         }
 
         val orderedMutation = PitModule.entries.filter { it in pitSet }
+        val orderedBaseline =
+            if (BaselineKernelTarget.FULL in baselineSet) {
+                listOf(BaselineKernelTarget.FULL)
+            } else {
+                BaselineKernelTarget.entries.filter { it in baselineSet }
+            }
         val reason = "classified ${paths.size} changed path(s)"
         return RoutingDecision(
             runNative = runNative,
             runGo = runGo,
             runConfined = runConfined,
             mutationTasks = orderedMutation,
+            baselineKernelTasks = orderedBaseline,
+            verifyBaselineResults = BaselineKernelTarget.FULL in orderedBaseline,
             reason = reason,
         )
+    }
+
+    private fun isProfilerKernelPath(path: String): Boolean =
+        path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
+            path.startsWith("test-support/containers/") ||
+            (path.startsWith("profiler/") && !path.startsWith("profiler/hotspot-agentless/") && !path.startsWith("profiler/native/"))
+
+    private fun isPortalsKernelPath(path: String): Boolean =
+        path.startsWith("portals/worker/") ||
+            path.startsWith("portals/runtime/") ||
+            path in PORTALS_RUNTIME_EXACT
+
+    private fun classifyBaselineKernelPath(path: String): Collection<BaselineKernelTarget> {
+        if (
+            path in MUTATION_ALL_EXACT ||
+            MUTATION_ALL_PREFIXES.any(path::startsWith) ||
+            ENFORCER_PREFIXES.any(path::startsWith) ||
+            path.startsWith("infra/dev/") ||
+            path.startsWith("scripts/")
+        ) {
+            return listOf(BaselineKernelTarget.FULL)
+        }
+        if (isProfilerKernelPath(path)) {
+            return listOf(BaselineKernelTarget.PROFILER)
+        }
+        if (isPortalsKernelPath(path)) {
+            return listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME)
+        }
+        if (path in SAFE_SKIP_EXACT || BASELINE_KERNEL_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
+            return emptyList()
+        }
+        return listOf(BaselineKernelTarget.FULL)
     }
 
     private fun isCiToolingTrigger(path: String): Boolean = path in CI_TOOLING_TRIGGER_EXACT || CI_TOOLING_TRIGGER_PREFIXES.any(path::startsWith)

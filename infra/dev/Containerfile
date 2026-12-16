@@ -3,22 +3,16 @@ FROM eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe0
 # Set up work directory
 WORKDIR /workspace
 
-# Install common utilities
-RUN apt-get update && apt-get install -y \
+# Install required build and kernel test tooling
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
     git \
-    linux-perf \
     strace \
     unzip \
-    maven \
-    cmake \
     build-essential \
-    systemtap-sdt-dev \
-    pkg-config \
     clang \
-    llvm \
-    python3-yaml \
-    zsh \
+    util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # The project uses Gradle Toolchains to download Java 25.
