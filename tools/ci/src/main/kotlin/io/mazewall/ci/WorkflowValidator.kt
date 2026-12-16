@@ -125,6 +125,10 @@ internal object WorkflowValidator {
             .getOrElse { return listOf(it.message ?: "missing _publish-preview.yml") }
         val dependabotDoc = loadSingleYamlMapping(repoRoot.resolve(".github/dependabot.yml"), ".github/dependabot.yml")
             .getOrElse { return listOf(it.message ?: "missing dependabot.yml") }
+        val setupActionDoc = loadSingleYamlMapping(
+            repoRoot.resolve(".github/actions/setup-jdk-gradle/action.yml"),
+            ".github/actions/setup-jdk-gradle/action.yml",
+        ).getOrElse { return listOf(it.message ?: "missing setup-jdk-gradle action.yml") }
 
         val ciJobs = asStringMap(ciDoc["jobs"]) ?: return listOf(".github/workflows/ci.yml: missing jobs mapping")
         val requiredLanes = readRequiredGateLanes(repoRoot, violations)
@@ -136,6 +140,7 @@ internal object WorkflowValidator {
         validateSecurityCheckWiring(ciJobs, violations)
         validatePublishWiring(ciJobs, publishDoc, violations)
         validateDependabotPolicy(dependabotDoc, violations)
+        validateSetupJdkGradleAction(setupActionDoc, violations)
 
         return violations
     }
@@ -466,6 +471,20 @@ internal object WorkflowValidator {
             if (expected !in ignoredNames) {
                 violations.add(".github/dependabot.yml: missing ignored vulnerable/demo dependency '$expected'")
             }
+        }
+    }
+
+    private fun validateSetupJdkGradleAction(
+        setupActionDoc: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val runs = asStringMap(setupActionDoc["runs"])
+        val setupStep = asListOfMaps(runs?.get("steps")).firstOrNull { it["name"] == "Setup Gradle" }
+        val readOnlyExpr = asStringMap(setupStep?.get("with"))?.get("cache-read-only") as? String ?: ""
+        if ("github.event.repository.default_branch" !in readOnlyExpr || "inputs.cache-read-only" !in readOnlyExpr) {
+            violations.add(
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must default to read-only outside default-branch pushes",
+            )
         }
     }
 

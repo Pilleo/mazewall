@@ -97,6 +97,7 @@ class PathRouterTest {
             ".github/actions/setup-jdk-gradle/action.yml",
             ".github/workflows/ci.yml",
             "docs/../enforcer/Foo.kt",
+            "docs/../enforcer/README.md",
             "../escape",
             "/absolute/path",
             "",
@@ -208,5 +209,33 @@ class PathRouterTest {
         // Single-parent HEAD fails closed.
         repo.git("checkout", prHeadDocs)
         assertTrue(GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, repo.root) is PrDiffResult.FailClosed)
+    }
+
+    @Test
+    fun `non-source markdown skips gated lanes while source markdown remains gated`() {
+        val nonSourceDocs = listOf(
+            "enforcer/README.md",
+            "enforcer/AGENTS.md",
+            "platform/AGENTS.md",
+            "profiler/README.md",
+            "profiler/native/README.md",
+            "profiler/hotspot-agentless/README.md",
+            "portals/runtime/AGENTS.md",
+            "CHANGELOG.md",
+            "STABILITY.md",
+        )
+        val docDecision = PathRouter.classifyPaths(nonSourceDocs)
+        assertFalse(docDecision.runNative)
+        assertFalse(docDecision.runGo)
+        assertFalse(docDecision.runConfined)
+        assertEquals(emptyList<PitModule>(), docDecision.mutationTasks)
+
+        val enforcerSrcMd = PathRouter.classifyPaths(listOf("enforcer/src/test/resources/fixture.md"))
+        assertTrue(enforcerSrcMd.runConfined)
+        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME), enforcerSrcMd.mutationTasks)
+
+        val rootSrcMd = PathRouter.classifyPaths(listOf("src/fixture.md"))
+        assertTrue(rootSrcMd.runConfined)
+        assertEquals(PitModule.entries, rootSrcMd.mutationTasks)
     }
 }
