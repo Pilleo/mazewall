@@ -10,12 +10,20 @@ allprojects {
         }
     }
     repositories {
+        def offlineRepo = providers.gradleProperty('consumerOfflineRepo').orNull
         maven {
             url = uri(providers.gradleProperty('consumerRepository').get())
             content { includeGroup 'io.mazewall' }
         }
-        mavenCentral {
-            content { excludeGroup 'io.mazewall' }
+        if (offlineRepo != null && !offlineRepo.trim().isEmpty()) {
+            maven {
+                url = new File(offlineRepo).toURI()
+                content { excludeGroup 'io.mazewall' }
+            }
+        } else {
+            mavenCentral {
+                content { excludeGroup 'io.mazewall' }
+            }
         }
     }
 }

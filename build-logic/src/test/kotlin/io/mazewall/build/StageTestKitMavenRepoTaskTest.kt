@@ -133,4 +133,82 @@ class StageTestKitMavenRepoTaskTest {
             )
         }
     }
+
+    @Test
+    fun `stages imported BOMs with property substitution and parent POMs while skipping absent optional BOMs`() {
+        val files21 = tempDir.resolve("files-2.1")
+        val targetRepo = tempDir.resolve("target-repo")
+        val manifest = tempDir.resolve("manifest.txt")
+
+        val rootBomDir = files21.resolve("org.example.boot/boot-bom/4.1.1/h1")
+        Files.createDirectories(rootBomDir)
+        Files.writeString(
+            rootBomDir.resolve("boot-bom-4.1.1.pom"),
+            """
+            <project>
+              <groupId>org.example.boot</groupId>
+              <artifactId>boot-bom</artifactId>
+              <version>4.1.1</version>
+              <properties>
+                <spring-framework.version>7.0.9</spring-framework.version>
+                <absent-bom.version>1.2.3</absent-bom.version>
+              </properties>
+              <dependencyManagement>
+                <dependencies>
+                  <dependency>
+                    <groupId>org.example.spring</groupId>
+                    <artifactId>spring-bom</artifactId>
+                    <version>${'$'}{spring-framework.version}</version>
+                    <type>pom</type>
+                    <scope>import</scope>
+                  </dependency>
+                  <dependency>
+                    <groupId>org.example.optional</groupId>
+                    <artifactId>absent-bom</artifactId>
+                    <version>${'$'}{absent-bom.version}</version>
+                    <scope>import</scope>
+                  </dependency>
+                  <dependency>
+                    <groupId>org.example.runtime</groupId>
+                    <artifactId>not-imported</artifactId>
+                    <version>${'$'}{project.version}</version>
+                  </dependency>
+                </dependencies>
+              </dependencyManagement>
+            </project>
+            """.trimIndent(),
+        )
+
+        val importedBomDir = files21.resolve("org.example.spring/spring-bom/7.0.9/h2")
+        Files.createDirectories(importedBomDir)
+        Files.writeString(
+            importedBomDir.resolve("spring-bom-7.0.9.pom"),
+            """
+            <project>
+              <parent>
+                <groupId>org.example.spring</groupId>
+                <artifactId>spring-parent</artifactId>
+                <version>7.0.9</version>
+              </parent>
+            </project>
+            """.trimIndent(),
+        )
+
+        val parentPomDir = files21.resolve("org.example.spring/spring-parent/7.0.9/h3")
+        Files.createDirectories(parentPomDir)
+        Files.writeString(parentPomDir.resolve("spring-parent-7.0.9.pom"), "<project/>")
+
+        StageTestKitMavenRepoTask.stageRepository(
+            files21 = files21,
+            requestedCoordinates = setOf("org.example.boot:boot-bom:4.1.1"),
+            targetRoot = targetRepo,
+            manifest = manifest,
+        )
+
+        assertTrue(Files.isRegularFile(targetRepo.resolve("org/example/boot/boot-bom/4.1.1/boot-bom-4.1.1.pom")))
+        assertTrue(Files.isRegularFile(targetRepo.resolve("org/example/spring/spring-bom/7.0.9/spring-bom-7.0.9.pom")))
+        assertTrue(Files.isRegularFile(targetRepo.resolve("org/example/spring/spring-parent/7.0.9/spring-parent-7.0.9.pom")))
+        assertFalse(Files.exists(targetRepo.resolve("org/example/optional/absent-bom")))
+        assertFalse(Files.exists(targetRepo.resolve("org/example/runtime/not-imported")))
+    }
 }

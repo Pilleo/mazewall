@@ -1,5 +1,7 @@
+import io.mazewall.build.StageTestKitMavenRepoTask
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.attributes.Usage
 import org.gradle.api.tasks.testing.Test
 
 plugins {
@@ -23,11 +25,56 @@ val consumerVerification =
         runtimeClasspath += files(output, junitArtifacts)
     }
 
+val consumerOfflineSpring =
+    configurations.create("consumerOfflineSpring") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+    }
+
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 dependencies {
     add(consumerVerification.implementationConfigurationName, project(":test-support:shared"))
     add(consumerVerification.implementationConfigurationName, libs.findLibrary("kotlinxSerialization").get())
+    add(consumerOfflineSpring.name, platform(libs.findLibrary("spring-boot4-bom").get()))
+    add(consumerOfflineSpring.name, "org.springframework:spring-aop")
+    add(consumerOfflineSpring.name, "org.springframework:spring-jdbc")
 }
+
+val stageConsumerMavenRepo =
+    tasks.register<StageTestKitMavenRepoTask>("stageConsumerMavenRepo") {
+        val sourceConfigs =
+            listOf(
+                consumerOfflineSpring.name,
+                "kotlinBuildToolsApiClasspath",
+                "kotlinCompilerClasspath",
+                "kotlinCompilerPluginClasspathMain",
+                "testRuntimeClasspath",
+            ).mapNotNull { configurations.findByName(it) }
+        sourceConfigs.forEach { cfg ->
+            resolvedArtifacts.from(
+                cfg.incoming
+                    .artifactView {
+                        componentFilter { id -> id is ModuleComponentIdentifier }
+                    }.files,
+            )
+            coordinates.addAll(
+                cfg.incoming.resolutionResult.rootComponent.map { root ->
+                    StageTestKitMavenRepoTask.extractCoordinates(root)
+                },
+            )
+        }
+        coordinates.addAll(
+            listOf(
+                "org.gradle.toolchains.foojay-resolver-convention:org.gradle.toolchains.foojay-resolver-convention.gradle.plugin:1.0.0",
+                "org.gradle.toolchains:foojay-resolver:1.0.0",
+                "com.google.code.gson:gson:2.10.1",
+            ),
+        )
+        gradleUserHomeDir.set(gradle.gradleUserHomeDir)
+        outputRepoDir.set(layout.buildDirectory.dir("consumer-m2"))
+        manifestFile.set(layout.buildDirectory.file("consumer-m2-manifest.txt"))
+    }
 
 tasks.register<Test>("consumerHarnessTest") {
     group = "verification"
@@ -48,6 +95,13 @@ tasks.register<Test>("consumerCheck") {
     systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
     for (name in listOf("consumerRepository", "consumerVersion", "consumerKotlinVersion", "consumerJdk", "consumerEvidence", "consumerWriteLocks", "verificationLock", "includeProfilerApi")) {
         providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
+    }
+    val rootKotlinVersion = libs.findVersion("kotlin").get().requiredVersion
+    val requestedKotlinVersion = providers.gradleProperty("consumerKotlinVersion").orElse(rootKotlinVersion).get()
+    val offlineEnabled = providers.gradleProperty("consumerOffline").orElse("true").get().toBoolean()
+    if (offlineEnabled && requestedKotlinVersion == rootKotlinVersion) {
+        dependsOn(stageConsumerMavenRepo)
+        systemProperty("consumerOfflineRepo", layout.buildDirectory.dir("consumer-m2").get().asFile.absolutePath)
     }
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }

@@ -64,6 +64,12 @@ class PackagedConsumerMatrixHarnessTest {
         assertFalse(withoutProfiler.contains("-PincludeProfilerApi=true"))
         assertFalse(withoutProfiler.contains(":profiler-api:check"))
         assertFalse(withoutProfiler.contains(":java-api:verifyProfilerTestScope"))
+        assertFalse(arguments.contains("--offline"))
+        assertTrue(arguments.none { it.startsWith("-PconsumerOfflineRepo=") })
+
+        val offlineArguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, offlineRepo = directory)
+        assertTrue(offlineArguments.contains("--offline"))
+        assertTrue(offlineArguments.contains("-PconsumerOfflineRepo=$directory"))
     }
 
     @Test
