@@ -207,7 +207,7 @@ internal object WorkflowValidator {
         if (outputs?.containsKey("jar_sha256") != true) {
             violations.add("ci.yml: prepare-ci-tool must export outputs.jar_sha256")
         }
-        for (criticalJob in listOf("core-quality", "integrations-and-consumers", "baseline-kernel")) {
+        for (criticalJob in listOf("core-quality", "integrations-and-consumers")) {
             val job = asStringMap(ciJobs[criticalJob])
             if (job == null) {
                 violations.add("ci.yml: missing job '$criticalJob'")
@@ -215,7 +215,7 @@ internal object WorkflowValidator {
                 violations.add("ci.yml: '$criticalJob' must start at t=0 without needs dependencies")
             }
         }
-        for (consumerJob in listOf("native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
+        for (consumerJob in listOf("baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {
@@ -270,9 +270,50 @@ internal object WorkflowValidator {
         violations: MutableList<String>,
     ) {
         val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
+        if (asIntOrNull(asStringMap(baselineSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
+            violations.add("ci.yml: baseline-kernel Checkout Code must use fetch-depth: 0")
+        }
+        if (baselineSteps["Detect Baseline Kernel Targets"]?.get("id") != "targets") {
+            violations.add("ci.yml: baseline-kernel target detection step must have id 'targets'")
+        }
+        for (gatedName in listOf(
+            "Setup Podman Socket",
+            "Compute Container Gradle Cache Key",
+            "Restore Container Gradle Cache",
+            "Restore Cached Podman Image",
+            "Run Privileged Kernel Gate",
+        )) {
+            if (baselineSteps[gatedName]?.get("if") != "steps.targets.outputs.run == 'true'") {
+                violations.add("ci.yml: baseline-kernel step '$gatedName' must gate on steps.targets.outputs.run == 'true'")
+            }
+        }
+        if (baselineSteps["Load Cached Podman Image"]?.get("if") != "steps.targets.outputs.run == 'true' && steps.cache-podman.outputs.cache-hit == 'true'") {
+            violations.add("ci.yml: baseline-kernel Load Cached Podman Image must gate on steps.targets.outputs.run == 'true' && cache-hit == 'true'")
+        }
+        if (baselineSteps["Upload JUnit Results on Failure"]?.get("if") != "failure() && steps.targets.outputs.run == 'true'") {
+            violations.add("ci.yml: baseline-kernel Upload JUnit Results on Failure must gate on failure() && steps.targets.outputs.run == 'true'")
+        }
+        val restoreBaselineCache = asStringMap(baselineSteps["Restore Container Gradle Cache"]?.get("with"))
+        val saveBaselineCache = asStringMap(baselineSteps["Save Container Gradle Cache"]?.get("with"))
+        val restoreBaselineKey = restoreBaselineCache?.get("key") as? String ?: ""
+        val saveBaselineKey = saveBaselineCache?.get("key") as? String ?: ""
+        if (!restoreBaselineKey.startsWith("container-gradle-v2-") || restoreBaselineKey != saveBaselineKey) {
+            violations.add("ci.yml: baseline-kernel container cache restore/save keys must match container-gradle-v2-*")
+        }
+        if (restoreBaselineCache?.get("path") != "\${{ steps.container_cache_key.outputs.cache_home }}" ||
+            saveBaselineCache?.get("path") != "\${{ steps.container_cache_key.outputs.cache_home }}"
+        ) {
+            violations.add("ci.yml: baseline-kernel container cache path must point to steps.container_cache_key.outputs.cache_home")
+        }
         val baselineRun = baselineSteps["Run Privileged Kernel Gate"]?.get("run") as? String ?: ""
-        if ("--max-workers=3" !in baselineRun || " assemble " in " $baselineRun ") {
-            violations.add("ci.yml: baseline-kernel must pass --max-workers=3 without assemble")
+        if (
+            "set -euo pipefail" !in baselineRun ||
+            "--max-workers=3" !in baselineRun ||
+            " assemble " in " $baselineRun " ||
+            ":kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck" !in baselineRun ||
+            "VERIFY_BASELINE" !in baselineRun
+        ) {
+            violations.add("ci.yml: baseline-kernel gate must use set -euo pipefail, --max-workers=3 without assemble, task allowlist, and VERIFY_BASELINE check")
         }
 
         val nativeSteps = stepsByName(ciJobs["native-and-agentless"])

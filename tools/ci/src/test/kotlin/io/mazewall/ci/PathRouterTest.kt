@@ -238,4 +238,81 @@ class PathRouterTest {
         assertTrue(rootSrcMd.runConfined)
         assertEquals(PitModule.entries, rootSrcMd.mutationTasks)
     }
+
+    @Test
+    fun `baseline-kernel routes safe-skip, module-scoped closures, and fail-closed inputs`() {
+        val safeSkipDecision = PathRouter.classifyPaths(
+            listOf(
+                "docs/architecture/testing-strategy.md",
+                "enforcer/README.md",
+                "demos/cli-demo/src/main/kotlin/Main.kt",
+                "integrations/spring/mazewall-spring-boot/src/main/kotlin/AutoConfig.kt",
+                "detekt-rules/src/main/kotlin/Rule.kt",
+                "config/detekt/detekt.yml",
+                "tests/consumers/kotlin-api/src/main/kotlin/Consumer.kt",
+                "portals/codegen/src/main/kotlin/Gen.kt",
+                "profiler/hotspot-agentless/main.go",
+                "profiler/native/src/agent.cpp",
+            ),
+        )
+        assertEquals(emptyList<BaselineKernelTarget>(), safeSkipDecision.baselineKernelTasks)
+        assertFalse(safeSkipDecision.verifyBaselineResults)
+        assertEquals(
+            listOf("run" to "false", "tasks" to "", "verify_baseline" to "false"),
+            safeSkipDecision.githubOutputPairs(RoutingScope.BASELINE_KERNEL),
+        )
+
+        val profilerOnly = PathRouter.classifyPaths(listOf("profiler/src/main/kotlin/Profiler.kt"))
+        assertEquals(listOf(BaselineKernelTarget.PROFILER), profilerOnly.baselineKernelTasks)
+        assertFalse(profilerOnly.verifyBaselineResults)
+        assertEquals(
+            listOf("run" to "true", "tasks" to ":profiler:kernelCheck", "verify_baseline" to "false"),
+            profilerOnly.githubOutputPairs(RoutingScope.BASELINE_KERNEL),
+        )
+
+        val workloadAndContainers = PathRouter.classifyPaths(
+            listOf("profiler/native/tests/TierEAllTargetWorkload.java", "test-support/containers/Container.kt"),
+        )
+        assertEquals(listOf(BaselineKernelTarget.PROFILER), workloadAndContainers.baselineKernelTasks)
+        assertFalse(workloadAndContainers.verifyBaselineResults)
+
+        val portalsRuntime = PathRouter.classifyPaths(listOf("portals/runtime/src/main/kotlin/Broker.kt"))
+        assertEquals(listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME), portalsRuntime.baselineKernelTasks)
+        assertFalse(portalsRuntime.verifyBaselineResults)
+
+        val portalsWorker = PathRouter.classifyPaths(listOf("portals/worker/src/main/kotlin/Worker.kt"))
+        assertEquals(listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME), portalsWorker.baselineKernelTasks)
+        assertFalse(portalsWorker.verifyBaselineResults)
+
+        val combinedScoped = PathRouter.classifyPaths(
+            listOf("profiler/src/main/kotlin/Profiler.kt", "portals/build.gradle.kts"),
+        )
+        assertEquals(
+            listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME),
+            combinedScoped.baselineKernelTasks,
+        )
+        assertFalse(combinedScoped.verifyBaselineResults)
+
+        for (fullTrigger in listOf(
+            "enforcer/src/main/kotlin/Policy.kt",
+            "test-support/enforcer-fixtures/src/main/kotlin/Fix.kt",
+            "platform/src/main/kotlin/Native.kt",
+            "infra/dev/Containerfile",
+            "scripts/run_containerized_tests.sh",
+            "build-logic/src/main/kotlin/BuildPolicy.kt",
+            "gradle/libs.versions.toml",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/CiMain.kt",
+            "profiler/native/include/abi.h",
+            "unexpected-root.txt",
+            "../escape",
+        )) {
+            val d = PathRouter.classifyPaths(listOf(fullTrigger))
+            assertEquals(listOf(BaselineKernelTarget.FULL), d.baselineKernelTasks, "Expected :kernelCheck for $fullTrigger")
+            assertTrue(d.verifyBaselineResults, "Expected verify_baseline=true for $fullTrigger")
+        }
+
+        val failClosed = PathRouter.classify(PrDiffResult.FailClosed("non-PR"))
+        assertEquals(listOf(BaselineKernelTarget.FULL), failClosed.baselineKernelTasks)
+        assertTrue(failClosed.verifyBaselineResults)
+    }
 }

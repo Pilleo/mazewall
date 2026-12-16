@@ -59,7 +59,14 @@ class CiMainTest {
         val (confCode, _, _) = runCli(arrayOf("route", "--scope", "confined", "--repo-root", repo.root.toString()), env)
         assertEquals(0, confCode)
 
-        assertEquals("run=false\ntasks=\nnative=false\ngo=false\nrun=false\n", Files.readString(ghOut))
+        val (baseCode, baseOut, _) = runCli(arrayOf("route", "--scope", "baseline-kernel", "--repo-root", repo.root.toString()), env)
+        assertEquals(0, baseCode)
+        assertTrue("verify_baseline=false" in baseOut)
+
+        assertEquals(
+            "run=false\ntasks=\nnative=false\ngo=false\nrun=false\nrun=false\ntasks=\nverify_baseline=false\n",
+            Files.readString(ghOut),
+        )
 
         // Unwritable GITHUB_OUTPUT (a directory) returns exit 1.
         val dirOut = Files.createDirectory(tempDir.resolve("dir_out"))

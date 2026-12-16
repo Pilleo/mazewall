@@ -117,7 +117,7 @@ internal object CiMain {
                     }
                     scope = RoutingScope.fromCliValue(value)
                     if (scope == null) {
-                        err.println("Invalid --scope value: $value (expected native-go, mutation, or confined)")
+                        err.println("Invalid --scope value: $value (expected native-go, mutation, confined, or baseline-kernel)")
                         return null
                     }
                 }
@@ -137,7 +137,7 @@ internal object CiMain {
             index++
         }
         if (scope == null) {
-            err.println("route requires --scope <native-go|mutation|confined>")
+            err.println("route requires --scope <native-go|mutation|confined|baseline-kernel>")
             return null
         }
         return CiCommand.Route(scope, repoRoot)
@@ -175,7 +175,7 @@ internal object CiMain {
     }
 
     private fun printUsage(writer: PrintWriter) {
-        writer.println("Usage: mazewall-ci <route --scope native-go|mutation|confined | security-check> [--repo-root <dir>]")
+        writer.println("Usage: mazewall-ci <route --scope native-go|mutation|confined|baseline-kernel | security-check> [--repo-root <dir>]")
     }
 }
 
