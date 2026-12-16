@@ -6,7 +6,7 @@ inputs:
         description: Subcommand to execute (route or security-check)
         required: true
     scope:
-        description: Routing scope when command is route (native-go, mutation, confined, or baseline-kernel)
+        description: Routing scope when command is route (native-go, mutation, confined, baseline-kernel, or integrations)
         required: false
         default: ""
     expected-sha256:
@@ -29,6 +29,21 @@ outputs:
     go:
         description: Whether HotSpot agentless Go checks should run
         value: ${{ steps.exec.outputs.go }}
+    build_logic:
+        description: Whether build-logic checks should run
+        value: ${{ steps.exec.outputs.build_logic }}
+    tools_ci:
+        description: Whether tools/ci checks should run
+        value: ${{ steps.exec.outputs.tools_ci }}
+    spring_demos:
+        description: Whether Spring integration and demo checks should run
+        value: ${{ steps.exec.outputs.spring_demos }}
+    consumers:
+        description: Whether packaged consumer checks should run
+        value: ${{ steps.exec.outputs.consumers }}
+    any:
+        description: Whether any integrations-and-consumers sub-check should run
+        value: ${{ steps.exec.outputs.any }}
 
 runs:
     using: composite

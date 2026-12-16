@@ -163,4 +163,42 @@ class WorkflowValidatorTest {
             assertEquals(1, violations.size, "Expected violation when missing $missing")
         }
     }
+
+    @Test
+    fun `run-ci-tool action must expose every PathRouter output and every output referenced by ci jobs`() {
+        val fakeCiJobs =
+            mapOf(
+                "integrations-and-consumers" to
+                    mapOf(
+                        "steps" to
+                            listOf(
+                                mapOf("id" to "changes", "uses" to "./.github/actions/run-ci-tool"),
+                                mapOf("name" to "Gated", "if" to "steps.changes.outputs.any == 'true'"),
+                            ),
+                    ),
+            )
+        val validOutputs =
+            listOf(
+                "native",
+                "go",
+                "run",
+                "tasks",
+                "verify_baseline",
+                "build_logic",
+                "tools_ci",
+                "spring_demos",
+                "consumers",
+                "any",
+            ).associateWith { key -> mapOf("value" to "\${{ steps.exec.outputs.$key }}") }
+
+        val validViolations = mutableListOf<String>()
+        WorkflowValidator.validateRunCiToolActionOutputs(fakeCiJobs, mapOf("outputs" to validOutputs), validViolations)
+        assertEquals(emptyList<String>(), validViolations)
+
+        val droppedAny = validOutputs - "any"
+        val missingAnyViolations = mutableListOf<String>()
+        WorkflowValidator.validateRunCiToolActionOutputs(fakeCiJobs, mapOf("outputs" to droppedAny), missingAnyViolations)
+        assertTrue(missingAnyViolations.any { "steps.exec.outputs.any" in it })
+        assertTrue(missingAnyViolations.any { "steps.changes.outputs.any" in it })
+    }
 }

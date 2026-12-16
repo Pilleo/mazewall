@@ -13,6 +13,7 @@ internal object WorkflowValidator {
     private val PINNED_DOCKER_RE = Regex("""docker://[^\s@]+@sha256:[0-9a-f]{64}""")
     private val SECRETS_EXPR_RE = Regex("""\$\{\{\s*secrets\.""")
     private val GATE_LANE_ENUM_RE = Regex("""[A-Z0-9_]+\s*=\s*"([a-z0-9-]+)"""")
+    private val STEP_OUTPUT_REF_RE = Regex("""steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)""")
     private val DEPENDABOT_EXPECTED_IGNORES = setOf(
         "org.apache.logging.log4j:*",
         "com.thoughtworks.xstream:*",
@@ -129,6 +130,10 @@ internal object WorkflowValidator {
             repoRoot.resolve(".github/actions/setup-jdk-gradle/action.yml"),
             ".github/actions/setup-jdk-gradle/action.yml",
         ).getOrElse { return listOf(it.message ?: "missing setup-jdk-gradle action.yml") }
+        val runCiToolDoc = loadSingleYamlMapping(
+            repoRoot.resolve(".github/actions/run-ci-tool/action.yml"),
+            ".github/actions/run-ci-tool/action.yml",
+        ).getOrElse { return listOf(it.message ?: "missing run-ci-tool action.yml") }
 
         val ciJobs = asStringMap(ciDoc["jobs"]) ?: return listOf(".github/workflows/ci.yml: missing jobs mapping")
         val requiredLanes = readRequiredGateLanes(repoRoot, violations)
@@ -142,6 +147,7 @@ internal object WorkflowValidator {
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
+        validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
 
         return violations
     }
@@ -613,6 +619,73 @@ internal object WorkflowValidator {
                 ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-excludes must exclude caches/mazewall-test-kit",
             )
         }
+    }
+
+    internal fun validateRunCiToolActionOutputs(
+        ciJobs: Map<String, Any?>,
+        runCiToolDoc: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val declaredOutputs = asStringMap(runCiToolDoc["outputs"]) ?: emptyMap()
+        val dummyDecision =
+            RoutingDecision(
+                runNative = true,
+                runGo = true,
+                runConfined = true,
+                mutationTasks = emptyList(),
+                baselineKernelTasks = emptyList(),
+                verifyBaselineResults = false,
+                reason = "validator",
+            )
+        val emittedKeys =
+            RoutingScope.entries
+                .flatMap { scope -> dummyDecision.githubOutputPairs(scope).map { it.first } }
+                .distinct()
+        for (key in emittedKeys) {
+            val expectedExpr = "\${{ steps.exec.outputs.$key }}"
+            val exposed = declaredOutputs.values.any { asStringMap(it)?.get("value") == expectedExpr }
+            if (!exposed) {
+                violations.add(
+                    ".github/actions/run-ci-tool/action.yml: missing output forwarding '$expectedExpr'",
+                )
+            }
+        }
+        for ((jobId, rawJob) in ciJobs) {
+            val steps = asListOfMaps(asStringMap(rawJob)?.get("steps"))
+            val ciToolStepIds =
+                steps
+                    .filter { (it["uses"] as? String)?.trim() == "./.github/actions/run-ci-tool" }
+                    .mapNotNull { it["id"] as? String }
+                    .toSet()
+            if (ciToolStepIds.isEmpty()) continue
+            val referenced = collectStepOutputRefs(steps)
+            for ((stepId, outputKey) in referenced) {
+                if (stepId in ciToolStepIds && outputKey !in declaredOutputs) {
+                    violations.add(
+                        "ci.yml: job '$jobId' references steps.$stepId.outputs.$outputKey which is undeclared in .github/actions/run-ci-tool/action.yml",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun collectStepOutputRefs(steps: List<Map<String, Any?>>): Set<Pair<String, String>> {
+        val refs = linkedSetOf<Pair<String, String>>()
+
+        fun scanValue(value: Any?) {
+            when (value) {
+                is String -> STEP_OUTPUT_REF_RE.findAll(value).forEach { m -> refs += m.groupValues[1] to m.groupValues[2] }
+                is Map<*, *> -> value.values.forEach(::scanValue)
+                is List<*> -> value.forEach(::scanValue)
+            }
+        }
+        for (step in steps) {
+            scanValue(step["if"])
+            scanValue(step["run"])
+            scanValue(step["env"])
+            scanValue(step["with"])
+        }
+        return refs
     }
 
     internal fun validateCacheSaveAndCleanup(
