@@ -454,7 +454,7 @@ internal object SupervisorSeccompNotifInstaller {
                     native.raw.syscall(
                         arch.seccompSyscallNumber.toLong(),
                         NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                        NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER.toLong()),
+                        NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
                         NativeArg.MemoryArg(prog),
                     )
                 }

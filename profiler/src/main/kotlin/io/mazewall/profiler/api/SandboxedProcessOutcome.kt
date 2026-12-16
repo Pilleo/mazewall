@@ -50,7 +50,7 @@ public class SandboxedProcessOutcome internal constructor(
 
     override fun toString(): String =
         "SandboxedProcessOutcome(" +
-            "exitCode=$exitCode, " +
+            "exitCode=${exitCode ?: "none"}, " +
             "timedOut=$timedOut, " +
             "stdout=${stdoutStorage.size} bytes, " +
             "stderr=${stderrStorage.size} bytes, " +

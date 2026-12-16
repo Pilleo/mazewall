@@ -195,7 +195,11 @@ public class PolicyDefinition<out S : PolicyScope>(
             return combined
         }
 
-        internal fun <S : PolicyScope> combineAll(policies: List<PolicyDefinition<S>>): PolicyDefinition<S> {
+        internal fun combineAsThreadLocal(vararg policies: PolicyDefinition<*>): PolicyDefinition<PolicyScope.ThreadLocalOnly> = combineDefinitions(policies.asList())
+
+        internal fun <S : PolicyScope> combineAll(policies: List<PolicyDefinition<S>>): PolicyDefinition<S> = combineDefinitions(policies)
+
+        private fun <S : PolicyScope> combineDefinitions(policies: List<PolicyDefinition<*>>): PolicyDefinition<S> {
             require(policies.isNotEmpty()) { "At least one policy is required" }
 
             val combinedDefaultAction =

@@ -5,6 +5,7 @@ package io.mazewall.portal.codegen
 import com.squareup.kotlinpoet.AnnotationSpec
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.CodeBlock
+import com.squareup.kotlinpoet.DelicateKotlinPoetApi
 import com.squareup.kotlinpoet.FileSpec
 import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier
@@ -39,6 +40,7 @@ internal data class PortalGeneratedSources(
     val workerDispatcher: FileSpec,
 )
 
+@OptIn(DelicateKotlinPoetApi::class)
 public object PortalStubGenerator {
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
@@ -445,14 +447,12 @@ public object PortalStubGenerator {
                 typeName(argument, kotlinArguments?.getOrNull(index), bindings)
             }
         return when (type.rawType) {
-            java.util.List::class.java -> {
-                val collectionType =
-                    if (isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableList")) MUTABLE_LIST else LIST
+            List::class.java -> {
+                val collectionType = if (isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableList")) MUTABLE_LIST else LIST
                 collectionType.parameterizedBy(renderedArguments)
             }
-            java.util.Map::class.java -> {
-                val mapType =
-                    if (isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableMap")) MUTABLE_MAP else MAP
+            Map::class.java -> {
+                val mapType = if (isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableMap")) MUTABLE_MAP else MAP
                 mapType.parameterizedBy(renderedArguments)
             }
             else -> (typeName(type.rawType) as ClassName).parameterizedBy(renderedArguments)
@@ -519,14 +519,14 @@ public object PortalStubGenerator {
     private fun scalarTypeName(type: Type): TypeName =
         when (type) {
             Void.TYPE, Void::class.java -> UNIT
-            java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> Boolean::class.asTypeName()
-            java.lang.Byte.TYPE, java.lang.Byte::class.java -> Byte::class.asTypeName()
-            java.lang.Short.TYPE, java.lang.Short::class.java -> Short::class.asTypeName()
-            java.lang.Integer.TYPE, java.lang.Integer::class.java -> Int::class.asTypeName()
-            java.lang.Long.TYPE, java.lang.Long::class.java -> Long::class.asTypeName()
-            java.lang.Float.TYPE, java.lang.Float::class.java -> Float::class.asTypeName()
-            java.lang.Double.TYPE, java.lang.Double::class.java -> Double::class.asTypeName()
-            Character.TYPE, Character::class.java -> Char::class.asTypeName()
+            Boolean::class.javaPrimitiveType, Boolean::class.javaObjectType -> Boolean::class.asTypeName()
+            Byte::class.javaPrimitiveType, Byte::class.javaObjectType -> Byte::class.asTypeName()
+            Short::class.javaPrimitiveType, Short::class.javaObjectType -> Short::class.asTypeName()
+            Int::class.javaPrimitiveType, Int::class.javaObjectType -> Int::class.asTypeName()
+            Long::class.javaPrimitiveType, Long::class.javaObjectType -> Long::class.asTypeName()
+            Float::class.javaPrimitiveType, Float::class.javaObjectType -> Float::class.asTypeName()
+            Double::class.javaPrimitiveType, Double::class.javaObjectType -> Double::class.asTypeName()
+            Char::class.javaPrimitiveType, Char::class.javaObjectType -> Char::class.asTypeName()
             String::class.java -> String::class.asTypeName()
             ByteArray::class.java -> ByteArray::class.asTypeName()
             is Class<*> -> type.asTypeName()

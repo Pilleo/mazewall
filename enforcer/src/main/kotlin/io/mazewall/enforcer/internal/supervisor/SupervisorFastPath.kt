@@ -58,7 +58,7 @@ internal object SupervisorFastPath {
         } catch (expectedResolutionFailure: Exception) {
             logger.severe {
                 "Critical error during baseDir or /proc resolution for pid=$pid dirfd=${dirfd.value} " +
-                    "path=$pathStr: ${expectedResolutionFailure.message}"
+                    "path=$pathStr: ${expectedResolutionFailure.message ?: expectedResolutionFailure.javaClass.simpleName}"
             }
             throw expectedResolutionFailure
         }

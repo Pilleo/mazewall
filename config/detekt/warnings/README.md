@@ -42,3 +42,11 @@ During Phase 2B monotonic hardening:
 - Enabled strict bidirectional ratcheting (`removed > 0` fails until locked in with
   `./gradlew shrinkDetektWarningInventories`) and extended inventories from 6 `detektMain` reports
   to all 15 targets (`316` normalized warnings across production, secondary, and core test suites).
+
+During Phase 2C production cleanliness hardening:
+- Resolved all remaining `main` Kotlin compiler warnings and enabled `allWarningsAsErrors` on `compileKotlin`.
+- Promoted `NullableToStringCall` to `severity: error` across main sources.
+- Eliminated all three extreme `CognitiveComplexMethod > 30` production hotspots
+  (`SyscallPathResolver.normalizePath` 87, `SeccompDaemonEngine.processConnectionStep` 44, and
+  `ProfilerSessionHandler.beginNotification` 40) plus `MaxFileLength` on `ContainedExecutors.kt` and
+  `SeccompDaemonEngine.kt`, shrinking the monitored inventories from `316` to `307` total warnings.

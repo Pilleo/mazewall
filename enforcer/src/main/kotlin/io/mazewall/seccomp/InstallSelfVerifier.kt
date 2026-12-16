@@ -151,7 +151,7 @@ internal object InstallSelfVerifier {
                 io.mazewall.enforcer.diagnostics.MazewallEvents.emit(
                     io.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult(
                         passed = false,
-                        detail = "nr=$nr expected=$expectedErrno actual=$actualErrno",
+                        detail = "nr=$nr expected=$expectedErrno actual=${actualErrno ?: "none"}",
                     ),
                 )
                 throw SelfVerificationException(

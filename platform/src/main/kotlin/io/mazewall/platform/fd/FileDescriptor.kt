@@ -288,13 +288,15 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * (the arena) close on terminal paths; their failure cannot replace the close failure.
      * See docs/architecture/enforcer-landlock-workers.md#fd-token-ownership.
      */
-    internal fun closeResource(
+    internal fun closeOwnedResource(
+        owner: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
         native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
         onTerminalFailure: (Throwable) -> Unit = {},
     ) {
+        check(owner === this) { "Owner token mismatch during close" }
         synchronized(lifecycle) {
             if (value < 0 || isClosedType() || !isLiveForIo()) return
-            val closeFailure = dispatchClose(native)
+            val closeFailure = dispatchClose(owner, native)
             markClosed()
             closeArena(closeFailure)?.let {
                 onTerminalFailure(it)
@@ -314,9 +316,12 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * SUPPRESSION-RATIONALE: Preserve any failure while classifying the original generation.
      */
     @Suppress("TooGenericExceptionCaught")
-    private fun dispatchClose(native: io.mazewall.platform.engine.NativeFileSystem): Throwable? {
+    private fun dispatchClose(
+        owner: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+        native: io.mazewall.platform.engine.NativeFileSystem,
+    ): Throwable? {
         val outcome = try {
-            when (val result = native.close(this as FileDescriptor<*, FdState.Open, FdOwnership.Owned>)) {
+            when (val result = native.close(owner)) {
                 is LinuxNative.SyscallResult.Success -> CloseOutcome.Completed
                 is LinuxNative.SyscallResult.Error -> CloseOutcome.Retired(NativeCloseFailure("close(fd=$value) failed: $result"))
             }
@@ -365,9 +370,9 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
          */
 
         public val INVALID: FileDescriptor<Nothing, FdState.Closed, FdOwnership.Unowned> =
-            FileDescriptor<FileDescriptorRole.Generic, FdState.Closed, FdOwnership.Unowned>(
+            FileDescriptor(
                 FdLifecycle(-1, null, generation = 0L, role = FileDescriptorRole.Generic, ownership = FdOwnership.Unowned, closed = true),
-            ) as FileDescriptor<Nothing, FdState.Closed, FdOwnership.Unowned>
+            )
 
         /**
          * Sentinel for openat(2) [NativeConstants.AT_FDCWD]. Not a live kernel fd.
@@ -416,12 +421,12 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             if (value >= 0 && FdEpoch.isRetired(value)) {
                 // Retired FD: mint a non-live token (generation 0, closed)
                 // This prevents leftover Open tokens from operating on reused integers
-                return FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Unowned>(
+                return FileDescriptor(
                     FdLifecycle(value, arena, 0L, FileDescriptorRole.Generic, ownership = FdOwnership.Unowned, closed = true),
-                ) as FileDescriptor<R, FdState.Open, FdOwnership.Unowned>
+                )
             }
             // Non-retired or negative: delegate to open which will claim a new generation
-            return open<FileDescriptorRole.Generic, FdOwnership.Unowned>(value, arena, FileDescriptorRole.Generic, FdOwnership.Unowned) as FileDescriptor<R, FdState.Open, FdOwnership.Unowned>
+            return open(value, arena, FileDescriptorRole.Generic, FdOwnership.Unowned)
         }
 
         /**
@@ -584,6 +589,13 @@ internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unh
     // Compatibility helper only. Actual acquisition receipts are minted by native fcntl.
 
     return this
+}
+
+internal fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
+    native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
+    onTerminalFailure: (Throwable) -> Unit = {},
+) {
+    closeOwnedResource(this, native, onTerminalFailure)
 }
 
 /**

@@ -195,14 +195,14 @@ public operator fun Policy<PolicyScope.ProcessWideSafe, Uncompiled>.plus(other: 
     Policy.restrictFurtherWith(this, other)
 
 /** Restrictive composition; same as [Policy.restrictFurtherWith]. */
-public fun <S : PolicyScope> Policy<S, Uncompiled>.restrictFurtherWith(other: Policy<out S, Uncompiled>): Policy<S, Uncompiled> = Policy.restrictFurtherWith(this, other)
+public fun <S : PolicyScope> Policy<S, Uncompiled>.restrictFurtherWith(other: Policy<S, Uncompiled>): Policy<S, Uncompiled> = Policy.restrictFurtherWith(this, other)
 
 /**
  * Composes a policy with a thread-local policy.
  */
 @JvmName("plusThreadLocal")
 public operator fun <S : PolicyScope> Policy<S, Uncompiled>.plus(other: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
-    return Policy.combine(this, other) as Policy<PolicyScope.ThreadLocalOnly, Uncompiled>
+    return Policy(PolicyDefinition.combineAsThreadLocal(this.definition, other.definition))
 }
 
 /**

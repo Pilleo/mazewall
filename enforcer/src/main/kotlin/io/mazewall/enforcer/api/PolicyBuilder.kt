@@ -68,7 +68,9 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
         return this
     }
 
-    public fun base(policy: PolicyDefinition<out S>): PolicyBuilder<S> {
+    public fun base(policy: PolicyDefinition<S>): PolicyBuilder<S> = copyBaseFrom(policy)
+
+    internal fun copyBaseFrom(policy: PolicyDefinition<*>): PolicyBuilder<S> {
         this.defaultAction = policy.defaultAction
         this.syscallActions.putAll(policy.syscallActions)
         if (policy.allowMmapExec) allowMmapExec = true
@@ -247,3 +249,5 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
         fun process(): PolicyBuilder<PolicyScope.ProcessWideSafe> = PolicyBuilder<PolicyScope.ProcessWideSafe>().also { it.claimsProcessScope = true }
     }
 }
+
+internal fun PolicyBuilder<PolicyScope.ThreadLocalOnly>.baseAny(policy: PolicyDefinition<*>): PolicyBuilder<PolicyScope.ThreadLocalOnly> = copyBaseFrom(policy)

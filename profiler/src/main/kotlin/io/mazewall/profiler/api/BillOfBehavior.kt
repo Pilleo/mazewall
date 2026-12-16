@@ -112,7 +112,7 @@ public class BillOfBehavior(
         val evidence = coverage ?: ProfilingCoverage.absent()
         requirePolicyCoverage(evidence, allowIncomplete)
 
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(base as Policy<PolicyScope.ThreadLocalOnly, *>)
+        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(base)
         if (base.defaultAction == io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW) {
             val toUnblock = syscalls.filter { !base.isSyscallAllowed(it) }
             builder.unblock(*toUnblock.toTypedArray())

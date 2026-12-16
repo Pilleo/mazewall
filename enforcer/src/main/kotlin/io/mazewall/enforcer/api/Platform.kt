@@ -178,7 +178,7 @@ public object Platform {
             Arch.current()
             true
         } catch (e: UnsupportedOperationException) {
-            logger.warning("Architecture not supported: ${e.message}")
+            logger.warning("Architecture not supported: ${e.message ?: e.javaClass.simpleName}")
             false
         }
 
@@ -195,7 +195,7 @@ public object Platform {
             try {
                 return FallbackBehavior.valueOf(prop.uppercase())
             } catch (e: IllegalArgumentException) {
-                logger.warning("Invalid fallback behavior '$prop' (${e.message}), defaulting to FAIL")
+                logger.warning("Invalid fallback behavior '$prop' (${e.message ?: e.javaClass.simpleName}), defaulting to FAIL")
             }
         }
         return FallbackBehavior.FAIL

@@ -37,7 +37,7 @@ internal object SupervisorValidationDecoder {
             }
             SupervisorValidationDecodeResult.Arguments(values)
         } catch (failure: IOException) {
-            SupervisorValidationDecodeResult.ProtocolViolation("truncated validation arguments: ${failure.message}")
+            SupervisorValidationDecodeResult.ProtocolViolation("truncated validation arguments: ${failure.message ?: failure.javaClass.simpleName}")
         } catch (failure: IllegalArgumentException) {
             SupervisorValidationDecodeResult.ProtocolViolation(failure.message ?: "invalid validation argument")
         }

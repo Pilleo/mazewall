@@ -64,7 +64,7 @@ internal class TraceeAuthorityNotificationWork(
             is Phase.AwaitingResult -> pollResult(current)
             is Phase.PreparingExec -> current.work.poll()
             is Phase.ReplyOffered, Phase.Closed ->
-                error("TraceeAuthorityNotificationWork polled in ${current::class.simpleName} phase")
+                error("TraceeAuthorityNotificationWork polled in ${current::class.simpleName ?: "unknown"} phase")
         }
 
     context(arena: NativeArena)

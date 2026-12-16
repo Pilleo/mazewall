@@ -3,6 +3,7 @@
 package io.mazewall.portal.codegen
 
 import com.squareup.kotlinpoet.ClassName
+import com.squareup.kotlinpoet.DelicateKotlinPoetApi
 import com.squareup.kotlinpoet.asClassName
 import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
@@ -14,6 +15,7 @@ import kotlin.reflect.KParameter
 import kotlin.reflect.KType
 import kotlin.reflect.jvm.kotlinFunction
 
+@OptIn(DelicateKotlinPoetApi::class)
 internal object BoundaryTypes {
     const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
     private const val MAX_SCHEMA_DEPTH = 32
@@ -282,11 +284,11 @@ internal object BoundaryTypes {
         )
         val arguments = type.actualTypeArguments
         return when (raw) {
-            java.util.List::class.java -> {
+            List::class.java -> {
                 require(arguments.size == 1) { "portal boundary ${context.path}: list $type must have exactly one element type" }
                 Kind.ListT(kindOfValue(arguments.single(), context.element(), stack))
             }
-            java.util.Map::class.java -> {
+            Map::class.java -> {
                 require(arguments.size == 2) { "portal boundary ${context.path}: map $type must have key and value types" }
                 val key = scalarValueKinds[arguments[0]]
                 require(key != null && key != Kind.BytesT) {
@@ -478,9 +480,7 @@ internal object BoundaryTypes {
 
     private fun isBooleanType(type: Type): Boolean =
         type == Boolean::class.javaPrimitiveType ||
-            type == Boolean::class.javaObjectType ||
-            type == java.lang.Boolean.TYPE ||
-            type == java.lang.Boolean::class.java
+            type == Boolean::class.javaObjectType
 
     private fun candidateMethodNames(
         component: String,

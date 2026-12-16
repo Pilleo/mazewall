@@ -36,7 +36,7 @@ public fun verifyGeneratedWorkerConfiguration(
 private fun failConfiguration(
     manifest: PortalServiceManifest,
     failure: Throwable,
-): Nothing = throw IllegalArgumentException("portal service ${manifest.serviceId.value} worker configuration: ${failure.message}", failure)
+): Nothing = throw IllegalArgumentException("portal service ${manifest.serviceId.value} worker configuration: ${failure.message ?: failure.javaClass.simpleName}", failure)
 
 internal fun generatedManifestEntries(
     loader: ClassLoader,

@@ -157,7 +157,7 @@ internal fun main() {
                 }
                 runCatching { daemon.shutdown() }.fold(
                     onSuccess = {},
-                    onFailure = { System.err.println("[tier-e] shutdown hook failed: ${it.message}") },
+                    onFailure = { System.err.println("[tier-e] shutdown hook failed: ${it.message ?: it.javaClass.simpleName}") },
                 )
                 try {
                     Files.deleteIfExists(Path.of(socketPath))
@@ -342,7 +342,7 @@ internal class TierEDaemonService(
         } ?: lastTerminalResult?.let { result ->
             "engine=idle terminal_transport_complete=${result.profile.integrity.verdictDimensions.transportComplete}"
         } ?: "engine=idle"
-        val finalization = lastFinalizationFailure?.let { " terminal_reason=FINALIZATION_FAILED failure=${it.message}" }.orEmpty()
+        val finalization = lastFinalizationFailure?.let { " terminal_reason=FINALIZATION_FAILED failure=${it.message ?: it.javaClass.simpleName}" }.orEmpty()
         return ControlReply.ok(statusText + finalization).render().trimEnd()
     }
 
@@ -697,13 +697,13 @@ internal class TierEDaemonService(
         if (active != null) active.outcome = FinalizationOutcome.Failed(failure)
         lastFinalizationFailure = failure
         if (cause is InterruptedException) Thread.currentThread().interrupt()
-        System.err.println("tier-e-finalization-failure: ${cause.javaClass.simpleName}: ${cause.message}")
+        System.err.println("tier-e-finalization-failure: ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}")
         return failure
     }
 
     private fun finalizationError(failure: Throwable): String {
         if (failure is Error) throw failure
-        return ControlReply.err("FINALIZATION_FAILED: ${failure.message}").render().trimEnd()
+        return ControlReply.err("FINALIZATION_FAILED: ${failure.message ?: failure.javaClass.simpleName}").render().trimEnd()
     }
 
     private fun readTerminalContents(
@@ -867,4 +867,4 @@ private fun runningAsRoot(): Boolean =
 
 private class TierEMarkerVersionMismatch(
     cause: IllegalArgumentException,
-) : IllegalArgumentException("selected marker v2 proof was not admitted: ${cause.message}", cause)
+) : IllegalArgumentException("selected marker v2 proof was not admitted: ${cause.message ?: cause.javaClass.simpleName}", cause)

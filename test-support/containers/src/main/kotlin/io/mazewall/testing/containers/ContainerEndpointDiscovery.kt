@@ -227,7 +227,7 @@ private class ContainerCommandOwner {
             launchFailure.javaClass == java.io.IOException::class.java &&
             launchFailure.message.orEmpty().matches(Regex("(?:error=2,.*|Exec failed, error: 2 \\(.*)"))
         ) {
-            return ContainerCommandResult(-1, startFailure?.message.orEmpty())
+            return ContainerCommandResult(-1, startFailure.message.orEmpty())
         }
         val process = started.getOrThrow()
         if (!waitFor(timeout)) return ContainerCommandResult(-1, "container endpoint probe timed out")

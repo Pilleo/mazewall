@@ -101,8 +101,9 @@ internal object AgentDefinitionFile {
         val publication = requireNotNull(contents.publication) {
             "session-bound publication is required for live session admission"
         }
-        require(publication.sessionEpoch == expectedSessionEpoch) {
-            "snapshot belongs to session ${publication.sessionEpoch}, expected $expectedSessionEpoch"
+        val observedSessionEpoch = publication.sessionEpoch
+        require(observedSessionEpoch == expectedSessionEpoch) {
+            "snapshot belongs to session ${observedSessionEpoch ?: "none"}, expected $expectedSessionEpoch"
         }
         return contents
     }

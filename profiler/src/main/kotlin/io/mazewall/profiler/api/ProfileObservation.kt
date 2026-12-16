@@ -144,7 +144,7 @@ public sealed interface ProfileObservation {
         }
 
         override fun toString(): String =
-            "Syscall(correlation=$correlation, source=$source, name=$name, args=$args, paths=$paths, openFlags=$openFlags, contextId=$contextId, openFlagsEvidence=$openFlagsEvidence, pathResolution=$pathResolution)"
+            "Syscall(correlation=$correlation, source=$source, name=$name, args=$args, paths=$paths, openFlags=${openFlags ?: "none"}, contextId=${contextId ?: "none"}, openFlagsEvidence=${openFlagsEvidence ?: "none"}, pathResolution=$pathResolution)"
     }
 
     public class IoUring(

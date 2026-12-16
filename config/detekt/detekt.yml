@@ -529,7 +529,8 @@ potential-bugs:
     NullCheckOnMutableProperty:
         active: true
     NullableToStringCall:
-        active: false
+        active: true
+        severity: error
     PropertyUsedBeforeDeclaration:
         active: false
     UnconditionalJumpStatementInLoop:

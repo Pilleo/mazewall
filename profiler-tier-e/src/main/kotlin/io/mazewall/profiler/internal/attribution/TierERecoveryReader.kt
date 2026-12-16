@@ -68,7 +68,7 @@ internal class TierERecoveryReader(
             if (!stopped) failed = true
             Thread.currentThread().interrupt()
         } catch (cause: Exception) {
-            System.err.println("tier-e-recovery-reader-failure: ${cause.javaClass.simpleName}: ${cause.message}")
+            System.err.println("tier-e-recovery-reader-failure: ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}")
             failed = true
         }
     }

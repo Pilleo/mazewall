@@ -220,8 +220,17 @@ internal inline fun <T> LinuxNative.SyscallResult<T, *>.onSuccess(action: (T) ->
     contract {
         callsInPlace(action, InvocationKind.AT_MOST_ONCE)
     }
-    if (this is LinuxNative.SyscallResult.Success) action(value)
-    return this as LinuxNative.SyscallResult<T, LinuxNative.SyscallHandledState.Handled>
+    return when (this) {
+        is LinuxNative.SyscallResult.Success -> {
+            action(value)
+            LinuxNative.SyscallResult.Success(
+                value = value,
+                descriptorReceipts = descriptorReceipts,
+                nextDescriptorReceipt = nextDescriptorReceipt,
+            )
+        }
+        is LinuxNative.SyscallResult.Error -> LinuxNative.SyscallResult.Error(errno, rawValue)
+    }
 }
 
 /**
@@ -235,8 +244,17 @@ internal inline fun <T> LinuxNative.SyscallResult<T, *>.onFailure(
     contract {
         callsInPlace(action, InvocationKind.AT_MOST_ONCE)
     }
-    if (this is LinuxNative.SyscallResult.Error) action(errno, rawValue)
-    return this as LinuxNative.SyscallResult<T, LinuxNative.SyscallHandledState.Handled>
+    return when (this) {
+        is LinuxNative.SyscallResult.Success -> LinuxNative.SyscallResult.Success(
+            value = value,
+            descriptorReceipts = descriptorReceipts,
+            nextDescriptorReceipt = nextDescriptorReceipt,
+        )
+        is LinuxNative.SyscallResult.Error -> {
+            action(errno, rawValue)
+            LinuxNative.SyscallResult.Error(errno, rawValue)
+        }
+    }
 }
 
 /**

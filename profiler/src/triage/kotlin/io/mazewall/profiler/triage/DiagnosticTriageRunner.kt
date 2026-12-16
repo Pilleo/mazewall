@@ -143,7 +143,7 @@ internal object DiagnosticTriageRunner {
         for (file in files) {
             sb.append("=== Error Report File: ${file.path} ===\n")
             sb.append(
-                captureOptional(onFailure = { "Failed to read ${file.path}: ${it.message}\n" }) {
+                captureOptional(onFailure = { "Failed to read ${file.path}: ${it.message ?: it.javaClass.simpleName}\n" }) {
                     val text = file.readText()
                     if (text.length <= MAX_HS_ERR_CHARS) {
                         text
@@ -165,7 +165,7 @@ internal object DiagnosticTriageRunner {
         if (yamaFile.exists()) {
             sb
                 .append("Yama ptrace_scope: ")
-                .append(captureOptional(onFailure = { "read failed (${it.message})" }) { yamaFile.readText().trim() })
+                .append(captureOptional(onFailure = { "read failed (${it.message ?: it.javaClass.simpleName})" }) { yamaFile.readText().trim() })
                 .append("\n")
         } else {
             sb.append("Yama ptrace_scope: not present\n")
@@ -176,7 +176,7 @@ internal object DiagnosticTriageRunner {
         if (lsmFile.exists()) {
             sb
                 .append("Active LSMs: ")
-                .append(captureOptional(onFailure = { "read failed (${it.message})" }) { lsmFile.readText().trim() })
+                .append(captureOptional(onFailure = { "read failed (${it.message ?: it.javaClass.simpleName})" }) { lsmFile.readText().trim() })
                 .append("\n")
         } else {
             sb.append("Active LSMs list: not present\n")
@@ -199,7 +199,7 @@ internal object DiagnosticTriageRunner {
             val file = File(pathStr)
             if (file.exists()) {
                 return captureOptional(
-                    onFailure = { "Failed reading $pathStr: ${it.message}" },
+                    onFailure = { "Failed reading $pathStr: ${it.message ?: it.javaClass.simpleName}" },
                 ) {
                     file.useLines { lines ->
                         lines
@@ -258,7 +258,7 @@ internal class SelfThreadSnapshot(
         output.append("=== Self snapshot: collector PID ${ProcessHandle.current().pid()}; current JVM only; platform threads; best-effort ===\n")
         return captureOptional(
             onFailure = {
-                output.append("Unable to capture self snapshot: ${it.javaClass.simpleName}: ${it.message}\n")
+                output.append("Unable to capture self snapshot: ${it.javaClass.simpleName}: ${it.message ?: "no detail"}\n")
                 output.text()
             },
         ) {

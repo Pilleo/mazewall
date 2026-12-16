@@ -58,7 +58,7 @@ internal class PortalIsolatedLauncherService private constructor(
                                 active = running::get,
                             ).serve(control)
                         } catch (failure: Throwable) {
-                            LOGGER.log(Level.WARNING, "isolated launcher session failed: ${failure.message}", failure)
+                            LOGGER.log(Level.WARNING, "isolated launcher session failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
                         }
                     }
                 } catch (_: RejectedExecutionException) {
@@ -153,7 +153,7 @@ internal object PortalIsolatedLauncherMain {
         val service = PortalIsolatedLauncherService.open(registry)
         val hook = Thread.ofPlatform().unstarted {
             runCatching(service::close).exceptionOrNull()?.let {
-                System.err.println("isolated launcher shutdown failed: ${it.message}")
+                System.err.println("isolated launcher shutdown failed: ${it.message ?: it.javaClass.simpleName}")
             }
         }
         Runtime.getRuntime().addShutdownHook(hook)

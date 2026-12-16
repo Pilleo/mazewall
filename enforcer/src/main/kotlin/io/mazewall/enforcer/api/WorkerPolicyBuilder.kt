@@ -26,9 +26,9 @@ public class WorkerPolicyBuilder private constructor(
     public fun unblock(vararg syscalls: Syscall): WorkerPolicyBuilder = apply { configuration.unblock(*syscalls) }
 
     /** Template composition can broaden grants. Use intersection to restrict an existing policy. */
-    public fun base(policy: Policy<PolicyScope.ThreadLocalOnly, *>): WorkerPolicyBuilder = base(policy.definition)
+    public fun base(policy: Policy<*, *>): WorkerPolicyBuilder = base(policy.definition)
 
-    public fun base(definition: PolicyDefinition<PolicyScope.ThreadLocalOnly>): WorkerPolicyBuilder = apply { configuration.base(definition) }
+    public fun base(definition: PolicyDefinition<*>): WorkerPolicyBuilder = apply { configuration.baseAny(definition) }
 
     /** Assigns complete filesystem intent before installation, replacing previously configured grants. */
     public fun filesystem(policy: FileSystemPolicy): WorkerPolicyBuilder = apply { configuration.setFilesystem(policy) }

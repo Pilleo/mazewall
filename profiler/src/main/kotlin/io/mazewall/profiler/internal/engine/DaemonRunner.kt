@@ -36,7 +36,7 @@ internal class RealDaemonRunner(
                     engine.triggerGlobalShutdown("Stdin EOF")
                 }
             } catch (e: IOException) {
-                engine.triggerGlobalShutdown("Stdin Error: ${e.message}")
+                engine.triggerGlobalShutdown("Stdin Error: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 try {
                     removeShutdownHook(hook)
@@ -52,10 +52,10 @@ internal class RealDaemonRunner(
         try {
             engine.run()
         } catch (e: InterruptedException) {
-            System.err.println("[DAEMON] Main loop interrupted: ${e.message}")
+            System.err.println("[DAEMON] Main loop interrupted: ${e.message ?: e.javaClass.simpleName}")
             Thread.currentThread().interrupt()
         } catch (e: java.nio.channels.ClosedByInterruptException) {
-            System.err.println("[DAEMON] Main loop channel closed by interrupt: ${e.message}")
+            System.err.println("[DAEMON] Main loop channel closed by interrupt: ${e.message ?: e.javaClass.simpleName}")
             Thread.currentThread().interrupt()
         }
     }

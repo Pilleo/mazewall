@@ -72,15 +72,13 @@ internal class TransportNativeEngine(
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
             buf: ManagedSegment,
             count: Long,
-        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-            transport.read(fd, buf.native, count) as LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = transport.read(fd, buf.native, count).asUnhandled()
 
         override fun write(
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
             buf: ManagedSegment,
             count: Long,
-        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-            transport.write(fd, buf.native, count) as LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = transport.write(fd, buf.native, count).asUnhandled()
     }
 }
 
@@ -131,16 +129,20 @@ internal fun NativeIoOperations.controlMemory(): NativeMemory =
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,
         count: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-        this@controlMemory.read(fd, buf.native, count) as LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = this@controlMemory.read(fd, buf.native, count).asUnhandled()
 
     override fun write(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,
         count: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-        this@controlMemory.write(fd, buf.native, count) as LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = this@controlMemory.write(fd, buf.native, count).asUnhandled()
 }
+
+private fun LinuxNative.SyscallResult<Long, *>.asUnhandled(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+    when (this) {
+        is LinuxNative.SyscallResult.Success -> LinuxNative.SyscallResult.Success(value, descriptorReceipts, nextDescriptorReceipt)
+        is LinuxNative.SyscallResult.Error -> LinuxNative.SyscallResult.Error(errno, rawValue)
+    }
 
 /**
  * Interface for socket creation and connection handling.

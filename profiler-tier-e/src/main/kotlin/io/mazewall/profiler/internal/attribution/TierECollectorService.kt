@@ -178,7 +178,7 @@ internal class TierECollectorService(
         try {
             while (!stopRequested) loop.pollOnce()
         } catch (cause: Exception) {
-            System.err.println("tier-e-collector-failure: ${cause.javaClass.simpleName}: ${cause.message}")
+            System.err.println("tier-e-collector-failure: ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}")
             failure.compareAndSet(null, TierECollectorServiceFailure.COLLECTION)
             stopRequested = true
         }

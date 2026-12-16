@@ -31,7 +31,7 @@ internal object ContainmentStateRegistry {
                 lock.tryLock(PROCESS_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
-                error("Interrupted acquiring process installation $label lock (${interrupted.message})")
+                error("Interrupted acquiring process installation $label lock (${interrupted.message ?: interrupted.javaClass.simpleName})")
             }
         check(acquired) { "Timed out acquiring process installation $label lock after ${PROCESS_LOCK_TIMEOUT_SECONDS}s" }
         return lock

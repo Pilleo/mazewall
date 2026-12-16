@@ -322,7 +322,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             NativeConstants.EPERM ->
                 "EPERM. An outer security policy denied seccomp(2) or the caller lacks privilege."
             else ->
-                "errno=$errno. Not sibling no_new_privs by default; decode against seccomp(2)."
+                "errno=${errno ?: "unknown"}. Not sibling no_new_privs by default; decode against seccomp(2)."
         }
     }
 

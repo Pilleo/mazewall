@@ -364,7 +364,7 @@ internal object SubprocessObservedLauncher {
             handleCallerInterruption(inputs, handoff, interrupted)
         } catch (execution: ExecutionException) {
             SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.allOwnedFds())
-            throw IOException("Observed subprocess launcher failed: ${execution.message}", execution)
+            throw IOException("Observed subprocess launcher failed: ${execution.message ?: execution.javaClass.simpleName}", execution)
         }
 
     private fun completeHandoff(
