@@ -44,7 +44,10 @@ object TestReflectionRatchetPolicy {
             "portals/worker/src/integrationTest/kotlin",
         )
 
-    private val REFLECTION_REFERENCE = Regex("""\bjava\.lang\.reflect\.""")
+    private val REFLECTION_REFERENCE =
+        Regex(
+            """\bjava\.lang\.reflect\.|\bgetDeclared(?:Field|Method|Constructor)s?\s*\(|\b(?:setAccessible|isAccessible)\b|\bprivateLookupIn\s*\(|\bkotlin\.reflect\.""",
+        )
 
     data class Evaluation(
         val unallowlisted: List<String>,

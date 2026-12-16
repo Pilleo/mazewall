@@ -82,7 +82,7 @@ public class Capability private constructor() {
             }
         }
 
-        override fun close() =
+        public override fun close(): Unit =
             lock.withLock {
             check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
             if (!retired) {

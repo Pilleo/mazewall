@@ -1,0 +1,1 @@
+portals/codegen/src/main/kotlin/io/mazewall/portal/codegen/PortalStubGenerator.kt|<error severity="warning" message="File has 1038 lines (max 800). Split cohesive responsibilities or add @file:Suppress(&quot;MaxFileLength&quot;) with a rationale if genuinely cohesive." source="detekt.MaxFileLength" />

@@ -1,0 +1,10 @@
+/config/detekt/ @Pilleo
+/build-logic/ @Pilleo
+/detekt-rules/ @Pilleo
+/.github/ @Pilleo
+/*/api/*.api @Pilleo
+/portals/*/api/*.api @Pilleo
+**/ffi/** @Pilleo
+**/seccomp/** @Pilleo
+**/landlock/** @Pilleo
+**/supervisor/** @Pilleo

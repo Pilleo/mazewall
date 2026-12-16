@@ -55,11 +55,8 @@ internal class InvocationDictionaryJoiner(
         val allocationBefore = allocationCounter?.currentThreadAllocatedBytes() ?: TierEAllocationCounters.UNAVAILABLE
         when (val pending = pendingByInvocation[invocationId]) {
             null -> pendingByInvocation[invocationId] = observation
-            is SyscallAttribution -> pendingByInvocation[invocationId] = mutableListOf(pending, observation)
-            is MutableList<*> -> {
-                @Suppress("UNCHECKED_CAST")
-                (pending as MutableList<SyscallAttribution>).add(observation)
-            }
+            is SyscallAttribution -> pendingByInvocation[invocationId] = PendingBucket(pending, observation)
+            is PendingBucket -> pending.add(observation)
             else -> error("unsupported pending observation bucket")
         }
         val allocated = allocationDelta(allocationBefore)
@@ -109,27 +106,35 @@ internal class InvocationDictionaryJoiner(
         return if (delta >= 0L) delta else TierEAllocationCounters.UNAVAILABLE
     }
 
-    private fun observationCount(observations: Any): Int = if (observations is SyscallAttribution) 1 else (observations as List<*>).size
+    private fun observationCount(observations: Any): Int = if (observations is SyscallAttribution) 1 else (observations as PendingBucket).size
 
     private fun immutableObservations(observations: Any): List<SyscallAttribution> =
         when (readyTransferMode) {
             TierEReadyTransferMode.READ_ONLY -> when (observations) {
                 is SyscallAttribution -> java.util.Collections.singletonList(observations)
-                is MutableList<*> -> {
-                    @Suppress("UNCHECKED_CAST")
-                    java.util.Collections.unmodifiableList(observations as MutableList<SyscallAttribution>)
-                }
+                is PendingBucket -> java.util.Collections.unmodifiableList(observations)
                 else -> error("unsupported pending observation bucket")
             }
             TierEReadyTransferMode.COPY_CONTROL -> when (observations) {
                 is SyscallAttribution -> listOf(observations)
-                is MutableList<*> -> {
-                    @Suppress("UNCHECKED_CAST")
-                    (observations as List<SyscallAttribution>).toList()
-                }
+                is PendingBucket -> observations.toList()
                 else -> error("unsupported pending observation bucket")
             }
         }
+
+    private class PendingBucket(
+        first: SyscallAttribution,
+        second: SyscallAttribution,
+    ) : ArrayList<SyscallAttribution>(INITIAL_CAPACITY) {
+        init {
+            add(first)
+            add(second)
+        }
+
+        private companion object {
+            const val INITIAL_CAPACITY = 2
+        }
+    }
 }
 
 /** Benchmark-only allocation split across delayed dictionary join boundaries. */

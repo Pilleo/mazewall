@@ -1,0 +1,83 @@
+mazewall:
+    active: true
+    severity: warning
+    MaxFileLength:
+        active: true
+        threshold: 1000
+    LongIfElseChain:
+        active: false
+    EnumStateWithNullablePayload:
+        active: false
+
+config:
+    validation: true
+    warningsAsErrors: false
+    checkExhaustiveness: false
+    excludes: []
+
+console-reports:
+    active: true
+    exclude:
+        - "ProjectStatisticsReport"
+        - "ComplexityReport"
+        - "NotificationReport"
+        - "IssuesReport"
+        - "FileBasedIssuesReport"
+
+complexity:
+    active: true
+    severity: warning
+    CognitiveComplexMethod:
+        active: true
+        allowedComplexity: 25
+    LongMethod:
+        active: true
+        allowedLines: 150
+    NestedBlockDepth:
+        active: true
+        allowedDepth: 5
+
+coroutines:
+    active: true
+    severity: error
+    SuspendFunInFinallySection:
+        active: true
+    SuspendFunSwallowedCancellation:
+        active: true
+
+empty-blocks:
+    active: true
+    severity: error
+    EmptyCatchBlock:
+        active: true
+        allowedExceptionNameRegex: "_|(ignore|expected).*"
+
+potential-bugs:
+    active: true
+    severity: error
+    EqualsAlwaysReturnsTrueOrFalse:
+        active: true
+    InvalidRange:
+        active: true
+    UnreachableCatchBlock:
+        active: true
+    UnreachableCode:
+        active: true
+
+style:
+    active: true
+    severity: warning
+    ForbiddenSuppress:
+        active: true
+        severity: error
+        rules:
+            - "CognitiveComplexMethod"
+            - "LongMethod"
+    UnusedParameter:
+        active: true
+        allowedNames: "ignored|expected"
+    UnusedPrivateFunction:
+        active: true
+    UnusedPrivateProperty:
+        active: true
+        allowedNames: "ignored|expected|serialVersionUID"

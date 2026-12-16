@@ -42,6 +42,8 @@ configure<DetektExtension> {
     parallel = true
 }
 
+val coreDetektTestModules =
+    setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:codegen", ":portals:worker")
 if (project != rootProject && !project.path.startsWith(":demos:")) {
     if (rootProject.findProject(":detekt-rules") != null) {
         dependencies {
@@ -50,7 +52,20 @@ if (project != rootProject && !project.path.startsWith(":demos:")) {
             }
         }
     }
-    val requiredDetektTasks = setOf("detektMain", "detektTooling", "detektTriage", "detektProfileDiagnostics")
+    val testConfig = file("$rootDir/config/detekt/detekt-test.yml")
+    if (project.path != ":detekt-rules" && testConfig.isFile) {
+        tasks.withType<Detekt>().matching { it.name == "detektTest" }.configureEach {
+            config.setFrom(files(testConfig))
+            baseline.set(null as java.io.File?)
+        }
+    }
+    val requiredDetektTasks =
+        buildSet {
+            addAll(listOf("detektMain", "detektTooling", "detektTriage", "detektProfileDiagnostics"))
+            if (project.path in coreDetektTestModules) {
+                add("detektTest")
+            }
+        }
     tasks.named("check") {
         dependsOn(provider { tasks.names.filter { it in requiredDetektTasks }.map(tasks::named) })
     }

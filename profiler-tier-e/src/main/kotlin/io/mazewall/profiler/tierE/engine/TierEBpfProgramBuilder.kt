@@ -15,7 +15,6 @@ import io.mazewall.profiler.tierE.ringbuf.SyscallInvocationEvent
  * Extracted from [TierEbpfEngine] to allow unit testing and isolated verification of bytecode
  * generation without requiring root privileges or bpf(2) syscall execution.
  */
-@Suppress("LargeClass") // Keep relative jump patching and verifier-tested generated program shapes together.
 internal object TierEBpfProgramBuilder {
     // eBPF helper IDs (uapi/linux/bpf.h)
     private const val H_LOOKUP: Int = 1

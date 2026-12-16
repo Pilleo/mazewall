@@ -2,7 +2,6 @@
 <SmellBaseline>
   <!-- Reviewed native/helper boundaries only; see native-helper-exceptions.md. -->
   <ManuallySuppressedIssues>
-    <ID>CyclomaticComplexMethod:TraceeAuthorityNotificationWork.kt:TraceeAuthorityNotificationWork$context(arena: NativeArena) override fun poll: NotificationProgress</ID>
     <ID>LoopWithTooManyJumpStatements:TraceeProcAuthority.kt:TraceeProcAuthority$for</ID>
     <ID>NestedBlockDepth:SeccompInstallTransport.kt:SeccompInstallTransport$@Suppress("TooGenericExceptionCaught") fun connect: FileDescriptor&lt;FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned&gt;</ID>
     <ID>NestedBlockDepth:TraceeAuthorityHelper.kt:TraceeAuthorityHelper$fun serve</ID>
@@ -15,7 +14,6 @@
     <ID>ThrowsCount:TraceeProcAuthority.kt:TraceeProcAuthority$context(arena: NativeArena) private fun readable</ID>
   </ManuallySuppressedIssues>
   <CurrentIssues>
-    <ID>CyclomaticComplexMethod:BpfFilter.kt:BpfFilter$internal fun buildFromNumbers: Array&lt;SockFilter&gt;</ID>
     <ID>TooManyFunctions:ContainedExecutors.kt:ContainedExecutors$ContainedExecutorWrapper : ExecutorService</ID>
     <ID>TooManyFunctions:Policy.kt:Policy$Builder</ID>
   </CurrentIssues>

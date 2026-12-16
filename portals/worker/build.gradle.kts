@@ -15,6 +15,7 @@ publishing {
 configureJpmsModule("io.mazewall.portal.worker")
 
 kotlin {
+    explicitApi()
     jvmToolchain(25)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {
