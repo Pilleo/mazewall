@@ -40,13 +40,9 @@ internal object SupervisorProcessMemoryWriter {
         remoteIov.setIovLen(bytes.size.toLong())
 
         var res: LinuxNative.SyscallResult<Long, *>
-        while (true) {
+        do {
             res = LinuxNative.memory.processVmWritev(Pid(tid.value), ConfinedSegment(localIov.segment), 1, ConfinedSegment(remoteIov.segment), 1, 0)
-            if (res is LinuxNative.SyscallResult.Error && res.errno == io.mazewall.ffi.NativeConstants.EINTR) {
-                continue
-            }
-            break
-        }
+        } while (res is LinuxNative.SyscallResult.Error && res.errno == io.mazewall.ffi.NativeConstants.EINTR)
         return res is LinuxNative.SyscallResult.Success && res.value == bytes.size.toLong()
     }
 }

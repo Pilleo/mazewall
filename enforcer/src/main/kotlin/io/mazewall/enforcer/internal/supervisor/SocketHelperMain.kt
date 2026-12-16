@@ -195,10 +195,12 @@ internal object SocketHelperMain {
                 }
             }
             val failure = cleanup.failure
-            if (failure != null && binding != null && wireDeadline != null) {
+            val currentBinding = binding
+            val currentWireDeadline = wireDeadline
+            if (failure != null && currentBinding != null && currentWireDeadline != null) {
                 val rejection = ConfinedHelperRejection.classify(failure, failureReason)
                 cleanup.attempt {
-                    transport.sendFrame(ConfinedHelperProtocol.Frame.Rejected(requireNotNull(binding), rejection.reason, rejection.errno, requireNotNull(wireDeadline)), requireNotNull(localDeadline))
+                    transport.sendFrame(ConfinedHelperProtocol.Frame.Rejected(currentBinding, rejection.reason, rejection.errno, currentWireDeadline), requireNotNull(localDeadline))
                 }
             }
             cleanup.attempt { result?.close() }

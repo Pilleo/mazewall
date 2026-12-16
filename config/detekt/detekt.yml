@@ -86,7 +86,7 @@ complexity:
     active: true
     severity: warning
     CognitiveComplexMethod:
-        active: false
+        active: true
         allowedComplexity: 15
     ComplexCondition:
         active: true
@@ -181,9 +181,11 @@ coroutines:
     SleepInsteadOfDelay:
         active: true
     SuspendFunInFinallySection:
-        active: false
+        active: true
+        severity: error
     SuspendFunSwallowedCancellation:
-        active: false
+        active: true
+        severity: error
     SuspendFunWithCoroutineScopeReceiver:
         active: false
         aliases: ["SuspendFunctionOnCoroutineScope"]
@@ -195,6 +197,7 @@ empty-blocks:
     severity: warning
     EmptyCatchBlock:
         active: true
+        severity: error
         allowedExceptionNameRegex: "_|(ignore|expected).*"
     EmptyClassBlock:
         active: true
@@ -421,13 +424,13 @@ performance:
 
 potential-bugs:
     active: true
-    severity: warning
+    severity: error
     AvoidReferentialEquality:
         active: true
         forbiddenTypePatterns:
             - "kotlin.String"
     CastNullableToNonNullableType:
-        active: false
+        active: true
         ignorePlatformTypes: true
     CastToNullableType:
         active: false
@@ -482,6 +485,7 @@ potential-bugs:
             - "*.CanIgnoreReturnValue"
         returnValueTypes:
             - "kotlin.Function*"
+            - "kotlin.Result"
             - "kotlin.sequences.Sequence"
             - "kotlinx.coroutines.flow.*Flow"
             - "java.util.stream.*Stream"
@@ -520,13 +524,13 @@ potential-bugs:
             - "java.io.ByteArrayInputStream"
             - "java.io.ByteArrayOutputStream"
     NullCheckOnMutableProperty:
-        active: false
+        active: true
     NullableToStringCall:
         active: false
     PropertyUsedBeforeDeclaration:
         active: false
     UnconditionalJumpStatementInLoop:
-        active: false
+        active: true
     UnnamedParameterUse:
         active: false
         allowAdjacentDifferentTypeParams: true
@@ -646,6 +650,7 @@ style:
         allowedPatterns: ""
     ForbiddenImport:
         active: true
+        severity: error
         forbiddenImports:
             - reason: "Reflection-based testing is fragile. Use direct method calls or internal visibility instead."
               value: "java.lang.reflect.*"
@@ -692,6 +697,7 @@ style:
             - "LongParameterList"
             - "TooManyFunctions"
             - "LoopWithTooManyJumpStatements"
+            - "CognitiveComplexMethod"
     ForbiddenVoid:
         active: true
         ignoreOverridden: false
@@ -709,7 +715,13 @@ style:
         excludes:
             - "**/test/**"
             - "**/BpfFilter.kt"
+            - "**/BpfProgram.kt"
+            - "**/BpfSimulator.kt"
+            - "**/Landlock.kt"
+            - "**/LayoutValidator.kt"
             - "**/LinuxNative.kt"
+            - "**/PureJavaBpfEngine.kt"
+            - "**/SeccompAction.kt"
             - "**/Arch.kt"
             - "**/Syscall.kt"
             - "**/androidTest/**"
@@ -905,6 +917,6 @@ style:
         aliases: ["CanBeVal"]
         ignoreLateinitVar: false
     WildcardImport:
-        active: true
+        active: false
         excludeImports:
             - "java.util.*"

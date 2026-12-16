@@ -11,6 +11,7 @@ import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import java.io.File
+import java.io.IOException
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
@@ -143,7 +144,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 } catch (failure: Throwable) {
                     runCatching { handoff.cancel() }.exceptionOrNull()?.let(failure::addSuppressed)
                     process.destroyForciblyWithDescendants()
-                    runCatching { SocketChannel.open(UnixDomainSocketAddress.of(endpoint.socketPath)).use { } }
+                    pokeAcceptLoop(endpoint.socketPath, failure)
                     accepted.cancel(true)
                     throw failure
                 }
@@ -152,6 +153,17 @@ internal class PortalIsolatedLinuxLauncherBackend(
             if (executor.isTerminated) handoff.completeProducer()
         }
         return checkNotNull(claimed) { "isolated worker accept ended without a descriptor" }
+    }
+
+    private fun pokeAcceptLoop(
+        socketPath: Path,
+        primaryFailure: Throwable,
+    ) {
+        try {
+            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { }
+        } catch (pokeFailure: IOException) {
+            primaryFailure.addSuppressed(pokeFailure)
+        }
     }
 
     private fun awaitAccepted(

@@ -156,10 +156,11 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         result: PreparedOperationResources,
     ): Boolean =
         synchronized(gate) {
+            val existingPermit = claimedPermit
             if (phase != Phase.RETAINED ||
                 retirementRequested ||
                 associated !== result ||
-                claimedPermit != null
+                existingPermit != null
             ) {
                 false
             } else if (
@@ -185,10 +186,11 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         engine: io.mazewall.platform.engine.RuntimeSnapshot,
     ): Boolean =
         synchronized(gate) {
+            val existingValidator = claimValidationActor
             if (phase != Phase.RETAINED ||
                 retirementRequested ||
                 associated !== result ||
-                claimValidationActor != null ||
+                existingValidator != null ||
                 native.engineIdentity !== engine.engineIdentity ||
                 !runtime.matchesDirectPermitLocked(permit, result, DirectClaimAction.CLAIM)
             ) {

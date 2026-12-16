@@ -99,10 +99,11 @@ internal object SupervisorSeccompNotifInstaller {
 
         fun report(handshake: SeccompInstallHandshake) {
             failure?.let(handshake::fail)
-            if (fatal != null) {
+            val fatalError = fatal
+            if (fatalError != null) {
                 // Preserve any earlier absorbing failure alongside a later fatal cleanup.
                 attempt(handshake::checkActive)
-                throw checkNotNull(fatal)
+                throw fatalError
             }
         }
 

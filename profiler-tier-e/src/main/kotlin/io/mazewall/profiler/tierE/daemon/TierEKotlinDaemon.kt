@@ -20,6 +20,7 @@ import io.mazewall.profiler.internal.attribution.TierESysEnterAttachmentBackend
 import io.mazewall.profiler.tierE.engine.BoundaryDiagnosticConfig
 import io.mazewall.profiler.tierE.engine.TierEbpfEngine
 import io.mazewall.profiler.tierE.engine.publishBoundaryControlReceipt
+import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
@@ -149,9 +150,20 @@ internal fun main() {
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 stopRequested.set(true)
-                runCatching { server.close() }
-                runCatching { daemon.shutdown() }
-                runCatching { Files.deleteIfExists(Path.of(socketPath)) }
+                try {
+                    server.close()
+                } catch (_: IOException) {
+                    // Best-effort shutdown cleanup.
+                }
+                runCatching { daemon.shutdown() }.fold(
+                    onSuccess = {},
+                    onFailure = { System.err.println("[tier-e] shutdown hook failed: ${it.message}") },
+                )
+                try {
+                    Files.deleteIfExists(Path.of(socketPath))
+                } catch (_: IOException) {
+                    // Best-effort shutdown cleanup.
+                }
             },
         )
 
@@ -162,7 +174,13 @@ internal fun main() {
                 // accept loop is released.  Without closing this descriptor,
                 // an idle accept can keep the collector alive after its
                 // terminal barrier has completed.
-                if (stopRequested.get()) runCatching { server.close() }
+                if (stopRequested.get()) {
+                    try {
+                        server.close()
+                    } catch (_: IOException) {
+                        // Best-effort shutdown cleanup.
+                    }
+                }
             }
         }
 

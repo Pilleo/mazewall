@@ -192,7 +192,8 @@ internal class ConfinedHelperJob(
         }
         val ticket = Ticket(command)
         val rejected = synchronized(gate) {
-            terminal ?: if (mailbox != null || ioEnded) {
+            val activeMailbox = mailbox
+            terminal ?: if (activeMailbox != null || ioEnded) {
                 RejectedExecutionException("Confined stage mailbox unavailable")
             } else {
                 mailbox = ticket

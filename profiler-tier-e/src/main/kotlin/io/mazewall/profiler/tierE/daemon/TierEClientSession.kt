@@ -1,6 +1,7 @@
 package io.mazewall.profiler.tierE.daemon
 
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.Socket
 import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
@@ -36,7 +37,11 @@ internal object TierEClientSession {
                 }
             }
         } finally {
-            runCatching { client.close() }
+            try {
+                client.close()
+            } catch (_: IOException) {
+                // Best-effort close on disconnect/shutdown.
+            }
         }
     }
 
@@ -66,7 +71,11 @@ internal object TierEClientSession {
                 }
             }
         } finally {
-            runCatching { client.close() }
+            try {
+                client.close()
+            } catch (_: IOException) {
+                // Best-effort close on disconnect/shutdown.
+            }
         }
     }
 }

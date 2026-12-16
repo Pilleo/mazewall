@@ -1046,7 +1046,7 @@ public class ProcessBroker internal constructor(
                     try {
                         awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) }
                     } catch (failure: Throwable) {
-                        abandon(handoff, accepted, process, socketPath)
+                        abandon(handoff, accepted, process, socketPath, failure)
                         throw failure
                     }
                 }
@@ -1105,13 +1105,16 @@ public class ProcessBroker internal constructor(
             accepted: java.util.concurrent.Future<*>,
             process: PortalWorkerLaunchHandle,
             socketPath: String,
+            failure: Throwable,
         ) {
-            runCatching { handoff.cancel() }
+            runCatching { handoff.cancel() }.exceptionOrNull()?.let(failure::addSuppressed)
             process.terminate()
-            runCatching {
+            try {
                 java.nio.channels.SocketChannel
                     .open(java.net.UnixDomainSocketAddress.of(socketPath))
                     .use { }
+            } catch (pokeFailure: java.io.IOException) {
+                failure.addSuppressed(pokeFailure)
             }
             accepted.cancel(true)
             workerOwnership.retireHandoff(handoff)

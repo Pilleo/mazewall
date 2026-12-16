@@ -3,11 +3,13 @@ import io.mazewall.build.DetektWarningRatchetAction
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
 import io.mazewall.build.SupportedApiSurfacePolicy
+import io.mazewall.build.TestReflectionRatchetPolicy
 import io.mazewall.build.ValidateBacklogAction
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.VerifyJpmsModules
 import io.mazewall.build.VerifyPackageTopology
 import io.mazewall.build.VerifySupportedApiSurface
+import io.mazewall.build.VerifyTestReflectionRatchet
 import io.mazewall.build.WriteStampAction
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
@@ -66,6 +68,7 @@ tasks.register("unitCheck") {
                             "validateDocRefs",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
+                            "verifyTestReflectionRatchet",
                             "verifyJpmsModules",
                         )
                 }.map(tasks::named)
@@ -260,6 +263,18 @@ val verifyPackageTopology =
         moduleRelativeRoots.set(moduleRoots)
         repositoryRoot.set(layout.projectDirectory)
         stampFile.set(layout.buildDirectory.file("verification-stamps/package-topology.stamp"))
+    }
+
+val verifyTestReflectionRatchet =
+    tasks.register<VerifyTestReflectionRatchet>("verifyTestReflectionRatchet") {
+        group = "verification"
+        description = "Rejects unallowlisted java.lang.reflect usages and stale allowlist entries in core tests"
+        val roots = TestReflectionRatchetPolicy.CORE_TEST_ROOTS
+        testSourceRoots.from(roots.map(layout.projectDirectory::dir))
+        testRelativeRoots.set(roots)
+        allowlistFile.set(layout.projectDirectory.file(TestReflectionRatchetPolicy.ALLOWLIST_RELATIVE_PATH))
+        repositoryRoot.set(layout.projectDirectory)
+        stampFile.set(layout.buildDirectory.file("verification-stamps/test-reflection-ratchet.stamp"))
     }
 
 val jpmsModulePaths = setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
@@ -556,6 +571,7 @@ tasks.named("check") {
         validateDocRefs,
         verifySupportedApiSurface,
         verifyPackageTopology,
+        verifyTestReflectionRatchet,
         verifyJpmsModules,
         ":platform:checkKotlinAbi",
         ":enforcer:checkKotlinAbi",

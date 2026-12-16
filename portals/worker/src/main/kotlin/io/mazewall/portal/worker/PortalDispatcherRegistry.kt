@@ -98,8 +98,10 @@ internal fun PortalDispatcherTable.Builder.bootstrapFromProperty(raw: String?): 
         // Compatibility bootstrap is tolerant of malformed entries, but it
         // must never overwrite an already-registered method ID.
         runCatching { registerEntry(entry.trim(), replace = false) }
-            .onSuccess { count++ }
-            .onFailure { System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${it.message}") }
+            .fold(
+                onSuccess = { count++ },
+                onFailure = { System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${it.message}") },
+            )
     }
     return count
 }

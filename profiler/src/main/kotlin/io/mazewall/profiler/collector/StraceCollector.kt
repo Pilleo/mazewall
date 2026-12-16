@@ -149,15 +149,12 @@ internal class StraceCollector(
             primary = failure
             throw failure
         } finally {
-            runCatching { ownedProcess?.let(StraceProcessTree::terminate) }
-                .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
+            runCleanupStep(primary) { ownedProcess?.let(StraceProcessTree::terminate) }
             tempLogDir?.let { dir ->
-                runCatching { deleteDirectoryTree(dir) }
-                    .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
+                runCleanupStep(primary) { deleteDirectoryTree(dir) }
             }
             listOfNotNull(tempOut, tempErr).forEach { file ->
-                runCatching { Files.deleteIfExists(file) }
-                    .onFailure { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup }
+                runCleanupStep(primary) { Files.deleteIfExists(file) }
             }
         }
     }
@@ -406,5 +403,15 @@ internal object StraceProcessTree {
 
     private class CleanupInterruption(
         var seen: Boolean,
+    )
+}
+
+private inline fun runCleanupStep(
+    primary: Throwable?,
+    action: () -> Unit,
+) {
+    runCatching(action).fold(
+        onSuccess = {},
+        onFailure = { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup },
     )
 }

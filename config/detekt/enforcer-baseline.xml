@@ -15,21 +15,8 @@
     <ID>ThrowsCount:TraceeProcAuthority.kt:TraceeProcAuthority$context(arena: NativeArena) private fun readable</ID>
   </ManuallySuppressedIssues>
   <CurrentIssues>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val clock_gettime: Int</ID>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val exit_group: Int</ID>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val rt_sigaction: Int</ID>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val rt_sigprocmask: Int</ID>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val rt_sigreturn: Int</ID>
-    <ID>ConstructorParameterNaming:Arch.kt:Arch$val sched_yield: Int</ID>
     <ID>CyclomaticComplexMethod:BpfFilter.kt:BpfFilter$internal fun buildFromNumbers: Array&lt;SockFilter&gt;</ID>
     <ID>TooManyFunctions:ContainedExecutors.kt:ContainedExecutors$ContainedExecutorWrapper : ExecutorService</ID>
-    <ID>TooManyFunctions:LinuxNative.kt:LinuxNative</ID>
     <ID>TooManyFunctions:Policy.kt:Policy$Builder</ID>
-    <ID>TooManyFunctions:ProfilerDaemon.kt:ProfilerDaemon</ID>
-    <ID>VariableNaming:MmapProtectionTest.kt:MmapProtectionTest$val MAP_ANONYMOUS = 0x20</ID>
-    <ID>VariableNaming:MmapProtectionTest.kt:MmapProtectionTest$val MAP_PRIVATE = 0x02</ID>
-    <ID>VariableNaming:MmapProtectionTest.kt:MmapProtectionTest$val PROT_EXEC = 0x4</ID>
-    <ID>VariableNaming:MmapProtectionTest.kt:MmapProtectionTest$val PROT_READ = 0x1</ID>
-    <ID>VariableNaming:MmapProtectionTest.kt:MmapProtectionTest$val PROT_WRITE = 0x2</ID>
   </CurrentIssues>
 </SmellBaseline>
