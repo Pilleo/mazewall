@@ -81,6 +81,7 @@ class PathRouterTest {
                 "profiler/src/main/kotlin/Daemon.kt",
                 "profiler/hotspot-agentless/main.go",
                 "profiler/native/src/agent.cpp",
+                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
                 "test-support/containers/build.gradle.kts",
             ),
         )
@@ -253,6 +254,7 @@ class PathRouterTest {
                 "portals/codegen/src/main/kotlin/Gen.kt",
                 "profiler/hotspot-agentless/main.go",
                 "profiler/native/src/agent.cpp",
+                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
             ),
         )
         assertEquals(emptyList<BaselineKernelTarget>(), safeSkipDecision.baselineKernelTasks)

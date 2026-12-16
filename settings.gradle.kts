@@ -118,4 +118,9 @@ if (providers.gradleProperty("includeSpringIntegration").orNull == "true") {
     include(":integrations:spring:mazewall-spring-boot-starter")
 }
 
+// Frozen Tier E eBPF/agent tooling and tests are opt-in to keep core :profiler fast and clean.
+if (providers.gradleProperty("includeTierE").orNull == "true") {
+    include(":profiler-tier-e")
+}
+
 rootProject.name = "mazewall"

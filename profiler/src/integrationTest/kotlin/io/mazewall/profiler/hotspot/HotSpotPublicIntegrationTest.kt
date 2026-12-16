@@ -8,8 +8,9 @@ import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileOptions
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.StructuredProfileEvidence
-import io.mazewall.profiler.testing.tierE.EnabledIfTierERootfulAvailable
 import io.mazewall.testing.containers.ContainerEndpoint
+import io.mazewall.testing.containers.ContainerEndpointDiscovery
+import io.mazewall.testing.containers.EndpointSelection
 import jdk.jfr.consumer.RecordingFile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -18,6 +19,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.extension.ConditionEvaluationResult
+import org.junit.jupiter.api.extension.ExecutionCondition
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.api.extension.ExtensionContext
+import org.junit.jupiter.api.extension.ParameterContext
+import org.junit.jupiter.api.extension.ParameterResolver
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,8 +35,45 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+@ExtendWith(HotSpotRootfulExtension::class)
+private annotation class EnabledIfHotSpotRootfulAvailable
+
+private class HotSpotRootfulExtension :
+    ExecutionCondition,
+    ParameterResolver {
+    private fun selection(context: ExtensionContext): EndpointSelection =
+        context.root
+            .getStore(ExtensionContext.Namespace.create(HotSpotRootfulExtension::class.java))
+            .getOrComputeIfAbsent(
+                HotSpotRootfulExtension::class.java.name,
+                { ContainerEndpointDiscovery().discover() },
+                EndpointSelection::class.java,
+            )
+
+    override fun evaluateExecutionCondition(context: ExtensionContext): ConditionEvaluationResult =
+        when (val selected = selection(context)) {
+            is EndpointSelection.Ready -> ConditionEvaluationResult.enabled("Rootful ${selected.endpoint.engine} endpoint selected")
+            is EndpointSelection.Skipped -> {
+                System.err.println("HotSpot rootful container tests skipped: ${selected.reason}")
+                ConditionEvaluationResult.disabled(selected.reason)
+            }
+        }
+
+    override fun supportsParameter(
+        parameterContext: ParameterContext,
+        extensionContext: ExtensionContext,
+    ): Boolean = parameterContext.parameter.type == ContainerEndpoint::class.java
+
+    override fun resolveParameter(
+        parameterContext: ParameterContext,
+        extensionContext: ExtensionContext,
+    ): Any = (selection(extensionContext) as EndpointSelection.Ready).endpoint
+}
+
 @EnabledIfLinuxAndSupported
-@EnabledIfTierERootfulAvailable
+@EnabledIfHotSpotRootfulAvailable
 @EnabledIfEnvironmentVariable(named = "MW_HOTSPOT_NATIVE_ACCEPTANCE", matches = "true")
 @Timeout(value = 3, unit = TimeUnit.MINUTES)
 @Suppress("FunctionNaming", "MagicNumber") // Descriptive backtick test names and small deterministic fixture token/operation counts.

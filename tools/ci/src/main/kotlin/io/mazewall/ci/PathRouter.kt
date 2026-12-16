@@ -156,6 +156,7 @@ internal object PathRouter {
         "portals/worker/",
         "profiler/hotspot-agentless/",
         "profiler/native/",
+        "profiler-tier-e/",
         "scripts/",
     )
 
@@ -169,6 +170,7 @@ internal object PathRouter {
         "tests/",
         "portals/",
         "profiler/",
+        "profiler-tier-e/",
         "test-support/containers/",
     )
 
@@ -183,6 +185,7 @@ internal object PathRouter {
         "portals/codegen/",
         "profiler/hotspot-agentless/",
         "profiler/native/",
+        "profiler-tier-e/",
     )
 
     private val SAFE_SKIP_EXACT = setOf(

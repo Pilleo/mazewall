@@ -8,8 +8,6 @@ module io.mazewall.profiler {
     requires static org.jetbrains.annotations;
     requires java.logging;
     requires java.management;
-    requires jdk.management;
 
     exports io.mazewall.profiler.api;
-    exports io.mazewall.profiler.tierE.daemon;
 }

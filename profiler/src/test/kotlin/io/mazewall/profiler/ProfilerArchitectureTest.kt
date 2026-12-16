@@ -41,14 +41,11 @@ class ProfilerProductionLocations : LocationProvider {
 )
 class ProfilerArchitectureTest {
     @ArchTest
-    fun `raw FFM stays in profiler ffi or native implementation packages`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
+    fun `raw FFM stays in profiler ffi packages`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         noClasses()
             .that()
-            .resideOutsideOfPackages(
-                "io.mazewall.profiler.ffi..",
-                "io.mazewall.profiler.tierE.engine..",
-                "io.mazewall.profiler.tierE.ringbuf..",
-            ).should()
+            .resideOutsideOfPackages("io.mazewall.profiler.ffi..")
+            .should()
             .dependOnClassesThat()
             .resideInAPackage("java.lang.foreign..")
             .because("profiler protocol and domain code must not expose raw FFM types; native handling belongs behind profiler FFI packages")
@@ -189,13 +186,6 @@ class ProfilerArchitectureTest {
                 "io.mazewall.profiler.api.EbpfLoad\$Available",
                 "io.mazewall.profiler.api.EbpfLoad\$UserNamespaceRoot",
                 "io.mazewall.profiler.api.EbpfLoad\$Denied",
-            ),
-            "io.mazewall.profiler.tierE.daemon.ControlCommand" to setOf(
-                "io.mazewall.profiler.tierE.daemon.ControlCommand\$Attach",
-                "io.mazewall.profiler.tierE.daemon.ControlCommand\$Detach",
-                "io.mazewall.profiler.tierE.daemon.ControlCommand\$Status",
-                "io.mazewall.profiler.tierE.daemon.ControlCommand\$Shutdown",
-                "io.mazewall.profiler.tierE.daemon.ControlCommand\$Unknown",
             ),
         )
         for ((parent, kids) in expected) {

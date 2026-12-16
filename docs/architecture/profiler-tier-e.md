@@ -1,7 +1,7 @@
 ---
 status: frozen
 owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.platform.lifecycle"]
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 # Tier E Profiler (Frozen Architecture Reference)
@@ -26,4 +26,4 @@ Tier E attributes Linux kernel `raw_tp/sys_enter` syscall events back to explici
 
 ## Ownership & Kotlin CLI Tooling
 
-All operational Tier E test harnesses, experiment runners, and benchmark verifiers are Kotlin-owned (`:profiler` / `tier-e-tools`, JSON configs under `profiler/config/tier-e/`). `TierESourceFingerprint` isolates child `git` invocations (`GIT_*` stripped, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CEILING_DIRECTORIES`) to prevent ambient hook/worktree leakage. Historical Python/Node harness scripts remain archived only in earlier Git history (`07dcdb22`).
+All Tier E Kotlin code (`TierEAgentProfiler`, daemon, collector/attribution internals), BTF generation (`invocation_state.c`), operational test harnesses, experiment runners, benchmark verifiers, and Tier E test suites live in the opt-in unpublished `:profiler-tier-e` module (`-PincludeTierE=true`; builds `tier-e-daemon` / `tier-e-tools`), while JSON experiment configs and the native C++ agent remain in `profiler/config/tier-e/` and `profiler/native/`. Core `:profiler` stays decoupled from Tier E. `TierESourceFingerprint` isolates child `git` invocations (`GIT_*` stripped, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CEILING_DIRECTORIES`) to prevent ambient hook/worktree leakage. Historical Python/Node harness scripts remain archived only in earlier Git history (`07dcdb22`).

@@ -22,7 +22,7 @@ class VerifySupportedApiSurfaceTest {
             ApiSnapshotInput(
                 relativePath = "profiler/api/profiler.api",
                 displayLabel = "profiler.api",
-                content = "public final class ${SupportedApiSurfacePolicy.INTERNAL_LAUNCHER_ALLOWLIST} {}\n",
+                content = "public final class io/mazewall/profiler/api/Profiler {}\n",
             ),
             ApiSnapshotInput(
                 relativePath = "portals/runtime/api/runtime.api",
@@ -42,7 +42,7 @@ class VerifySupportedApiSurfaceTest {
         )
 
     @Test
-    fun `clean snapshots with allowlisted launcher and portal launch preparation pass`() {
+    fun `clean snapshots and portal launch preparation pass`() {
         val violations = SupportedApiSurfacePolicy.findViolations(cleanPlatformSnapshot(), cleanModuleSnapshots())
         assertEquals(emptyList<String>(), violations)
     }
@@ -72,7 +72,7 @@ class VerifySupportedApiSurfaceTest {
                 displayLabel = "profiler.api",
                 content =
                     """
-                    public final class ${SupportedApiSurfacePolicy.INTERNAL_LAUNCHER_ALLOWLIST} {}
+                    public final class io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain {}
                     public final class io/mazewall/profiler/tierE/SecretHelper {}
                     """.trimIndent(),
             )
