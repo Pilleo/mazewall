@@ -19,7 +19,7 @@ dependencies {
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:containers"))
     testImplementation(kotlin("test"))
-    testImplementation(libs.archunit.junit5)
+    testImplementation(libs.archunit.junit6)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
