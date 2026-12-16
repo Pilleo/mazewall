@@ -375,7 +375,7 @@ internal class TierEProfilerSession internal constructor(
             onFailure = { failure ->
                 collector.recordDictionaryConflict()
                 recoveryScanError = true
-                if (options.benchmarkPhases) System.err.println("tier-e-native-live-admission-failed: ${failure.message}")
+                if (options.benchmarkPhases) System.err.println("tier-e-native-live-admission-failed: ${failure.message ?: failure.javaClass.simpleName}")
             },
             nowNanos = nanoTime,
         )
@@ -728,7 +728,7 @@ internal class TierEProfilerSession internal constructor(
                     sweep.entries
                 } catch (cause: Exception) {
                     if (options.benchmarkPhases) {
-                        System.err.println("tier-e-recovery-final-scan-failure: ${cause.javaClass.simpleName}: ${cause.message}")
+                        System.err.println("tier-e-recovery-final-scan-failure: ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}")
                     }
                     recoveryFinalScanComplete = false
                     emptyList()

@@ -23,6 +23,8 @@ internal class ProfilerDaemonLifetime {
         }
     }
 
+    // SUPPRESSION-RATIONALE: JVM monitor wait/notifyAll synchronization on private gate; Lock.lock() is banned.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val gate = Object()
     private var state = State(Admission.OPEN, 0)
 

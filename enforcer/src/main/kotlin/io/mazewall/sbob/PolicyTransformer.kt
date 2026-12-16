@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.BillOfBehaviorDto
 import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.baseAny
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
@@ -37,7 +38,7 @@ internal object PolicyTransformer {
 
         // SBoB parsing may result in Landlock rules, so we transition to ThreadLocalOnly
 
-        var builder = PolicyBuilder<PolicyScope.ThreadLocalOnly>().base(base as PolicyDefinition<PolicyScope.ThreadLocalOnly>)
+        var builder = PolicyBuilder<PolicyScope.ThreadLocalOnly>().baseAny(base)
 
         builder = if (base.defaultAction == SeccompAction.ACT_ALLOW) {
             val toUnblock = mappedSyscalls.filter { base.syscallActions.containsKey(it) }

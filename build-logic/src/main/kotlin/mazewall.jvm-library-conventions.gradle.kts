@@ -16,6 +16,9 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         if (project.path != ":detekt-rules") {
             freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
         }
+        if (name == "compileKotlin") {
+            allWarningsAsErrors.set(true)
+        }
     }
 }
 

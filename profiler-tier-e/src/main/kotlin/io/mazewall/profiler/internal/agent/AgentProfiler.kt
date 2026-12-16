@@ -112,7 +112,7 @@ internal object AgentProfiler {
                 EbpfLoad.UserNamespaceRoot -> "uid 0 inside a user namespace cannot load tracing eBPF"
                 is EbpfLoad.Denied -> load.reason
             }
-        require(reason == null) { "TIER_E_AGENT cannot load tracing eBPF: $reason" }
+        require(reason == null) { "TIER_E_AGENT cannot load tracing eBPF: ${reason ?: "unknown"}" }
     }
 
     private fun openLiveCollector(pid: Int): AgentCollector {

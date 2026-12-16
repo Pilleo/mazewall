@@ -13,6 +13,8 @@ import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
  * in the kernel. Fail closed if a listed type cannot be initialized.
  */
 internal object ValidationListenerPreload {
+    // SUPPRESSION-RATIONALE: Preloads the legacy catch superclass alongside the API exception before seccomp installation.
+    @Suppress("DEPRECATION")
     internal val requiredBinaryNames: List<String> =
         listOf(
             JVMValidationListener::class.java.name,

@@ -259,6 +259,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         } finally {
             synchronized(gate) {
                 validators--
+                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wake on private gate; Lock.lock() is banned.
                 (gate as java.lang.Object).notifyAll()
             }
         }
@@ -323,6 +324,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 claimValidationActor = null
                 claimValidationPermit = null
                 validators--
+                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wake on private gate; Lock.lock() is banned.
                 (gate as java.lang.Object).notifyAll()
             }
         }
@@ -342,6 +344,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             runtimeRetirementReserved = true
             while (validators != 0) {
                 try {
+                    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wait on private gate; Lock.lock() is banned.
                     (gate as java.lang.Object).wait()
                 } catch (_: InterruptedException) {
                     interrupted = true

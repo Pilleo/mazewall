@@ -62,7 +62,7 @@ internal object SupervisorInstaller {
         try {
             repeat(EXEC_REWRITE_REQUEST_WORDS) { dis.readLong() }
         } catch (expectedRewriteFailure: Exception) {
-            targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message}")
+            targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
         }
         // Do not ptrace a task blocked in USER_NOTIF (deadlocks). CONTINUE uses the
         // original execve pathname; the parent-supplied path was opened and ADDFD'd
@@ -71,7 +71,7 @@ internal object SupervisorInstaller {
         try {
             channel.sendExecRewriteAck(false)
         } catch (expectedDenyAckTransportFailure: Exception) {
-            targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message}")
+            targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
         }
     }
 
@@ -1064,7 +1064,7 @@ internal class JVMValidationListener(
                 }
             }
         } catch (expectedTraceeReadFailure: Exception) {
-            logger.warning("JVM could not read exec path from pid=$pidVal: ${expectedTraceeReadFailure.message}")
+            logger.warning("JVM could not read exec path from pid=$pidVal: ${expectedTraceeReadFailure.message ?: expectedTraceeReadFailure.javaClass.simpleName}")
             null
         }
         return raw?.let { canonicalizeExecPath(it) }

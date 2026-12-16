@@ -97,7 +97,7 @@ internal class SyscallPathResolver(
         dirfd: Long,
         missingDirfd: Boolean,
     ): PathResolution {
-        val context = "TID ${tid.value} address=${address?.let { "0x${it.toString(16)}" }} dirfd=$dirfd"
+        val context = "TID ${tid.value} address=${address?.let { "0x${it.toString(16)}" } ?: "null"} dirfd=$dirfd"
         if (address == null || address == 0L) {
             return failed(index, PathResolutionFailure.Reason.Missing, "$context: missing path pointer")
         }
@@ -178,118 +178,137 @@ internal class SyscallPathResolver(
 }
 
 internal object PathNormalizerHelper {
-    private val threadLocalCharBuffer = ThreadLocal.withInitial { CharArray(4096) }
-    private val threadLocalIntArray = ThreadLocal.withInitial { IntArray(128) }
+    private const val MAX_FAST_PATH_CHARS = 4096
+    private const val MAX_FAST_PATH_SEGMENTS = 128
+
+    private val threadLocalScratch = ThreadLocal.withInitial { PathScratch() }
+
+    private class PathScratch(
+        private val chars: CharArray = CharArray(MAX_FAST_PATH_CHARS),
+        private val stack: IntArray = IntArray(MAX_FAST_PATH_SEGMENTS),
+    ) {
+        var stackSize = 0
+            private set
+        var outLen = 0
+            private set
+
+        fun reset(isAbsolute: Boolean) {
+            stackSize = 0
+            outLen = if (isAbsolute) {
+                chars[0] = '/'
+                1
+            } else {
+                0
+            }
+        }
+
+        fun tryAppendSegment(
+            path: String,
+            start: Int,
+            end: Int,
+        ): Boolean {
+            val compLen = end - start
+            val needsSep = outLen > 0 && chars[outLen - 1] != '/'
+            val nextOutLen = outLen + compLen + if (needsSep) 1 else 0
+            if (stackSize >= stack.size || nextOutLen > chars.size) return false
+            if (needsSep) chars[outLen++] = '/'
+            stack[stackSize++] = outLen
+            for (k in start until end) {
+                chars[outLen + k - start] = path[k]
+            }
+            outLen += compLen
+            return true
+        }
+
+        fun applyParent(
+            path: String,
+            start: Int,
+            end: Int,
+            isAbsolute: Boolean,
+        ): Boolean {
+            if (canPopSegment()) {
+                popSegment(isAbsolute)
+                return true
+            }
+            return if (isAbsolute) true else tryAppendSegment(path, start, end)
+        }
+
+        fun finish(isAbsolute: Boolean): String {
+            if (outLen == 0) {
+                return if (isAbsolute) "/" else "."
+            }
+            return String(chars, 0, outLen)
+        }
+
+        private fun canPopSegment(): Boolean {
+            if (stackSize == 0) return false
+            val lastStart = stack[stackSize - 1]
+            val lastLen = outLen - lastStart
+            return !(lastLen == 2 && chars[lastStart] == '.' && chars[lastStart + 1] == '.')
+        }
+
+        private fun popSegment(isAbsolute: Boolean) {
+            stackSize--
+            val poppedStart = stack[stackSize]
+            outLen = if (poppedStart > 0 && chars[poppedStart - 1] == '/') poppedStart - 1 else poppedStart
+            if (isAbsolute && outLen == 0) outLen = 1
+        }
+    }
 
     fun normalizePath(path: String): String {
         if (path.isEmpty()) return path
-
-        val chars = threadLocalCharBuffer.get()
-        val stack = threadLocalIntArray.get()
-        var stackSize = 0
-
         val isAbsolute = path.startsWith('/')
-        var i = 0
+        val scratch = threadLocalScratch.get()
+        scratch.reset(isAbsolute)
+        var index = 0
         val len = path.length
-
-        var outLen = 0
-        if (isAbsolute) {
-            chars[outLen++] = '/'
-        }
-
-        while (i < len) {
-            while (i < len && path[i] == '/') {
-                i++
-            }
-            if (i >= len) break
-
-            val start = i
-            while (i < len && path[i] != '/') {
-                i++
-            }
-            val compLen = i - start
-
-            if (compLen == 1 && path[start] == '.') {
-                continue
-            } else if (compLen == 2 && path[start] == '.' && path[start + 1] == '.') {
-                val lastStart = if (stackSize > 0) stack[stackSize - 1] else -1
-                val lastLen = if (lastStart >= 0) outLen - lastStart else 0
-                val isLastDotDot = lastLen == 2 && chars[lastStart] == '.' && chars[lastStart + 1] == '.'
-
-                if (stackSize > 0 && !isLastDotDot) {
-                    stackSize--
-                    val poppedStart = stack[stackSize]
-                    outLen = if (poppedStart > 0 && chars[poppedStart - 1] == '/') {
-                        poppedStart - 1
-                    } else {
-                        poppedStart
-                    }
-                    if (isAbsolute && outLen == 0) {
-                        outLen = 1
-                    }
-                } else if (!isAbsolute) {
-                    if (outLen > 0 && chars[outLen - 1] != '/') {
-                        if (outLen + compLen + 1 > chars.size || stackSize >= stack.size) {
-                            return java.nio.file.Paths
-                                .get(path)
-                                .normalize()
-                                .toString()
-                        }
-                        chars[outLen++] = '/'
-                    }
-                    if (stackSize >= stack.size) {
-                        return java.nio.file.Paths
-                            .get(path)
-                            .normalize()
-                            .toString()
-                    }
-                    stack[stackSize++] = outLen
-                    if (outLen + compLen > chars.size) {
-                        return java.nio.file.Paths
-                            .get(path)
-                            .normalize()
-                            .toString()
-                    }
-                    for (k in start until i) {
-                        chars[outLen + k - start] = path[k]
-                    }
-                    outLen += compLen
-                }
-            } else {
-                if (outLen > 0 && chars[outLen - 1] != '/') {
-                    if (outLen + compLen + 1 > chars.size || stackSize >= stack.size) {
-                        return java.nio.file.Paths
-                            .get(path)
-                            .normalize()
-                            .toString()
-                    }
-                    chars[outLen++] = '/'
-                }
-                if (stackSize >= stack.size) {
-                    return java.nio.file.Paths
-                        .get(path)
-                        .normalize()
-                        .toString()
-                }
-                stack[stackSize++] = outLen
-                if (outLen + compLen > chars.size) {
-                    return java.nio.file.Paths
-                        .get(path)
-                        .normalize()
-                        .toString()
-                }
-                for (k in start until i) {
-                    chars[outLen + k - start] = path[k]
-                }
-                outLen += compLen
+        while (index < len) {
+            val start = skipSlashes(path, index, len)
+            if (start >= len) break
+            index = findSegmentEnd(path, start, len)
+            if (!applySegment(scratch, path, start, index, isAbsolute)) {
+                return java.nio.file.Paths
+                    .get(path)
+                    .normalize()
+                    .toString()
             }
         }
+        return scratch.finish(isAbsolute)
+    }
 
-        if (outLen == 0) {
-            return if (isAbsolute) "/" else "."
+    private fun skipSlashes(
+        path: String,
+        from: Int,
+        len: Int,
+    ): Int {
+        var i = from
+        while (i < len && path[i] == '/') i++
+        return i
+    }
+
+    private fun findSegmentEnd(
+        path: String,
+        from: Int,
+        len: Int,
+    ): Int {
+        var i = from
+        while (i < len && path[i] != '/') i++
+        return i
+    }
+
+    private fun applySegment(
+        scratch: PathScratch,
+        path: String,
+        start: Int,
+        end: Int,
+        isAbsolute: Boolean,
+    ): Boolean {
+        val compLen = end - start
+        if (compLen == 1 && path[start] == '.') return true
+        if (compLen == 2 && path[start] == '.' && path[start + 1] == '.') {
+            return scratch.applyParent(path, start, end, isAbsolute)
         }
-
-        return String(chars, 0, outLen)
+        return scratch.tryAppendSegment(path, start, end)
     }
 
     fun pathStartsWith(

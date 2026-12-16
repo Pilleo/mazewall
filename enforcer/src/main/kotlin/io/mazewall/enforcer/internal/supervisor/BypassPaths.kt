@@ -127,7 +127,7 @@ internal object BypassPaths {
                         } catch (_: InvalidPathException) {
                             // Normal
                         } catch (expectedClasspathFailure: Exception) {
-                            logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message}" }
+                            logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message ?: expectedClasspathFailure.javaClass.simpleName}" }
                         }
                     }
                 }
@@ -144,7 +144,7 @@ internal object BypassPaths {
                         } catch (_: InvalidPathException) {
                             // Normal
                         } catch (expectedAgentPathFailure: Exception) {
-                            logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message}" }
+                            logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message ?: expectedAgentPathFailure.javaClass.simpleName}" }
                         }
                     }
                 }
@@ -157,7 +157,7 @@ internal object BypassPaths {
             } catch (_: InvalidPathException) {
                 // Normal
             } catch (expectedBuildPathFailure: Exception) {
-                logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message}" }
+                logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message ?: expectedBuildPathFailure.javaClass.simpleName}" }
             }
 
             // Add GRADLE_USER_HOME if set to support container/CI cache directories
@@ -169,12 +169,12 @@ internal object BypassPaths {
             } catch (_: InvalidPathException) {
                 // Normal
             } catch (expectedGradleHomeFailure: Exception) {
-                logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message}" }
+                logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message ?: expectedGradleHomeFailure.javaClass.simpleName}" }
             }
 
             // (Removed user.dir bypass because it breaks profiler tests by bypassing all project files)
         } catch (expectedInitializationFailure: Exception) {
-            logger.severe { "Fatal exception during safeBypassPaths initialization: ${expectedInitializationFailure.message}" }
+            logger.severe { "Fatal exception during safeBypassPaths initialization: ${expectedInitializationFailure.message ?: expectedInitializationFailure.javaClass.simpleName}" }
         }
     }
 
@@ -188,7 +188,7 @@ internal object BypassPaths {
         } catch (_: FileNotFoundException) {
             emptyList()
         } catch (expectedManifestFailure: Exception) {
-            logger.warning { "Failed to process manifest Class-Path for $jarPath: ${expectedManifestFailure.message}" }
+            logger.warning { "Failed to process manifest Class-Path for $jarPath: ${expectedManifestFailure.message ?: expectedManifestFailure.javaClass.simpleName}" }
             emptyList()
         }
 
@@ -204,7 +204,7 @@ internal object BypassPaths {
         } catch (_: URISyntaxException) {
             null
         } catch (expectedManifestEntryFailure: Exception) {
-            logger.warning { "Failed to parse manifest entry $entry in $jarPath: ${expectedManifestEntryFailure.message}" }
+            logger.warning { "Failed to parse manifest entry $entry in $jarPath: ${expectedManifestEntryFailure.message ?: expectedManifestEntryFailure.javaClass.simpleName}" }
             null
         }
     }

@@ -179,7 +179,7 @@ internal class SubprocessReaper private constructor(
                 reaperLock.tryLock(REAPER_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
-                error("Interrupted acquiring subprocess reaper lock for pid $childPid (${interrupted.message})")
+                error("Interrupted acquiring subprocess reaper lock for pid $childPid (${interrupted.message ?: interrupted.javaClass.simpleName})")
             }
         check(acquired) { "Timed out acquiring subprocess reaper lock for pid $childPid" }
         try {

@@ -21,7 +21,7 @@ internal data class SupervisorOpenPlan(
                         request.how.flags.value
                             .toLong(),
                         request.how.mode,
-                        request.how.resolve or NativeConstants.RESOLVE_BENEATH.toLong(),
+                        request.how.resolve or NativeConstants.RESOLVE_BENEATH,
                     )
                 }
             val dirfd =

@@ -41,21 +41,21 @@ internal object PolicyCompilationCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CompiledSandbox<*>>): Boolean = size > MAX_ENTRIES
     }
 
-    fun <S : PolicyScope> getOrCompile(
-        definition: PolicyDefinition<S>,
+    fun getOrCompile(
+        definition: PolicyDefinition<*>,
         arch: Arch,
         warnOnUnsafePrctl: Boolean = true,
-    ): CompiledSandbox<S> {
+    ): CompiledSandbox<*> {
         val key = CacheKey(definition, arch)
         synchronized(cache) {
             cache[key]?.let {
-                return it as CompiledSandbox<S>
+                return it
             }
         }
         // Compile OUTSIDE the lock: BpfFilter.build is pure CPU work on immutable inputs.
         val compiled = definition.compile(arch, warnOnUnsafePrctl = warnOnUnsafePrctl)
         synchronized(cache) {
-            return cache.getOrPut(key) { compiled } as CompiledSandbox<S>
+            return cache.getOrPut(key) { compiled }
         }
     }
 

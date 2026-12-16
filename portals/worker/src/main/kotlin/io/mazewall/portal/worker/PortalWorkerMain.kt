@@ -238,7 +238,7 @@ public object PortalWorkerMain {
             var terminal = failure
             // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
             runCatching {
-                System.err.println("portal worker startup rejected: ${failure.message?.take(1024)}")
+                System.err.println("portal worker startup rejected: ${failure.message?.take(1024) ?: failure.javaClass.simpleName}")
                 System.err.flush()
             }.exceptionOrNull()?.let {
                 terminal = io.mazewall.platform.fd.CleanupFailures

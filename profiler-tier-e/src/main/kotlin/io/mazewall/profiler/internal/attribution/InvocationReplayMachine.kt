@@ -136,7 +136,7 @@ internal class SyscallAttribution private constructor(
     override fun hashCode(): Int = listOf(task, taskSequence, syscallNumber, args, invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid).hashCode()
 
     override fun toString(): String =
-        "SyscallAttribution(task=$task, taskSequence=$taskSequence, syscallNumber=$syscallNumber, args=$args, invocationId=$invocationId, attributionStatus=$attributionStatus, captureFlags=$captureFlags, kernelTimestampNanos=$kernelTimestampNanos, hostTgid=$hostTgid)"
+        "SyscallAttribution(task=$task, taskSequence=$taskSequence, syscallNumber=$syscallNumber, args=$args, invocationId=${invocationId ?: "none"}, attributionStatus=$attributionStatus, captureFlags=$captureFlags, kernelTimestampNanos=${kernelTimestampNanos ?: "none"}, hostTgid=${hostTgid ?: "none"})"
 
     public companion object {
         public const val ARGUMENT_COUNT: Int = 6

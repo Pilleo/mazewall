@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package io.mazewall.platform.lifecycle
 
 import io.mazewall.ffi.NativeConstants
@@ -47,7 +45,7 @@ internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unh
         (
             nr == arch.seccompSyscallNumber.toLong() &&
             a1.asLong == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
-            a2.asLong and NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER.toLong() != 0L
+            a2.asLong and NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER != 0L
         )
     return if (acquired) testAcquisition() else this
 }

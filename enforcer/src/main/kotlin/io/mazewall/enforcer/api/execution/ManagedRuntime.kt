@@ -2298,22 +2298,22 @@ public class ManagedRuntime private constructor(
         }
 
         override fun contextMatches(
-            candidateKey: Any,
+            key: Any,
             candidateGate: Any,
             candidateManager: Any,
             candidateEnvironment: Any,
             candidateEffects: Any,
-        ): Boolean = authentic(candidateKey) && candidateGate === gate && candidateManager === worker && candidateEnvironment === capturedEnvironment && candidateEffects === capturedEffects
+        ): Boolean = authentic(key) && candidateGate === gate && candidateManager === worker && candidateEnvironment === capturedEnvironment && candidateEffects === capturedEffects
 
         override fun isCurrent(
             candidate: Any,
-            candidateKey: Any,
-        ): Boolean = synchronized(gate) { current(candidate, candidateKey) }
+            key: Any,
+        ): Boolean = synchronized(gate) { current(candidate, key) }
 
         override fun isOnManager(
             candidate: Any,
-            candidateKey: Any,
-        ): Boolean = synchronized(gate) { managerCurrent(candidate, candidateKey) }
+            key: Any,
+        ): Boolean = synchronized(gate) { managerCurrent(candidate, key) }
 
         override fun matchesDirectCommitted(
             candidate: Any,
@@ -2336,31 +2336,31 @@ public class ManagedRuntime private constructor(
 
         override fun boundaryQuiescent(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
             permit: Any,
         ): Boolean =
             synchronized(gate) {
-            current(candidate, candidateKey) && permit === drainPermit && shared.phase == Phase.DRAINING && participants > 0 && shared.preparations == 0 && quiescence.count == 0L
+            current(candidate, key) && permit === drainPermit && shared.phase == Phase.DRAINING && participants > 0 && shared.preparations == 0 && quiescence.count == 0L
         }
 
         override fun drainEpoch(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
             permit: Any,
         ): Long =
             synchronized(gate) {
-            check(current(candidate, candidateKey) && permit === drainPermit && shared.phase == Phase.DRAINING && participants > 0)
+            check(current(candidate, key) && permit === drainPermit && shared.phase == Phase.DRAINING && participants > 0)
             epoch
         }
 
         override fun canReserve(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
             expectedEpoch: Long,
             permit: Any,
         ): Boolean =
             synchronized(gate) {
-            current(candidate, candidateKey) &&
+            current(candidate, key) &&
                 permit === drainPermit &&
                 shared.phase == Phase.DRAINING &&
                 participants > 0 &&
@@ -2371,29 +2371,29 @@ public class ManagedRuntime private constructor(
 
         override fun releaseClean(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
         ) {
             synchronized(gate) {
-                check(managerCurrent(candidate, candidateKey) && (candidate as LegacyAcquisition).cleanForRelease())
+                check(managerCurrent(candidate, key) && (candidate as LegacyAcquisition).cleanForRelease())
                 active = null
             }
         }
 
         override fun acknowledgeClean(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
         ) {
             check(Thread.holdsLock(gate))
-            if (current(candidate, candidateKey) && (candidate as LegacyAcquisition).cleanForAcknowledgment()) active = null
+            if (current(candidate, key) && (candidate as LegacyAcquisition).cleanForAcknowledgment()) active = null
         }
 
         override fun commitDomain(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
             domain: OwnedDomain,
             ref: AtomicReference<OwnedDomain?>,
         ) {
-            owner.operations.legacyGenerationOperation(opsPermit, candidate, candidateKey, LegacyGenerationAction.Commit(domain, ref))
+            owner.operations.legacyGenerationOperation(opsPermit, candidate, key, LegacyGenerationAction.Commit(domain, ref))
         }
 
         fun transfer(
@@ -2406,15 +2406,15 @@ public class ManagedRuntime private constructor(
 
         override fun nextGeneration(
             candidate: Any,
-            candidateKey: Any,
-        ): Long = owner.operations.legacyGenerationOperation(opsPermit, candidate, candidateKey, LegacyGenerationAction.Reserve)
+            key: Any,
+        ): Long = owner.operations.legacyGenerationOperation(opsPermit, candidate, key, LegacyGenerationAction.Reserve)
 
         override fun retireStopped(
             candidate: Any,
-            candidateKey: Any,
+            key: Any,
         ) {
             val previous = synchronized(gate) {
-                check(managerCurrent(candidate, candidateKey))
+                check(managerCurrent(candidate, key))
                 shared.domains.values.toList()
             }
             previous.forEach { it.retireIfStopped() }
@@ -2753,10 +2753,10 @@ private sealed interface LegacyGenerationAction {
 private interface LegacyControlOps {
     fun contextMatches(
         key: Any,
-        gate: Any,
-        manager: Any,
-        environment: Any,
-        effects: Any,
+        candidateGate: Any,
+        candidateManager: Any,
+        candidateEnvironment: Any,
+        candidateEffects: Any,
     ): Boolean
 
     fun isCurrent(
@@ -2792,7 +2792,7 @@ private interface LegacyControlOps {
     fun canReserve(
         candidate: Any,
         key: Any,
-        epoch: Long,
+        expectedEpoch: Long,
         permit: Any,
     ): Boolean
 

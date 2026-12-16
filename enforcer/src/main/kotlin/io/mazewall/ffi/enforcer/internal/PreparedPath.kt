@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.closeResource
 import io.mazewall.platform.lifecycle.OpenFlags
 import java.nio.file.Files
 import java.nio.file.Path

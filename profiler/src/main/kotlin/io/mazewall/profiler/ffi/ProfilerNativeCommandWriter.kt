@@ -38,7 +38,7 @@ internal object ProfilerNativeCommandWriter {
 
     fun writeByte(
         memory: NativeMemory,
-        socket: FileDescriptor<out FileDescriptorRole, FdState.Open, out FdOwnership>,
+        socket: FileDescriptor<FileDescriptorRole, FdState.Open, FdOwnership>,
         command: Byte,
     ): LinuxNative.SyscallResult<Long, *> =
         NativeArena.ofConfined().use { arena ->

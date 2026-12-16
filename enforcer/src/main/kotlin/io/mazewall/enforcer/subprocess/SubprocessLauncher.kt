@@ -538,7 +538,7 @@ internal object SubprocessLauncher {
             } catch (execution: ExecutionException) {
                 closeChildAndRulesetQuietly(inputs)
                 closeDescriptorsQuietly(inputs.engine, inputs.stdio.parentOwnedFds())
-                throw IOException("Subprocess launcher failed: ${execution.message}", execution)
+                throw IOException("Subprocess launcher failed: ${execution.message ?: execution.javaClass.simpleName}", execution)
             }
 
         closeChildAndRulesetQuietly(inputs)
@@ -721,6 +721,6 @@ internal object SubprocessLauncher {
             is IOException -> throw failure
             is RuntimeException -> throw failure
             is Error -> throw failure
-            else -> throw IOException("Failed to spawn sandboxed process: ${failure.message}", failure)
+            else -> throw IOException("Failed to spawn sandboxed process: ${failure.message ?: failure.javaClass.simpleName}", failure)
         }
 }

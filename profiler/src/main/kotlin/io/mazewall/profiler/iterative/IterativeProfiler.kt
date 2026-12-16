@@ -105,7 +105,7 @@ internal object IterativeProfiler {
         currentPolicy: Policy<*, Uncompiled>,
         path: String,
     ): Policy<*, Uncompiled> {
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(currentPolicy as Policy<PolicyScope.ThreadLocalOnly, *>)
+        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(currentPolicy)
         // Canonical component-wise containment (issue-20260823-135558): /base/dir must not match
         // /base/dir-extra, and relative paths are never contained.
         val p = java.nio.file.Paths

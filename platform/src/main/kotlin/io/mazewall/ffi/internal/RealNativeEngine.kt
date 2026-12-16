@@ -154,7 +154,7 @@ internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeSta
         val isLandlockRuleset = nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR && a3 == 0L
         val isSeccompListener = nr == arch.seccompSyscallNumber.toLong() &&
             a1 == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
-            a2 and NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER.toLong() != 0L
+            a2 and NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER != 0L
 
         return isDup || isLandlockRuleset || isSeccompListener
     }
@@ -958,7 +958,7 @@ internal object RealNativeHelper {
         is io.mazewall.platform.lifecycle.Uid -> value.value.toLong()
         is io.mazewall.platform.lifecycle.MemoryAddress -> value.value
         is io.mazewall.platform.fd.FileDescriptor<*, *, FdOwnership> -> value.value.toLong()
-        else -> throw IllegalArgumentException("Unsupported type for conversion to Long: ${value::class.simpleName}")
+        else -> throw IllegalArgumentException("Unsupported type for conversion to Long: ${value::class.simpleName ?: value::class.java.name}")
     }
 
     fun downcall(

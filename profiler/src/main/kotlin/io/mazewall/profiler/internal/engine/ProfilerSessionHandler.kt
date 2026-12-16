@@ -102,119 +102,162 @@ internal class ProfilerSessionHandler(
         } catch (failure: Exception) {
             logSessionFailure("Malformed notification", failure)
             terminateSession()
-            return object : NotificationWork {
-                context(arena: NativeArena)
-                override fun poll(): NotificationProgress =
-                    NotificationProgress.Ready(
-                        reply = {
-                            UserNotifReply.encodeError(resp, notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET), NativeConstants.EPERM)
-                            UserNotifReply.send(ioOps.raw, listenerFd, resp)
-                        },
-                        result = NotifResult.TERMINATE,
-                    )
+            return malformedNotificationWork(notif, resp, listenerFd)
+        }
+        return ActiveNotificationWork(notification, resp, listenerFd, socketFd, deadline)
+    }
+
+    private fun malformedNotificationWork(
+        notif: ManagedSegment,
+        resp: ManagedSegment,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+    ): NotificationWork =
+        object : NotificationWork {
+            context(arena: NativeArena)
+            override fun poll(): NotificationProgress =
+                NotificationProgress.Ready(
+                    reply = {
+                        UserNotifReply.encodeError(resp, notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET), NativeConstants.EPERM)
+                        UserNotifReply.send(ioOps.raw, listenerFd, resp)
+                    },
+                    result = NotifResult.TERMINATE,
+                )
+        }
+
+    private inner class ActiveNotificationWork(
+        private val notification: SeccompNotification,
+        private val resp: ManagedSegment,
+        private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+        private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        private val deadline: Deadline,
+    ) : NotificationWork {
+        private var control: ControlSocketExchange? = null
+        private var sentRecorded = false
+        private var preparing: ProfilerPreparationJob? = null
+        private var completed = false
+        private var completionWakeup: NotificationCompletionWakeup? = null
+
+        override fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {
+            completionWakeup = wakeup
+        }
+
+        @Suppress("TooGenericExceptionCaught") // Preparation or parser failures must terminate cleanly via a single reply.
+        context(arena: NativeArena)
+        override fun poll(): NotificationProgress {
+            check(!completed) { "Notification work is already terminal" }
+            return try {
+                advance()
+            } catch (failure: Exception) {
+                logSessionFailure("Notification preparation failed", failure)
+                terminateSession()
+                reply(NativeConstants.EPERM, NotifResult.TERMINATE)
             }
         }
-        return object : NotificationWork {
-            private var control: ControlSocketExchange? = null
-            private var sentRecorded = false
-            private var preparing: ProfilerPreparationJob? = null
 
-            private var completed = false
-            private var completionWakeup: NotificationCompletionWakeup? = null
+        override fun close() {
+            if (!completed) terminateSession()
+            completed = true
+            preparing?.close()
+        }
 
-            override fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {
-                completionWakeup = wakeup
+        // SUPPRESSION-RATIONALE: Preparation, publication and ACK each yield to the reactor; terminal outcomes return immediately to exclude another reply attempt.
+        context(arena: NativeArena)
+        private fun advance(): NotificationProgress {
+            val exchange = control ?: return advancePreparation()
+            return advanceAck(exchange)
+        }
+
+        context(arena: NativeArena)
+        private fun advancePreparation(): NotificationProgress {
+            val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
+            val job = preparing ?: submitPreparation()
+            return if (!job.result.isDone) {
+                NotificationProgress.Await
+            } else {
+                completePreparation(current, job.result.join())
             }
+        }
 
-            context(arena: NativeArena)
-            override fun poll(): NotificationProgress {
-                check(!completed) { "Notification work is already terminal" }
-                return try {
-                    advance()
-                } catch (failure: Exception) {
-                    logSessionFailure("Notification preparation failed", failure)
-                    terminateSession()
-                    reply(NativeConstants.EPERM, NotifResult.TERMINATE)
+        context(arena: NativeArena)
+        private fun completePreparation(
+            current: ProfilerState.ActiveSession,
+            event: SyscallEvent<SyscallEventState.Resolved>,
+        ): NotificationProgress {
+            if (isNoisePath(notification.nr, event)) {
+                state = ProfilerSessionMachine.evaluate(current, ProfilerSessionEvent.NoisePathBypassed).state
+                return reply(0, NotifResult.HANDLED)
+            }
+            val frame = io.mazewall.profiler.internal.TraceEventEncoder
+                .encode(event)
+            val newExchange = ControlSocketExchange(ioOps.raw, ioOps.controlMemory(), socketFd, frame, ACK_BUF_SIZE.toInt(), deadline, minimumResponseSize = 1)
+            control = newExchange
+            state = transitionToAckWait(current, notification.id, event)
+            // Completing preparation creates a locally runnable control exchange. Drive its
+            // first nonblocking write now; otherwise an eventfd wakeup would be consumed
+            // before the exchange is armed and the reactor would sleep until the deadline.
+            return advanceAck(newExchange)
+        }
+
+        private fun submitPreparation(): ProfilerPreparationJob {
+            val wakeup = checkNotNull(completionWakeup) { "Notification completion wakeup was not bound" }
+            ledger.record(SessionEvent.Notified(System.nanoTime(), notification.pid.toLong(), notification.nr.toLong(), notification.arch))
+            return checkNotNull(preparation) { "Profiler preparation worker is unavailable" }
+                .submit(notification, syscallMap[notification.nr] ?: "SYSCALL_${notification.nr}")
+                .also {
+                    preparing = it
+                    it.result.whenComplete { _, _ -> wakeup.signal() }
                 }
-            }
+        }
 
-            override fun close() {
-                if (!completed) terminateSession()
-                completed = true
-                preparing?.close()
-            }
-
-            // SUPPRESSION-RATIONALE: Preparation, publication and ACK each yield to the reactor; terminal outcomes return immediately to exclude another reply attempt.
-            context(arena: NativeArena)
-            private fun advance(): NotificationProgress {
-                val exchange = control
-                if (exchange == null) {
-                    val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
-                    val job = preparing ?: run {
-                        val wakeup = checkNotNull(completionWakeup) { "Notification completion wakeup was not bound" }
-                        ledger.record(SessionEvent.Notified(System.nanoTime(), notification.pid.toLong(), notification.nr.toLong(), notification.arch))
-                        checkNotNull(preparation) { "Profiler preparation worker is unavailable" }
-                            .submit(notification, syscallMap[notification.nr] ?: "SYSCALL_${notification.nr}")
-                            .also {
-                                preparing = it
-                                it.result.whenComplete { _, _ -> wakeup.signal() }
-                            }
-                    }
-                    if (!job.result.isDone) return NotificationProgress.Await
-                    val event = job.result.join()
-                    if (isNoisePath(notification.nr, event)) {
-                        state = ProfilerSessionMachine.evaluate(current, ProfilerSessionEvent.NoisePathBypassed).state
-                        return reply(0, NotifResult.HANDLED)
-                    }
-                    val frame = io.mazewall.profiler.internal.TraceEventEncoder
-                        .encode(event)
-                    control = ControlSocketExchange(ioOps.raw, ioOps.controlMemory(), socketFd, frame, ACK_BUF_SIZE.toInt(), deadline, minimumResponseSize = 1)
-                    state = transitionToAckWait(current, notification.id, event)
-                    // Completing preparation creates a locally runnable control exchange. Drive its
-                    // first nonblocking write now; otherwise an eventfd wakeup would be consumed
-                    // before the exchange is armed and the reactor would sleep until the deadline.
-                    return advance()
+        context(arena: NativeArena)
+        private fun advanceAck(exchange: ControlSocketExchange): NotificationProgress {
+            val waiting = checkNotNull(state as? ProfilerState.WaitingForAck)
+            val bytes = try {
+                val received = exchange.poll()
+                if (exchange.requestSent && !sentRecorded) {
+                    sentRecorded = true
+                    ledger.record(SessionEvent.EventSent(System.nanoTime(), notification.pid.toLong()))
                 }
-                val waiting = checkNotNull(state as? ProfilerState.WaitingForAck)
-                val bytes = try {
-                    val received = exchange.poll()
-                    if (exchange.requestSent && !sentRecorded) {
-                        sentRecorded = true
-                        ledger.record(SessionEvent.EventSent(System.nanoTime(), notification.pid.toLong()))
-                    }
-                    received ?: return NotificationProgress.Await
-                } catch (failure: ControlSocketFailure) {
-                    logSessionFailure("ACK transport failed", failure)
+                received ?: return NotificationProgress.Await
+            } catch (failure: ControlSocketFailure) {
+                logSessionFailure("ACK transport failed", failure)
+                state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
+                return reply(ECONNRESET, NotifResult.TERMINATE)
+            }
+            return handleAckOutcome(waiting, exchange, ProfilerAckOutcome.decode(bytes))
+        }
+
+        private fun handleAckOutcome(
+            waiting: ProfilerState.WaitingForAck,
+            exchange: ControlSocketExchange,
+            ack: ProfilerAckOutcome,
+        ): NotificationProgress =
+            when (ack) {
+                ProfilerAckOutcome.PassThroughRequested -> {
+                    state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.PassThroughRequested).state
+                    exchange.awaitNextResponse()
+                    NotificationProgress.Await
+                }
+                is ProfilerAckOutcome.Acknowledged -> {
+                    ledger.record(SessionEvent.AckReceived(System.nanoTime(), notification.pid.toLong()))
+                    val transition = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.AckSucceeded(ack.action))
+                    state = transition.state
+                    val result = if (transition.passThrough) NotifResult.PASS_THROUGH else NotifResult.HANDLED
+                    reply(0, result, ack.action == ProfilerAckOutcome.Action.Shutdown)
+                }
+                is ProfilerAckOutcome.Rejected -> {
+                    ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), ack.reason.name, null))
                     state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
-                    return reply(ECONNRESET, NotifResult.TERMINATE)
-                }
-                return when (val ack = ProfilerAckOutcome.decode(bytes)) {
-                    ProfilerAckOutcome.PassThroughRequested -> {
-                        state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.PassThroughRequested).state
-                        exchange.awaitNextResponse()
-                        NotificationProgress.Await
-                    }
-                    is ProfilerAckOutcome.Acknowledged -> {
-                        ledger.record(SessionEvent.AckReceived(System.nanoTime(), notification.pid.toLong()))
-                        val transition = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.AckSucceeded(ack.action))
-                        state = transition.state
-                        val result = if (transition.passThrough) NotifResult.PASS_THROUGH else NotifResult.HANDLED
-                        reply(0, result, ack.action == ProfilerAckOutcome.Action.Shutdown)
-                    }
-                    is ProfilerAckOutcome.Rejected -> {
-                        ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), ack.reason.name, null))
-                        state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
-                        reply(ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
-                    }
+                    reply(ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
                 }
             }
 
-            private fun reply(
-                errno: Int,
-                result: NotifResult,
-                shutdown: Boolean = false,
-            ): NotificationProgress =
-                NotificationProgress.Ready(
+        private fun reply(
+            errno: Int,
+            result: NotifResult,
+            shutdown: Boolean = false,
+        ): NotificationProgress =
+            NotificationProgress.Ready(
                 reply = {
                     if (errno == 0) {
                         UserNotifReply.encodeContinue(resp, notification.id)
@@ -224,28 +267,33 @@ internal class ProfilerSessionHandler(
                     UserNotifReply.send(ioOps.raw, listenerFd, resp)
                 },
                 result = result,
-                onReply = { outcome ->
-                    completed = true
-                    when (outcome) {
-                    UserNotifReplyResult.Sent -> {
-                        if (errno == 0) {
-                            ledger.record(SessionEvent.ContinueReplied(System.nanoTime(), notification.pid.toLong(), 0))
-                        } else {
-                            ledger.record(SessionEvent.ErrorReplied(System.nanoTime(), notification.pid.toLong(), errno))
-                        }
-                        if (shutdown) onShutdown("Parent Command (deferred, ACK took priority)")
-                    }
-                    UserNotifReplyResult.NotificationGone -> {
-                        ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), "notification-gone", null))
-                        terminateSession()
-                    }
-                    is UserNotifReplyResult.Failed -> {
-                        ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), "SECCOMP_IOCTL_NOTIF_SEND", outcome.errno))
-                        terminateSession()
-                    }
-                    }
-                },
+                onReply = { outcome -> recordReplyOutcome(errno, shutdown, outcome) },
             )
+
+        private fun recordReplyOutcome(
+            errno: Int,
+            shutdown: Boolean,
+            outcome: UserNotifReplyResult,
+        ) {
+            completed = true
+            when (outcome) {
+                UserNotifReplyResult.Sent -> {
+                    if (errno == 0) {
+                        ledger.record(SessionEvent.ContinueReplied(System.nanoTime(), notification.pid.toLong(), 0))
+                    } else {
+                        ledger.record(SessionEvent.ErrorReplied(System.nanoTime(), notification.pid.toLong(), errno))
+                    }
+                    if (shutdown) onShutdown("Parent Command (deferred, ACK took priority)")
+                }
+                UserNotifReplyResult.NotificationGone -> {
+                    ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), "notification-gone", null))
+                    terminateSession()
+                }
+                is UserNotifReplyResult.Failed -> {
+                    ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), "SECCOMP_IOCTL_NOTIF_SEND", outcome.errno))
+                    terminateSession()
+                }
+            }
         }
     }
 

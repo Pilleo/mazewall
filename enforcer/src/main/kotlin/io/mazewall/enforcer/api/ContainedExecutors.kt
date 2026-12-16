@@ -1,17 +1,6 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.*
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.api.InstallationAssessment
-import io.mazewall.enforcer.api.InstallationAssessor
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
-import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.StacktraceScopingPolicy
-import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.compile
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
@@ -328,18 +317,14 @@ public object ContainedExecutors {
         val landlockInForce = attempt.landlockApplied || scopeLandlockApplied(processWide)
         if (fallback != Platform.FallbackBehavior.FAIL) {
             if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
-                if (progress.seccompApplied) {
-                    logger.warning(
-                        "Installation failed after Seccomp applied: ${expectedInstallFailure.message}. " +
-                            "The filter remains installed; completed stages=$progress.",
-                    )
-                } else if (landlockInForce) {
-                    logger.warning(
-                        "Seccomp installation failed after Landlock applied: ${expectedInstallFailure.message}. " +
+                val failureMessage = expectedInstallFailure.message ?: expectedInstallFailure.javaClass.simpleName
+                when {
+                    progress.seccompApplied -> logger.warning("Installation failed after Seccomp applied: $failureMessage. The filter remains installed; completed stages=$progress.")
+                    landlockInForce -> logger.warning(
+                        "Seccomp installation failed after Landlock applied: $failureMessage. " +
                             "Filesystem Landlock remains in force; seccomp did not install.",
                     )
-                } else {
-                    logger.warning("Seccomp installation failed: ${expectedInstallFailure.message}. The receipt reports bypass; required execution will reject it.")
+                    else -> logger.warning("Seccomp installation failed: $failureMessage. The receipt reports bypass; required execution will reject it.")
                 }
             }
             return io.mazewall.enforcer.api.InstallationReceipt.failed(

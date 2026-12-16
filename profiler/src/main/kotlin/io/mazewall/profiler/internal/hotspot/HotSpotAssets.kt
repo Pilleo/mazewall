@@ -22,6 +22,7 @@ private const val PATCH_SHA256 = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f
 private val SHA256_PATTERN = Regex("[a-f0-9]{64}")
 
 /** Local integrity/version admission. The operator supplies a trusted manifest and owns installation. */
+@ConsistentCopyVisibility
 internal data class HotSpotAssets private constructor(
     val collector: Path,
     val store: Path,

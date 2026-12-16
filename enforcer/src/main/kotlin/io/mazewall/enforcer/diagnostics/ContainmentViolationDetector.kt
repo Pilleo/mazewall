@@ -79,7 +79,7 @@ public class ContainmentViolationDetector
     ) {
         logger.fine(
             "[VIOLATION-FALLBACK] strategy=$strategy type=${t.javaClass.name} " +
-                "msg='${t.message?.take(120)}' — prefer structured errno/syscallNr reporting " +
+                "msg='${t.message?.take(120) ?: t.javaClass.simpleName}' — prefer structured errno/syscallNr reporting " +
                 "(see issue-20260823-171958)",
         )
     }

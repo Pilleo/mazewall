@@ -179,7 +179,7 @@ internal class TraceeAuthorityExecution(
     ): SupervisorDescriptorResult {
         val absolute = path.startsWith('/')
         // Retain the existing openat2 BENEATH rejection for an absolute input.
-        if (absolute && resolve and NativeConstants.RESOLVE_BENEATH.toLong() != 0L) return SupervisorDescriptorResult.Denied(NativeConstants.EXDEV)
+        if (absolute && resolve and NativeConstants.RESOLVE_BENEATH != 0L) return SupervisorDescriptorResult.Denied(NativeConstants.EXDEV)
         val directory = authority.directory(arguments.dirfd, absolute)
         val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
         how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, flags)

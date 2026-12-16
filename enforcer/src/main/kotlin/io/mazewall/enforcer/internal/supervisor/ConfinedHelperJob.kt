@@ -21,7 +21,7 @@ internal class ConfinedHelperRejection(
     val reason: ConfinedRejectReason,
     val errno: Int?,
     cause: Throwable? = null,
-) : IOException("Confined helper rejected: $reason errno=$errno", cause) {
+) : IOException("Confined helper rejected: $reason errno=${errno ?: "none"}", cause) {
     companion object {
         fun nativeFailure(
             operation: String,

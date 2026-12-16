@@ -76,7 +76,7 @@ public class SyscallEvent<out S : SyscallEventState>(
     }
 
     override fun toString(): String {
-        return "SyscallEvent(tid=$tid, syscallName=$syscallName, args=$args, paths=$paths, stackTrace=$stackTrace, pathResolution=$pathResolution)"
+        return "SyscallEvent(tid=$tid, syscallName=$syscallName, args=$args, paths=$paths, stackTrace=${stackTrace ?: "none"}, pathResolution=$pathResolution)"
     }
 
     public companion object {

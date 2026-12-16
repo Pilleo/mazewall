@@ -5,7 +5,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.networking.SeccompConnection
 import io.mazewall.ffi.networking.SeccompConnectionEffect
 import io.mazewall.ffi.networking.SeccompConnectionEvent
@@ -31,71 +30,12 @@ import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
-import java.util.Collections
-import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-
-/** Private control traffic shares the accepted socket owner, never its listener. */
-internal sealed interface PreludeOutcome {
-    data object LegacyListener : PreludeOutcome
-
-    data object Handled : PreludeOutcome
-
-    class LiveListener(
-        val admission: LiveListenerAdmission,
-    ) : PreludeOutcome
-}
-
-/** Connection-owned one-shot admission; its producer retains the original setup. */
-internal interface LiveListenerAdmission : AutoCloseable
-
-internal class SeccompConnectionHooks(
-    val connectionAcceptor: (
-        (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
-    )? = null,
-    val beforeListener: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, Deadline) -> PreludeOutcome)? = null,
-    val liveListenerFactory: (
-        (
-            LiveListenerAdmission,
-            FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-            FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        ) -> SeccompNotifHandler
-    )? = null,
-    val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
-)
-
-/** Result of the bounded daemon handshake acknowledgement write. */
-internal sealed interface HandshakeWriteOutcome {
-    data object Sent : HandshakeWriteOutcome
-
-    /** The socket was not writable; the reactor must poll before trying again. */
-    data object RetryAfterPoll : HandshakeWriteOutcome
-
-    data object TimedOut : HandshakeWriteOutcome
-
-    data class Failed(
-        val errno: Int,
-    ) : HandshakeWriteOutcome
-}
-
-/** Deadlines follow connection objects, never recyclable integer descriptor values. */
-internal class HandshakeDeadlineRegistry {
-    private val deadlines = Collections.synchronizedMap(IdentityHashMap<SeccompConnection, Deadline>())
-
-    fun getOrCreate(
-        connection: SeccompConnection,
-        create: () -> Deadline,
-    ): Deadline = synchronized(deadlines) { deadlines[connection] ?: create().also { deadlines[connection] = it } }
-
-    fun remove(connection: SeccompConnection): Deadline? = deadlines.remove(connection)
-
-    val size: Int get() = deadlines.size
-}
 
 /**
  * Unified daemon engine for handling seccomp user notification UNIX server, client connections,
@@ -176,6 +116,16 @@ internal class SeccompDaemonEngine(
     private val failedServerCloses = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
     private val cleanupFailures = CopyOnWriteArrayList<Exception>()
     private val handshakeDeadlines = HandshakeDeadlineRegistry()
+    private val connectionStepper = SeccompConnectionStepper(
+        raw = raw,
+        socketManager = socketManager,
+        handshakeDeadlines = handshakeDeadlines,
+        pollTimeoutMs = POLL_TIMEOUT_MS,
+        handshakeAckTimeoutMs = HANDSHAKE_ACK_TIMEOUT_MS,
+        ackBufSize = ACK_BUF_SIZE,
+        handshakeAckByte = handshakeAckByte,
+        writeHandshakeAck = ::writeHandshakeAck,
+    )
 
     /** Historical failures stay visible even if a later shutdown retry releases all descriptors. */
     @io.mazewall.platform.lifecycle.MazewallInternal
@@ -242,7 +192,7 @@ internal class SeccompDaemonEngine(
     private val failPoll: (String, Int) -> Nothing = { where, errno ->
         val failure = IllegalStateException("seccomp daemon $where poll failed with errno=$errno")
         if (fatalPollFailure.compareAndSet(null, failure)) {
-            System.err.println("[SECCOMP-DAEMON] ${failure.message}")
+            System.err.println("[SECCOMP-DAEMON] ${failure.message ?: failure.javaClass.simpleName}")
             recordCleanup(SeccompCleanupOutcome.Incomplete(listOf(failure), emptyList()))
             triggerGlobalShutdown(checkNotNull(failure.message))
         }
@@ -575,17 +525,17 @@ internal class SeccompDaemonEngine(
         try {
             runOwnedProtocol(record, socketFd, connection)
         } catch (expectedInterrupt: InterruptedException) {
-            System.err.println("[SECCOMP-DAEMON] Connection handler interrupted: ${expectedInterrupt.message}")
+            System.err.println("[SECCOMP-DAEMON] Connection handler interrupted: ${expectedInterrupt.message ?: expectedInterrupt.javaClass.simpleName}")
             interrupted = true
         } catch (expectedInterruptedChannel: java.nio.channels.ClosedByInterruptException) {
-            System.err.println("[SECCOMP-DAEMON] Connection handler channel closed by interrupt: ${expectedInterruptedChannel.message}")
+            System.err.println("[SECCOMP-DAEMON] Connection handler channel closed by interrupt: ${expectedInterruptedChannel.message ?: expectedInterruptedChannel.javaClass.simpleName}")
             interrupted = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failedClose: NativeCloseFailure) {
             recordCleanup(SeccompCleanupOutcome.Incomplete(listOf(failedClose), emptyList()))
         } catch (expectedConnectionFailure: Exception) {
-            System.err.println("[SECCOMP-DAEMON-WARN] Connection handler terminated with exception: ${expectedConnectionFailure.message}")
+            System.err.println("[SECCOMP-DAEMON-WARN] Connection handler terminated with exception: ${expectedConnectionFailure.message ?: expectedConnectionFailure.javaClass.simpleName}")
         } finally {
             try {
                 val current = synchronized(admissionGate) { record.current ?: connection }
@@ -645,91 +595,11 @@ internal class SeccompDaemonEngine(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         pollFdManaged: ManagedSegment,
         record: AdmissionRecord?,
-    ): SeccompConnection? {
-        val handshakeDeadline = if (connection is SeccompConnection.FdAttached) {
-            handshakeDeadlines.getOrCreate(connection) { Deadline.afterMillis(HANDSHAKE_ACK_TIMEOUT_MS) }
-        } else {
-            null
+    ): SeccompConnection? =
+        when (val step = connectionStepper.nextStep(arena, connection, socketFd, pollFdManaged)) {
+            SeccompConnectionStep.Stay -> connection
+            is SeccompConnectionStep.Emit -> applyConnectionEvent(connection, step.event, record)
         }
-        if (handshakeDeadline?.isExpired() == true) {
-            handshakeDeadlines.remove(connection)
-            return applyConnectionEvent(connection, SeccompConnectionEvent.AckFailed, record)
-        }
-        if (connection !is SeccompConnection.Active) {
-            val pollFd = PollFdSegment.of(pollFdManaged)
-            val expectedEvent = if (connection is SeccompConnection.FdAttached) NativeConstants.POLLOUT else NativeConstants.POLLIN
-            pollFd.setFd(socketFd.value)
-            pollFd.setEvents(expectedEvent)
-            pollFd.setRevents(0)
-            val timeout = handshakeDeadline?.remainingMillis()?.coerceAtMost(POLL_TIMEOUT_MS) ?: POLL_TIMEOUT_MS
-            val pollRes = raw.poll(pollFdManaged, 1L, timeout)
-            val count = pollRes.recover { errno, _ ->
-                if (errno == NativeConstants.EINTR) return connection
-                -1L
-            }
-            if (count < 0) {
-                handshakeDeadlines.remove(connection)
-                val failure = if (connection is SeccompConnection.FdAttached) SeccompConnectionEvent.AckFailed else SeccompConnectionEvent.PollFailed
-                return applyConnectionEvent(connection, failure, record)
-            }
-            if (count == 0L) {
-                if (handshakeDeadline?.isExpired() == true) {
-                    handshakeDeadlines.remove(connection)
-                    return applyConnectionEvent(connection, SeccompConnectionEvent.AckFailed, record)
-                }
-                return if (connection is SeccompConnection.Accepted) {
-                    applyConnectionEvent(connection, SeccompConnectionEvent.PollIdle, record)
-                } else {
-                    connection
-                }
-            }
-            // A real poll always writes revents when it reports a ready descriptor. Some
-            // injected/native test pollers only return the ready count, however; treating an
-            // empty mask as the event we requested keeps the reactor seam deterministic without
-            // changing kernel behaviour.
-            val revents = pollFd.getRevents().toInt().let { value ->
-                if (value == 0 && count > 0L) expectedEvent.toInt() else value
-            }
-            val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
-            if ((revents and terminal) != 0) {
-                handshakeDeadlines.remove(connection)
-                val failure = if (connection is SeccompConnection.FdAttached) SeccompConnectionEvent.AckFailed else SeccompConnectionEvent.PollFailed
-                return applyConnectionEvent(connection, failure, record)
-            }
-            if ((revents and expectedEvent.toInt()) == 0) return connection
-        }
-
-        val event = when (connection) {
-            is SeccompConnection.Accepted -> {
-                val listenerFd = socketManager.recvDescriptor(socketFd)
-                if (listenerFd != null) {
-                    SeccompConnectionEvent.ListenerReceived(listenerFd)
-                } else {
-                    SeccompConnectionEvent.RecvFailed
-                }
-            }
-            is SeccompConnection.FdAttached -> {
-                val ackBuf = arena.allocate(ACK_BUF_SIZE)
-                ackBuf.writeByte(0L, handshakeAckByte)
-                val deadline = checkNotNull(handshakeDeadline)
-                when (writeHandshakeAck(socketFd, ackBuf, deadline)) {
-                    HandshakeWriteOutcome.Sent -> {
-                        handshakeDeadlines.remove(connection)
-                        SeccompConnectionEvent.AckSucceeded
-                    }
-                    HandshakeWriteOutcome.RetryAfterPoll -> return connection
-                    HandshakeWriteOutcome.TimedOut,
-                    is HandshakeWriteOutcome.Failed,
-                    -> {
-                        handshakeDeadlines.remove(connection)
-                        SeccompConnectionEvent.AckFailed
-                    }
-                }
-            }
-            is SeccompConnection.Active -> SeccompConnectionEvent.SessionFinished
-        }
-        return applyConnectionEvent(connection, event, record)
-    }
 
     /**
      * Writes the one-byte handshake acknowledgement without allowing EINTR to turn into an

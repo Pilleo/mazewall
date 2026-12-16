@@ -186,7 +186,7 @@ internal class MazewallProfileManager private constructor(
                 logger.info("Published profiling evidence to $path")
             }
         } catch (failure: Exception) {
-            logger.severe("Failed to publish profiling evidence to $path: ${failure.message}")
+            logger.severe("Failed to publish profiling evidence to $path: ${failure.message ?: failure.javaClass.simpleName}")
             throw failure
         }
     }

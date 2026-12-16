@@ -43,7 +43,7 @@ internal object TraceEventDecoder {
                 argumentCount = argumentCount,
             )
         } catch (failure: IOException) {
-            TraceEventDecodeResult.ProtocolViolation("truncated trace event: ${failure.message}")
+            TraceEventDecodeResult.ProtocolViolation("truncated trace event: ${failure.message ?: failure.javaClass.simpleName}")
         } catch (failure: IllegalArgumentException) {
             TraceEventDecodeResult.ProtocolViolation(failure.message ?: "invalid trace event")
         }

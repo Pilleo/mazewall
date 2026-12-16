@@ -64,8 +64,8 @@ internal fun TierETerminalReport.toJson(): String {
         if (!dictionaryIntegrity) add("dictionary_integrity")
         if (!lifecycleValidity) add("lifecycle_validity")
     }.joinToString(",", prefix = "[", postfix = "]") { "\"$it\"" }
-    return """{"schema_version":1,"registration_id":"$registrationId","session_epoch":$sessionEpoch,""" +
-        """"target_pid":$targetPid,"process_incarnation":$processIncarnation,""" +
+    return """{"schema_version":1,"registration_id":"${registrationId ?: "null"}","session_epoch":${sessionEpoch ?: "null"},""" +
+        """"target_pid":${targetPid ?: "null"},"process_incarnation":${processIncarnation ?: "null"},""" +
         """"artifact_byte_length":$artifactLength,"artifact_sha256":$artifactDigest,""" +
         """"evidence_integrity":"$evidenceIntegrity","terminal_reason":"$terminalReason",""" +
         """"resolved_syscalls":$resolvedSyscalls,"capture_domain_validity":$captureDomainValidity,""" +

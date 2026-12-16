@@ -103,7 +103,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
     }
 
     private fun setupFailure(failure: IOException): PortalCgroupUnavailableException =
-        PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message}").also { it.addSuppressed(failure) }
+        PortalCgroupUnavailableException("could not create or attach worker cgroup: ${failure.message ?: failure.javaClass.simpleName}").also { it.addSuppressed(failure) }
 
     private fun applyBlockIo(
         directory: Path,
@@ -127,7 +127,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
         val rawCount = try {
             Files.readString(handle.directory.resolve("pids.current"), StandardCharsets.UTF_8).trim()
         } catch (failure: IOException) {
-            val unavailable = PortalCgroupUnavailableException("could not read worker pids.current: ${failure.message}")
+            val unavailable = PortalCgroupUnavailableException("could not read worker pids.current: ${failure.message ?: failure.javaClass.simpleName}")
             unavailable.addSuppressed(failure)
             throw unavailable
         }
@@ -142,7 +142,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
         try {
             Files.deleteIfExists(handle.directory)
         } catch (failure: IOException) {
-            val unavailable = PortalCgroupUnavailableException("could not remove worker cgroup ${handle.directory.fileName}: ${failure.message}")
+            val unavailable = PortalCgroupUnavailableException("could not remove worker cgroup ${handle.directory.fileName}: ${failure.message ?: failure.javaClass.simpleName}")
             unavailable.addSuppressed(failure)
             throw unavailable
         }

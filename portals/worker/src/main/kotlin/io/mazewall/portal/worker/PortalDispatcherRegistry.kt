@@ -100,7 +100,7 @@ internal fun PortalDispatcherTable.Builder.bootstrapFromProperty(raw: String?): 
         runCatching { registerEntry(entry.trim(), replace = false) }
             .fold(
                 onSuccess = { count++ },
-                onFailure = { System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${it.message}") },
+                onFailure = { System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${it.message ?: it.javaClass.simpleName}") },
             )
     }
     return count

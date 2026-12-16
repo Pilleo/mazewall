@@ -18,7 +18,7 @@ internal sealed interface SessionEvent {
         val syscall: Long,
         val arch: Int? = null,
     ) : SessionEvent {
-        override fun toString() = "[$timestampNanos] Thread $threadId: NOTIFIED syscall $syscall arch=$arch"
+        override fun toString() = "[$timestampNanos] Thread $threadId: NOTIFIED syscall $syscall arch=${arch ?: "none"}"
     }
 
     /** Bounded diagnostic metadata only; paths, arguments and exception messages are excluded. */
@@ -28,7 +28,7 @@ internal sealed interface SessionEvent {
         val operation: String,
         val errno: Int?,
     ) : SessionEvent {
-        override fun toString() = "[$timestampNanos] Thread $threadId: REPLY_FAILED ${operation.take(MAX_SESSION_DIAGNOSTIC_TYPE_LENGTH)} errno=$errno"
+        override fun toString() = "[$timestampNanos] Thread $threadId: REPLY_FAILED ${operation.take(MAX_SESSION_DIAGNOSTIC_TYPE_LENGTH)} errno=${errno ?: "none"}"
     }
 
     class VmReadvResolved(

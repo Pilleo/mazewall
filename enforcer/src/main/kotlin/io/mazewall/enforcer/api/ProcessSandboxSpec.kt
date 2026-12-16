@@ -142,7 +142,7 @@ public class ProcessSandboxSpec internal constructor(
 
     override fun toString(): String =
         "ProcessSandboxSpec(" +
-            "command=${command.firstOrNull()}, " +
+            "command=${command.firstOrNull() ?: "<empty>"}, " +
             "argCount=${(command.size - 1).coerceAtLeast(0)}, " +
             "workingDir=$workingDir, " +
             "readOnlyPaths=$readOnlyPaths, " +

@@ -105,7 +105,7 @@ internal object SupervisorDaemon {
                 }
                 engine.triggerGlobalShutdown("Stdin EOF")
             } catch (e: IOException) {
-                engine.triggerGlobalShutdown("Stdin Error: ${e.message}")
+                engine.triggerGlobalShutdown("Stdin Error: ${e.message ?: e.javaClass.simpleName}")
             }
         }.apply {
             isDaemon = true
