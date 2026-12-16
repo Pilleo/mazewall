@@ -153,6 +153,7 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
             Files.writeString(workDir.resolve("input2.txt"), "two")
             Files.createDirectories(workDir.resolve("scratch"))
 
+            val preBlockedByOuterSeccomp = isIoUringPreBlockedByOuterSeccomp()
             val denySpec =
                 MazewallProcess
                     .builder(parentBin, "--try-uring")
@@ -167,8 +168,12 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                 "Child should observe EPERM on io_uring_setup under DENY; warnings=${denyRes.coverage.warnings} stderr=$denyStderr",
             )
             assertTrue(denyRes.coverage.complete)
-            assertEquals(IoUringVisibility.BLOCKED, denyRes.coverage.ioUring)
-            assertTrue(denyRes.coverage.warnings.any { "io_uring" in it })
+            if (preBlockedByOuterSeccomp) {
+                assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, denyRes.coverage.ioUring)
+            } else {
+                assertEquals(IoUringVisibility.BLOCKED, denyRes.coverage.ioUring)
+                assertTrue(denyRes.coverage.warnings.any { "io_uring" in it })
+            }
 
             val allowSpec =
                 MazewallProcess
@@ -178,10 +183,14 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                     .buildSpec()
             val allowOpts = SubprocessProfileOptions.builder().ioUringMode(SubprocessIoUringMode.ALLOW).build()
             val allowRes = MazewallProfiler.profileProcess(allowSpec, allowOpts)
-            assertFalse(allowRes.coverage.complete)
-            assertEquals(IoUringVisibility.BLIND, allowRes.coverage.ioUring)
-            assertThrows(IncompleteProfileException::class.java) {
-                allowRes.toProcessSandboxSpec(allowSpec)
+            if (preBlockedByOuterSeccomp) {
+                assertEquals(IoUringVisibility.UNSEEN, allowRes.coverage.ioUring)
+            } else {
+                assertFalse(allowRes.coverage.complete)
+                assertEquals(IoUringVisibility.BLIND, allowRes.coverage.ioUring)
+                assertThrows(IncompleteProfileException::class.java) {
+                    allowRes.toProcessSandboxSpec(allowSpec)
+                }
             }
             assertEquals(0, countHostSeccompNotifyFds())
         } finally {
@@ -235,6 +244,18 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
         }
     }
 
+    private fun isIoUringPreBlockedByOuterSeccomp(): Boolean {
+        val status = runCatching { Files.readString(Path.of("/proc/self/status")) }.getOrNull() ?: return false
+        val inFilterMode = status.lineSequence().any { it.startsWith("Seccomp:") && it.removePrefix("Seccomp:").trim() == "2" }
+        if (!inFilterMode) return false
+        val exitCode =
+            ProcessBuilder(parentBin.toString(), "--probe-uring")
+                .redirectErrorStream(true)
+                .start()
+                .waitFor()
+        return exitCode == PROBE_URING_EPERM_EXIT_CODE
+    }
+
     private fun countHostSeccompNotifyFds(): Int {
         val fdDir = Path.of("/proc/self/fd")
         if (!Files.isDirectory(fdDir)) return 0
@@ -270,6 +291,8 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
     }
 
     private companion object {
+        private const val PROBE_URING_EPERM_EXIT_CODE = 42
+
         private val T11_PARENT_C =
             """
             #define _GNU_SOURCE
@@ -328,6 +351,15 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                 if (argc >= 2 && strcmp(argv[1], "--sleep") == 0) {
                     sleep(10);
                     return 0;
+                }
+                if (argc >= 2 && strcmp(argv[1], "--probe-uring") == 0) {
+                    errno = 0;
+                    long r = syscall(__NR_io_uring_setup, 0, NULL);
+                    if (r >= 0) {
+                        close((int)r);
+                        return 0;
+                    }
+                    return errno == EPERM ? 42 : 0;
                 }
                 if (read_cpuinfo() != 0) {
                     perror("cpuinfo");
