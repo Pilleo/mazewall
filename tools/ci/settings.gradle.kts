@@ -1,13 +1,46 @@
 pluginManagement {
     repositories {
+        exclusiveContent {
+            forRepository {
+                gradlePluginPortal()
+            }
+            filter {
+                includeGroupByRegex("org\\.jlleitschuh\\.gradle(\\..*)?")
+            }
+        }
+        val isCi =
+            providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+        if (isCi) {
+            maven {
+                name = "GoogleMavenCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                mavenContent {
+                    releasesOnly()
+                }
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
 }
 
+val isCi =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        if (isCi) {
+            maven {
+                name = "GoogleMavenCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                mavenContent {
+                    releasesOnly()
+                }
+            }
+        }
         mavenCentral()
     }
     versionCatalogs {

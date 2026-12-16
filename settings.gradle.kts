@@ -5,8 +5,31 @@
 pluginManagement {
     includeBuild("build-logic")
     repositories {
-        gradlePluginPortal()
+        exclusiveContent {
+            forRepository {
+                gradlePluginPortal()
+            }
+            filter {
+                includeModuleByRegex(".*", ".*\\.gradle\\.plugin")
+                includeGroupByRegex("org\\.gradle\\.toolchains(\\..*)?")
+                includeGroupByRegex("org\\.gradle\\.kotlin(\\..*)?")
+                includeGroupByRegex("org\\.jlleitschuh\\.gradle(\\..*)?")
+            }
+        }
+        val isCi =
+            providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+        if (isCi) {
+            maven {
+                name = "GoogleMavenCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                mavenContent {
+                    releasesOnly()
+                }
+            }
+        }
         mavenCentral()
+        gradlePluginPortal()
     }
 }
 
@@ -16,11 +39,11 @@ buildCache {
     }
 }
 
+val isCi =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
 val availableCpus = Runtime.getRuntime().availableProcessors()
 if (gradle.startParameter.maxWorkerCount == availableCpus && providers.gradleProperty("org.gradle.workers.max").orNull == null) {
-    val isCi =
-        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     val totalMemGiB =
         (
             java.lang.management.ManagementFactory
@@ -40,6 +63,15 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     // Use Maven Central as the default repository (where Gradle will download dependencies) in all subprojects.
     repositories {
+        if (isCi) {
+            maven {
+                name = "GoogleMavenCentralMirror"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                mavenContent {
+                    releasesOnly()
+                }
+            }
+        }
         mavenCentral()
         System.getenv("GITHUB_ACTOR")?.let { actor ->
             maven {
