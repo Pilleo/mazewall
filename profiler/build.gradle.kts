@@ -1,9 +1,12 @@
-import io.mazewall.build.BuildPolicy
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import org.gradle.api.specs.Specs
 import org.gradle.language.jvm.tasks.ProcessResources
+import java.io.File
 import java.math.BigDecimal
+import java.nio.file.Files
+import java.nio.file.Path
 
 plugins {
     id("mazewall.quality-conventions")
@@ -206,10 +209,44 @@ fun Test.configureProfilerSuite(suiteName: String) {
     environment("TIER_E_TEST_BOUNDARY_DIAGNOSTICS", "")
 }
 
+fun Test.configureHotSpotNativeAcceptanceEnvironment() {
+    val nativeAcceptance =
+        providers.environmentVariable("MW_HOTSPOT_NATIVE_ACCEPTANCE").orElse("").get() == "true"
+    val observedAcceptance =
+        providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
+    val assetTestDir = providers.environmentVariable("MW_HOTSPOT_ASSET_TEST_DIR").orElse("").get()
+    val straceAvailable =
+        providers
+            .environmentVariable("PATH")
+            .map { pathEnv ->
+                pathEnv.split(File.pathSeparator).any { entry ->
+                    entry.isNotEmpty() && Files.isExecutable(Path.of(entry, "strace"))
+                }
+            }.orElse(false)
+    val hotSpotAcceptanceEnabled = nativeAcceptance || observedAcceptance
+    inputs.property("nativeHotSpotAcceptance", nativeAcceptance)
+    inputs.property("observedHotSpotAcceptance", observedAcceptance)
+    inputs.property("hotSpotAssetTestDir", assetTestDir)
+    inputs.property("straceAvailable", straceAvailable)
+    environment(
+        "MW_HOTSPOT_NATIVE_ACCEPTANCE",
+        providers.environmentVariable("MW_HOTSPOT_NATIVE_ACCEPTANCE").orElse("").get(),
+    )
+    environment(
+        "MW_HOTSPOT_OBSERVED_ACCEPTANCE",
+        providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get(),
+    )
+    environment("MW_HOTSPOT_ASSET_TEST_DIR", assetTestDir)
+    if (hotSpotAcceptanceEnabled) {
+        outputs.upToDateWhen(Specs.SATISFIES_NONE)
+        outputs.doNotCacheIf("Live HotSpot acceptance requires fresh execution", Specs.SATISFIES_ALL)
+    }
+}
+
 fun Test.configureProfilerBaselineLane() {
     configureProfilerSuite("integrationTest")
     description = "Kernel tests that do not install on the JUnit worker JVM"
-    outputs.cacheIf { false }
+    configureHotSpotNativeAcceptanceEnvironment()
     forkEvery = 0
     maxParallelForks = 1
 }
@@ -223,18 +260,6 @@ fun Test.configureProfilerFreshJvmLane() {
     configureProfilerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
-    val isCi =
-        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
-    maxParallelForks =
-        BuildPolicy
-            .adaptiveFreshJvmForks(
-                isCi,
-                Runtime.getRuntime().availableProcessors(),
-                BuildPolicy
-                    .hostMemoryGiB(),
-            )
-    outputs.cacheIf { false }
 }
 
 val freshJvmTest =

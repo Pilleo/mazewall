@@ -36,7 +36,7 @@ object BuildPolicy {
         totalMemGiB: Long,
     ): Int =
         if (isCi) {
-            1
+            if (cpus >= 4 && totalMemGiB >= 12L) 2 else 1
         } else {
             minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 3)
         }

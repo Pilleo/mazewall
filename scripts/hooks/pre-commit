@@ -154,7 +154,9 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
   else
     CONFINED_FP="$ROOT_DIR/enforcer/build/confined-lane/fingerprint.txt"
     CONFINED_OK="$ROOT_DIR/enforcer/build/confined-lane/last-success.txt"
-    if [[ "${MAZEWALL_FRESH_KERNEL_EVIDENCE:-0}" != "1" && -s "$CONFINED_FP" && -s "$CONFINED_OK" ]] && cmp -s "$CONFINED_FP" "$CONFINED_OK"; then
+    fresh_evidence_lc="${MAZEWALL_FRESH_KERNEL_EVIDENCE:-0}"
+    fresh_evidence_lc="${fresh_evidence_lc,,}"
+    if [[ "$fresh_evidence_lc" != "1" && "$fresh_evidence_lc" != "true" && -s "$CONFINED_FP" && -s "$CONFINED_OK" ]] && cmp -s "$CONFINED_FP" "$CONFINED_OK"; then
       echo "==> CONFINED kernel lane up-to-date (inputs unchanged since last passing run); skipping. Set MAZEWALL_FRESH_KERNEL_EVIDENCE=1 to force."
     else
       rm -f "$CONFINED_OK"

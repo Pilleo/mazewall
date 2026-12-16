@@ -73,10 +73,16 @@ printf '%s\n' "$before_source" > "$receipt/source-before.sha256"
 printf '%s\n' "$started" > "$receipt/start-ns.txt"
 host_userns=$(readlink /proc/self/ns/user)
 printf '%s\n' "$host_userns" > "$receipt/host-userns.txt"
+cpus=$(nproc 2>/dev/null || printf '2')
+if ! [[ "$cpus" =~ ^[0-9]+$ ]] || (( cpus < 1 )); then
+    cpus=2
+elif (( cpus > 4 )); then
+    cpus=4
+fi
 id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --network bridge \
     --read-only --cap-drop ALL --cap-add CHECKPOINT_RESTORE --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
     --security-opt no-new-privileges --security-opt "seccomp=$profile" --user 0:0 \
-    --pids-limit 1024 --memory 8g --cpus 2 --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
+    --pids-limit 1024 --memory 8g --cpus "$cpus" --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
     --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
     --env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env" \
@@ -105,7 +111,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                 for field in CapInh CapPrm CapEff CapBnd CapAmb; do
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
-                set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --no-daemon --no-parallel --max-workers=1
+                set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --no-daemon --parallel --max-workers=2
                 if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
                 exec ./gradlew "$@"
             '\'' sh "$1" "$2" "$3" "$4"

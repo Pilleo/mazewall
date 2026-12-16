@@ -2,7 +2,6 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
@@ -21,6 +20,7 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedReadRequest
 import io.mazewall.enforcer.internal.supervisor.HelperPurpose
 import io.mazewall.enforcer.internal.supervisor.SocketHelperMain
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+import io.mazewall.enforcer.supervisor.ConfinedFixtureSupport
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
@@ -45,6 +45,8 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -68,17 +70,34 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConfinedHelperReadinessIntegrationTest {
+    companion object {
+        private var digestCacheFile: Path? = null
+
+        @JvmStatic
+        @BeforeAll
+        fun prepareDigestCache() {
+            digestCacheFile = ConfinedFixtureSupport.prepareDigestCache()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun cleanupDigestCache() {
+            ConfinedFixtureSupport.cleanupDigestCache(digestCacheFile)
+            digestCacheFile = null
+        }
+    }
+
     internal enum class ReadinessCase { Ready, MissingReady, PrematureReady, PeerPermission, WorkerAncestry, KnownWorkerLandlock, HelperLoss }
 
     @Test
     fun `actual managed baseline and worker installs have independently observed ancestry deltas`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyCase", "AncestryLayers")
+        ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyCase", "AncestryLayers")
     }
 
     @ParameterizedTest
     @EnumSource(ReadinessCase::class)
     internal fun `actual managed readiness qualifies refusal and retires its original helper`(case: ReadinessCase) {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
+        ConfinedFixtureSupport.runIsolatedMethod(javaClass.name, "verifyCase", case.name)
     }
 
     private fun verifyCase(case: String) {
@@ -166,14 +185,18 @@ class ConfinedHelperReadinessIntegrationTest {
         val readable = Files.writeString(application.resolve("file"), "managed-confined-read")
         val forbidden = Files.writeString(directory.resolve("forbidden"), "outside")
         assertEquals("outside", Files.readString(forbidden))
-        val source = Files.writeString(directory.resolve("Operation.java"), "package fixture; public class Operation { public int call() { return 42; } }")
-        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()))
-        val operationJar = directory.resolve("operation.jar")
-        JarOutputStream(Files.newOutputStream(operationJar)).use { output ->
-            output.putNextEntry(JarEntry("fixture/Operation.class"))
-            Files.copy(directory.resolve("fixture/Operation.class"), output)
-            output.closeEntry()
-        }
+        val operationJar =
+            ConfinedFixtureSupport.prebuiltOperationJar() ?: run {
+                val source = Files.writeString(directory.resolve("Operation.java"), "package fixture; public class Operation { public int call() { return 42; } }")
+                assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()))
+                directory.resolve("operation.jar").also { jar ->
+                    JarOutputStream(Files.newOutputStream(jar)).use { output ->
+                        output.putNextEntry(JarEntry("fixture/Operation.class"))
+                        Files.copy(directory.resolve("fixture/Operation.class"), output)
+                        output.closeEntry()
+                    }
+                }
+            }
         val classpath = helperClasspath(directory)
         val launcher = object : ProcessLauncher by RealProcessLauncher {
             override fun startProcess(
@@ -454,7 +477,7 @@ class ConfinedHelperReadinessIntegrationTest {
     }
 
     private fun helperClasspath(directory: Path): List<Path> =
-        listOf(
+        ConfinedFixtureSupport.prebuiltHelperClasspath(includeChildEffects = false) ?: listOf(
         SocketHelperMain::class.java,
         LinuxNative::class.java,
         Unit::class.java,
@@ -484,16 +507,5 @@ class ConfinedHelperReadinessIntegrationTest {
         }
     }
 
-    private fun digest(path: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
-            val bytes = ByteArray(65536)
-            while (true) {
-                val count = input.read(bytes)
-                if (count < 0) break
-                digest.update(bytes, 0, count)
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
+    private fun digest(path: Path): String = ConfinedFixtureSupport.digest(path)
 }

@@ -372,12 +372,12 @@ exit 0
 GRADLE
   chmod +x "$case_dir/repo/gradlew"
 
-  if [[ $mode == docker-skip ]]; then
+  if [[ $mode == docker-skip || $mode == docker-force-fresh ]]; then
     mkdir -p "$case_dir/repo/enforcer/build/confined-lane"
     printf 'fp-1\n' > "$case_dir/repo/enforcer/build/confined-lane/last-success.txt"
   fi
 
-  if [[ $mode == docker || $mode == docker-skip ]]; then
+  if [[ $mode == docker || $mode == docker-skip || $mode == docker-force-fresh ]]; then
     local csha
     csha=$(sha256sum "$case_dir/repo/infra/dev/Containerfile" | cut -d' ' -f1)
     cat > "$case_dir/bin/docker" <<DOCKER
@@ -414,12 +414,17 @@ RUNNER
 
   export CASE_DIR="$case_dir" RUNNER_STATUS="$runner_status"
   local test_path="$PATH"
-  if [[ $mode == docker || $mode == docker-skip ]]; then
+  if [[ $mode == docker || $mode == docker-skip || $mode == docker-force-fresh ]]; then
     test_path="$case_dir/bin:$PATH"
   fi
   set +e
-  PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
-    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+  if [[ $mode == docker-force-fresh ]]; then
+    PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
+      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+  else
+    PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
+      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+  fi
   status=$?
   set -e
 
@@ -476,6 +481,7 @@ if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
     run_confined_case enforcer-confined-docker-pass docker 0
     run_confined_case enforcer-confined-docker-fail docker 1
     run_confined_case enforcer-confined-docker-skip docker-skip 0
+    run_confined_case enforcer-confined-docker-force-fresh docker-force-fresh 0
   fi
 fi
 echo 'PASS: Git hook environment regression'

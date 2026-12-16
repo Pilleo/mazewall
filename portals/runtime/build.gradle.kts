@@ -3,6 +3,7 @@ import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
+import org.gradle.api.specs.Specs
 import java.math.BigDecimal
 
 plugins {
@@ -119,8 +120,12 @@ fun Test.configurePortalIntegrationSuite() {
     val supervisorQualification = providers.environmentVariable("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR").orElse("0").get()
     inputs.property("supervisorQualification", supervisorQualification)
     environment("MAZEWALL_QUALIFY_PORTAL_SUPERVISOR", supervisorQualification)
-    outputs.doNotCacheIf("Portal supervisor qualification requires fresh process and cgroup observations") { supervisorQualification == "1" }
-    outputs.upToDateWhen { supervisorQualification != "1" }
+    val requiresFreshPortalQualification =
+        delegatedCgroupRoot.orNull != null || ioTestDevice.orNull != null || supervisorQualification == "1"
+    if (requiresFreshPortalQualification) {
+        outputs.doNotCacheIf("Portal host qualification requires fresh cgroup, device, or supervisor observations", Specs.SATISFIES_ALL)
+        outputs.upToDateWhen(Specs.SATISFIES_NONE)
+    }
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
@@ -132,7 +137,7 @@ fun Test.configurePortalIntegrationSuite() {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
-    forkEvery = 1
+    forkEvery = if (requiresFreshPortalQualification) 1 else 0
     maxParallelForks = 1
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }

@@ -460,12 +460,16 @@ class SecurityReceiptTest(unittest.TestCase):
                   "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g"},
                   "Ulimits": [{"Name": "core", "Hard": 0, "Soft": 0}]}
         results.check_host(config, policy)
+        results.check_host({**config, "NanoCpus": 4_000_000_000}, policy)
         for bad in ({**config, "CapAdd": config["CapAdd"] + ["CAP_SYS_ADMIN"]},
                     {**config, "SecurityOpt": ["no-new-privileges", "seccomp={}"]},
                     {**config, "ReadonlyRootfs": False}, {**config, "Privileged": True},
                     {**config, "Devices": ["unexpected"]}, {**config, "DeviceRequests": ["unexpected"]},
                     {**config, "PidMode": "host"}, {**config, "IpcMode": "host"},
-                    {**config, "LxcConf": ["unexpected"]}, {**config, "Init": False}):
+                    {**config, "LxcConf": ["unexpected"]}, {**config, "Init": False},
+                    {**config, "NanoCpus": 0}, {**config, "NanoCpus": 5_000_000_000},
+                    {**config, "NanoCpus": 1_500_000_000}, {**config, "NanoCpus": None},
+                    {**config, "NanoCpus": True}):
             with self.assertRaises(ValueError):
                 results.check_host(bad, policy)
         mounts = [{"Type": "bind", "Source": "/src", "Destination": "/src", "RW": True},
