@@ -401,12 +401,12 @@ internal object WorkflowValidator {
         val saveGoBuild = asStringMap(nativeSteps["Save Go Build and Test Cache"]?.get("with"))
         val restoreGoBuildKey = restoreGoBuild?.get("key") as? String ?: ""
         val saveGoBuildKey = saveGoBuild?.get("key") as? String ?: ""
-        if (!restoreGoBuildKey.startsWith("go-build-cache-v2-") ||
+        if (!restoreGoBuildKey.startsWith("go-build-cache-v3-") ||
             "!profiler/hotspot-agentless/build/**" !in restoreGoBuildKey ||
             restoreGoBuildKey != saveGoBuildKey
         ) {
             violations.add(
-                "ci.yml: native-and-agentless Go build-cache restore/save keys must match go-build-cache-v2-* and exclude build/**",
+                "ci.yml: native-and-agentless Go build-cache restore/save keys must match go-build-cache-v3-* and exclude build/**",
             )
         }
 

@@ -237,9 +237,9 @@ jobs:
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
+                  key: go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
                   restore-keys: |
-                      go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-
+                      go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-
             - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
               if: steps.changes.outputs.go == 'true'
               env:
@@ -255,6 +255,46 @@ jobs:
                       mkdir -p "$RUNNER_TEMP/go-bin"
                       GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
                   fi
+                  python3 - <<'PY'
+                  import os, subprocess, time
+
+                  root = "profiler/hotspot-agentless"
+                  tracked = {
+                      p.decode()
+                      for p in subprocess.check_output(["git", "ls-files", "-z", "--", root]).split(b"\0")
+                      if p
+                  }
+                  mtimes = {}
+                  now_floor = int(time.time()) - 5
+                  out = subprocess.check_output(
+                      ["git", "log", "--format=%x00COMMIT:%ct", "--name-only", "-z", "--no-renames", "--", root]
+                  )
+                  cur_ts = None
+                  for tok in out.split(b"\0"):
+                      if not tok:
+                          continue
+                      s = tok.lstrip(b"\n").decode()
+                      if s.startswith("COMMIT:"):
+                          cur_ts = min(int(s[7:].split("\n", 1)[0]), now_floor)
+                      elif s in tracked and s not in mtimes and cur_ts is not None:
+                          mtimes[s] = cur_ts
+                      if len(mtimes) == len(tracked):
+                          break
+                  dir_mtimes = {}
+                  for path, ts in mtimes.items():
+                      if os.path.exists(path) and not os.path.islink(path):
+                          os.utime(path, (ts, ts))
+                      parent = os.path.dirname(path)
+                      while parent and (parent == root or parent.startswith(root + "/")):
+                          if ts > dir_mtimes.get(parent, 0):
+                              dir_mtimes[parent] = ts
+                          if parent == root:
+                              break
+                          parent = os.path.dirname(parent)
+                  for d in sorted(dir_mtimes, key=len, reverse=True):
+                      if os.path.isdir(d):
+                          os.utime(d, (dir_mtimes[d], dir_mtimes[d]))
+                  PY
                   make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
             - name: Save Cached govulncheck Binary
               if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
@@ -273,7 +313,7 @@ jobs:
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
+                  key: go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
 
     baseline-kernel:
         name: Baseline Privileged Kernel
