@@ -80,7 +80,7 @@ object JacocoCoveragePolicy {
         return if (isCi) true else !FocusedTestTasks.allRequestedFocused(requestedTaskNames)
     }
 
-    fun includesInstalledDistributionExec(projectName: String): Boolean = projectName == "profiler"
+    fun includesInstalledDistributionExec(projectName: String): Boolean = projectName == "profiler-tier-e"
 
     fun enablesOwnedChildAgent(
         projectName: String,

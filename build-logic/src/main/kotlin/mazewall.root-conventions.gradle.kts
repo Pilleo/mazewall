@@ -138,6 +138,7 @@ val verifyGradleReproducibility =
                 "detekt-rules/gradle.lockfile",
                 "enforcer/gradle.lockfile",
                 "profiler/gradle.lockfile",
+                "profiler-tier-e/gradle.lockfile",
                 "portals/gradle.lockfile",
                 "portals/runtime/gradle.lockfile",
                 "portals/codegen/gradle.lockfile",
@@ -311,7 +312,6 @@ val verifyJpmsModules =
                 "io.mazewall.profiler" to
                     setOf(
                         "io.mazewall.profiler.api",
-                        "io.mazewall.profiler.tierE.daemon",
                     ),
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
@@ -350,6 +350,7 @@ val validateDocRefs =
                 "platform/src",
                 "enforcer/src",
                 "profiler/src",
+                "profiler-tier-e/src",
                 "portals/runtime/src",
                 "portals/codegen/src",
                 "portals/worker/src",

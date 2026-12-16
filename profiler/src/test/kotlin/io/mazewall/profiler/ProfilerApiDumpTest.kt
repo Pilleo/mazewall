@@ -38,9 +38,7 @@ class ProfilerApiDumpTest {
         }
 
         assertFalse(
-            apiDump
-                .lineSequence()
-                .any { it.contains("io/mazewall/profiler/tierE/") && !it.contains("TierEKotlinDaemonMain") },
+            apiDump.contains("io/mazewall/profiler/tierE/"),
             "profiler.api exposes a Tier E library type",
         )
     }

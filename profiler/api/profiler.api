@@ -25,13 +25,6 @@ public final class io/mazewall/profiler/api/AddressFamily$Unknown : io/mazewall/
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/profiler/api/AgentOptions {
-	public fun <init> (Ljava/nio/file/Path;Ljava/nio/file/Path;)V
-	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getAgentLibrary ()Ljava/nio/file/Path;
-	public final fun getDefinitions ()Ljava/nio/file/Path;
-}
-
 public final class io/mazewall/profiler/api/BaselinePathProfile {
 	public fun <init> ()V
 	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
@@ -269,7 +262,6 @@ public final class io/mazewall/profiler/api/MazewallProfiler : java/lang/AutoClo
 	public fun close ()V
 	public final fun profile (Lio/mazewall/profiler/api/HotSpotOptions;Lkotlin/jvm/functions/Function0;)Lio/mazewall/profiler/api/ProfilingResult;
 	public final fun profile (Lkotlin/jvm/functions/Function0;)Lio/mazewall/profiler/api/ProfilingResult;
-	public final fun profileCommand (Ljava/util/List;)Lio/mazewall/profiler/api/ProfilingResult;
 	public static final fun profileProcess (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/profiler/api/ProfilingResult;
 	public static final fun profileProcess (Lio/mazewall/enforcer/api/ProcessSandboxSpec;Lio/mazewall/profiler/api/SubprocessProfileOptions;)Lio/mazewall/profiler/api/ProfilingResult;
 	public final fun snapshot ()Lio/mazewall/profiler/api/ProfilingResult;
@@ -278,7 +270,6 @@ public final class io/mazewall/profiler/api/MazewallProfiler : java/lang/AutoClo
 public final class io/mazewall/profiler/api/MazewallProfiler$Companion {
 	public final fun observeHotSpot (Lio/mazewall/profiler/api/HotSpotObservationTarget;Lio/mazewall/profiler/api/HotSpotOptions;)Lio/mazewall/profiler/api/HotSpotProfilingSession;
 	public final fun open (Lio/mazewall/profiler/api/ProfileOptions;)Lio/mazewall/profiler/api/MazewallProfiler;
-	public final fun open (Lio/mazewall/profiler/api/ProfileOptions;Lio/mazewall/profiler/api/AgentOptions;)Lio/mazewall/profiler/api/MazewallProfiler;
 	public final fun open (Lio/mazewall/profiler/api/ProfileOptions;Lio/mazewall/profiler/api/HotSpotOptions;)Lio/mazewall/profiler/api/MazewallProfiler;
 	public static synthetic fun open$default (Lio/mazewall/profiler/api/MazewallProfiler$Companion;Lio/mazewall/profiler/api/ProfileOptions;ILjava/lang/Object;)Lio/mazewall/profiler/api/MazewallProfiler;
 	public final fun profileProcess (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/profiler/api/ProfilingResult;
@@ -709,7 +700,6 @@ public final class io/mazewall/profiler/api/ProfileStrategy : java/lang/Enum {
 	public static final field HYBRID_NO_URING Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field STRACE Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field SUBPROCESS_USER_NOTIF Lio/mazewall/profiler/api/ProfileStrategy;
-	public static final field TIER_E_AGENT Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field USER_NOTIF Lio/mazewall/profiler/api/ProfileStrategy;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/ProfileStrategy;
@@ -1285,9 +1275,5 @@ public final class io/mazewall/profiler/api/UringOp$Write : io/mazewall/profiler
 	public fun isFilesystemMutation ()Z
 	public fun isPathBearing ()Z
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain {
-	public static synthetic fun main ([Ljava/lang/String;)V
 }
 

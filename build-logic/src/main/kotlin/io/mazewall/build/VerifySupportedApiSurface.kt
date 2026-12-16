@@ -44,7 +44,6 @@ object SupportedApiSurfacePolicy {
 
     val PORTAL_RUNTIME_EXTRA_PLATFORM_TYPES = setOf("io/mazewall/platform/process/JvmLaunchPreparation")
 
-    const val INTERNAL_LAUNCHER_ALLOWLIST = "io/mazewall/profiler/tierE/daemon/TierEKotlinDaemonMain"
     const val PLATFORM_SNAPSHOT_RELATIVE_PATH = "platform/api/platform.api"
     const val PORTAL_RUNTIME_SNAPSHOT_RELATIVE_PATH = "portals/runtime/api/runtime.api"
 
@@ -102,9 +101,8 @@ object SupportedApiSurfacePolicy {
                 violations.add("Unknown API snapshot '${snapshot.relativePath}' has no forbidden-symbol policy")
                 continue
             }
-            val filtered = snapshot.content.replace(INTERNAL_LAUNCHER_ALLOWLIST, "")
             for (symbol in forbiddenSymbols) {
-                if (symbol in filtered) {
+                if (symbol in snapshot.content) {
                     violations.add("${snapshot.displayLabel} exposes $symbol")
                 }
             }

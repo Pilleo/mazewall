@@ -1,9 +1,7 @@
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.GenerateInvocationStateBtf
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
 import java.math.BigDecimal
 
@@ -11,7 +9,6 @@ plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
     id("mazewall.pitest-conventions")
-    application
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -23,17 +20,6 @@ kotlin {
 }
 
 configureJpmsModule("io.mazewall.profiler")
-
-application {
-    mainClass.set("io.mazewall.profiler.tierE.daemon.TierEKotlinDaemonMain")
-    applicationName = "tier-e-daemon"
-    applicationDefaultJvmArgs =
-        listOf(
-            "--enable-native-access=ALL-UNNAMED",
-            "-Dfile.encoding=UTF-8",
-            "-Dsun.jnu.encoding=UTF-8",
-        )
-}
 
 // Native HotSpot Go asset tasks are opt-in (-PincludeHotSpotGoBuild=true or INCLUDE_HOTSPOT_GO_BUILD=true)
 // and are never prerequisites of JVM builds.
@@ -117,27 +103,7 @@ if (includeHotSpotGoBuild) {
     }
 }
 
-val isCiEnv =
-    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
-        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
-val requireClangBtf =
-    isCiEnv || providers.gradleProperty("mazewallRequireClangBtf").orNull.equals("true", ignoreCase = true)
-val prebuiltBtf = layout.projectDirectory.file("src/main/c/btf/invocation_state.btf.prebuilt")
-val generateInvocationStateBtf =
-    tasks.register<GenerateInvocationStateBtf>("generateInvocationStateBtf") {
-        source.set(layout.projectDirectory.file("src/main/c/btf/invocation_state.c"))
-        resource.set(layout.buildDirectory.file("generated/resources/btf/invocation_state.btf"))
-        clangVersion.set(providers.of(io.mazewall.build.ClangVersionValueSource::class.java) {})
-        requireClang.set(requireClangBtf)
-        if (prebuiltBtf.asFile.isFile) {
-            fallbackBtf.set(prebuiltBtf)
-        }
-    }
-
 sourceSets {
-    main {
-        resources.srcDir(files(layout.buildDirectory.dir("generated/resources")).builtBy(generateInvocationStateBtf))
-    }
     create("integrationTest") {
         compileClasspath += main.get().output + test.get().output
         runtimeClasspath += main.get().output + test.get().output
@@ -146,14 +112,6 @@ sourceSets {
         compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
         runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
     }
-    create("rootfulContainerTest") {
-        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-    }
-}
-
-tasks.named<ProcessResources>("processTestResources") {
-    from(rootProject.file("profiler/native/tests/TierEAllTargetWorkload.java")) { into("tierE") }
 }
 
 // Standalone failure-triage entrypoint: keeps :runTriage free of :platform/:enforcer/BTF compilation.
@@ -182,7 +140,7 @@ sourceSets.test {
     compileClasspath += toolingSourceSet.output + triageSourceSet.output
     runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
 }
-for (suite in listOf("integrationTest", "freshJvmTest", "rootfulContainerTest")) {
+for (suite in listOf("integrationTest", "freshJvmTest")) {
     sourceSets.named(suite) {
         compileClasspath += toolingSourceSet.output + triageSourceSet.output
         runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
@@ -202,74 +160,16 @@ configurations.named("toolingImplementation") {
     extendsFrom(configurations.implementation.get())
 }
 
-val containerSupportJars =
-    configurations.named("toolingRuntimeClasspath").map { cfg ->
-        cfg.incoming
-            .artifactView {
-                componentFilter { id ->
-                    id is ProjectComponentIdentifier && id.projectPath == ":test-support:containers"
-                }
-            }.files
-    }
-
-val tierEToolingJar =
-    tasks.register<Jar>("tierEToolingJar") {
-        archiveBaseName.set("tier-e-tools")
-        from(toolingSourceSet.output)
-        from(containerSupportJars.map { files -> files.map(::zipTree) })
-    }
-
-val tierEToolsStartScripts =
-    tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
-        applicationName = "tier-e-tools"
-        mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
-        classpath = files(tierEToolingJar, triageJar, tasks.named("jar"), configurations.runtimeClasspath)
-        defaultJvmOpts = application.applicationDefaultJvmArgs
-        outputDir =
-            layout.buildDirectory
-                .dir("tier-e-tools-scripts")
-                .get()
-                .asFile
-    }
-
-val tierETargetHelperStartScripts =
-    tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierETargetHelperStartScripts") {
-        applicationName = "tier-e-target-helper"
-        mainClass.set("io.mazewall.profiler.tierE.daemon.TierETargetHelperKt")
-        classpath = files(tasks.named("jar"), configurations.runtimeClasspath)
-        defaultJvmOpts = application.applicationDefaultJvmArgs
-        outputDir =
-            layout.buildDirectory
-                .dir("tier-e-target-helper-scripts")
-                .get()
-                .asFile
-    }
-
-distributions.main {
-    contents {
-        from(tierEToolingJar) { into("lib") }
-        from(triageJar) { into("lib") }
-        from(tierEToolsStartScripts) {
-            into("bin")
-            filePermissions { unix("rwxr-xr-x") }
-        }
-        from(tierETargetHelperStartScripts) {
-            into("bin")
-            filePermissions { unix("rwxr-xr-x") }
-        }
-    }
-}
-
 // Associate integration tests with main and test to allow accessing internal members and test utilities
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
 grantFriendAccess(
-    setOf("main", "test", "integrationTest", "freshJvmTest", "rootfulContainerTest", "tooling"),
+    setOf("main", "test", "integrationTest", "freshJvmTest", "tooling"),
     ":platform",
     ":enforcer",
 )
 grantFriendAccess(
-    setOf("test", "integrationTest", "freshJvmTest", "rootfulContainerTest"),
+    setOf("test", "integrationTest", "freshJvmTest"),
     ":test-support:shared",
     ":test-support:native-fixtures",
     ":test-support:enforcer-fixtures",
@@ -281,14 +181,12 @@ kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("tooling"))
     associateWith(kotlinCompilations.getByName("triage"))
 }
-for (suite in listOf("freshJvmTest", "rootfulContainerTest")) {
-    kotlinCompilations.named(suite) {
-        associateWith(kotlinCompilations.getByName("main"))
-        associateWith(kotlinCompilations.getByName("test"))
-        associateWith(kotlinCompilations.getByName("tooling"))
-        associateWith(kotlinCompilations.getByName("triage"))
-        associateWith(kotlinCompilations.getByName("integrationTest"))
-    }
+kotlinCompilations.named("freshJvmTest") {
+    associateWith(kotlinCompilations.getByName("main"))
+    associateWith(kotlinCompilations.getByName("test"))
+    associateWith(kotlinCompilations.getByName("tooling"))
+    associateWith(kotlinCompilations.getByName("triage"))
+    associateWith(kotlinCompilations.getByName("integrationTest"))
 }
 kotlinCompilations.named("test") {
     associateWith(kotlinCompilations.getByName("tooling"))
@@ -319,38 +217,6 @@ fun Test.configureProfilerBaselineLane() {
 val integrationTest =
     tasks.register<Test>("integrationTest") {
         configureProfilerBaselineLane()
-        dependsOn("rootfulContainerTest")
-    }
-
-val rootfulContainerTest =
-    tasks.register<Test>("rootfulContainerTest") {
-        configureProfilerSuite("rootfulContainerTest")
-        description = "Short endpoint-gated Docker/Podman rootful tests"
-        dependsOn("installDist")
-        useJUnitPlatform { includeTags("rootful-container") }
-        for (name in listOf("TIER_E_CONTAINER_ENGINE", "MAZEWALL_DOCKER_HOST", "DOCKER_HOST", "CONTAINER_HOST", "TIER_E_DOCKER_IMAGE")) {
-            val selected =
-                if (name == "DOCKER_HOST" && providers.environmentVariable("MAZEWALL_DOCKER_HOST").isPresent) {
-                    ""
-                } else {
-                    providers.environmentVariable(name).orElse("").get()
-                }
-            environment(name, selected)
-        }
-        environment(
-            "TIER_E_QUALIFICATION_ARTIFACTS",
-            providers
-                .environmentVariable("TIER_E_QUALIFICATION_ARTIFACTS")
-                .orElse(
-                    layout.buildDirectory
-                        .dir("tier-e-installed-qualification")
-                        .get()
-                        .asFile.absolutePath,
-                ).get(),
-        )
-        outputs.cacheIf { false }
-        forkEvery = 1
-        maxParallelForks = 1
     }
 
 fun Test.configureProfilerFreshJvmLane() {
@@ -388,11 +254,6 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
     }
 }
 
-tasks.withType<Test>().configureEach {
-    System.getProperty("tier.e.agent")?.let { systemProperty("tier.e.agent", it) }
-    System.getProperty("tier.e.workloadClasspath")?.let { systemProperty("tier.e.workloadClasspath", it) }
-}
-
 tasks.check {
     dependsOn(integrationTest, freshJvmTest)
 }
@@ -402,12 +263,6 @@ tasks.named<ProcessResources>("processTestResources") {
         into("hotspot")
     }
 }
-
-val installedDistributionTestClasses =
-    listOf(
-        "io.mazewall.profiler.tierE.tools.TierEInstalledLauncherTest",
-        "io.mazewall.profiler.tierE.daemon.TierETargetHelperTest",
-    )
 
 fun Test.configureHotSpotObservedEnvironment() {
     val observedHotSpotAcceptance = providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
@@ -421,31 +276,6 @@ fun Test.configureHotSpotObservedEnvironment() {
 
 tasks.test {
     configureHotSpotObservedEnvironment()
-    filter {
-        installedDistributionTestClasses.forEach { excludeTestsMatching(it) }
-    }
-}
-
-val installedDistributionTest =
-    tasks.register<Test>("installedDistributionTest") {
-        description = "Runs profiler tests that exercise the installed tier-e-daemon distribution."
-        group = "verification"
-        testClassesDirs = sourceSets["test"].output.classesDirs
-        classpath = sourceSets["test"].runtimeClasspath
-        dependsOn("installDist")
-        inputs
-            .dir(layout.buildDirectory.dir("install/tier-e-daemon"))
-            .withPropertyName("installedTierEDistribution")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-        useJUnitPlatform()
-        configureHotSpotObservedEnvironment()
-        filter {
-            installedDistributionTestClasses.forEach { includeTestsMatching(it) }
-        }
-    }
-
-tasks.named("unitCheck") {
-    dependsOn(installedDistributionTest)
 }
 
 dependencies {
@@ -484,7 +314,6 @@ pitest {
             "io.mazewall.profiler.internal.engine.ProfilerSessionMachine*",
             "io.mazewall.profiler.api.ProfilingCoverage*",
             "io.mazewall.profiler.api.BillOfBehavior*",
-            "io.mazewall.profiler.tierE.daemon.ControlProtocol*",
         ),
     )
 
@@ -502,7 +331,6 @@ pitest {
             "io.mazewall.profiler.ProfilingCoverageTest",
             "io.mazewall.profiler.api.ProfilerSessionApiTest",
             "io.mazewall.profiler.api.BillOfBehaviorTest",
-            "io.mazewall.profiler.tierE.daemon.ControlProtocolTest",
         ),
     )
 

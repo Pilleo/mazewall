@@ -47,8 +47,7 @@ public sealed interface OpenFlagsEvidence {
 }
 
 /**
- * Operator-facing syscall evidence for a Bill of Behavior. Not a ringbuf record
- * ([io.mazewall.profiler.tierE.ringbuf.SyscallInvocationEvent]).
+ * Operator-facing syscall evidence for a Bill of Behavior, distinct from raw eBPF ringbuf records.
  * [TraceEvent] remains the USER_NOTIF wire shape; collectors translate into this type
  * before [io.mazewall.profiler.compiler.BobCompiler].
  *

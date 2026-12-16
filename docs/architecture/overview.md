@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.portal"]
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 # Mazewall Architecture Overview
@@ -14,7 +14,8 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 |---|---|---|---|
 | `:platform` | `io.mazewall.platform` | Linux UAPI FFM layouts, `NativeEngine` downcalls, `FileDescriptor` lifecycle/epoch tokens, `PrivateUnixEndpoint`, `JvmChildProcess`, `SeccompNotifLoop` | Internal ABI boundary (`io.mazewall.ffi` & `io.mazewall.platform.engine` qualified-exported only to first-party modules and quarantined by `ArchitectureTest`) |
 | `:enforcer` | `io.mazewall.enforcer` | Policy DSL, Seccomp-BPF compiler, Landlock ABI builder, `ContainedExecutors` (Tier 1 & Tier 2), experimental `MazewallProcess` subprocess launcher, `ManagedRuntime` / `PreparedOperationResources`, experimental `USER_NOTIF` supervisor | Production enforcement |
-| `:profiler` | `io.mazewall.profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, frozen Tier E (eBPF + JVMTI) engine, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
+| `:profiler` | `io.mazewall.profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
+| `:profiler-tier-e` | `io.mazewall.profiler.tierE` (opt-in `-PincludeTierE=true`, unpublished) | Frozen Tier E (eBPF + JVMTI `TierEAgentProfiler`, `tier-e-daemon`, `tier-e-tools`, BTF generation) | Opt-in frozen experimental attribution (`policy_eligibility = false`) |
 | `:portals:runtime` | `io.mazewall.portal.runtime` | `ProcessBroker`, `PortalRuntime`, framed `AF_UNIX` RPC, one-way `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 & host reply accounting | Experimental OS-process worker isolation |
 | `:portals:worker` | `io.mazewall.portal.worker` | Isolated child JVM entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install, `PortalDispatcherTable` | Child JVM runtime |
 | `:portals:codegen` | `io.mazewall.portal.codegen` (automatic) | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
