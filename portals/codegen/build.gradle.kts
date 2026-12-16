@@ -82,7 +82,11 @@ val stageTestKitMavenRepo =
                 "kotlinCompilerClasspath",
                 "kotlinCompilerPluginClasspathMain",
                 "runtimeClasspath",
-            ).mapNotNull { configurations.findByName(it) }
+            ).map { name ->
+                requireNotNull(configurations.findByName(name)) {
+                    "Missing required configuration '$name' for offline Maven repo staging"
+                }
+            }
         sourceConfigs.forEach { cfg ->
             resolvedArtifacts.from(
                 cfg.incoming

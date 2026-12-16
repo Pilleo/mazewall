@@ -413,16 +413,18 @@ RUNNER
   git -C "$case_dir/repo" rev-parse HEAD > "$case_dir/original-head"
 
   export CASE_DIR="$case_dir" RUNNER_STATUS="$runner_status"
-  local test_path="$PATH"
+  local test_path="$PATH" sock_env=()
   if [[ $mode == docker || $mode == docker-skip || $mode == docker-force-fresh ]]; then
     test_path="$case_dir/bin:$PATH"
+    python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(sys.argv[1])' "$case_dir/mock-docker.sock"
+    sock_env=("MAZEWALL_DOCKER_SOCK=$case_dir/mock-docker.sock")
   fi
   set +e
   if [[ $mode == docker-force-fresh ]]; then
-    PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
+    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
       git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
   else
-    PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
+    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
       git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
   fi
   status=$?
@@ -466,6 +468,77 @@ RUNNER
   fi
 }
 
+run_conditional_build_ci_cases() {
+  local case_dir="$FIXTURE/conditional-build-ci" status
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts" "$case_dir/repo/build-logic" "$case_dir/repo/tools/ci" "$case_dir/repo/.github/workflows"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf '// placeholder\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$CASE_DIR/gradlew-invocations"
+if [[ "$*" == *"-p build-logic"* && "${FAIL_BUILD_LOGIC:-0}" == "1" ]]; then
+  echo "mock build-logic failure" >&2
+  exit 1
+fi
+if [[ "$*" == *"-p tools/ci"* && "${FAIL_TOOLS_CI:-0}" == "1" ]]; then
+  echo "mock tools/ci failure" >&2
+  exit 1
+fi
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  printf 'val base = 1\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh Safe.kt
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
+
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+  export CASE_DIR="$case_dir"
+
+  # 1. Normal library change invokes only root gradlew (zero overhead).
+  rm -f "$case_dir/gradlew-invocations"
+  printf 'val base = 2\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add Safe.kt
+  git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "lib change" > "$case_dir/commit.log" 2>&1
+  [[ $(wc -l < "$case_dir/gradlew-invocations") == 1 ]] || fail "Expected 1 gradlew call for library change, got: $(cat "$case_dir/gradlew-invocations")"
+
+  # 2. Staged build-logic/ change runs -p build-logic validatePlugins test and aborts on failure.
+  rm -f "$case_dir/gradlew-invocations"
+  printf 'class Helper\n' > "$case_dir/repo/build-logic/Helper.kt"
+  git -C "$case_dir/repo" add build-logic/Helper.kt
+  set +e
+  FAIL_BUILD_LOGIC=1 git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "fail build-logic" > "$case_dir/commit.log" 2>&1
+  status=$?
+  set -e
+  [[ $status == 1 ]] || fail "build-logic check failure did not abort commit"
+  grep -Fq 'ERROR: build-logic validation/unit tests failed' "$case_dir/commit.log" || fail "missing build-logic failure message"
+
+  rm -f "$case_dir/gradlew-invocations"
+  git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "pass build-logic" > "$case_dir/commit.log" 2>&1
+  grep -Fq -- '-p build-logic validatePlugins test --build-cache --configuration-cache' "$case_dir/gradlew-invocations" || fail "missing build-logic invocation"
+
+  # 3. Staged .github/, tools/ci/, or scripts/ change runs -p tools/ci check and aborts on failure.
+  for rel in ".github/workflows/ci.yml" "tools/ci/Router.kt" "scripts/helper.sh"; do
+    printf 'v1\n' > "$case_dir/repo/$rel"
+    git -C "$case_dir/repo" add "$rel"
+    rm -f "$case_dir/gradlew-invocations"
+    set +e
+    FAIL_TOOLS_CI=1 git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "fail $rel" > "$case_dir/commit.log" 2>&1
+    status=$?
+    set -e
+    [[ $status == 1 ]] || fail "tools/ci check failure did not abort commit for $rel"
+    grep -Fq 'ERROR: tools/ci check failed' "$case_dir/commit.log" || fail "missing tools/ci failure message for $rel"
+
+    rm -f "$case_dir/gradlew-invocations"
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "pass $rel" > "$case_dir/commit.log" 2>&1
+    grep -Fq -- '-p tools/ci check --build-cache --configuration-cache' "$case_dir/gradlew-invocations" || fail "missing tools/ci invocation for $rel"
+  done
+
+  echo "PASS: conditional build-logic and tools/ci pre-commit gates"
+}
+
 run_case portal-success included 0 allow
 run_case build-verification-failure included 23 allow
 run_case excluded-portal excluded 0 allow
@@ -474,10 +547,11 @@ run_case alternate-index-audit included 0 alternate-reject
 run_audit_v2_cases
 run_fixture_identity_cases
 run_banned_path_cases
+run_conditional_build_ci_cases
 cap_eff=$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)
 if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   run_confined_case enforcer-confined-unavailable unavailable 0
-  if [[ -S /var/run/docker.sock && "$(id -u)" -ne 0 ]] && [[ "$(cat /proc/self/uid_map 2>/dev/null || true)" =~ ^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295[[:space:]]*$ ]]; then
+  if [[ "$(id -u)" -ne 0 ]] && [[ "$(cat /proc/self/uid_map 2>/dev/null || true)" =~ ^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295[[:space:]]*$ ]]; then
     run_confined_case enforcer-confined-docker-pass docker 0
     run_confined_case enforcer-confined-docker-fail docker 1
     run_confined_case enforcer-confined-docker-skip docker-skip 0

@@ -6,6 +6,8 @@ on:
     - cron: "0 6 1 * *" # monthly, 06:00 UTC on the 1st
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   uapi-diff:
     runs-on: ubuntu-26.04

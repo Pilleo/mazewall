@@ -16,7 +16,7 @@ import org.gradle.api.provider.ValueSourceParameters;
  * userns/PID-depth, or container-boundary changes invalidate it.
  */
 public abstract class KernelEnvironmentFingerprint implements ValueSource<String, ValueSourceParameters.None> {
-    private static final List<String> KERNEL_FILES = List.of(
+    static final List<String> KERNEL_FILES = List.of(
         "/proc/sys/kernel/osrelease",
         "/proc/sys/kernel/version",
         "/proc/sys/kernel/yama/ptrace_scope",
@@ -46,6 +46,7 @@ public abstract class KernelEnvironmentFingerprint implements ValueSource<String
         "MAZEWALL_IN_CONTAINER",
         "MAZEWALL_CONTAINER_ENGINE",
         "MAZEWALL_CONTAINER_URI",
+        "MAZEWALL_CONTAINER_IMAGE_ID",
         "DOCKER_HOST",
         "CONTAINER_HOST",
         "MAZEWALL_DOCKER_HOST",
@@ -54,12 +55,25 @@ public abstract class KernelEnvironmentFingerprint implements ValueSource<String
 
     @Override
     public String obtain() {
-        return collect(Path.of("/"), System.getenv(), System.getProperty("os.arch", "<unknown>"));
+        return collect(
+            Path.of("/"),
+            System.getenv(),
+            System.getProperty("os.arch", "<unknown>"),
+            System.getProperty("java.vm.version", "<unknown>")
+        );
     }
 
     static String collect(Path root, Map<String, String> env, String osArch) {
+        return collect(root, env, osArch, "<unknown>");
+    }
+
+    static String collect(Path root, Map<String, String> env, String osArch, String javaVmVersion) {
         var out = new StringBuilder();
         out.append("arch=").append(osArch == null || osArch.isBlank() ? "<unknown>" : osArch.trim()).append('\n');
+        out.append("jvm:vm.version=")
+            .append(javaVmVersion == null || javaVmVersion.isBlank() ? "<unknown>" : javaVmVersion.trim())
+            .append('\n');
+        out.append("file:/etc/os-release=").append(readTrimmed(resolveAbsolute(root, "/etc/os-release"))).append('\n');
         for (String path : KERNEL_FILES) {
             out.append("file:").append(path).append('=').append(readTrimmed(resolveAbsolute(root, path))).append('\n');
         }

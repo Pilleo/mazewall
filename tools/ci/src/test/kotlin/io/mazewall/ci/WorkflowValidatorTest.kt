@@ -201,8 +201,67 @@ class WorkflowValidatorTest {
         assertTrue(missingAnyViolations.any { "steps.exec.outputs.any" in it })
         assertTrue(missingAnyViolations.any { "steps.changes.outputs.any" in it })
 
+        // Scope-aware mismatch: confined scope only emits `run`, referencing `outputs.tasks` fails.
+        val scopeMismatchJobs =
+            mapOf(
+                "confined-helper-kernel" to
+                    mapOf(
+                        "steps" to
+                            listOf(
+                                mapOf(
+                                    "id" to "targets",
+                                    "uses" to "./.github/actions/run-ci-tool",
+                                    "with" to mapOf("command" to "route", "scope" to "confined"),
+                                ),
+                                mapOf("name" to "BadRef", "if" to "steps.targets.outputs.tasks != ''"),
+                            ),
+                    ),
+            )
+        val scopeViolations = mutableListOf<String>()
+        WorkflowValidator.validateRunCiToolActionOutputs(scopeMismatchJobs, mapOf("outputs" to validOutputs), scopeViolations)
+        assertTrue(scopeViolations.any { "outputs.tasks" in it && "confined" in it })
+
         val doc = WorkflowValidator.validateRepoPolicy(findRepoRoot())
         assertEquals(emptyList<String>(), doc)
+    }
+
+    @Test
+    fun `cache restore-save parity rejects key path and cache-hit guard drift`() {
+        val validRestore =
+            mapOf(
+                "id" to "my_cache",
+                "uses" to "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+                "with" to mapOf("path" to "/tmp/a\n/tmp/b", "key" to "my-v1-\${{ runner.os }}"),
+            )
+        val validSave =
+            mapOf(
+                "if" to "success() && steps.my_cache.outputs.cache-hit != 'true'",
+                "uses" to "actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830",
+                "with" to mapOf("path" to "/tmp/a\n/tmp/b", "key" to "my-v1-\${{ runner.os }}"),
+            )
+        val okViolations = mutableListOf<String>()
+        WorkflowValidator.validateCacheRestoreSavePairs(mapOf("j" to mapOf("steps" to listOf(validRestore, validSave))), okViolations)
+        assertEquals(emptyList<String>(), okViolations)
+
+        val mismatchedKeySave = validSave + ("with" to mapOf("path" to "/tmp/a\n/tmp/b", "key" to "my-v1-\${{ runner.arch }}"))
+        val keyViolations = mutableListOf<String>()
+        WorkflowValidator.validateCacheRestoreSavePairs(mapOf("j" to mapOf("steps" to listOf(validRestore, mismatchedKeySave))), keyViolations)
+        assertTrue(keyViolations.any { "restore key" in it })
+
+        val mismatchedPrefixSave = validSave + ("with" to mapOf("path" to "/tmp/a\n/tmp/b", "key" to "other-v1-\${{ runner.os }}"))
+        val prefixViolations = mutableListOf<String>()
+        WorkflowValidator.validateCacheRestoreSavePairs(mapOf("j" to mapOf("steps" to listOf(validRestore, mismatchedPrefixSave))), prefixViolations)
+        assertTrue(prefixViolations.any { "prefix mismatch" in it })
+
+        val mismatchedPathSave = validSave + ("with" to mapOf("path" to "/tmp/a", "key" to "my-v1-\${{ runner.os }}"))
+        val pathViolations = mutableListOf<String>()
+        WorkflowValidator.validateCacheRestoreSavePairs(mapOf("j" to mapOf("steps" to listOf(validRestore, mismatchedPathSave))), pathViolations)
+        assertTrue(pathViolations.any { "restore path" in it })
+
+        val unguardedSave = validSave + ("if" to "success()")
+        val guardViolations = mutableListOf<String>()
+        WorkflowValidator.validateCacheRestoreSavePairs(mapOf("j" to mapOf("steps" to listOf(validRestore, unguardedSave))), guardViolations)
+        assertTrue(guardViolations.any { "cache-hit != 'true'" in it })
     }
 
     private fun findRepoRoot(): Path {

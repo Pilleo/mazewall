@@ -5,7 +5,10 @@ version = BuildPolicy.VERSION
 
 dependencyLocking {
     lockAllConfigurations()
-    if (rootProject.layout.projectDirectory.file("gradle.lockfile").asFile.isFile) {
+    if (rootProject.layout.projectDirectory
+            .file("gradle.lockfile")
+            .asFile.isFile
+    ) {
         lockMode.set(LockMode.STRICT)
     }
 }

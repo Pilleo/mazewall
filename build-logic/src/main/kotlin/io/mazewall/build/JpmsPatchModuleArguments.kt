@@ -22,8 +22,7 @@ class JpmsPatchModuleArguments(
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val kotlinClassesDir: Provider<Directory>,
 ) : CommandLineArgumentProvider {
-    override fun asArguments(): Iterable<String> =
-        listOf("--patch-module", "$moduleName=${kotlinClassesDir.get().asFile.absolutePath}")
+    override fun asArguments(): Iterable<String> = listOf("--patch-module", "$moduleName=${kotlinClassesDir.get().asFile.absolutePath}")
 }
 
 /**

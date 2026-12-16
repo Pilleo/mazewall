@@ -9,7 +9,6 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
@@ -26,11 +25,9 @@ import java.nio.file.Path
  */
 @CacheableTask
 abstract class VerifyJpmsModules : DefaultTask() {
-    @get:InputFiles
     @get:Classpath
     abstract val libraryJars: ConfigurableFileCollection
 
-    @get:InputFiles
     @get:Classpath
     abstract val runtimeDependencies: ConfigurableFileCollection
 
@@ -103,8 +100,14 @@ abstract class VerifyJpmsModules : DefaultTask() {
                 .filter { jarPath ->
                     val refs = ModuleFinder.of(jarPath).findAll()
                     refs.isNotEmpty() && refs.none { it.descriptor().name() in expected.keys }
-                }.distinctBy { ModuleFinder.of(it).findAll().single().descriptor().name() }
-                .toList()
+                }.distinctBy {
+                    ModuleFinder
+                    .of(it)
+                    .findAll()
+                    .single()
+                    .descriptor()
+                    .name()
+                }.toList()
 
         val modulePathEntries = libraryPaths + externalJars
         val finder = ModuleFinder.of(*modulePathEntries.toTypedArray())

@@ -33,19 +33,6 @@ runs:
           shell: bash
           run: |
               set -euo pipefail
+              test -f gradle/ci-cache-retention.init.gradle.kts
               mkdir -p "${GRADLE_USER_HOME}/init.d"
-              cat <<'EOF' > "${GRADLE_USER_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"
-              import org.gradle.api.cache.Cleanup
-
-              beforeSettings {
-                  caches {
-                      cleanup.set(Cleanup.DEFAULT)
-                      releasedWrappers.setRemoveUnusedEntriesAfterDays(7)
-                      snapshotWrappers.setRemoveUnusedEntriesAfterDays(3)
-                      downloadedResources.setRemoveUnusedEntriesAfterDays(14)
-                      createdResources.setRemoveUnusedEntriesAfterDays(3)
-                      buildCache.setRemoveUnusedEntriesAfterDays(3)
-                      daemonLogs.setRemoveUnusedEntriesAfterDays(1)
-                  }
-              }
-              EOF
+              cp gradle/ci-cache-retention.init.gradle.kts "${GRADLE_USER_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"

@@ -93,6 +93,24 @@ esac
             recipe.write_text("updated recipe\n")
             self.assertNotEqual(first, key(base))
 
+    def test_base_subcommand_parses_pinned_arg_and_fails_on_unpinned(self) -> None:
+        pinned = subprocess.check_output(
+            ["bash", str(Path(__file__).with_name("confined_ci_image.sh")), "base"],
+            text=True,
+        ).strip()
+        self.assertRegex(pinned, r"^eclipse-temurin:25-jdk@sha256:[0-9a-f]{64}$")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "scripts/confined_ci_image.sh"
+            script.parent.mkdir()
+            script.write_bytes(Path(__file__).with_name(script.name).read_bytes())
+            recipe = root / "infra/dev/Containerfile.confined"
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text("ARG MAZEWALL_BASE_IMAGE=eclipse-temurin:25-jdk\nFROM ${MAZEWALL_BASE_IMAGE}\n")
+            proc = subprocess.run(["bash", str(script), "base"], text=True, capture_output=True, check=False)
+            self.assertNotEqual(0, proc.returncode)
+
 
 class BuildLogTest(unittest.TestCase):
     def setUp(self):
@@ -328,24 +346,196 @@ class ResultsTest(unittest.TestCase):
         )
         self.assertEqual(2, process.returncode)
 
-    def test_runner_forwards_sanitized_ci_env_for_mirror(self) -> None:
-        runner_source = Path(__file__).with_name("run_confined_helper_tests.sh").read_text()
-        self.assertIn('if [[ "${CI:-}" == "true" ]]; then ci_env=true; fi', runner_source)
-        self.assertIn('if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then github_actions_env=true; fi', runner_source)
-        self.assertIn('--env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env"', runner_source)
-
     def test_runner_defaults_confined_cache_off_and_rejects_invalid_value(self) -> None:
         runner = Path(__file__).with_name("run_confined_helper_tests.sh")
         process = subprocess.run(
-            ["bash", runner, "--image", f"sha256:{'1' * 64}", "--gradle-home", self.path],
+            ["bash", str(runner), "--image", f"sha256:{'1' * 64}", "--gradle-home", str(self.path)],
             env={**os.environ, "MAZEWALL_CONFINED_ALLOW_CACHE": "invalid"},
             capture_output=True, check=False,
         )
         self.assertEqual(2, process.returncode)
-        runner_source = runner.read_text()
-        self.assertIn('confined_allow_cache=${MAZEWALL_CONFINED_ALLOW_CACHE:-0}', runner_source)
-        self.assertIn('rm -rf "$root/enforcer/build/test-results/confinedIntegrationTest"', runner_source)
-        self.assertIn('--rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true', runner_source)
+
+    def test_runner_behavioral_docker_cli_and_env_contract(self) -> None:
+        if not Path("/var/run/docker.sock").is_socket():
+            if os.environ.get("CI") == "true":
+                self.fail("Expected /var/run/docker.sock to exist in CI")
+            self.skipTest("Rootful /var/run/docker.sock absent on local host; full behavioral check runs in CI")
+
+        repo_src = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            repo = work / "repo"
+            gradle_home = work / "gradle-home"
+            fake_bin = work / "bin"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "infra/dev").mkdir(parents=True)
+            stale_dir = repo / "enforcer/build/test-results/confinedIntegrationTest"
+            stale_dir.mkdir(parents=True)
+            stale_xml = stale_dir / "TEST-stale.xml"
+            stale_xml.write_text("<testsuite/>", encoding="utf-8")
+            gradle_home.mkdir()
+            fake_bin.mkdir()
+
+            for script_name in (
+                "run_confined_helper_tests.sh",
+                "confined_build_lane.sh",
+                "verify_confined_helper_results.py",
+                "capture_confined_build_log.py",
+            ):
+                dst = repo / "scripts" / script_name
+                dst.write_bytes((repo_src / "scripts" / script_name).read_bytes())
+                dst.chmod(0o755)
+            seccomp_src = repo_src / "infra/dev/confined-helper-seccomp.json"
+            seccomp_dst = repo / "infra/dev/confined-helper-seccomp.json"
+            seccomp_dst.write_bytes(seccomp_src.read_bytes())
+
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Confined Test"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "confined@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "scripts", "infra/dev/confined-helper-seccomp.json"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True)
+
+            create_argv_file = work / "create-argv.json"
+            stale_existed_at_start = work / "stale-at-start.txt"
+            container_id = "a" * 64
+            image_id = f"sha256:{'1' * 64}"
+            policy_json = seccomp_dst.read_text(encoding="utf-8").strip()
+
+            fake_docker = fake_bin / "docker"
+            fake_docker.write_text(
+                f"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+
+args = sys.argv[1:]
+if args[:2] == ["--host", "unix:///var/run/docker.sock"]:
+    args = args[2:]
+
+uid = os.getuid()
+gid = os.getgid()
+repo = pathlib.Path({str(repo)!r})
+gradle_home = pathlib.Path({str(gradle_home)!r})
+cmd = args[0]
+
+if cmd == "info":
+    print(json.dumps(["name=seccomp,profile=builtin"]))
+elif cmd == "image" and args[1] == "inspect":
+    print({image_id!r})
+elif cmd == "create":
+    pathlib.Path({str(create_argv_file)!r}).write_text(json.dumps(args), encoding="utf-8")
+    print({container_id!r})
+elif cmd == "inspect":
+    fmt = args[args.index("--format") + 1]
+    if fmt == "{{{{json .Mounts}}}}":
+        print(json.dumps([
+            {{"Type": "bind", "Source": str(repo), "Destination": str(repo), "RW": True}},
+            {{"Type": "bind", "Source": str(gradle_home), "Destination": "/container-gradle-home", "RW": True}},
+        ]))
+    elif fmt == "{{{{json .HostConfig}}}}":
+        print(json.dumps({{
+            "CapAdd": ["CAP_CHECKPOINT_RESTORE", "CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP"],
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges", "seccomp=" + {policy_json!r}],
+            "UsernsMode": "host",
+            "NetworkMode": "bridge",
+            "ReadonlyRootfs": True,
+            "NanoCpus": 2000000000,
+            "Memory": 8589934592,
+            "PidsLimit": 1024,
+            "Privileged": False,
+            "Devices": [],
+            "DeviceRequests": None,
+            "PidMode": "",
+            "IpcMode": "private",
+            "LxcConf": None,
+            "Init": True,
+            "Tmpfs": {{"/tmp": "rw,nosuid,nodev,exec,size=1g"}},
+            "Ulimits": [{{"Name": "core", "Hard": 0, "Soft": 0}}],
+        }}))
+    elif fmt == "{{{{json .Config.User}}}}":
+        print(json.dumps("0:0"))
+    elif fmt == "{{{{json .Config.WorkingDir}}}}":
+        print(json.dumps(str(repo)))
+    elif fmt == "{{{{json .Config.Entrypoint}}}}":
+        print(json.dumps(["/usr/bin/timeout"]))
+    elif fmt == "{{{{json .State}}}}":
+        print(json.dumps({{
+            "Status": "exited", "Running": False, "Pid": 0, "ExitCode": 0,
+            "OOMKilled": False, "Dead": False, "Error": ""
+        }}))
+elif cmd == "start":
+    pathlib.Path({str(stale_existed_at_start)!r}).write_text(str({str(stale_xml)!r} in [str(stale_xml)] and pathlib.Path({str(stale_xml)!r}).exists()))
+    argv = json.loads(pathlib.Path({str(create_argv_file)!r}).read_text(encoding="utf-8"))
+    env_pairs = {{}}
+    for idx, tok in enumerate(argv):
+        if tok == "--env" and idx + 1 < len(argv) and "=" in argv[idx + 1]:
+            k, v = argv[idx + 1].split("=", 1)
+            env_pairs[k] = v
+    receipt = pathlib.Path(argv[-1])
+    receipt.joinpath("workload-userns.txt").write_text(os.readlink("/proc/self/ns/user") + "\\n", encoding="utf-8")
+    receipt.joinpath("workload-uid-map.txt").write_text(pathlib.Path("/proc/self/uid_map").read_text(encoding="utf-8"), encoding="utf-8")
+    status_lines = [
+        f"Uid:\\t{{uid}}\\t{{uid}}\\t{{uid}}\\t{{uid}}",
+        f"Gid:\\t{{gid}}\\t{{gid}}\\t{{gid}}\\t{{gid}}",
+        "Groups:\\t",
+        "NoNewPrivs:\\t1",
+        "CapInh:\\t0000010000000000",
+        "CapPrm:\\t0000010000000000",
+        "CapEff:\\t0000010000000000",
+        "CapBnd:\\t0000010000000000",
+        "CapAmb:\\t0000010000000000",
+    ]
+    receipt.joinpath("workload-status.txt").write_text("\\n".join(status_lines) + "\\n", encoding="utf-8")
+    out_dir = repo / "enforcer/build/test-results/confinedIntegrationTest"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for cls in {sorted(results.CLASSES)!r}:
+        (out_dir / f"TEST-{{cls}}.xml").write_text(
+            f'<testsuite name="{{cls}}" tests="1" failures="0" errors="0" skipped="0">'
+            f'<testcase classname="{{cls}}" name="ok"/></testsuite>',
+            encoding="utf-8",
+        )
+elif cmd == "rm":
+    pass
+else:
+    sys.stderr.write(f"unexpected docker command: {{args}}\\n")
+    sys.exit(99)
+""",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(0o755)
+
+            import json as _json
+            runner_path = repo / "scripts/run_confined_helper_tests.sh"
+            base_env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+
+            # Case 1: default cache off + sanitized CI env
+            env1 = {**base_env, "CI": "true", "GITHUB_ACTIONS": "not-true"}
+            env1.pop("MAZEWALL_CONFINED_ALLOW_CACHE", None)
+            proc1 = subprocess.run(
+                ["bash", str(runner_path), "--image", image_id, "--gradle-home", str(gradle_home)],
+                env=env1, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(0, proc1.returncode, proc1.stdout + proc1.stderr)
+            self.assertEqual("False", stale_existed_at_start.read_text(encoding="utf-8"))
+            argv1 = _json.loads(create_argv_file.read_text(encoding="utf-8"))
+            self.assertIn(f"MAZEWALL_CONTAINER_IMAGE_ID={image_id}", argv1)
+            self.assertIn("MAZEWALL_CONFINED_ALLOW_CACHE=0", argv1)
+            self.assertIn("CI=true", argv1)
+            self.assertIn("GITHUB_ACTIONS=false", argv1)
+            joined1 = " ".join(argv1)
+            self.assertIn("--rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true", joined1)
+
+            # Case 2: cache allowed in PR mode
+            env2 = {**base_env, "CI": "false", "GITHUB_ACTIONS": "true", "MAZEWALL_CONFINED_ALLOW_CACHE": "1"}
+            proc2 = subprocess.run(
+                ["bash", str(runner_path), "--image", image_id, "--gradle-home", str(gradle_home)],
+                env=env2, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(0, proc2.returncode, proc2.stdout + proc2.stderr)
+            argv2 = _json.loads(create_argv_file.read_text(encoding="utf-8"))
+            self.assertIn("MAZEWALL_CONFINED_ALLOW_CACHE=1", argv2)
+            self.assertIn("CI=false", argv2)
+            self.assertIn("GITHUB_ACTIONS=true", argv2)
+            self.assertIn(":enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED", " ".join(argv2))
 
 
 class ContainerRetirementTest(unittest.TestCase):

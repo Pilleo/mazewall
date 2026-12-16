@@ -1,11 +1,18 @@
 package io.mazewall.build
 
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.DependencyResult
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -210,5 +217,107 @@ class StageTestKitMavenRepoTaskTest {
         assertTrue(Files.isRegularFile(targetRepo.resolve("org/example/spring/spring-parent/7.0.9/spring-parent-7.0.9.pom")))
         assertFalse(Files.exists(targetRepo.resolve("org/example/optional/absent-bom")))
         assertFalse(Files.exists(targetRepo.resolve("org/example/runtime/not-imported")))
+    }
+
+    @Test
+    fun `extractCoordinates walks cyclic graph, skips project nodes, and returns sorted module coordinates`() {
+        val depsByNode = linkedMapOf<ResolvedComponentResult, MutableSet<DependencyResult>>()
+
+        fun component(id: ComponentIdentifier): ResolvedComponentResult {
+            val placeholder: ResolvedComponentResult =
+                Proxy.newProxyInstance(
+                    ResolvedComponentResult::class.java.classLoader,
+                    arrayOf(ResolvedComponentResult::class.java),
+                ) { proxy, method, args ->
+                    when (method.name) {
+                        "getId" -> id
+                        "getDependencies" -> depsByNode.getValue(proxy as ResolvedComponentResult)
+                        "equals" -> proxy === args?.firstOrNull()
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "toString" -> "Component($id)"
+                        else -> throw UnsupportedOperationException(method.name)
+                    }
+                } as ResolvedComponentResult
+            depsByNode[placeholder] = linkedSetOf()
+            return placeholder
+        }
+
+        fun moduleId(
+            group: String,
+            module: String,
+            version: String,
+        ): ModuleComponentIdentifier =
+            Proxy.newProxyInstance(
+                ModuleComponentIdentifier::class.java.classLoader,
+                arrayOf(ModuleComponentIdentifier::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "getGroup" -> group
+                    "getModule" -> module
+                    "getVersion" -> version
+                    "getDisplayName" -> "$group:$module:$version"
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> "$group:$module:$version".hashCode()
+                    "toString" -> "$group:$module:$version"
+                    else -> throw UnsupportedOperationException(method.name)
+                }
+            } as ModuleComponentIdentifier
+
+        fun projectId(path: String): ProjectComponentIdentifier =
+            Proxy.newProxyInstance(
+                ProjectComponentIdentifier::class.java.classLoader,
+                arrayOf(ProjectComponentIdentifier::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "getProjectPath" -> path
+                    "getDisplayName" -> "project $path"
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> path.hashCode()
+                    "toString" -> "project $path"
+                    else -> throw UnsupportedOperationException(method.name)
+                }
+            } as ProjectComponentIdentifier
+
+        fun resolvedDep(selected: ResolvedComponentResult): ResolvedDependencyResult =
+            Proxy.newProxyInstance(
+                ResolvedDependencyResult::class.java.classLoader,
+                arrayOf(ResolvedDependencyResult::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "getSelected" -> selected
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "ResolvedDep($selected)"
+                    else -> throw UnsupportedOperationException(method.name)
+                }
+            } as ResolvedDependencyResult
+
+        val unresolvedDep =
+            Proxy.newProxyInstance(
+                DependencyResult::class.java.classLoader,
+                arrayOf(DependencyResult::class.java),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "UnresolvedDep"
+                    else -> throw UnsupportedOperationException(method.name)
+                }
+            } as DependencyResult
+
+        val root = component(projectId(":app"))
+        val libA = component(moduleId("org.z", "zeta", "2.0.0"))
+        val libB = component(moduleId("org.a", "alpha", "1.0.0"))
+        val subProj = component(projectId(":shared"))
+
+        depsByNode.getValue(root).addAll(listOf(resolvedDep(libA), resolvedDep(subProj), unresolvedDep))
+        depsByNode.getValue(libA).add(resolvedDep(libB))
+        depsByNode.getValue(libB).add(resolvedDep(libA)) // cycle back to libA
+        depsByNode.getValue(subProj).add(resolvedDep(libB))
+
+        assertEquals(
+            setOf("org.a:alpha:1.0.0", "org.z:zeta:2.0.0"),
+            StageTestKitMavenRepoTask.extractCoordinates(root),
+        )
     }
 }

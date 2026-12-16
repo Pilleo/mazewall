@@ -16,6 +16,7 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.IOException
@@ -26,6 +27,7 @@ import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
 /** Stages verified Gradle module cache entries into a local offline Maven repository for TestKit. */
+@DisableCachingByDefault(because = "Stages local hardlinks/copies from GRADLE_USER_HOME into an offline Maven repository")
 abstract class StageTestKitMavenRepoTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
@@ -49,7 +51,11 @@ abstract class StageTestKitMavenRepoTask : DefaultTask() {
 
     @TaskAction
     fun stage() {
-        val files21 = gradleUserHomeDir.get().asFile.toPath().resolve("caches/modules-2/files-2.1")
+        val files21 = gradleUserHomeDir
+            .get()
+            .asFile
+            .toPath()
+            .resolve("caches/modules-2/files-2.1")
         stageRepository(
             files21 = files21,
             requestedCoordinates = coordinates.get(),
@@ -325,7 +331,12 @@ abstract class StageTestKitMavenRepoTask : DefaultTask() {
         private fun childText(
             parent: Element,
             tagName: String,
-        ): String? = directChildElements(parent, tagName).firstOrNull()?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+        ): String? =
+            directChildElements(parent, tagName)
+            .firstOrNull()
+            ?.textContent
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         private fun safeDocumentBuilderFactory(): DocumentBuilderFactory =
             DocumentBuilderFactory.newInstance().apply {

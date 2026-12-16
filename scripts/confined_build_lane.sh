@@ -8,7 +8,7 @@ has_cap_checkpoint_restore() {
 }
 
 confined_lane_blocker() {
-  local root=$1 docker_security
+  local root=$1 docker_security docker_sock="${MAZEWALL_DOCKER_SOCK:-/var/run/docker.sock}"
   if [[ ! -x "$root/scripts/run_confined_helper_tests.sh" ]]; then
     echo "scripts/run_confined_helper_tests.sh is missing or not executable"
     return 0
@@ -33,16 +33,16 @@ confined_lane_blocker() {
     echo "docker CLI not found"
     return 0
   fi
-  if [[ ! -S /var/run/docker.sock ]]; then
-    echo "rootful Docker socket /var/run/docker.sock not found"
+  if [[ ! -S "$docker_sock" ]]; then
+    echo "rootful Docker socket $docker_sock not found"
     return 0
   fi
-  if ! docker_security=$(docker --host unix:///var/run/docker.sock info --format '{{json .SecurityOptions}}' 2>/dev/null); then
-    echo "cannot reach rootful Docker daemon at /var/run/docker.sock"
+  if ! docker_security=$(docker --host "unix://$docker_sock" info --format '{{json .SecurityOptions}}' 2>/dev/null); then
+    echo "cannot reach rootful Docker daemon at $docker_sock"
     return 0
   fi
   if printf '%s' "$docker_security" | grep -qi 'rootless'; then
-    echo "Docker daemon at /var/run/docker.sock is rootless"
+    echo "Docker daemon at $docker_sock is rootless"
     return 0
   fi
   return 1
@@ -96,7 +96,8 @@ build_runner_image() (
 
 run_confined_build_lane() {
   local canonical_root containerfile_sha image_sha image_id project_key toolchain_key confined_gradle_home
-  local -a docker_cmd=(docker --host unix:///var/run/docker.sock)
+  local docker_sock="${MAZEWALL_DOCKER_SOCK:-/var/run/docker.sock}"
+  local -a docker_cmd=(docker --host "unix://$docker_sock")
   canonical_root=$(cd "$1" && pwd -P)
   containerfile_sha=$(sha256sum "$canonical_root/infra/dev/Containerfile" | cut -d' ' -f1)
   image_sha=$("${docker_cmd[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)

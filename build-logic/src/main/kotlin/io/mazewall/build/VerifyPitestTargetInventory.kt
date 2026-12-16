@@ -101,7 +101,11 @@ abstract class VerifyPitestTargetInventory : DefaultTask() {
                         paths
                             .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".class") }
                             .forEach {
-                                val relative = root.toPath().relativize(it).toString().replace(File.separatorChar, '/')
+                                val relative = root
+                                    .toPath()
+                                    .relativize(it)
+                                    .toString()
+                                    .replace(File.separatorChar, '/')
                                 names.add(binaryName(relative))
                             }
                     }

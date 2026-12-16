@@ -26,11 +26,20 @@ class CiMainTest {
         val (helpCode, helpOut, _) = runCli(arrayOf("--help"))
         assertEquals(0, helpCode)
         assertTrue("Usage:" in helpOut)
+        for (scope in RoutingScope.entries) {
+            assertTrue(scope.cliValue in helpOut, "Missing ${scope.cliValue} from --help: $helpOut")
+        }
 
         assertEquals(2, runCli(emptyArray()).first)
         assertEquals(2, runCli(arrayOf("unknown")).first)
-        assertEquals(2, runCli(arrayOf("route")).first)
-        assertEquals(2, runCli(arrayOf("route", "--scope", "bogus")).first)
+        val (missingScopeCode, _, missingScopeErr) = runCli(arrayOf("route"))
+        assertEquals(2, missingScopeCode)
+        val (bogusScopeCode, _, bogusScopeErr) = runCli(arrayOf("route", "--scope", "bogus"))
+        assertEquals(2, bogusScopeCode)
+        for (scope in RoutingScope.entries) {
+            assertTrue(scope.cliValue in missingScopeErr, "Missing ${scope.cliValue} from missing --scope error")
+            assertTrue(scope.cliValue in bogusScopeErr, "Missing ${scope.cliValue} from invalid --scope error")
+        }
         assertEquals(2, runCli(arrayOf("route", "--scope")).first)
         assertEquals(2, runCli(arrayOf("security-check", "--bogus")).first)
     }
@@ -63,8 +72,12 @@ class CiMainTest {
         assertEquals(0, baseCode)
         assertTrue("verify_baseline=false" in baseOut)
 
+        val (integCode, integOut, _) = runCli(arrayOf("route", "--scope", "integrations", "--repo-root", repo.root.toString()), env)
+        assertEquals(0, integCode)
+        assertTrue("build_logic=false" in integOut)
+
         assertEquals(
-            "run=false\ntasks=\nnative=false\ngo=false\nrun=false\nrun=false\ntasks=\nverify_baseline=false\n",
+            "run=false\ntasks=\nnative=false\ngo=false\nrun=false\nrun=false\ntasks=\nverify_baseline=false\nbuild_logic=false\ntools_ci=false\nspring_demos=false\nconsumers=false\nany=false\n",
             Files.readString(ghOut),
         )
 

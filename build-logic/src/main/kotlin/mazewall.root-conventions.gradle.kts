@@ -197,7 +197,14 @@ val gitHooksDir: File by lazy {
     if (dotGit.isDirectory) {
         dotGit.resolve("hooks")
     } else {
-        val worktreeGitDir = File(dotGit.readText().trim().removePrefix("gitdir:").trim())
+        val worktreeGitDir =
+            File(
+                dotGit
+                    .readText()
+                    .trim()
+                    .removePrefix("gitdir:")
+                    .trim(),
+            )
         val commonDirRef = worktreeGitDir.resolve("commondir").readText().trim()
         val commonDir =
             if (File(commonDirRef).isAbsolute) {
@@ -384,7 +391,13 @@ val verifyJpmsModules =
             javaToolchains.launcherFor {
                 languageVersion.set(JavaLanguageVersion.of(BuildPolicy.TOOLCHAIN_VERSION))
             }
-        javaVersion.set(launcher.map { it.metadata.languageVersion.asInt().toString() })
+        javaVersion.set(
+            launcher.map {
+                it.metadata.languageVersion
+                    .asInt()
+                    .toString()
+            },
+        )
         javaHome.set(launcher.map { it.metadata.installationPath.asFile.absolutePath })
         workDir.set(layout.buildDirectory.dir("jpms-verification"))
         stampFile.set(layout.buildDirectory.file("verification-stamps/jpms-modules.stamp"))

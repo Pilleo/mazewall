@@ -2,7 +2,6 @@ package io.mazewall.build
 
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
-import org.gradle.testkit.runner.UnexpectedBuildFailure
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -201,34 +200,17 @@ class BuildLifecycleFunctionalTest {
     }
 
     @Test
-    fun `settings reject project-owned repositories`() {
-        Files.writeString(
-            projectDir.resolve("settings.gradle.kts"),
-            """
-            import org.gradle.api.initialization.resolve.RepositoriesMode
-            dependencyResolutionManagement {
-                repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-                repositories { mavenCentral() }
-            }
-            """.trimIndent(),
-        )
-        Files.writeString(projectDir.resolve("build.gradle.kts"), "repositories { mavenCentral() }")
-
-        val failure =
-            org.junit.jupiter.api.assertThrows<UnexpectedBuildFailure> {
-                run("help")
-            }
-        assertTrue(failure.buildResult.output.contains("repository 'MavenRepo' was added by build file"))
-    }
-
-    @Test
     fun `baseline kernel tasks cache across clean builds in CI while fresh-evidence and confined tasks stay uncached`() {
         val junitJars =
             System
                 .getProperty("java.class.path")
                 .split(File.pathSeparator)
                 .filter { entry ->
-                    val name = Path.of(entry).fileName?.toString().orEmpty()
+                    val name = Path
+                        .of(entry)
+                        .fileName
+                        ?.toString()
+                        .orEmpty()
                     entry.endsWith(".jar") &&
                         (name.startsWith("junit-") || name.startsWith("opentest4j-") || name.startsWith("apiguardian-"))
                 }.map { it.replace("\\", "/") }

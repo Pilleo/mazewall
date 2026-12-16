@@ -448,19 +448,32 @@ internal object WorkflowValidator {
         val saveConfinedOutputs = asStringMap(confinedSteps["Save Confined Gradle Task Outputs"]?.get("with"))
         val restoreConfinedOutputsKey = restoreConfinedOutputs?.get("key") as? String ?: ""
         val saveConfinedOutputsKey = saveConfinedOutputs?.get("key") as? String ?: ""
-        if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v2-") ||
-            "\${{ steps.confined_gradle_key.outputs.kernel }}" !in restoreConfinedOutputsKey ||
+        val imageExpr = "\${{ steps.confined_image.outputs.id }}"
+        val kernelExpr = "\${{ steps.confined_gradle_key.outputs.kernel }}"
+        val imageIdx = restoreConfinedOutputsKey.indexOf(imageExpr)
+        val kernelIdx = restoreConfinedOutputsKey.indexOf(kernelExpr)
+        if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v3-") ||
+            imageIdx < 0 ||
+            kernelIdx < 0 ||
+            imageIdx >= kernelIdx ||
             restoreConfinedOutputsKey != saveConfinedOutputsKey
         ) {
             violations.add(
-                "ci.yml: confined-helper-kernel Restore/Save Confined Gradle Task Outputs keys must match confined-task-outputs-v2-* with host kernel ID",
+                "ci.yml: confined-helper-kernel Restore/Save Confined Gradle Task Outputs keys must match confined-task-outputs-v3-* with image ID before host kernel ID",
             )
         }
-        val confinedOutputsRestoreKeys = restoreConfinedOutputs?.get("restore-keys") as? String ?: ""
+        val confinedOutputsRestoreLines =
+            (restoreConfinedOutputs?.get("restore-keys") as? String ?: "")
+                .lines()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
         val expectedConfinedFallback =
-            "confined-task-outputs-v2-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.confined_gradle_key.outputs.kernel }}-\${{ steps.confined_image.outputs.id }}-"
-        if (expectedConfinedFallback !in confinedOutputsRestoreKeys.lines().map(String::trim)) {
+            "confined-task-outputs-v3-\${{ runner.os }}-\${{ runner.arch }}-$imageExpr-"
+        if (expectedConfinedFallback !in confinedOutputsRestoreLines) {
             violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must include image-scoped fallback '$expectedConfinedFallback'")
+        }
+        if (confinedOutputsRestoreLines.any { imageExpr !in it }) {
+            violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must not fall back across container images")
         }
         val confinedTestEnv = asStringMap(confinedSteps["Run Fresh Confined Helper Kernel Tests"]?.get("env"))
         if (confinedTestEnv?.get("MAZEWALL_CONFINED_ALLOW_CACHE") != "\${{ github.event_name == 'pull_request' && '1' || '0' }}") {
@@ -499,9 +512,24 @@ internal object WorkflowValidator {
                 violations.add("ci.yml: security-check must not invoke setup-java or setup-gradle (found $uses)")
             }
         }
+        val actionlintRun = securitySteps["Lint Workflows with actionlint"]?.get("run") as? String ?: ""
+        if ("actionlint" !in actionlintRun) {
+            violations.add("ci.yml: security-check must run actionlint")
+        }
+        val zizmorUses = securitySteps["Audit Workflows with zizmor"]?.get("uses") as? String ?: ""
+        if (!zizmorUses.startsWith("zizmorcore/zizmor-action@")) {
+            violations.add("ci.yml: security-check must run pinned zizmorcore/zizmor-action")
+        }
+        val shellcheckRun = securitySteps["Lint Shell Scripts with shellcheck"]?.get("run") as? String ?: ""
+        if ("shellcheck" !in shellcheckRun) {
+            violations.add("ci.yml: security-check must run shellcheck")
+        }
         val scriptsRun = securitySteps["Run Script and Hook Regression Tests"]?.get("run") as? String ?: ""
         for (requiredScript in listOf(
             "scripts/test_ci_required_gate.py",
+            "scripts/test_normalize_git_mtimes.py",
+            "scripts/test_upload_staged_maven.py",
+            "scripts/tests/ci_cache_key_test.sh",
             "scripts/tests/git_hook_environment_test.sh",
             "scripts/tests/containerized_runner_context_test.sh",
         )) {
@@ -683,20 +711,51 @@ internal object WorkflowValidator {
                 )
             }
         }
+        val execKeyToOutputName = linkedMapOf<String, String>()
+        for ((actionKey, rawOut) in declaredOutputs) {
+            val expr = asStringMap(rawOut)?.get("value") as? String ?: continue
+            val match = Regex("""^\$\{\{\s*steps\.exec\.outputs\.([A-Za-z0-9_-]+)\s*}}$""").matchEntire(expr.trim())
+            if (match != null) {
+                execKeyToOutputName[match.groupValues[1]] = actionKey
+            }
+        }
         for ((jobId, rawJob) in ciJobs) {
             val steps = asListOfMaps(asStringMap(rawJob)?.get("steps"))
-            val ciToolStepIds =
+            val ciToolRouteSteps =
                 steps
                     .filter { (it["uses"] as? String)?.trim() == "./.github/actions/run-ci-tool" }
-                    .mapNotNull { it["id"] as? String }
-                    .toSet()
-            if (ciToolStepIds.isEmpty()) continue
+                    .mapNotNull { step ->
+                        val id = step["id"] as? String ?: return@mapNotNull null
+                        id to step
+                    }.toMap()
+            if (ciToolRouteSteps.isEmpty()) continue
             val referenced = collectStepOutputRefs(steps)
             for ((stepId, outputKey) in referenced) {
-                if (stepId in ciToolStepIds && outputKey !in declaredOutputs) {
+                if (stepId !in ciToolRouteSteps) continue
+                if (outputKey !in declaredOutputs) {
                     violations.add(
                         "ci.yml: job '$jobId' references steps.$stepId.outputs.$outputKey which is undeclared in .github/actions/run-ci-tool/action.yml",
                     )
+                    continue
+                }
+                val stepWith = asStringMap(ciToolRouteSteps[stepId]?.get("with"))
+                if (stepWith?.get("command") == "route") {
+                    val scopeRaw = (stepWith["scope"] as? String).orEmpty()
+                    val scope = RoutingScope.fromCliValue(scopeRaw)
+                    if (scope == null) {
+                        violations.add("ci.yml: job '$jobId' step '$stepId' has invalid run-ci-tool scope '$scopeRaw'")
+                    } else {
+                        val allowedOutputs =
+                            dummyDecision
+                                .githubOutputPairs(scope)
+                                .map { (rawKey, _) -> execKeyToOutputName[rawKey] ?: rawKey }
+                                .toSet()
+                        if (outputKey !in allowedOutputs) {
+                            violations.add(
+                                "ci.yml: job '$jobId' references steps.$stepId.outputs.$outputKey which is not emitted by scope '${scope.cliValue}'",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -721,11 +780,83 @@ internal object WorkflowValidator {
         return refs
     }
 
+    internal fun validateCacheRestoreSavePairs(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        fun normalizedPaths(step: Map<String, Any?>): List<String> =
+            ((asStringMap(step["with"])?.get("path") as? String) ?: "")
+                .lines()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+
+        fun keyPrefix(key: String): String {
+            val exprIdx = key.indexOf("\${{")
+            val raw = if (exprIdx >= 0) key.substring(0, exprIdx) else key
+            return raw.ifEmpty { key }
+        }
+
+        for ((jobId, rawJob) in ciJobs) {
+            val stepsList = asListOfMaps(asStringMap(rawJob)?.get("steps"))
+            val stepsById = stepsList.mapNotNull { s -> (s["id"] as? String)?.let { it to s } }.toMap()
+            val restores = stepsList.filter { (it["uses"] as? String)?.startsWith("actions/cache/restore@") == true }
+            val saves = stepsList.filter { (it["uses"] as? String)?.startsWith("actions/cache/save@") == true }
+            if (restores.isEmpty() && saves.isEmpty()) continue
+
+            val restoreByPrefix = restores.groupBy { keyPrefix((asStringMap(it["with"])?.get("key") as? String).orEmpty()) }
+            val saveByPrefix = saves.groupBy { keyPrefix((asStringMap(it["with"])?.get("key") as? String).orEmpty()) }
+
+            if (restoreByPrefix.keys != saveByPrefix.keys) {
+                violations.add("ci.yml: job '$jobId' cache restore/save prefix mismatch (restores=${restoreByPrefix.keys.sorted()}, saves=${saveByPrefix.keys.sorted()})")
+                continue
+            }
+            for ((prefix, restoreGroup) in restoreByPrefix) {
+                val saveGroup = saveByPrefix.getValue(prefix)
+                if (restoreGroup.size != 1 || saveGroup.size != 1) {
+                    violations.add("ci.yml: job '$jobId' cache prefix '$prefix' must have a 1-to-1 restore/save pair")
+                    continue
+                }
+                val restoreStep = restoreGroup.single()
+                val saveStep = saveGroup.single()
+                val restoreKey = (asStringMap(restoreStep["with"])?.get("key") as? String).orEmpty().trim()
+                val saveKey = (asStringMap(saveStep["with"])?.get("key") as? String).orEmpty().trim()
+                if (restoreKey != saveKey) {
+                    violations.add("ci.yml: job '$jobId' cache '$prefix' restore key '$restoreKey' != save key '$saveKey'")
+                }
+                val restorePaths = normalizedPaths(restoreStep)
+                val savePaths = normalizedPaths(saveStep)
+                if (restorePaths != savePaths) {
+                    violations.add("ci.yml: job '$jobId' cache '$prefix' restore path $restorePaths != save path $savePaths")
+                }
+                val restoreId = restoreStep["id"] as? String
+                if (restoreId.isNullOrBlank()) {
+                    violations.add("ci.yml: job '$jobId' cache restore '$prefix' must declare an id")
+                    continue
+                }
+                val directGuard = "steps.$restoreId.outputs.cache-hit != 'true'"
+                val saveIf = (saveStep["if"] as? String).orEmpty()
+                val directHitGuarded = directGuard in saveIf
+                val indirectHitGuarded =
+                    !directHitGuarded &&
+                        Regex("""steps\.([A-Za-z0-9_-]+)\.outcome\s*==\s*'success'""")
+                            .findAll(saveIf)
+                            .any { match ->
+                                val producerIf = (stepsById[match.groupValues[1]]?.get("if") as? String).orEmpty()
+                                directGuard in producerIf
+                            }
+                if (!directHitGuarded && !indirectHitGuarded) {
+                    violations.add("ci.yml: job '$jobId' cache save '$prefix' must guard on $directGuard")
+                }
+            }
+        }
+    }
+
     internal fun validateCacheSaveAndCleanup(
         repoRoot: Path,
         ciJobs: Map<String, Any?>,
         violations: MutableList<String>,
     ) {
+        validateCacheRestoreSavePairs(ciJobs, violations)
         for ((jobId, rawJob) in ciJobs) {
             for (step in stepsByName(rawJob).values) {
                 val uses = step["uses"] as? String ?: continue
@@ -761,9 +892,14 @@ internal object WorkflowValidator {
         if ("closed" !in prTypes) {
             violations.add("cache-cleanup.yml: must trigger on pull_request types: [closed]")
         }
-        val perms = asStringMap(cleanupDoc["permissions"]) ?: emptyMap()
+        val topPerms = asStringMap(cleanupDoc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("cache-cleanup.yml: must declare empty top-level permissions: {}")
+        }
+        val cleanupJob = asStringMap(asStringMap(cleanupDoc["jobs"])?.get("cleanup"))
+        val perms = asStringMap(cleanupJob?.get("permissions")) ?: emptyMap()
         if (perms["actions"] != "write" || "contents" in perms || "packages" in perms) {
-            violations.add("cache-cleanup.yml: permissions must scope strictly to actions: write")
+            violations.add("cache-cleanup.yml: cleanup job permissions must scope strictly to actions: write")
         }
     }
 

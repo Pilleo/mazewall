@@ -72,6 +72,8 @@ git diff --cached --name-status --find-renames --diff-filter=ACMR -z | while IFS
            | while IFS= read -r entry; do
                entry_pattern="${entry%%::*}"
                entry_glob="${entry#*::}"; entry_glob="${entry_glob%%::*}"
+               # Glob match is intentional for allowlist path patterns.
+               # shellcheck disable=SC2053
                if [ "$entry_pattern" = "$pattern" ] && [[ "$file" == $entry_glob ]]; then
                  echo "true"
                fi
@@ -88,7 +90,8 @@ git diff --cached --name-status --find-renames --diff-filter=ACMR -z | while IFS
 done
 
 # 2. Check for modifications to core Zone 0 security / native / architecture files
-CORE_FILES=$(git diff --cached --name-only | grep -E '(platform|enforcer)/src/main/.*/(ffi|seccomp|landlock|supervisor)/|profiler/native/|BpfFilter\.kt|LinuxNative\.kt|ArchitectureTest\.kt|detekt-rules/' || true)
+STAGED_FILES="$(git diff --cached --name-only)"
+CORE_FILES=$(grep -E '(platform|enforcer)/src/main/.*/(ffi|seccomp|landlock|supervisor)/|profiler/native/|BpfFilter\.kt|LinuxNative\.kt|ArchitectureTest\.kt|detekt-rules/' <<< "$STAGED_FILES" || true)
 if [ -n "$CORE_FILES" ]; then
   echo "WARNING: Modifications to core Zone 0 security/native files detected: $CORE_FILES"
   echo "Please ensure these changes are fully validated through './gradlew build'."
@@ -173,6 +176,31 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
         cp "$CONFINED_FP" "$CONFINED_OK"
       fi
     fi
+  fi
+fi
+
+# 3b. Conditional fast checks for build-logic and CI tooling changes (0ms overhead otherwise)
+if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FILES"; then
+  echo "==> Staged changes touch build-logic/; running fast plugin validation and unit tests..."
+  if ! run_without_git_local_environment \
+    flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew -p build-logic validatePlugins test --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1; then
+    echo "--- build-logic check failures ---"
+    tail -30 /tmp/mazewall-precommit-build-logic.log || true
+    echo "----------------------------------"
+    echo "ERROR: build-logic validation/unit tests failed. Commit aborted. Full log: /tmp/mazewall-precommit-build-logic.log"
+    exit 1
+  fi
+fi
+
+if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <<< "$STAGED_FILES"; then
+  echo "==> Staged changes touch CI tooling/workflows/scripts/; running tools/ci check..."
+  if ! run_without_git_local_environment \
+    flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew -p tools/ci check --build-cache --configuration-cache > /tmp/mazewall-precommit-tools-ci.log 2>&1; then
+    echo "--- tools/ci check failures ---"
+    tail -30 /tmp/mazewall-precommit-tools-ci.log || true
+    echo "-------------------------------"
+    echo "ERROR: tools/ci check failed. Commit aborted. Full log: /tmp/mazewall-precommit-tools-ci.log"
+    exit 1
   fi
 fi
 

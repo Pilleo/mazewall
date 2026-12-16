@@ -1,4 +1,4 @@
-ARG MAZEWALL_BASE_IMAGE=eclipse-temurin:25-jdk
+ARG MAZEWALL_BASE_IMAGE=eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe02ec39f572c652cacfd3
 FROM ${MAZEWALL_BASE_IMAGE}
 
 # The runner uses Git and setpriv. The test-health collector builds Profiler's BTF metadata.

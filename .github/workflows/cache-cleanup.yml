@@ -4,14 +4,15 @@ on:
     pull_request:
         types: [closed]
 
-permissions:
-    actions: write
+permissions: {}
 
 jobs:
     cleanup:
         if: ${{ !github.event.pull_request.head.repo.fork }}
         runs-on: ubuntu-26.04
         timeout-minutes: 5
+        permissions:
+            actions: write
         steps:
             - name: Delete PR-scoped Actions Caches
               env:
@@ -25,6 +26,7 @@ jobs:
                       echo "No caches found for ${ref}"
                       exit 0
                   fi
-                  for id in $cache_ids; do
+                  while IFS= read -r id; do
+                      [ -n "$id" ] || continue
                       gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" || true
-                  done
+                  done <<< "$cache_ids"

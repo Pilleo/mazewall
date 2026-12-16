@@ -370,4 +370,69 @@ class PathRouterTest {
             )
         }
     }
+
+    @Test
+    fun `every concrete path and directory referenced by PathRouter exists in the repository`() {
+        var root = Path.of(".").toAbsolutePath().normalize()
+        while (!Files.isDirectory(root.resolve(".git"))) {
+            root = root.parent ?: error("Unable to locate repo root")
+        }
+        val expectedPaths =
+            listOf(
+                "tools/ci/",
+                ".github/actions/",
+                ".github/workflows/ci.yml",
+                ".github/workflows/cache-cleanup.yml",
+                ".github/workflows/_publish-preview.yml",
+                "docs/",
+                ".agents/",
+                "infra/",
+                "scripts/",
+                "profiler/hotspot-agentless/",
+                "profiler-tier-e/",
+                "profiler/native/",
+                "profiler/native/include/",
+                "profiler/native/tests/TierEAllTargetWorkload.java",
+                "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java",
+                "platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java",
+                "platform/",
+                "test-support/shared/",
+                "test-support/native-fixtures/",
+                "build-logic/",
+                "gradle/",
+                "build.gradle.kts",
+                "settings.gradle.kts",
+                "gradle.properties",
+                "gradle.lockfile",
+                "settings-gradle.lockfile",
+                "gradlew",
+                "gradlew.bat",
+                "enforcer/",
+                "test-support/enforcer-fixtures/",
+                "portals/build.gradle.kts",
+                "portals/gradle.lockfile",
+                "demos/",
+                "integrations/spring/",
+                "detekt-rules/",
+                "config/",
+                "tests/",
+                "portals/codegen/",
+                "portals/worker/",
+                "portals/runtime/",
+                "test-support/containers/",
+                ".github/dependabot.yml",
+                ".gitignore",
+                ".gitattributes",
+                ".editorconfig",
+                "LICENSE",
+                "README.md",
+                "GETTING_STARTED.md",
+                "SECURITY.md",
+                "AGENTS.md",
+                "CLAUDE.md",
+            )
+        for (rel in expectedPaths) {
+            assertTrue(Files.exists(root.resolve(rel.trimEnd('/'))), "Stale PathRouter reference in repo: $rel")
+        }
+    }
 }

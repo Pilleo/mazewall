@@ -12,6 +12,8 @@ concurrency:
     group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions: {}
+
 jobs:
     prepare-ci-tool:
         name: Prepare CI Tool
@@ -137,7 +139,7 @@ jobs:
                   :demos:cli-demo:check :demos:cli-demo:assemble
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
-                  --build-cache --configuration-cache --continue --console=plain
+                  --build-cache --configuration-cache --no-daemon --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
               if: steps.changes.outputs.consumers == 'true'
               run: |
@@ -145,8 +147,8 @@ jobs:
                       :platform:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
-                      --build-cache --configuration-cache --console=plain
-                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
+                      --build-cache --configuration-cache --no-daemon --console=plain
+                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --no-daemon --console=plain
                   rm -rf tests/consumers/locks/0.1.0-ci
             - name: Upload JUnit Results on Failure
               if: failure() && steps.changes.outputs.any == 'true'
@@ -210,6 +212,7 @@ jobs:
                   key: native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/native/**') }}
             - name: Set up Go
               if: steps.changes.outputs.go == 'true'
+              # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
               uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: profiler/hotspot-agentless/go.mod
@@ -255,46 +258,7 @@ jobs:
                       mkdir -p "$RUNNER_TEMP/go-bin"
                       GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
                   fi
-                  python3 - <<'PY'
-                  import os, subprocess, time
-
-                  root = "profiler/hotspot-agentless"
-                  tracked = {
-                      p.decode()
-                      for p in subprocess.check_output(["git", "ls-files", "-z", "--", root]).split(b"\0")
-                      if p
-                  }
-                  mtimes = {}
-                  now_floor = int(time.time()) - 5
-                  out = subprocess.check_output(
-                      ["git", "log", "--format=%x00COMMIT:%ct", "--name-only", "-z", "--no-renames", "--", root]
-                  )
-                  cur_ts = None
-                  for tok in out.split(b"\0"):
-                      if not tok:
-                          continue
-                      s = tok.lstrip(b"\n").decode()
-                      if s.startswith("COMMIT:"):
-                          cur_ts = min(int(s[7:].split("\n", 1)[0]), now_floor)
-                      elif s in tracked and s not in mtimes and cur_ts is not None:
-                          mtimes[s] = cur_ts
-                      if len(mtimes) == len(tracked):
-                          break
-                  dir_mtimes = {}
-                  for path, ts in mtimes.items():
-                      if os.path.exists(path) and not os.path.islink(path):
-                          os.utime(path, (ts, ts))
-                      parent = os.path.dirname(path)
-                      while parent and (parent == root or parent.startswith(root + "/")):
-                          if ts > dir_mtimes.get(parent, 0):
-                              dir_mtimes[parent] = ts
-                          if parent == root:
-                              break
-                          parent = os.path.dirname(parent)
-                  for d in sorted(dir_mtimes, key=len, reverse=True):
-                      if os.path.isdir(d):
-                          os.utime(d, (dir_mtimes[d], dir_mtimes[d]))
-                  PY
+                  python3 scripts/normalize_git_mtimes.py profiler/hotspot-agentless
                   make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
             - name: Save Cached govulncheck Binary
               if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
@@ -354,11 +318,13 @@ jobs:
                   test -n "$kernel_id"
                   test -n "$WRAPPER_HASH"
                   test -n "$DEPS_HASH"
-                  printf 'hash=%s\n' "$cache_hash" >> "$GITHUB_OUTPUT"
-                  printf 'cache_home=%s\n' "$cache_home" >> "$GITHUB_OUTPUT"
-                  printf 'kernel=%s\n' "$kernel_id" >> "$GITHUB_OUTPUT"
-                  printf 'wrapper=%s\n' "$WRAPPER_HASH" >> "$GITHUB_OUTPUT"
-                  printf 'deps=%s\n' "$DEPS_HASH" >> "$GITHUB_OUTPUT"
+                  {
+                      printf 'hash=%s\n' "$cache_hash"
+                      printf 'cache_home=%s\n' "$cache_home"
+                      printf 'kernel=%s\n' "$kernel_id"
+                      printf 'wrapper=%s\n' "$WRAPPER_HASH"
+                      printf 'deps=%s\n' "$DEPS_HASH"
+                  } >> "$GITHUB_OUTPUT"
             - name: Restore Container Gradle Dependencies
               id: container_gradle_deps
               if: steps.targets.outputs.run == 'true'
@@ -402,22 +368,9 @@ jobs:
                   VERIFY_BASELINE: ${{ steps.targets.outputs.verify-baseline }}
               run: |
                   set -euo pipefail
+                  test -f gradle/ci-cache-retention.init.gradle.kts
                   mkdir -p "${CACHE_HOME}/init.d"
-                  cat <<'EOF' > "${CACHE_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"
-                  import org.gradle.api.cache.Cleanup
-
-                  beforeSettings {
-                      caches {
-                          cleanup.set(Cleanup.DEFAULT)
-                          releasedWrappers.setRemoveUnusedEntriesAfterDays(7)
-                          snapshotWrappers.setRemoveUnusedEntriesAfterDays(3)
-                          downloadedResources.setRemoveUnusedEntriesAfterDays(14)
-                          createdResources.setRemoveUnusedEntriesAfterDays(3)
-                          buildCache.setRemoveUnusedEntriesAfterDays(3)
-                          daemonLogs.setRemoveUnusedEntriesAfterDays(1)
-                      }
-                  }
-                  EOF
+                  cp gradle/ci-cache-retention.init.gradle.kts "${CACHE_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"
                   read -r -a tasks <<< "$KERNEL_TASKS"
                   if [[ ${#tasks[@]} -eq 0 ]]; then
                       echo "ERROR: KERNEL_TASKS resolved empty while run == 'true'" >&2
@@ -490,8 +443,6 @@ jobs:
         timeout-minutes: 45
         permissions:
             contents: read
-        env:
-            CONFINED_BASE_IMAGE: eclipse-temurin:25-jdk@sha256:ce2ef9d2d67a68de5e196d4de9d743327c44a10b57fe02ec39f572c652cacfd3
         steps:
             - name: Checkout Code
               uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -512,8 +463,10 @@ jobs:
               if: steps.targets.outputs.run == 'true'
               run: |
                   set -euo pipefail
-                  printf '%s\n' "CONFINED_IMAGE_CACHE=$RUNNER_TEMP/mazewall-confined-image" "CONFINED_GRADLE_HOME=$RUNNER_TEMP/mazewall-confined-gradle" >> "$GITHUB_ENV"
-                  printf 'hash=%s\n' "$(bash scripts/confined_ci_image.sh key "$CONFINED_BASE_IMAGE")" >> "$GITHUB_OUTPUT"
+                  base_image="$(bash scripts/confined_ci_image.sh base)"
+                  test -n "$base_image"
+                  printf '%s\n' "CONFINED_BASE_IMAGE=$base_image" "CONFINED_IMAGE_CACHE=$RUNNER_TEMP/mazewall-confined-image" "CONFINED_GRADLE_HOME=$RUNNER_TEMP/mazewall-confined-gradle" >> "$GITHUB_ENV"
+                  printf 'hash=%s\n' "$(bash scripts/confined_ci_image.sh key "$base_image")" >> "$GITHUB_OUTPUT"
             - name: Restore Confined Runner Image
               id: confined_image_cache
               if: steps.targets.outputs.run == 'true'
@@ -541,10 +494,12 @@ jobs:
                   test -n "$DEPENDENCY_INPUTS"
                   test -n "$BUILD_INPUTS"
                   test -n "$kernel_id"
-                  printf 'wrapper=%s\n' "$WRAPPER_INPUTS" >> "$GITHUB_OUTPUT"
-                  printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS" >> "$GITHUB_OUTPUT"
-                  printf 'hash=%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
-                  printf 'kernel=%s\n' "$kernel_id" >> "$GITHUB_OUTPUT"
+                  {
+                      printf 'wrapper=%s\n' "$WRAPPER_INPUTS"
+                      printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS"
+                      printf 'hash=%s\n' "$BUILD_INPUTS"
+                      printf 'kernel=%s\n' "$kernel_id"
+                  } >> "$GITHUB_OUTPUT"
             - name: Restore Confined Gradle Dependencies
               id: confined_gradle_dependencies
               if: steps.targets.outputs.run == 'true'
@@ -563,11 +518,11 @@ jobs:
               uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  key: confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
-                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-
-                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-
-                      confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-
+                      confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-
+                      confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-
+                      confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-
             - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
               if: steps.targets.outputs.run == 'true'
@@ -577,22 +532,9 @@ jobs:
                   MAZEWALL_CONFINED_ALLOW_CACHE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
               run: |
                   set -euo pipefail
+                  test -f gradle/ci-cache-retention.init.gradle.kts
                   mkdir -p "$CONFINED_GRADLE_HOME/init.d"
-                  cat <<'EOF' > "$CONFINED_GRADLE_HOME/init.d/mazewall-ci-cache-retention.init.gradle.kts"
-                  import org.gradle.api.cache.Cleanup
-
-                  beforeSettings {
-                      caches {
-                          cleanup.set(Cleanup.DEFAULT)
-                          releasedWrappers.setRemoveUnusedEntriesAfterDays(7)
-                          snapshotWrappers.setRemoveUnusedEntriesAfterDays(3)
-                          downloadedResources.setRemoveUnusedEntriesAfterDays(14)
-                          createdResources.setRemoveUnusedEntriesAfterDays(3)
-                          buildCache.setRemoveUnusedEntriesAfterDays(3)
-                          daemonLogs.setRemoveUnusedEntriesAfterDays(1)
-                      }
-                  }
-                  EOF
+                  cp gradle/ci-cache-retention.init.gradle.kts "$CONFINED_GRADLE_HOME/init.d/mazewall-ci-cache-retention.init.gradle.kts"
                   ./scripts/run_confined_helper_tests.sh --image "$CONFINED_IMAGE_ID" --gradle-home "$CONFINED_GRADLE_HOME"
             - name: Export Verified Confined Runner Image
               id: confined_image_export
@@ -620,7 +562,7 @@ jobs:
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
-                  key: confined-task-outputs-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+                  key: confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Upload Confined Helper Evidence
               if: always() && steps.targets.outputs.run == 'true'
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -707,9 +649,48 @@ jobs:
               uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
               with:
                   fail-on-severity: high
+            - name: Lint Workflows with actionlint
+              run: |
+                  set -euo pipefail
+                  if ! command -v shellcheck >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck
+                  fi
+                  actionlint_dir="${RUNNER_TEMP}/actionlint"
+                  mkdir -p "$actionlint_dir"
+                  curl -fsSL -o "${actionlint_dir}/actionlint.tar.gz" \
+                      "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+                  printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' \
+                      "${actionlint_dir}/actionlint.tar.gz" | sha256sum -c -
+                  tar -xzf "${actionlint_dir}/actionlint.tar.gz" -C "$actionlint_dir" actionlint
+                  "${actionlint_dir}/actionlint"
+            - name: Audit Workflows with zizmor
+              uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+              with:
+                  advanced-security: false
+                  online-audits: false
+                  strict-collection: true
+            - name: Lint Shell Scripts with shellcheck
+              run: |
+                  set -euo pipefail
+                  if ! command -v shellcheck >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck
+                  fi
+                  shellcheck -S warning \
+                      scripts/ci_cache_key.sh \
+                      scripts/confined_build_lane.sh \
+                      scripts/confined_ci_image.sh \
+                      scripts/run_confined_helper_tests.sh \
+                      scripts/run_containerized_tests.sh \
+                      scripts/setup_ci_podman.sh \
+                      scripts/sync_dependency_locks.sh \
+                      scripts/hooks/pre-commit \
+                      scripts/tests/*.sh
             - name: Run Script and Hook Regression Tests
               run: |
                   python3 scripts/test_ci_required_gate.py
+                  python3 scripts/test_normalize_git_mtimes.py
+                  python3 scripts/test_upload_staged_maven.py
+                  bash scripts/tests/ci_cache_key_test.sh
                   bash scripts/tests/git_hook_environment_test.sh
                   bash scripts/tests/containerized_runner_context_test.sh
 

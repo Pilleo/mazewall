@@ -89,6 +89,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
     --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
     --env "MAZEWALL_CONFINED_ALLOW_CACHE=$confined_allow_cache" \
+    --env "MAZEWALL_CONTAINER_IMAGE_ID=$image" \
     --env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env" \
     --mount "type=bind,src=$root,dst=$root" --mount "type=bind,src=$gradle_home,dst=/container-gradle-home" \
     --workdir "$root" --entrypoint /usr/bin/timeout "$image" --signal=TERM --kill-after=15s 2700s \

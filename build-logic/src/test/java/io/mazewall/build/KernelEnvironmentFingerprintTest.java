@@ -100,14 +100,40 @@ class KernelEnvironmentFingerprintTest {
         Path diffControllers = copyTree(base, tempDir.resolve("controllers"));
         Files.writeString(diffControllers.resolve("sys/fs/cgroup/cgroup.controllers"), "cpu memory\n");
         assertNotEquals(baseline, KernelEnvironmentFingerprint.collect(diffControllers, baseEnv, "amd64"));
+
+        // /etc/os-release change
+        Path diffOsRelease = copyTree(base, tempDir.resolve("os-release"));
+        Files.writeString(diffOsRelease.resolve("etc/os-release"), "ID=ubuntu\nVERSION_ID=\"26.04\"\n");
+        assertNotEquals(
+            baseline,
+            KernelEnvironmentFingerprint.collect(diffOsRelease, baseEnv, "amd64", "25+36")
+        );
+
+        // java.vm.version change
+        String jvmBaseline = KernelEnvironmentFingerprint.collect(base, baseEnv, "amd64", "25.0.1+8");
+        assertNotEquals(
+            jvmBaseline,
+            KernelEnvironmentFingerprint.collect(base, baseEnv, "amd64", "25.0.2+10")
+        );
+
+        // MAZEWALL_CONTAINER_IMAGE_ID change
+        Map<String, String> imageEnvA = Map.of("MAZEWALL_IN_CONTAINER", "true", "MAZEWALL_CONTAINER_IMAGE_ID", "sha256:aaa");
+        Map<String, String> imageEnvB = Map.of("MAZEWALL_IN_CONTAINER", "true", "MAZEWALL_CONTAINER_IMAGE_ID", "sha256:bbb");
+        assertNotEquals(
+            KernelEnvironmentFingerprint.collect(base, imageEnvA, "amd64", "25.0.1+8"),
+            KernelEnvironmentFingerprint.collect(base, imageEnvB, "amd64", "25.0.1+8")
+        );
     }
 
     @Test
     void missingFilesEmitAbsentMarkersCleanly() throws IOException {
         Path emptyRoot = tempDir.resolve("empty");
         Files.createDirectories(emptyRoot);
-        String fp = KernelEnvironmentFingerprint.collect(emptyRoot, Map.of(), null);
+        String fp = KernelEnvironmentFingerprint.collect(emptyRoot, Map.of(), null, null);
         assertTrue(fp.contains("arch=<unknown>\n"));
+        assertTrue(fp.contains("jvm:vm.version=<unknown>\n"));
+        assertTrue(fp.contains("file:/etc/os-release=<absent>\n"));
+        assertTrue(fp.contains("env:MAZEWALL_CONTAINER_IMAGE_ID=<absent>\n"));
         assertTrue(fp.contains("file:/proc/sys/kernel/osrelease=<absent>\n"));
         assertTrue(fp.contains("status:CapEff:=<absent>\n"));
         assertTrue(fp.contains("pidns:depth=<absent>\n"));
@@ -116,6 +142,7 @@ class KernelEnvironmentFingerprintTest {
     }
 
     private static void populateFixture(Path root, String nsPid, String cgroup, String uidMap) throws IOException {
+        writeFile(root, "etc/os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"\n");
         writeFile(root, "proc/sys/kernel/osrelease", "6.8.0-generic\n");
         writeFile(root, "proc/sys/kernel/version", "#1 SMP\n");
         writeFile(root, "proc/sys/kernel/yama/ptrace_scope", "1\n");

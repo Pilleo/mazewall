@@ -24,12 +24,14 @@ import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.api.tasks.TaskAction;
+import org.gradle.work.DisableCachingByDefault;
 
 /**
  * Computes a local SHA-256 fingerprint over CONFINED kernel lane inputs (runtime classpath,
  * lane scripts/container configuration, and kernel environment) so the pre-commit hook can
  * skip spinning up a redundant Docker container when nothing affecting the lane changed.
  */
+@DisableCachingByDefault(because = "Computes a local pre-commit confined-lane fingerprint")
 public abstract class ConfinedLaneFingerprintTask extends DefaultTask {
     @Classpath
     public abstract ConfigurableFileCollection getTestRuntimeClasspath();
