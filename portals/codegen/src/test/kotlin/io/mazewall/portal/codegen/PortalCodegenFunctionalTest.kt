@@ -309,7 +309,7 @@ class PortalCodegenFunctionalTest {
                 java
                 id("io.mazewall.portal.codegen")
             }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             portalCodegen {
                 services.register("echo") {
                     contractName.set("fixture.Echo")
@@ -1465,7 +1465,7 @@ class PortalCodegenFunctionalTest {
                 ${if (applyKotlinPlugin) "id(\"org.jetbrains.kotlin.jvm\")" else "java"}
                 id("io.mazewall.portal.codegen")
             }
-            repositories { mavenCentral() }
+            ${offlineRepositoriesBlock()}
             ${if (workerSourceSet != null && workerSourceSet !in setOf("main", "test")) "sourceSets.create(\"$workerSourceSet\")" else ""}
             dependencies {
                 implementation(files(
@@ -1720,16 +1720,11 @@ class PortalCodegenFunctionalTest {
     }
 
     private fun runner(vararg arguments: String): GradleRunner {
-        val testKitDir = System.getProperty("org.gradle.testkit.dir")?.let(Path::of)
-        val offlineReady =
-            testKitDir != null &&
-                Files.isDirectory(testKitDir.resolve("caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")) &&
-                Files.isDirectory(testKitDir.resolve("caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable"))
         val args =
             buildList {
                 add("--stacktrace")
                 add("--build-cache")
-                if (offlineReady) add("--offline")
+                add("--offline")
                 add("--max-workers=1")
                 addAll(arguments)
             }
@@ -1738,6 +1733,22 @@ class PortalCodegenFunctionalTest {
             .withProjectDir(projectDir.toFile())
             .withPluginClasspath()
             .withArguments(args)
+    }
+
+    private fun offlineRepositoriesBlock(): String {
+        val repo = requireNotNull(System.getProperty("portal.codegen.offlineRepo")) { "Missing portal.codegen.offlineRepo system property" }
+        val repoUri = Path.of(repo).toUri()
+        return """
+            repositories {
+                maven {
+                    url = uri("$repoUri")
+                    metadataSources {
+                        gradleMetadata()
+                        mavenPom()
+                    }
+                }
+            }
+            """.trimIndent()
     }
 
     companion object {
