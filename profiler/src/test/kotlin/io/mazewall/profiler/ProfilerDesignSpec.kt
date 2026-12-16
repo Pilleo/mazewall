@@ -1,46 +1,40 @@
 package io.mazewall.profiler.api
-import io.kotest.core.spec.style.FreeSpec
-import io.kotest.matchers.shouldBe
-import io.mazewall.ffi.Layouts
+
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.SegmentPool
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
-import io.mazewall.ffi.memory.writeShort
-import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.seccomp.daemon.LoopAction
-import io.mazewall.platform.syscall.*
+import io.mazewall.platform.seccomp.daemon.NotifResult
 import io.mazewall.platform.syscall.NativeArg
-import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.api.SyscallEvent
-import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.ffi.HandshakeSession
 import io.mazewall.profiler.ffi.NativeIoOperations
 import io.mazewall.profiler.ffi.ProfilerTransport
+import io.mazewall.profiler.ffi.SeccompReplyResult
 import io.mazewall.profiler.ffi.SeccompResponder
 import io.mazewall.profiler.ffi.SocketLifecycleManager
 import io.mazewall.profiler.ffi.TraceEventPublisher
 import io.mazewall.profiler.internal.engine.ProfilerMemoryReader
 import io.mazewall.profiler.internal.engine.ProfilerSessionHandler
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Test
 import java.lang.foreign.Arena
-import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import kotlin.test.assertEquals
 
-class ProfilerDesignSpec :
-    FreeSpec({
-
-        class MockMemoryReader : ProfilerMemoryReader {
+class ProfilerDesignSpec {
+    private class MockMemoryReader : ProfilerMemoryReader {
             var readStringResult: String? = null
             var resolveLinkResult: String? = null
 
@@ -58,7 +52,7 @@ class ProfilerDesignSpec :
             ): String? = if (link == "cwd") resolveLinkResult else null
         }
 
-        class MockTransport :
+    private class MockTransport :
             ProfilerTransport,
             SeccompResponder,
             TraceEventPublisher,
@@ -236,109 +230,104 @@ class ProfilerDesignSpec :
             }
         }
 
-        "ProfilerSessionHandler Isolated Mock Testing (profiler/AGENTS.md Section 2)" -
-            {
-            "Session handler processes notification, resolves path, and notifies parent" {
-                val transport = MockTransport()
-                transport.nextNotifNr = 2
-                transport.nextNotifArgs[0] = 0x1000L
+    @Nested
+    @DisplayName("ProfilerSessionHandler Isolated Mock Testing (profiler/AGENTS.md Section 2)")
+    inner class ProfilerSessionHandlerIsolatedMockTesting {
+        @Test
+        fun `Session handler processes notification resolves path and notifies parent`() {
+            val transport = MockTransport()
+            transport.nextNotifNr = 2
+            transport.nextNotifArgs[0] = 0x1000L
 
-                val reader = MockMemoryReader()
-                reader.readStringResult = "/tmp/test.txt"
+            val reader = MockMemoryReader()
+            reader.readStringResult = "/tmp/test.txt"
 
-                val syscallMap = mapOf(2 to "OPEN")
-                val socketFd = TestFileDescriptors
-                    .replace<FileDescriptorRole.UnixSocket>(10)
-                val listenerFd = TestFileDescriptors
-                    .replace<FileDescriptorRole.SeccompNotif>(20)
-                ProfilerSessionHandler(
-                    socketFd,
-                    listenerFd,
-                    transport,
-                    transport,
-                    transport,
-                    reader,
-                    syscallMap,
-                ) {}.use { handler ->
-                    io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
-                        val notifLease = io.mazewall.ffi.memory.SegmentPool.SECCOMP_NOTIF_POOL
-                            .rent()
-                        val respLease = io.mazewall.ffi.memory.SegmentPool.SECCOMP_NOTIF_RESP_POOL
-                            .rent()
-                        val notif = notifLease.segment
-                        val resp = respLease.segment
-                        try {
-                            notif.writeLong(0L, 123L) // id
-                            notif.writeInt(8L, 456) // pid
-                            notif.writeInt(16L, 2) // nr = 2 (OPEN)
-                            // NOTIF_ARGS_OFF = 32L: args[0] = path pointer
-                            notif.writeLong(32L, 0x1000L)
+            val syscallMap = mapOf(2 to "OPEN")
+            val socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
+            val listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
+            ProfilerSessionHandler(
+                socketFd,
+                listenerFd,
+                transport,
+                transport,
+                transport,
+                reader,
+                syscallMap,
+            ) {}.use { handler ->
+                NativeArena.ofConfined().use { arena ->
+                    val notifLease = SegmentPool.SECCOMP_NOTIF_POOL.rent()
+                    val respLease = SegmentPool.SECCOMP_NOTIF_RESP_POOL.rent()
+                    val notif = notifLease.segment
+                    val resp = respLease.segment
+                    try {
+                        notif.writeLong(0L, 123L) // id
+                        notif.writeInt(8L, 456) // pid
+                        notif.writeInt(16L, 2) // nr = 2 (OPEN)
+                        // NOTIF_ARGS_OFF = 32L: args[0] = path pointer
+                        notif.writeLong(32L, 0x1000L)
 
-                            val ok = with(arena) { handler.processNotification(notif, resp, listenerFd, socketFd) }
+                        val ok = with(arena) { handler.processNotification(notif, resp, listenerFd, socketFd) }
 
-                            ok shouldBe io.mazewall.platform.seccomp.daemon.NotifResult.HANDLED
-                            transport.sentEvents.size shouldBe 1
-                            transport.sentEvents[0].syscallName shouldBe "OPEN"
-                            transport.sentEvents[0].tid shouldBe Tid(456)
-                            transport.sentEvents[0].paths shouldBe listOf("/tmp/test.txt")
-                        } finally {
-                            notifLease.close()
-                            respLease.close()
-                        }
-                    }
-                }
-            }
-
-            "Path resolution correctly resolves relative paths using cwd and dirfd" {
-                val transport = MockTransport()
-                transport.nextNotifNr = 257 // OPENAT
-                transport.nextNotifArgs[0] = -100L // dirfd = AT_FDCWD
-                transport.nextNotifArgs[1] = 0x1000L // path address
-
-                val reader = MockMemoryReader()
-                reader.readStringResult = "relative.txt"
-                reader.resolveLinkResult = "/home/user"
-
-                val syscallMap = mapOf(257 to "OPENAT")
-                val socketFd = TestFileDescriptors
-                    .replace<FileDescriptorRole.UnixSocket>(10)
-                val listenerFd = TestFileDescriptors
-                    .replace<FileDescriptorRole.SeccompNotif>(20)
-                ProfilerSessionHandler(
-                    socketFd,
-                    listenerFd,
-                    transport,
-                    transport,
-                    transport,
-                    reader,
-                    syscallMap,
-                ) {}.use { handler ->
-                    io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
-                        val notifLease = io.mazewall.ffi.memory.SegmentPool.SECCOMP_NOTIF_POOL
-                            .rent()
-                        val respLease = io.mazewall.ffi.memory.SegmentPool.SECCOMP_NOTIF_RESP_POOL
-                            .rent()
-                        val notif = notifLease.segment
-                        val resp = respLease.segment
-                        try {
-                            notif.writeLong(0L, 123L)
-                            notif.writeInt(8L, 456)
-                            notif.writeInt(16L, 257) // nr = 257 (OPENAT)
-                            // NOTIF_ARGS_OFF = 32L: args[0] = dirfd, args[1] = path pointer
-                            notif.writeLong(32L, -100L) // args[0] = AT_FDCWD
-                            notif.writeLong(40L, 0x1000L) // args[1] = path ptr
-
-                            with(arena) {
-                                handler.processNotification(notif, resp, listenerFd, socketFd)
-                            }
-                            transport.sentEvents.size shouldBe 1
-                            transport.sentEvents[0].paths shouldBe listOf("/home/user/relative.txt")
-                        } finally {
-                            notifLease.close()
-                            respLease.close()
-                        }
+                        assertEquals(NotifResult.HANDLED, ok)
+                        assertEquals(1, transport.sentEvents.size)
+                        assertEquals("OPEN", transport.sentEvents[0].syscallName)
+                        assertEquals(Tid(456), transport.sentEvents[0].tid)
+                        assertEquals(listOf("/tmp/test.txt"), transport.sentEvents[0].paths)
+                    } finally {
+                        notifLease.close()
+                        respLease.close()
                     }
                 }
             }
         }
-    })
+
+        @Test
+        fun `Path resolution correctly resolves relative paths using cwd and dirfd`() {
+            val transport = MockTransport()
+            transport.nextNotifNr = 257 // OPENAT
+            transport.nextNotifArgs[0] = -100L // dirfd = AT_FDCWD
+            transport.nextNotifArgs[1] = 0x1000L // path address
+
+            val reader = MockMemoryReader()
+            reader.readStringResult = "relative.txt"
+            reader.resolveLinkResult = "/home/user"
+
+            val syscallMap = mapOf(257 to "OPENAT")
+            val socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
+            val listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
+            ProfilerSessionHandler(
+                socketFd,
+                listenerFd,
+                transport,
+                transport,
+                transport,
+                reader,
+                syscallMap,
+            ) {}.use { handler ->
+                NativeArena.ofConfined().use { arena ->
+                    val notifLease = SegmentPool.SECCOMP_NOTIF_POOL.rent()
+                    val respLease = SegmentPool.SECCOMP_NOTIF_RESP_POOL.rent()
+                    val notif = notifLease.segment
+                    val resp = respLease.segment
+                    try {
+                        notif.writeLong(0L, 123L)
+                        notif.writeInt(8L, 456)
+                        notif.writeInt(16L, 257) // nr = 257 (OPENAT)
+                        // NOTIF_ARGS_OFF = 32L: args[0] = dirfd, args[1] = path pointer
+                        notif.writeLong(32L, -100L) // args[0] = AT_FDCWD
+                        notif.writeLong(40L, 0x1000L) // args[1] = path ptr
+
+                        with(arena) {
+                            handler.processNotification(notif, resp, listenerFd, socketFd)
+                        }
+                        assertEquals(1, transport.sentEvents.size)
+                        assertEquals(listOf("/home/user/relative.txt"), transport.sentEvents[0].paths)
+                    } finally {
+                        notifLease.close()
+                        respLease.close()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -26,7 +26,12 @@ internal class ProfilerExecutorDrain(
                 return@synchronized current
             }
             val completion = CompletableFuture<SeccompCleanupOutcome>()
-            Thread.ofVirtual().name("mazewall-profiler-executor-drain").start { retire(completion) }
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .inheritInheritableThreadLocals(false)
+                .name("mazewall-profiler-executor-drain")
+                .start { retire(completion) }
             retirement = completion
             completion
         }

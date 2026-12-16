@@ -1,5 +1,7 @@
 package io.mazewall.profiler.api
+import com.tngtech.archunit.base.DescribedPredicate
 import com.tngtech.archunit.core.domain.JavaMethod
+import com.tngtech.archunit.core.domain.JavaMethodCall
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
@@ -219,6 +221,31 @@ class ProfilerArchitectureTest {
             .accessClassesThat()
             .resideInAPackage("java.net..")
             .because("Profiler transport must use LinuxNative for descriptor passing via SCM_RIGHTS.")
+            .check(allClasses)
+    }
+
+    @ArchTest
+    fun `virtual threads are banned in production code`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.profiler..")
+            .should()
+            .callMethodWhere(
+                object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {
+                    override fun test(input: JavaMethodCall): Boolean {
+                        val owner = input.target.owner
+                        val name = input.target.name
+                        return (
+                            owner.isAssignableTo(java.util.concurrent.Executors::class.java) &&
+                                name == "newVirtualThreadPerTaskExecutor"
+                        ) ||
+                            (
+                                owner.isAssignableTo(java.lang.Thread::class.java) &&
+                                    (name == "ofVirtual" || name == "startVirtualThread")
+                            )
+                    }
+                },
+            ).because("Virtual thread executors are not permitted in production runtime paths of mazewall profiler")
             .check(allClasses)
     }
 

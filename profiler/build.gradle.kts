@@ -463,8 +463,7 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.archunit.junit5)
-    testImplementation(libs.kotest.assertions)
-    testImplementation(libs.kotest.runner)
+    testRuntimeOnly(kotlin("reflect"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
 }

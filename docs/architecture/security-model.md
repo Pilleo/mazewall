@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.enforcer.engine", "io.mazewall.portal"]
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 # Mazewall Security Model & Threat Boundaries
@@ -39,6 +39,8 @@ Because Linux threads share a single virtual address space (`CLONE_VM`), thread-
 - `memfd_create`
 - `io_uring_setup`, `io_uring_enter` (prevents kernel async ring bypasses of synchronous syscall inspection)
 - `clone3` (unconditionally trapped with `ENOSYS` so `glibc`/runtimes fall back to inspectable `clone`)
+
+Under `NO_EXEC_HOTSPOT` and default hard lockdown, zero process-creation capability exists: `ContainmentChildLaunch.requireUnfiltered` fails closed on child spawns, with no ambient spawner and no silent fallback.
 
 ## Deployment & Kernel Constraints
 

@@ -63,6 +63,15 @@ class ArchitectureTest {
         }
     }
 
+    private class UnrelatedThreadSpawn {
+        fun unrelated() {
+            Thread {}
+            java.util.concurrent.Executors
+                .newSingleThreadExecutor()
+                .shutdown()
+        }
+    }
+
     @org.junit.jupiter.api.Test
     fun `carrier helper exception does not exempt unrelated generic catches`() {
         val classes = com.tngtech.archunit.core.importer
@@ -70,6 +79,15 @@ class ArchitectureTest {
             .importClasses(UnrelatedCarrierCatch::class.java)
         org.junit.jupiter.api
             .assertThrows<AssertionError> { noGenericExceptionCatchingInEnforcer(classes) }
+    }
+
+    @org.junit.jupiter.api.Test
+    fun `thread and standard executor ban detects raw thread and executor usage`() {
+        val classes = com.tngtech.archunit.core.importer
+            .ClassFileImporter()
+            .importClasses(UnrelatedThreadSpawn::class.java)
+        org.junit.jupiter.api
+            .assertThrows<AssertionError> { javaLangThreadAndStandardExecutorsAreBannedInProductionCode(classes) }
     }
 
     @org.junit.jupiter.api.Test
@@ -899,9 +917,23 @@ class ArchitectureTest {
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
-                        name == "io.mazewall.enforcer.api.Mazewall"
-                    ) ||
-                        name.startsWith("io.mazewall.enforcer.api.Mazewall$")
+                        name != "io.mazewall.enforcer.api.Mazewall" &&
+                        !name.startsWith("io.mazewall.enforcer.api.Mazewall$") &&
+                        name != "io.mazewall.enforcer.api.execution.ManagedRuntime" &&
+                        !name.startsWith("io.mazewall.enforcer.api.execution.ManagedRuntime$") &&
+                        name != "io.mazewall.enforcer.internal.execution.OwnedDomain" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.execution.OwnedDomain$") &&
+                        name != "io.mazewall.enforcer.internal.execution.PreparedRetirement" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.execution.PreparedRetirement$") &&
+                        name != "io.mazewall.enforcer.internal.supervisor.SocketHelperPool" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.supervisor.SocketHelperPool$") &&
+                        name != "io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime$") &&
+                        name != "io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime$") &&
+                        name != "io.mazewall.enforcer.subprocess.SubprocessObservedLauncher" &&
+                        !name.startsWith("io.mazewall.enforcer.subprocess.SubprocessObservedLauncher$")
+                    )
                 }
             })
             .should()

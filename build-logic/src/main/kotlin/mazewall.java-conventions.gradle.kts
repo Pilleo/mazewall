@@ -78,7 +78,6 @@ tasks.withType<Test>().configureEach {
     systemProperty("io.mazewall.test", "true")
     systemProperty("junit.jupiter.execution.timeout.default", "2 m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
-    systemProperty("kotest.framework.classpath.scanning.config.disable", "true")
     jvmArgs(
         "--enable-native-access=ALL-UNNAMED",
         "-Dfile.encoding=UTF-8",

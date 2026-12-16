@@ -1,16 +1,16 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api"]
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 # SBOB spec interop
 
 Status: design, not implemented.
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
-Date: 2026-12-15.
+Date: 2026-12-16.
 
-This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and the enforcer installs a kernel projection of a 0.4.0 document. It does not replace the private JSON bill already used by `SbobParser` and `BillOfBehavior.toJson()`. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
+This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and the enforcer installs a kernel projection of a 0.4.0 document. Once standard SBOB 0.4.0 `RuntimeProfile` YAML interop ships, Mazewall will support only the standard SBOB YAML format and retire/remove the legacy private `BillOfBehavior` JSON format (`enforcer/src/main/resources/sbob.schema.json` and `SbobParser.parseJsonToPolicy`) rather than carrying two SBOB formats permanently. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
 
 ## Decision
 
@@ -52,7 +52,7 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 - Reference collapse, fragment composition, signatures, CEL, and wire-intent evaluation.
 - Applying `spec.seccompProfile`. The spec carries it and does not evaluate it.
-- Replacing `BillOfBehavior.toJson()`, `ProfileDocument`, or `SbobParser.parseJsonToPolicy`.
+- Replacing `ProfileDocument` (`formatVersion`, `behavior`, `coverage`). (Legacy `BillOfBehavior.toJson()` / `SbobParser.parseJsonToPolicy` and `sbob.schema.json` will be retired once standard SBOB 0.4.0 YAML interop lands.)
 - A new Gradle module. `:profiler` already depends on `:enforcer`.
 - HTTP, TLS, headers, capabilities, and argv as kernel policy. They stay in the report.
 
@@ -60,7 +60,7 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 One tree-preserving type in `:enforcer`, public to callers, parsed and written there. YAML uses SnakeYAML with a safe loader: no custom tags, no `Constructor(Any::class.java)`. JSON stays on kotlinx.serialization. Unknown fields, and the difference between absent, empty, and null, round-trip unchanged (1.9).
 
-`:enforcer` gains `org.yaml:snakeyaml` for this. The private schema file stays.
+`:enforcer` gains `org.yaml:snakeyaml` for this. Legacy private JSON parsing (`sbob.schema.json` / `SbobParser.parseJsonToPolicy`) is kept only until standard SBOB 0.4.0 YAML ships, then retired cleanly pre-1.0.
 
 Dispatch:
 
