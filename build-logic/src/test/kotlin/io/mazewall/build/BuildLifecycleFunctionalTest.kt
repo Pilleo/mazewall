@@ -330,7 +330,7 @@ class BuildLifecycleFunctionalTest {
         assertTrue(seed.output.contains("FORKS:confinedIntegrationTest=2"))
         assertTrue(seed.output.contains("**/*\$*.class"))
 
-        // 2. After clean, baseline & freshJvm hit FROM-CACHE even in CI=true, while confined/rootful/focused stay uncached
+        // 2. After clean, baseline, freshJvm & confined hit FROM-CACHE even in CI=true, while rootful/focused stay uncached
         assertEquals(TaskOutcome.SUCCESS, runEnv(mapOf("CI" to "true"), "clean").task(":clean")?.outcome)
         val cached =
             runEnv(
@@ -343,7 +343,7 @@ class BuildLifecycleFunctionalTest {
             )
         assertEquals(TaskOutcome.FROM_CACHE, cached.task(":integrationTest")?.outcome)
         assertEquals(TaskOutcome.FROM_CACHE, cached.task(":freshJvmTest")?.outcome)
-        assertEquals(TaskOutcome.SUCCESS, cached.task(":confinedIntegrationTest")?.outcome)
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":confinedIntegrationTest")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, cached.task(":rootfulContainerTest")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, cached.task(":integrationTestFocused")?.outcome)
 
@@ -351,6 +351,10 @@ class BuildLifecycleFunctionalTest {
         assertEquals(
             TaskOutcome.SUCCESS,
             runEnv(mapOf("CI" to "true"), "integrationTest", "-Pmazewall.freshKernelEvidence=true").task(":integrationTest")?.outcome,
+        )
+        assertEquals(
+            TaskOutcome.SUCCESS,
+            runEnv(mapOf("CI" to "true"), "confinedIntegrationTest", "-Pmazewall.freshKernelEvidence=true").task(":confinedIntegrationTest")?.outcome,
         )
         assertEquals(
             TaskOutcome.SUCCESS,

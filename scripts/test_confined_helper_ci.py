@@ -334,6 +334,19 @@ class ResultsTest(unittest.TestCase):
         self.assertIn('if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then github_actions_env=true; fi', runner_source)
         self.assertIn('--env "CI=$ci_env" --env "GITHUB_ACTIONS=$github_actions_env"', runner_source)
 
+    def test_runner_defaults_confined_cache_off_and_rejects_invalid_value(self) -> None:
+        runner = Path(__file__).with_name("run_confined_helper_tests.sh")
+        process = subprocess.run(
+            ["bash", runner, "--image", f"sha256:{'1' * 64}", "--gradle-home", self.path],
+            env={**os.environ, "MAZEWALL_CONFINED_ALLOW_CACHE": "invalid"},
+            capture_output=True, check=False,
+        )
+        self.assertEqual(2, process.returncode)
+        runner_source = runner.read_text()
+        self.assertIn('confined_allow_cache=${MAZEWALL_CONFINED_ALLOW_CACHE:-0}', runner_source)
+        self.assertIn('rm -rf "$root/enforcer/build/test-results/confinedIntegrationTest"', runner_source)
+        self.assertIn('--rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true', runner_source)
+
 
 class ContainerRetirementTest(unittest.TestCase):
     def setUp(self):

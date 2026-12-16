@@ -201,7 +201,7 @@ jobs:
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
                   ccache --show-stats
-                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
+                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Save Native Ccache
               if: success() && steps.changes.outputs.native == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-ccache.outputs.cache-hit != 'true'
               uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -224,11 +224,33 @@ jobs:
               with:
                   path: ${{ runner.temp }}/go-bin
                   key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
+            - name: Restore Prepared Go Agentless Deps
+              id: cache-go-deps
+              if: steps.changes.outputs.go == 'true'
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: profiler/hotspot-agentless/build/deps
+                  key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
+            - name: Restore Go Build and Test Cache
+              id: cache-go-build
+              if: steps.changes.outputs.go == 'true'
+              uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ${{ runner.temp }}/go-build-cache
+                  key: go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**') }}
+                  restore-keys: |
+                      go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-
             - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
               if: steps.changes.outputs.go == 'true'
+              env:
+                  GO_DEPS_CACHE_HIT: ${{ steps.cache-go-deps.outputs.cache-hit }}
+                  GOCACHE: ${{ runner.temp }}/go-build-cache
               run: |
-                  GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
-                  docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
+                  mkdir -p "$GOCACHE"
+                  if [ "$GO_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/hotspot-agentless/build/deps ]; then
+                      GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
+                      docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
+                  fi
                   if [ ! -x "$RUNNER_TEMP/go-bin/govulncheck" ]; then
                       mkdir -p "$RUNNER_TEMP/go-bin"
                       GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -240,6 +262,18 @@ jobs:
               with:
                   path: ${{ runner.temp }}/go-bin
                   key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
+            - name: Save Prepared Go Agentless Deps
+              if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-deps.outputs.cache-hit != 'true'
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: profiler/hotspot-agentless/build/deps
+                  key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
+            - name: Save Go Build and Test Cache
+              if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-build.outputs.cache-hit != 'true'
+              uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ${{ runner.temp }}/go-build-cache
+                  key: go-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**') }}
 
     baseline-kernel:
         name: Baseline Privileged Kernel
@@ -492,6 +526,7 @@ jobs:
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
                   MAZEWALL_CONFINED_GRADLE_PROFILE: "1"
+                  MAZEWALL_CONFINED_ALLOW_CACHE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
               run: |
                   set -euo pipefail
                   mkdir -p "$CONFINED_GRADLE_HOME/init.d"

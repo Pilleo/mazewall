@@ -433,6 +433,10 @@ internal object WorkflowValidator {
         if (expectedConfinedFallback !in confinedOutputsRestoreKeys.lines().map(String::trim)) {
             violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must include image-scoped fallback '$expectedConfinedFallback'")
         }
+        val confinedTestEnv = asStringMap(confinedSteps["Run Fresh Confined Helper Kernel Tests"]?.get("env"))
+        if (confinedTestEnv?.get("MAZEWALL_CONFINED_ALLOW_CACHE") != "\${{ github.event_name == 'pull_request' && '1' || '0' }}") {
+            violations.add("ci.yml: confined-helper-kernel Run Fresh Confined Helper Kernel Tests must set MAZEWALL_CONFINED_ALLOW_CACHE to PR-only")
+        }
 
         val mutationSteps = stepsByName(ciJobs["mutation-tests"])
         if (asIntOrNull(asStringMap(mutationSteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {

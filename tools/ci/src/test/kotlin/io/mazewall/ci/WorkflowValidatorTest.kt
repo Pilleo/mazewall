@@ -200,5 +200,16 @@ class WorkflowValidatorTest {
         WorkflowValidator.validateRunCiToolActionOutputs(fakeCiJobs, mapOf("outputs" to droppedAny), missingAnyViolations)
         assertTrue(missingAnyViolations.any { "steps.exec.outputs.any" in it })
         assertTrue(missingAnyViolations.any { "steps.changes.outputs.any" in it })
+
+        val doc = WorkflowValidator.validateRepoPolicy(findRepoRoot())
+        assertEquals(emptyList<String>(), doc)
+    }
+
+    private fun findRepoRoot(): Path {
+        var current = Path.of(".").toAbsolutePath().normalize()
+        while (!Files.isDirectory(current.resolve(".git"))) {
+            current = current.parent ?: error("Unable to locate repo root")
+        }
+        return current
     }
 }

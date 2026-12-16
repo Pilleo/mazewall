@@ -231,8 +231,15 @@ tasks.register<Test>("confinedIntegrationTest") {
     configureEnforcerSuite("confinedIntegrationTest")
     description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
     dependsOn(tasks.named("jar"), confinedChildEffectsFixtureJar, confinedOperationFixtureJar)
+    inputs.property("mazewallKernelLane", mazewallKernelLane)
+    inputs
+        .files(
+            rootProject.file("infra/dev/confined-helper-seccomp.json"),
+            rootProject.file("infra/dev/Containerfile.confined"),
+            rootProject.file("scripts/run_confined_helper_tests.sh"),
+        ).withPropertyName("confinedContainerPolicy")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     doFirst(MapFilesAccessCheckAction())
-    outputs.doNotCacheIf("The confined lane requires fresh kernel results", Specs.SATISFIES_ALL)
     forkEvery = 0
     maxParallelForks = if (Runtime.getRuntime().availableProcessors() >= 4) 2 else 1
     jvmArgumentProviders.add(
