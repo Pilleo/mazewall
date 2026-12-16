@@ -107,6 +107,20 @@ public class ProfilingResult<T> private constructor(
         baseCwd: java.nio.file.Path? = null,
     ): io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled> = behavior.toPolicyAllowingIncomplete(base, baseCwd, coverage)
 
+    @io.mazewall.enforcer.api.MazewallExperimental
+    @org.jetbrains.annotations.ApiStatus.Experimental
+    @JvmOverloads
+    public fun toProcessSandboxSpec(
+        base: io.mazewall.enforcer.api.ProcessSandboxSpec,
+        allowUnrestrictedNetworkFallback: Boolean = false,
+    ): ProcessSandboxCompilation =
+        io.mazewall.profiler.compiler.SubprocessSpecCompiler.compile(
+            behavior = behavior,
+            coverage = coverage,
+            base = base,
+            allowUnrestrictedNetworkFallback = allowUnrestrictedNetworkFallback,
+        )
+
     @JvmOverloads
     public fun toDsl(
         basePolicyName: String = "Policy.PURE_COMPUTE_UNSAFE",

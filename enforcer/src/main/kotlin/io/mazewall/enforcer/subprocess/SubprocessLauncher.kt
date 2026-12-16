@@ -65,9 +65,9 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
-private typealias OwnedGenericFd = FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>
-private typealias OwnedPipeFd = FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>
-private typealias OwnedAnyFd = FileDescriptor<*, FdState.Open, FdOwnership.Owned>
+internal typealias OwnedGenericFd = FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>
+internal typealias OwnedPipeFd = FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>
+internal typealias OwnedAnyFd = FileDescriptor<*, FdState.Open, FdOwnership.Owned>
 
 private sealed interface SpawnThreadOutcome {
     data class Spawned(
@@ -91,7 +91,7 @@ private sealed interface HandoffState {
     data object Consumed : HandoffState
 }
 
-private data class PreparedStdio(
+internal data class PreparedStdio(
     val bindings: List<Dup2Binding>,
     val childOwnedFds: List<OwnedAnyFd>,
     val parentStdinFd: OwnedPipeFd?,
@@ -130,9 +130,9 @@ internal object SubprocessLauncher {
     private val DEV_NULL_PATH = Path.of("/dev/null")
     private val PROC_SELF_FD = Path.of("/proc/self/fd")
 
-    private val logger = Logger.getLogger(SubprocessLauncher::class.java.name)
+    internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
     private val spawnCounter = AtomicLong(0L)
-    private val sharedPoller: SubprocessEpollPoller by lazy { SubprocessEpollPoller(LinuxNative.snapshot()) }
+    internal val sharedPoller: SubprocessEpollPoller by lazy { SubprocessEpollPoller(LinuxNative.snapshot()) }
 
     init {
         preloadPostLandlockClasses()
@@ -224,7 +224,7 @@ internal object SubprocessLauncher {
         )
     }
 
-    private fun verifySpawnCapabilities(
+    internal fun verifySpawnCapabilities(
         engine: NativeEngine,
         degradedPolicy: ProcessDegradedPolicy,
     ): Boolean {
@@ -249,7 +249,7 @@ internal object SubprocessLauncher {
         }
     }
 
-    private fun resolveWorkingDirectory(workingDir: Path): Path {
+    internal fun resolveWorkingDirectory(workingDir: Path): Path {
         val resolved = workingDir.toRealPath()
         require(Files.isDirectory(resolved)) { "workingDir is not a directory: $resolved" }
         return resolved
@@ -268,7 +268,7 @@ internal object SubprocessLauncher {
         return linkages
     }
 
-    private fun buildCloseStrategy(
+    internal fun buildCloseStrategy(
         engine: NativeEngine,
         useExplicitFallback: Boolean,
         stdio: PreparedStdio,
@@ -309,7 +309,7 @@ internal object SubprocessLauncher {
             .sorted()
     }
 
-    private fun prepareStdio(
+    internal fun prepareStdio(
         spec: ProcessSandboxSpec,
         engine: NativeEngine,
     ): PreparedStdio {
@@ -510,8 +510,7 @@ internal object SubprocessLauncher {
             .daemon(true)
             .uncaughtExceptionHandler { _, error -> future.completeExceptionally(error) }
             .start {
-                var outcome: SpawnThreadOutcome =
-                    SpawnThreadOutcome.Failed(IllegalStateException("Spawn aborted before completion"))
+                var outcome: SpawnThreadOutcome? = null
                 try {
                     outcome = SpawnThreadOutcome.Spawned(executeEphemeralSpawnStages(inputs))
                 } catch (failure: IOException) {
@@ -584,22 +583,31 @@ internal object SubprocessLauncher {
         inputs: SpawnExecutionInputs,
         future: CompletableFuture<SpawnThreadOutcome>,
         handoff: AtomicReference<HandoffState>,
-        outcome: SpawnThreadOutcome,
+        outcome: SpawnThreadOutcome?,
     ) {
-        while (true) {
-            when (handoff.get()) {
-                HandoffState.Pending ->
-                    if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
-                        future.complete(outcome)
-                        return
-                    }
-                HandoffState.CallerAbandoned ->
-                    if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
-                        inputs.poller.dispatchCompletion { cleanupAbandonedSpawn(inputs, outcome) }
-                        future.complete(outcome)
-                        return
-                    }
-                is HandoffState.Completed, HandoffState.Consumed -> return
+        if (outcome == null) {
+            if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
+                inputs.poller.enqueueUnrestrictedTask {
+                    cleanupAbandonedSpawn(inputs, outcome = null)
+                }
+            }
+        } else {
+            var settled = false
+            while (!settled) {
+                when (handoff.get()) {
+                    HandoffState.Pending ->
+                        if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
+                            future.complete(outcome)
+                            settled = true
+                        }
+                    HandoffState.CallerAbandoned ->
+                        if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
+                            inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
+                            future.complete(outcome)
+                            settled = true
+                        }
+                    is HandoffState.Completed, HandoffState.Consumed -> settled = true
+                }
             }
         }
     }
@@ -630,7 +638,7 @@ internal object SubprocessLauncher {
 
     private fun cleanupAbandonedSpawn(
         inputs: SpawnExecutionInputs,
-        outcome: SpawnThreadOutcome,
+        outcome: SpawnThreadOutcome?,
     ) {
         val cleanupActions =
             mutableListOf<() -> Unit>(
@@ -646,26 +654,33 @@ internal object SubprocessLauncher {
         runAllCleanups(cleanupActions)
     }
 
-    private fun attachAndWrapProcess(
-        inputs: SpawnExecutionInputs,
+    internal fun wrapSpawnedProcess(
+        engine: NativeEngine,
+        poller: SubprocessEpollPoller,
+        stdio: PreparedStdio,
         childPid: Int,
     ): SandboxedProcess {
         val reaper =
             ResourceRetirement.runWithRollback(
-                action = { SubprocessReaper.attach(inputs.engine, inputs.poller, childPid) },
-                rollback = { closeDescriptorsQuietly(inputs.engine, inputs.stdio.parentOwnedFds()) },
+                action = { SubprocessReaper.attach(engine, poller, childPid) },
+                rollback = { closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) },
             )
         val stdinStream: OutputStream =
-            inputs.stdio.parentStdinFd?.let { SubprocessPipeOutputStream(inputs.engine, inputs.poller, it) }
+            stdio.parentStdinFd?.let { SubprocessPipeOutputStream(engine, poller, it) }
                 ?: OutputStream.nullOutputStream()
         val stdoutStream: InputStream =
-            inputs.stdio.parentStdoutFd?.let { SubprocessPipeInputStream(inputs.engine, inputs.poller, it) }
+            stdio.parentStdoutFd?.let { SubprocessPipeInputStream(engine, poller, it) }
                 ?: InputStream.nullInputStream()
         val stderrStream: InputStream =
-            inputs.stdio.parentStderrFd?.let { SubprocessPipeInputStream(inputs.engine, inputs.poller, it) }
+            stdio.parentStderrFd?.let { SubprocessPipeInputStream(engine, poller, it) }
                 ?: InputStream.nullInputStream()
         return RealSandboxedProcess(reaper, stdinStream, stdoutStream, stderrStream)
     }
+
+    private fun attachAndWrapProcess(
+        inputs: SpawnExecutionInputs,
+        childPid: Int,
+    ): SandboxedProcess = wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, childPid)
 
     private fun closeChildAndRulesetQuietly(inputs: SpawnExecutionInputs) {
         val actions =
@@ -680,7 +695,7 @@ internal object SubprocessLauncher {
         runAllCleanups(actions)
     }
 
-    private fun closeDescriptorsQuietly(
+    internal fun closeDescriptorsQuietly(
         engine: NativeEngine,
         fds: List<OwnedAnyFd>,
     ) {
@@ -695,13 +710,13 @@ internal object SubprocessLauncher {
         )
     }
 
-    private fun runAllCleanups(actions: List<() -> Unit>) {
+    internal fun runAllCleanups(actions: List<() -> Unit>) {
         val retirement = ResourceRetirement()
         actions.forEach(retirement::attempt)
         retirement.finish()
     }
 
-    private fun rethrowSpawnFailure(failure: Throwable): Nothing =
+    internal fun rethrowSpawnFailure(failure: Throwable): Nothing =
         when (failure) {
             is IOException -> throw failure
             is RuntimeException -> throw failure

@@ -9,7 +9,9 @@
 #include <linux/landlock.h>
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
+#include <netinet/in.h>
 #include <poll.h>
+#include <sys/pidfd.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -70,6 +72,13 @@ int main(void) {
     CONST(CLD_EXITED); CONST(CLD_KILLED); CONST(CLD_DUMPED);
     CONST(SIGPIPE); CONST(EPIPE); CONST(ECHILD); CONST(EEXIST);
     CONST(EFD_NONBLOCK); CONST(EFD_CLOEXEC);
+    CONST(SOL_SOCKET); CONST(SO_TYPE); CONST(SO_PROTOCOL); CONST(SO_DOMAIN);
+    CONST(AF_UNSPEC); CONST(AF_NETLINK); CONST(SOCK_SEQPACKET);
+    CONST(IPPROTO_UDP); CONST(IPPROTO_SCTP);
+    CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
+#ifdef PIDFD_THREAD
+    CONST(PIDFD_THREAD);
+#endif
     RECORD(mw_live_request_v1);
     OFFSET(mw_live_request_v1, abi_version); OFFSET(mw_live_request_v1, struct_bytes); OFFSET(mw_live_request_v1, operation); OFFSET(mw_live_request_v1, reserved0);
     IDENTITIES(mw_live_request_v1);

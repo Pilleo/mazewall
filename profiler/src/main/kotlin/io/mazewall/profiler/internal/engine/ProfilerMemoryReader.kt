@@ -70,4 +70,10 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
 /**
  * Real implementation of [ProfilerMemoryReader] using process_vm_readv and readlink.
  */
-internal object RealMemoryReader : ProfilerMemoryReader
+internal object RealMemoryReader : ProfilerMemoryReader {
+    context(arena: NativeArena)
+    override fun resolveLinkResult(
+        tid: Tid,
+        link: String,
+    ): TraceeMemoryReader.LinkTarget = with(TraceeMemoryReader.real()) { resolveLinkResult(tid, link) }
+}

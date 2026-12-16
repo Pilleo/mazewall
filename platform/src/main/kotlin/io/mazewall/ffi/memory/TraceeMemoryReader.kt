@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 private const val PATH_MAX_VAL = 4096L
+private const val DELETED_LINK_SUFFIX = " (deleted)"
 private const val HEX_PREVIEW_BYTES = 64
 private const val ADDRESS_RADIX = 16
 private const val PROCESS_VM_READ_TIMEOUT_MS = 100L
@@ -28,6 +29,22 @@ private const val PROCESS_VM_READ_MAX_ATTEMPTS = 8
  * Shared utility for reading memory and resolving paths from remote processes/threads using process_vm_readv and readlink.
  */
 internal interface TraceeMemoryReader {
+    /** Typed result of resolving a `/proc/<tid>/...` symlink target. */
+    public sealed interface LinkTarget {
+        public data class PathTarget(
+            public val path: String,
+            public val deleted: Boolean,
+        ) : LinkTarget
+
+        public data class PseudoTarget(
+            public val raw: String,
+        ) : LinkTarget
+
+        public data object Truncated : LinkTarget
+
+        public data object Unreadable : LinkTarget
+    }
+
     /** Typed diagnostic; the original IllegalStateException entry-point contract is preserved. */
     public class TruncatedStringException(
         public val bytesRead: Int,
@@ -68,6 +85,19 @@ internal interface TraceeMemoryReader {
         tid: Tid,
         link: String,
     ): String?
+
+    context(arena: NativeArena)
+    public fun resolveLinkResult(
+        tid: Tid,
+        link: String,
+    ): LinkTarget {
+        val raw = resolveLink(tid, link) ?: return LinkTarget.Unreadable
+        return if (raw.startsWith("/")) {
+            LinkTarget.PathTarget(raw, deleted = false)
+        } else {
+            LinkTarget.PseudoTarget(raw)
+        }
+    }
 
     private class InjectedReal(
         private val memory: NativeMemory,
@@ -199,10 +229,38 @@ internal interface TraceeMemoryReader {
             val procPath = "/proc/${tid.value}/$link"
             val pathSeg = arena.allocateFrom(procPath)
             val buf = arena.allocate(PATH_MAX_VAL)
-            val res =
-                fileSystem.readlink(ConfinedSegment(pathSeg.unwrap), ConfinedSegment(buf.unwrap), PATH_MAX_VAL)
+            val res = fileSystem.readlink(ConfinedSegment(pathSeg.unwrap), ConfinedSegment(buf.unwrap), PATH_MAX_VAL)
+            return res.onSuccess { }.map { buf.unwrap.copyToString(it.toInt()).removeSuffix(DELETED_LINK_SUFFIX) }.getOrNull()
+        }
 
-            return res.onSuccess { }.map { buf.unwrap.copyToString(it.toInt()).removeSuffix(" (deleted)") }.getOrNull()
+        context(arena: NativeArena)
+        override fun resolveLinkResult(
+            tid: Tid,
+            link: String,
+        ): LinkTarget {
+            val procPath = "/proc/${tid.value}/$link"
+            val pathSeg = arena.allocateFrom(procPath)
+            val probeSize = PATH_MAX_VAL + 1L
+            val buf = arena.allocate(probeSize)
+            val res = fileSystem.readlink(ConfinedSegment(pathSeg.unwrap), ConfinedSegment(buf.unwrap), probeSize)
+            return when (res) {
+                is LinuxNative.SyscallResult.Error -> LinkTarget.Unreadable
+                is LinuxNative.SyscallResult.Success -> {
+                    val bytesRead = res.value
+                    if (bytesRead < 0L || bytesRead > PATH_MAX_VAL) {
+                        LinkTarget.Truncated
+                    } else {
+                        val raw = buf.unwrap.copyToString(bytesRead.toInt())
+                        if (!raw.startsWith("/")) {
+                            LinkTarget.PseudoTarget(raw)
+                        } else {
+                            val deleted = raw.endsWith(DELETED_LINK_SUFFIX)
+                            val cleanPath = if (deleted) raw.removeSuffix(DELETED_LINK_SUFFIX) else raw
+                            LinkTarget.PathTarget(cleanPath, deleted)
+                        }
+                    }
+                }
+            }
         }
 
         private fun MemorySegment.copyToString(len: Int): String {

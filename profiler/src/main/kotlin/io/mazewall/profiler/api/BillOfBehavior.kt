@@ -480,21 +480,35 @@ public class BillOfBehavior(
         }
 
         private fun parseEndpoint(raw: String): NetworkEndpoint {
-            if (raw.startsWith("[")) {
-                val close = raw.indexOf(']')
-                if (close > 1) {
-                    val host = raw.substring(1, close)
-                    val rest = raw.substring(close + 1)
-                    val port = if (rest.startsWith(":")) rest.substring(1).toIntOrNull() else null
-                    return NetworkEndpoint(host, port)
+            val parsedBracketed =
+                if (raw.startsWith("[")) {
+                    val close = raw.indexOf(']')
+                    if (close > 1) {
+                        val host = raw.substring(1, close)
+                        val rest = raw.substring(close + 1)
+                        val port = if (rest.startsWith(":")) rest.substring(1).toIntOrNull() else null
+                        NetworkEndpoint(host, port)
+                    } else {
+                        null
+                    }
+                } else {
+                    null
                 }
+            val parsedHostPort =
+                if (parsedBracketed == null && raw.count { it == ':' } == 1) {
+                    val split = raw.lastIndexOf(':')
+                    val port = raw.substring(split + 1).toIntOrNull()
+                    if (port != null) NetworkEndpoint(raw.substring(0, split), port) else null
+                } else {
+                    null
+                }
+            return when {
+                raw.startsWith("unix:") || raw.startsWith("unix-abstract:") || raw.startsWith("netlink:") ->
+                    NetworkEndpoint(raw, null)
+                parsedBracketed != null -> parsedBracketed
+                parsedHostPort != null -> parsedHostPort
+                else -> NetworkEndpoint(raw, null)
             }
-            if (raw.count { it == ':' } == 1) {
-                val split = raw.lastIndexOf(':')
-                val port = raw.substring(split + 1).toIntOrNull()
-                if (port != null) return NetworkEndpoint(raw.substring(0, split), port)
-            }
-            return NetworkEndpoint(raw, null)
         }
 
         @JvmStatic

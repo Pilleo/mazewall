@@ -198,6 +198,11 @@ internal data class SubprocessSpawnRequest(
     val fileActionsPlan: SubprocessFileActionsPlan,
 )
 
+/** Allows `beforeSpawn` callbacks to append extra child-close FDs under [ChildCloseStrategy.ExplicitCloses]. */
+internal fun interface ExtraChildCloseSink {
+    fun addExtraClose(fd: Int)
+}
+
 /** Thread-confined native `posix_spawn` invocation helper. */
 internal object SubprocessSpawnHelper {
     private const val PID_BYTES = 4L
@@ -216,6 +221,11 @@ internal object SubprocessSpawnHelper {
     fun spawn(
         request: SubprocessSpawnRequest,
         beforeSpawn: () -> Unit = {},
+    ): Int = spawnWithCloseSink(request) { _ -> beforeSpawn() }
+
+    fun spawnWithCloseSink(
+        request: SubprocessSpawnRequest,
+        beforeSpawn: (ExtraChildCloseSink) -> Unit,
     ): Int {
         require(request.argvStrings.isNotEmpty()) { "argvStrings must include argv[0]" }
         val engine = request.engine
@@ -241,7 +251,15 @@ internal object SubprocessSpawnHelper {
                 val argvPtrs = arena.allocatePointerArray(argvSegs)
                 val envpPtrs = arena.allocatePointerArray(envpSegs)
 
-                beforeSpawn()
+                beforeSpawn(
+                    ExtraChildCloseSink { fd ->
+                        if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.ExplicitCloses && fd >= MIN_SAFE_CHILD_FD) {
+                            subprocess
+                                .posixSpawnFileActionsAddClose(actions, fd)
+                                .getOrThrow("posix_spawn_file_actions_addclose")
+                        }
+                    },
+                )
 
                 when (val result = subprocess.posixSpawn(pidOut, pathSeg, actions, attr, argvPtrs, envpPtrs)) {
                     is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> return pidOut.readInt(0L)

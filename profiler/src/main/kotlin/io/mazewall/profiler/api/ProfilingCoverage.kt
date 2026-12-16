@@ -18,6 +18,9 @@ public enum class ProfileStrategy {
 
     /** Explicit child JVM started with the Tier E agent. Coverage stays incomplete. */
     TIER_E_AGENT,
+
+    /** Observes an external OS process and descendants via ephemeral seccomp USER_NOTIF. */
+    SUBPROCESS_USER_NOTIF,
 }
 
 public enum class IoUringVisibility {
@@ -258,6 +261,57 @@ public class ProfilingCoverage internal constructor(
                 integrity = ProfileIntegrity(false, listOf("coverage was not supplied")),
             )
 
+        internal fun inferSubprocess(
+            strategyReason: String,
+            observations: List<ProfileObservation>,
+            droppedEvents: Int,
+            drainComplete: Boolean,
+            environment: ProfileEnvironment,
+            deniedIoUringAttempts: Int = 0,
+            extraWarnings: List<String> = emptyList(),
+        ): ProfilingCoverage {
+            val ioUring = inferIoUring(observations, environment, deniedIoUringAttempts)
+            val pathQuality = inferPaths(observations)
+            val facts = analyzeObservations(ProfileStrategy.SUBPROCESS_USER_NOTIF, observations, environment)
+            val baseWarnings = inferWarnings(ProfileStrategy.SUBPROCESS_USER_NOTIF, ioUring, pathQuality, droppedEvents, drainComplete, facts)
+            val uringWarnings =
+                if (deniedIoUringAttempts > 0) {
+                    listOf("blocked $deniedIoUringAttempts io_uring syscall attempt(s) with -EPERM under SUBPROCESS_USER_NOTIF")
+                } else {
+                    emptyList()
+                }
+            val allWarnings = (baseWarnings + uringWarnings + extraWarnings).distinct()
+            val complete =
+                supportsCompleteEvidence(
+                    ProfileStrategy.SUBPROCESS_USER_NOTIF,
+                    ioUring,
+                    pathQuality,
+                    droppedEvents,
+                    drainComplete,
+                    environment,
+                ) && completeObservations(facts)
+            val boundDigest =
+                if (complete) {
+                    io.mazewall.profiler.compiler.BobCompiler
+                        .compileObservations(observations)
+                        .evidenceDigest()
+                } else {
+                    null
+                }
+            return ProfilingCoverage(
+                strategy = ProfileStrategy.SUBPROCESS_USER_NOTIF,
+                strategyReason = strategyReason,
+                processWide = true,
+                ioUring = ioUring,
+                pathResolution = pathQuality,
+                stacks = StackAttribution.SKIPPED,
+                droppedEvents = droppedEvents,
+                drainComplete = drainComplete,
+                environment = environment,
+                integrity = ProfileIntegrity(complete, allWarnings, boundDigest),
+            ).withPathEvidence(observations)
+        }
+
         public fun infer(
             strategy: ProfileStrategy,
             strategyReason: String,
@@ -409,17 +463,15 @@ public class ProfilingCoverage internal constructor(
         internal fun inferIoUring(
             observations: List<ProfileObservation>,
             environment: ProfileEnvironment,
-        ): IoUringVisibility {
-            if (observations.any { it is ProfileObservation.IoUring }) {
-                return IoUringVisibility.OBSERVED
+            deniedIoUringAttempts: Int = 0,
+        ): IoUringVisibility =
+            when {
+                observations.any { it is ProfileObservation.IoUring } -> IoUringVisibility.OBSERVED
+                hasUringSyscall(observations) -> IoUringVisibility.BLIND
+                environment.ioUringDisabled == true && deniedIoUringAttempts > 0 -> IoUringVisibility.BLOCKED
+                environment.ioUringDisabled == true -> IoUringVisibility.DISABLED_FOR_HYBRID
+                else -> IoUringVisibility.UNSEEN
             }
-            if (environment.ioUringDisabled == true) {
-                val stillUsedUring = hasUringSyscall(observations)
-                return if (stillUsedUring) IoUringVisibility.BLIND else IoUringVisibility.DISABLED_FOR_HYBRID
-            }
-            if (hasUringSyscall(observations)) return IoUringVisibility.BLIND
-            return IoUringVisibility.UNSEEN
-        }
 
         private fun hasUringSyscall(observations: List<ProfileObservation>): Boolean =
             observations.any { obs ->

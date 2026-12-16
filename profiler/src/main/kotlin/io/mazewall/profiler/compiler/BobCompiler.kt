@@ -20,6 +20,8 @@ internal object BobCompiler {
     private const val O_RDWR = 2L
     private const val O_CREAT = 64L
     private const val O_TRUNC = 512L
+    private const val O_APPEND = 0x400L
+    private const val O_TMPFILE = 0x410000L
 
     /**
      * Parses the given semantic trace events and returns a [BillOfBehavior].
@@ -137,6 +139,7 @@ internal object BobCompiler {
                 "SYMLINKAT",
                 "CHMOD",
                 "FCHMODAT",
+                "FCHMODAT2",
                 "CHOWN",
                 "LCHOWN",
                 "FCHOWNAT",
@@ -146,12 +149,18 @@ internal object BobCompiler {
                 "UTIME",
                 "UTIMES",
                 "UTIMENSAT",
+                "MKNOD",
+                "MKNODAT",
         )
 
     private fun isOpenWrite(flags: Long): Boolean {
         val accessMode = flags and 3L
         val isWriteMode = accessMode == O_WRONLY || accessMode == O_RDWR
-        val hasCreateOrTrunc = (flags and O_CREAT) != 0L || (flags and O_TRUNC) != 0L
+        val hasCreateOrTrunc =
+            (flags and O_CREAT) != 0L ||
+                (flags and O_TRUNC) != 0L ||
+                (flags and O_APPEND) != 0L ||
+                (flags and O_TMPFILE) == O_TMPFILE
         return isWriteMode || hasCreateOrTrunc
     }
 }

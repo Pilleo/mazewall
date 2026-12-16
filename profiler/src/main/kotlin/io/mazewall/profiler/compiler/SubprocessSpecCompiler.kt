@@ -1,0 +1,506 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.compiler
+
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.ProcAccess
+import io.mazewall.enforcer.api.ProcessDegradedPolicy
+import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.enforcer.api.ProcessSandboxSpec
+import io.mazewall.landlock.SubprocessLandlockComposer
+import io.mazewall.platform.subprocess.ElfInterpreterParser
+import io.mazewall.platform.subprocess.ElfLinkage
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.IoUringVisibility
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.api.ProcessSandboxCompilation
+import io.mazewall.profiler.api.ProfileEvidence
+import io.mazewall.profiler.api.ProfilingCoverage
+import io.mazewall.profiler.api.invalidateForBehaviorMismatch
+import io.mazewall.profiler.api.matchesBehavior
+import java.io.IOException
+import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+
+internal enum class AccessIntent {
+    READ,
+    WRITE,
+    EXEC,
+}
+
+internal sealed interface ProcClassification {
+    data object NotProc : ProcClassification
+
+    data object IgnoredStdio : ProcClassification
+
+    data object BasicSysinfo : ProcClassification
+
+    data object WarnAndOmitRead : ProcClassification
+
+    data object RefuseUnsafeProc : ProcClassification
+}
+
+private data class BaselineStripSet(
+    val includeSystemLibraries: Boolean,
+    val safeCharDevices: Set<Path>,
+    val systemLibDirs: List<Path>,
+    val ldSoCache: Path?,
+    val mainExecutable: Path,
+    val interpreters: Set<Path>,
+) {
+    fun shouldStripRead(realPath: Path): Boolean {
+        if (realPath == mainExecutable || realPath in safeCharDevices) return true
+        if (!includeSystemLibraries) return false
+        return realPath == ldSoCache ||
+            realPath in interpreters ||
+            systemLibDirs.any { dir -> realPath.startsWith(dir) }
+    }
+
+    fun shouldStripWrite(realPath: Path): Boolean = realPath in safeCharDevices
+}
+
+internal sealed interface CompiledNetworkDecision {
+    data class Selected(
+        val policy: ProcessNetworkPolicy,
+        val warnings: List<String>,
+    ) : CompiledNetworkDecision
+}
+
+/**
+ * Pure compiler transforming a certified [BillOfBehavior] + [ProfilingCoverage] into a
+ * narrowed [ProcessSandboxSpec] with non-fatal diagnostic warnings and Kotlin DSL rendering.
+ */
+@MazewallExperimental
+internal object SubprocessSpecCompiler {
+    private val STDIO_DEVICE_PATHS = setOf("/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd")
+    private val IMDS_ADDRESSES = setOf("169.254.169.254", "169.254.170.2", "fd00:ec2::254")
+    private val FORBIDDEN_DEPTH2_PATHS =
+        setOf("/var/tmp", "/dev/shm", "/var/lock", "/run/lock", "/usr/local").map(Path::of).toSet()
+
+    fun compile(
+        behavior: BillOfBehavior,
+        coverage: ProfilingCoverage,
+        base: ProcessSandboxSpec,
+        allowUnrestrictedNetworkFallback: Boolean = false,
+        userHomeOverride: Path? = null,
+    ): ProcessSandboxCompilation {
+        when (coverage.evidence()) {
+            is ProfileEvidence.Complete -> {
+                if (!coverage.matchesBehavior(behavior)) {
+                    throw IncompleteProfileException(coverage.invalidateForBehaviorMismatch())
+                }
+            }
+            is ProfileEvidence.Incomplete -> throw IncompleteProfileException(coverage)
+        }
+
+        val warnings = LinkedHashSet<String>()
+        if (coverage.ioUring == IoUringVisibility.BLOCKED) {
+            warnings.addAll(coverage.warnings.filter { "io_uring" in it })
+        }
+
+        val mainExecutableReal = resolveExistingRealOrNormalized(Path.of(base.command.first()))
+        val baseRwReal = base.readWritePaths.map(::resolveExistingRealOrNormalized).toSet()
+        val userHomeReal = resolveUserHome(userHomeOverride)
+
+        val extraExecutables = LinkedHashSet<Path>(base.extraExecutables)
+        val compiledInterps = LinkedHashSet<Path>()
+        collectInterpreterIfDynamic(mainExecutableReal, compiledInterps)
+        processExecObservations(behavior.execs, mainExecutableReal, extraExecutables, compiledInterps, warnings)
+
+        val baseline =
+            BaselineStripSet(
+                includeSystemLibraries = base.includeSystemLibraries,
+                safeCharDevices =
+                    SubprocessLandlockComposer.SAFE_CHAR_DEVICES
+                        .filter { Files.exists(it) }
+                        .map { it.toRealPath() }
+                        .toSet(),
+                systemLibDirs = SubprocessLandlockComposer.SYSTEM_LIB_DIRS.filter { Files.exists(it) }.map { it.toRealPath() },
+                ldSoCache = SubprocessLandlockComposer.LD_SO_CACHE.takeIf { Files.exists(it) }?.toRealPath(),
+                mainExecutable = mainExecutableReal,
+                interpreters = compiledInterps,
+            )
+
+        val readWritePaths = LinkedHashSet<Path>(base.readWritePaths)
+        processWriteObservations(behavior.fsWritePaths, baseline, baseRwReal, userHomeReal, readWritePaths, warnings)
+
+        var procAccess = base.procAccess
+        val readOnlyPaths = LinkedHashSet<Path>(base.readOnlyPaths)
+        procAccess = processReadObservations(behavior.opens, baseline, procAccess, readOnlyPaths, warnings)
+
+        // Read-write grants supersede read-only grants on the exact same canonical path.
+        val canonicalWriteSet = readWritePaths.map(::resolveExistingRealOrNormalized).toSet()
+        readOnlyPaths.removeIf { resolveExistingRealOrNormalized(it) in canonicalWriteSet }
+
+        val (policy, netWarnings) =
+            when (val decision = compileNetworkPolicy(behavior, base.networkPolicy, allowUnrestrictedNetworkFallback)) {
+                is CompiledNetworkDecision.Selected -> decision.policy to decision.warnings
+            }
+        warnings.addAll(netWarnings)
+
+        val compiledSpec =
+            base.withCompiledRules(
+                readOnlyPaths = readOnlyPaths,
+                readWritePaths = readWritePaths,
+                extraExecutables = extraExecutables,
+                procAccess = procAccess,
+                networkPolicy = policy,
+            )
+        return ProcessSandboxCompilation(compiledSpec, warnings.toList())
+    }
+
+    private fun processExecObservations(
+        execs: Set<String>,
+        mainExecutableReal: Path,
+        extraExecutables: MutableSet<Path>,
+        interpreters: MutableSet<Path>,
+        warnings: MutableSet<String>,
+    ) {
+        for (raw in execs.sorted()) {
+            when (classifySpecialPath(raw, AccessIntent.EXEC)) {
+                ProcClassification.IgnoredStdio -> Unit
+                ProcClassification.RefuseUnsafeProc ->
+                    error("Refusing to compile executable /proc path: $raw")
+                ProcClassification.NotProc,
+                ProcClassification.BasicSysinfo,
+                ProcClassification.WarnAndOmitRead,
+                -> addCompiledExecutable(Path.of(raw), mainExecutableReal, extraExecutables, interpreters, warnings)
+            }
+        }
+    }
+
+    private fun addCompiledExecutable(
+        candidate: Path,
+        mainExecutableReal: Path,
+        extraExecutables: MutableSet<Path>,
+        interpreters: MutableSet<Path>,
+        warnings: MutableSet<String>,
+    ) {
+        if (!Files.exists(candidate)) {
+            warnings.add("dropping nonexistent exec probe: $candidate")
+            return
+        }
+        val real = candidate.toRealPath()
+        if (real == mainExecutableReal) return
+        val linkage = parseElfLinkage(real, warnings) ?: return
+        if (linkage is ElfLinkage.Dynamic) {
+            interpreters.add(linkage.resolvedInterpreter)
+        }
+        extraExecutables.add(real)
+    }
+
+    private fun parseElfLinkage(
+        real: Path,
+        warnings: MutableSet<String>,
+    ): ElfLinkage? =
+        try {
+            ElfInterpreterParser.parse(real)
+        } catch (_: IllegalArgumentException) {
+            warnings.add("omitting non-ELF or #! script from extraExecutables (MazewallProcess requires ELF64): $real")
+            null
+        } catch (_: IOException) {
+            warnings.add("omitting unreadable executable from extraExecutables: $real")
+            null
+        }
+
+    private fun processWriteObservations(
+        writes: Set<String>,
+        baseline: BaselineStripSet,
+        baseRwReal: Set<Path>,
+        userHomeReal: Path?,
+        readWritePaths: MutableSet<Path>,
+        warnings: MutableSet<String>,
+    ) {
+        for (raw in writes.sorted()) {
+            when (classifySpecialPath(raw, AccessIntent.WRITE)) {
+                ProcClassification.IgnoredStdio ->
+                    warnings.add("ignoring stdio descriptor write path: $raw")
+                ProcClassification.RefuseUnsafeProc ->
+                    error("Refusing to compile writable /proc path: $raw")
+                ProcClassification.NotProc,
+                ProcClassification.BasicSysinfo,
+                ProcClassification.WarnAndOmitRead,
+                -> {
+                    val compiled = resolveWriteGrant(Path.of(raw), baseline, baseRwReal, userHomeReal)
+                    compiled?.let(readWritePaths::add)
+                }
+            }
+        }
+    }
+
+    private fun resolveWriteGrant(
+        candidate: Path,
+        baseline: BaselineStripSet,
+        baseRwReal: Set<Path>,
+        userHomeReal: Path?,
+    ): Path? {
+        val target = resolveLeafWithoutFollowingSymlink(candidate)
+        if (baseline.shouldStripWrite(target)) return null
+        if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) &&
+            isForbiddenPromotionTarget(target, baseRwReal, userHomeReal)
+        ) {
+            error(
+                "Refusing to compile overly broad write promotion '$target' for observed write '$candidate'; " +
+                    "explicitly allow a dedicated subdirectory or add it to base.readWritePaths",
+            )
+        }
+        return target
+    }
+
+    private fun resolveLeafWithoutFollowingSymlink(candidate: Path): Path {
+        val normalized = candidate.toAbsolutePath().normalize()
+        if (Files.isSymbolicLink(normalized) || !Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
+            return nearestExistingAncestor(normalized.parent ?: normalized)
+        }
+        if (Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) {
+            return normalized.toRealPath()
+        }
+        val parentReal = nearestExistingAncestor(normalized.parent ?: normalized)
+        return parentReal.resolve(normalized.fileName)
+    }
+
+    private fun processReadObservations(
+        opens: Set<String>,
+        baseline: BaselineStripSet,
+        initialProcAccess: ProcAccess,
+        readOnlyPaths: MutableSet<Path>,
+        warnings: MutableSet<String>,
+    ): ProcAccess {
+        var procAccess = initialProcAccess
+        for (raw in opens.sorted()) {
+            when (classifySpecialPath(raw, AccessIntent.READ)) {
+                ProcClassification.IgnoredStdio -> Unit
+                ProcClassification.BasicSysinfo -> procAccess = ProcAccess.BASIC_SYSINFO
+                ProcClassification.WarnAndOmitRead -> warnings.add("omitting non-sysinfo /proc read path: $raw")
+                ProcClassification.RefuseUnsafeProc -> Unit
+                ProcClassification.NotProc -> {
+                    val path = Path.of(raw)
+                    if (!Files.exists(path)) {
+                        warnings.add("dropping nonexistent read probe (ENOENT): $raw")
+                    } else {
+                        val real = path.toRealPath()
+                        if (!baseline.shouldStripRead(real)) {
+                            readOnlyPaths.add(real)
+                        }
+                    }
+                }
+            }
+        }
+        return procAccess
+    }
+
+    internal fun classifySpecialPath(
+        raw: String,
+        intent: AccessIntent,
+    ): ProcClassification {
+        val normalized = raw.trimEnd('/')
+        if (normalized in STDIO_DEVICE_PATHS || normalized.startsWith("/dev/fd/")) {
+            return ProcClassification.IgnoredStdio
+        }
+        val isProc = normalized == "/proc" || normalized.startsWith("/proc/")
+        if (!isProc) return ProcClassification.NotProc
+        return when (intent) {
+            AccessIntent.READ ->
+                if (normalized == "/proc/cpuinfo" || normalized == "/proc/meminfo") {
+                    ProcClassification.BasicSysinfo
+                } else {
+                    ProcClassification.WarnAndOmitRead
+                }
+            AccessIntent.WRITE, AccessIntent.EXEC -> ProcClassification.RefuseUnsafeProc
+        }
+    }
+
+    internal fun isForbiddenPromotionTarget(
+        dir: Path,
+        baseRwReal: Set<Path>,
+        userHomeReal: Path?,
+    ): Boolean {
+        val normalized = dir.toAbsolutePath().normalize()
+        if (normalized in baseRwReal) return false
+        return normalized.nameCount <= 1 ||
+            normalized in FORBIDDEN_DEPTH2_PATHS ||
+            (userHomeReal != null && normalized == userHomeReal)
+    }
+
+    internal fun compileNetworkPolicy(
+        behavior: BillOfBehavior,
+        basePolicy: ProcessNetworkPolicy,
+        allowUnrestrictedNetworkFallback: Boolean,
+    ): CompiledNetworkDecision {
+        val warnings = LinkedHashSet<String>()
+        val tcpPorts = LinkedHashSet<Int>()
+        val nonTcpFailures = LinkedHashSet<String>()
+
+        if (basePolicy is ProcessNetworkPolicy.AllowTcpConnect) {
+            tcpPorts.addAll(basePolicy.ports)
+        }
+        if (Syscall.BIND in behavior.syscalls) {
+            nonTcpFailures.add("AF_INET/AF_INET6 bind() was observed")
+        }
+        if (Syscall.CONNECT in behavior.syscalls && behavior.connects.isEmpty()) {
+            nonTcpFailures.add("CONNECT was observed without a parsed destination")
+        }
+        for (endpoint in behavior.connects) {
+            classifyEndpoint(endpoint, tcpPorts, nonTcpFailures, warnings)
+        }
+
+        if (nonTcpFailures.isNotEmpty()) {
+            if (!allowUnrestrictedNetworkFallback && basePolicy != ProcessNetworkPolicy.Unrestricted) {
+                error(
+                    "Observed network operations cannot be expressed strictly with ProcessNetworkPolicy.AllowTcpConnect: " +
+                        "${nonTcpFailures.joinToString("; ")} " +
+                        "(pass allowUnrestrictedNetworkFallback = true to permit ProcessNetworkPolicy.Unrestricted)",
+                )
+            }
+            warnings.add(
+                "falling back to ProcessNetworkPolicy.Unrestricted for uncompilable network activity: ${nonTcpFailures.joinToString("; ")}",
+            )
+            return CompiledNetworkDecision.Selected(ProcessNetworkPolicy.Unrestricted, warnings.toList())
+        }
+
+        val selectedPolicy =
+            when {
+                basePolicy == ProcessNetworkPolicy.Unrestricted -> ProcessNetworkPolicy.Unrestricted
+                tcpPorts.isNotEmpty() -> ProcessNetworkPolicy.AllowTcpConnect(tcpPorts.toSet())
+                else -> ProcessNetworkPolicy.DenyAll
+            }
+        return CompiledNetworkDecision.Selected(selectedPolicy, warnings.toList())
+    }
+
+    private fun classifyEndpoint(
+        endpoint: NetworkEndpoint,
+        tcpPorts: MutableSet<Int>,
+        nonTcpFailures: MutableSet<String>,
+        warnings: MutableSet<String>,
+    ) {
+        val host = endpoint.host
+        when {
+            host.startsWith("unix:") || host.startsWith("unix-abstract:") ->
+                warnings.add("UNIX domain socket endpoint '$host' observed (abstract UNIX IPC is scoped on Landlock ABI v6+)")
+            host == "netlink:" || host.startsWith("netlink:") ->
+                warnings.add("netlink socket activity observed; AllowTcpConnect blocks AF_NETLINK")
+            host.startsWith("udp:") || host.startsWith("sctp:") || host.startsWith("raw:") ->
+                nonTcpFailures.add("non-TCP endpoint '$endpoint'")
+            endpoint.port == null ->
+                nonTcpFailures.add("TCP endpoint without port '$endpoint'")
+            else -> {
+                tcpPorts.add(endpoint.port)
+                inspectIpCharacteristics(host, warnings)
+            }
+        }
+    }
+
+    private fun inspectIpCharacteristics(
+        host: String,
+        warnings: MutableSet<String>,
+    ) {
+        val zoneLess = host.substringBefore('%')
+        if (zoneLess in IMDS_ADDRESSES) {
+            warnings.add("IMDS/cloud metadata endpoint observed ($host); consider proxy or network egress controls")
+        }
+        runCatching { InetAddress.getByName(zoneLess) }.getOrNull()?.let { addr ->
+            if (addr.isLinkLocalAddress && zoneLess !in IMDS_ADDRESSES) {
+                warnings.add("link-local endpoint observed ($host)")
+            }
+        }
+    }
+
+    fun renderDsl(spec: ProcessSandboxSpec): String =
+        buildString {
+            append("MazewallProcess.builder(")
+            append(renderPathExpr(Path.of(spec.command.first())))
+            for (arg in spec.command.drop(1)) {
+                append(", ")
+                append(quoteKotlinString(arg))
+            }
+            appendLine(")")
+            append("    .workingDir(").append(renderPathExpr(spec.workingDir)).appendLine(")")
+            for (path in spec.readOnlyPaths.sortedBy { it.toString() }) {
+                append("    .allowReadOnly(").append(renderPathExpr(path)).appendLine(")")
+            }
+            for (path in spec.readWritePaths.sortedBy { it.toString() }) {
+                append("    .allowReadWrite(").append(renderPathExpr(path)).appendLine(")")
+            }
+            for (exec in spec.extraExecutables.sortedBy { it.toString() }) {
+                append("    .allowExecutable(").append(renderPathExpr(exec)).appendLine(")")
+            }
+            if (!spec.includeSystemLibraries) {
+                appendLine("    .withoutSystemLibraries()")
+            }
+            append("    .procAccess(ProcAccess.").append(spec.procAccess.name).appendLine(")")
+            append("    .networkPolicy(").append(renderNetworkPolicyExpr(spec.networkPolicy)).appendLine(")")
+            append("    .degradedPolicy(ProcessDegradedPolicy.").append(spec.degradedPolicy.name).appendLine(")")
+            for (key in spec.environment.keys.sorted()) {
+                append("    .env(").append(quoteKotlinString(key)).appendLine(", \"<redacted>\")")
+            }
+            append("    .buildSpec()")
+        }
+
+    private fun renderNetworkPolicyExpr(policy: ProcessNetworkPolicy): String =
+        when (policy) {
+            ProcessNetworkPolicy.DenyAll -> "ProcessNetworkPolicy.DenyAll"
+            ProcessNetworkPolicy.Unrestricted -> "ProcessNetworkPolicy.Unrestricted"
+            is ProcessNetworkPolicy.AllowTcpConnect ->
+                "ProcessNetworkPolicy.AllowTcpConnect(setOf(${policy.ports.sorted().joinToString(", ")}))"
+        }
+
+    private fun renderPathExpr(path: Path): String = "Path.of(${quoteKotlinString(path.toString())})"
+
+    internal fun quoteKotlinString(raw: String): String =
+        buildString(raw.length + 2) {
+            append('"')
+            for (ch in raw) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '$' -> append("\\$")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+
+    private fun collectInterpreterIfDynamic(
+        exec: Path,
+        interpreters: MutableSet<Path>,
+    ) {
+        if (!Files.isRegularFile(exec)) return
+        val linkage = runCatching { ElfInterpreterParser.parse(exec) }.getOrNull()
+        if (linkage is ElfLinkage.Dynamic) {
+            interpreters.add(linkage.resolvedInterpreter)
+        }
+    }
+
+    private fun nearestExistingAncestor(start: Path): Path {
+        var current: Path? = start.toAbsolutePath().normalize()
+        while (current != null && !Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+            current = current.parent
+        }
+        val existing = current ?: Path.of("/")
+        return if (Files.isSymbolicLink(existing)) {
+            existing.toRealPath()
+        } else if (Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing.toRealPath()
+        } else {
+            existing
+        }
+    }
+
+    private fun resolveExistingRealOrNormalized(path: Path): Path =
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            path.toRealPath()
+        } else {
+            path.toAbsolutePath().normalize()
+        }
+
+    private fun resolveUserHome(override: Path?): Path? =
+        (override ?: System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let(Path::of))
+            ?.let(::resolveExistingRealOrNormalized)
+}

@@ -1,5 +1,7 @@
 package io.mazewall.profiler.internal.engine
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.PathResolution
@@ -10,6 +12,8 @@ import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.api.pathOperands
 import io.mazewall.profiler.api.resolved
+
+private const val EXECVEAT_FLAGS_ARG_INDEX = 4
 
 /**
  * Resolves syscall path arguments by reading from the tracee's memory.
@@ -36,7 +40,8 @@ internal class SyscallPathResolver(
         syscallName: String,
         args: LongArray,
     ): PathResolution {
-        if (syscallName.uppercase(java.util.Locale.ROOT) in setOf("FSTAT", "FCHMOD", "FCHOWN")) {
+        val upper = syscallName.uppercase(java.util.Locale.ROOT)
+        if (isDescriptorSyscall(upper, args)) {
             return resolveDescriptor(tid, args.getOrNull(0))
         }
         val operands = pathOperands(syscallName)
@@ -46,6 +51,17 @@ internal class SyscallPathResolver(
         }
         return combinePathResolution(results.flatMap { it.paths }, results.flatMap { it.failures })
     }
+
+    private fun isDescriptorSyscall(
+        upperName: String,
+        args: LongArray,
+    ): Boolean =
+        when (upperName) {
+            "FSTAT", "FCHMOD", "FCHOWN", "FTRUNCATE" -> true
+            "UTIMENSAT" -> args.getOrNull(1) == 0L
+            "EXECVEAT" -> (args.getOrNull(EXECVEAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
+            else -> false
+        }
 
     context(arena: NativeArena)
     private fun resolveDescriptor(
@@ -112,16 +128,8 @@ internal class SyscallPathResolver(
     ): PathResolution {
         val context = "TID ${tid.value} relative path '$path' (dirfd=$dirfd)"
         return try {
-            val directory = when {
-                dirfd.toInt() == AT_FDCWD_INT_VAL -> memoryReader.resolveLink(tid, "cwd")
-                dirfd.toInt() >= 0 -> memoryReader.resolveLink(tid, "fd/${dirfd.toInt()}")
-                else -> null
-            }
-            if (directory == null) {
-                failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context)
-            } else {
-                PathResolution.Resolved(listOf(PathNormalizerHelper.normalizePath("$directory/$path")))
-            }
+            val target = resolveDirfdTarget(tid, dirfd)
+            mapDirfdTarget(target, path, index, context)
         } catch (failure: io.mazewall.enforcer.api.ContainmentViolationException) {
             failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context, PathResolutionCause.from(failure))
         } catch (cancellation: java.util.concurrent.CancellationException) {
@@ -130,6 +138,36 @@ internal class SyscallPathResolver(
             failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context, PathResolutionCause.from(failure))
         }
     }
+
+    context(arena: NativeArena)
+    private fun resolveDirfdTarget(
+        tid: Tid,
+        dirfd: Long,
+    ): TraceeMemoryReader.LinkTarget =
+        when {
+            dirfd.toInt() == AT_FDCWD_INT_VAL -> memoryReader.resolveLinkResult(tid, "cwd")
+            dirfd.toInt() >= 0 -> memoryReader.resolveLinkResult(tid, "fd/${dirfd.toInt()}")
+            else -> TraceeMemoryReader.LinkTarget.Unreadable
+        }
+
+    private fun mapDirfdTarget(
+        target: TraceeMemoryReader.LinkTarget,
+        path: String,
+        index: Int,
+        context: String,
+    ): PathResolution =
+        when (target) {
+            is TraceeMemoryReader.LinkTarget.PathTarget -> {
+                val combined = if (path.isEmpty()) target.path else "${target.path}/$path"
+                PathResolution.Resolved(listOf(PathNormalizerHelper.normalizePath(combined)))
+            }
+            TraceeMemoryReader.LinkTarget.Truncated ->
+                failed(index, PathResolutionFailure.Reason.Truncated, context)
+            is TraceeMemoryReader.LinkTarget.PseudoTarget ->
+                if (path.isEmpty()) PathResolution.NotApplicable else failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context)
+            TraceeMemoryReader.LinkTarget.Unreadable ->
+                failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context)
+        }
 
     private fun failed(
         index: Int,

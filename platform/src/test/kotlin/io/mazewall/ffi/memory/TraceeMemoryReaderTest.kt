@@ -177,4 +177,56 @@ class TraceeMemoryReaderTest {
             Thread.interrupted()
         }
     }
+
+    @Test
+    fun `resolveLinkResult classifies path deleted pseudo truncated and unreadable targets`() {
+        var nextBytes: ByteArray? = "/tmp/live.txt".toByteArray()
+        var returnCountOverride: Long? = null
+        val fileSystem =
+            object : MockNativeFileSystem() {
+                override fun readlink(
+                    path: ManagedSegment,
+                    buf: ManagedSegment,
+                    bufsiz: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    assertEquals(4097L, bufsiz)
+                    val overrideCount = returnCountOverride
+                    if (overrideCount != null) {
+                        return LinuxNative.SyscallResult.Success(overrideCount)
+                    }
+                    val bytes = nextBytes ?: return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOENT, -1L)
+                    MemorySegment.copy(bytes, 0, buf.unwrap, ValueLayout.JAVA_BYTE, 0, bytes.size)
+                    return LinuxNative.SyscallResult.Success(bytes.size.toLong())
+                }
+            }
+        val reader = TraceeMemoryReader.captured(MockNativeEngine(fileSystem = fileSystem))
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                assertEquals(
+                    TraceeMemoryReader.LinkTarget.PathTarget("/tmp/live.txt", deleted = false),
+                    reader.resolveLinkResult(Tid(7), "fd/3"),
+                )
+                nextBytes = "/tmp/gone.txt (deleted)".toByteArray()
+                assertEquals(
+                    TraceeMemoryReader.LinkTarget.PathTarget("/tmp/gone.txt", deleted = true),
+                    reader.resolveLinkResult(Tid(7), "fd/3"),
+                )
+                nextBytes = "pipe:[12345]".toByteArray()
+                assertEquals(
+                    TraceeMemoryReader.LinkTarget.PseudoTarget("pipe:[12345]"),
+                    reader.resolveLinkResult(Tid(7), "fd/3"),
+                )
+                nextBytes = null
+                assertEquals(
+                    TraceeMemoryReader.LinkTarget.Unreadable,
+                    reader.resolveLinkResult(Tid(7), "fd/3"),
+                )
+                returnCountOverride = 4097L
+                assertEquals(
+                    TraceeMemoryReader.LinkTarget.Truncated,
+                    reader.resolveLinkResult(Tid(7), "fd/3"),
+                )
+            }
+        }
+    }
 }

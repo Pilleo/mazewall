@@ -1,6 +1,8 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.enforcer.api.ContainmentViolationException
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
@@ -259,24 +261,85 @@ class SyscallPathResolverTest {
     }
 
     @Test
-    fun `test resolve SYMLINKAT correctly resolves source and target paths`() {
+    fun `test resolve SYMLINK and SYMLINKAT resolve linkpath only and support MKNOD and FCHMODAT2`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val reader = RecordingMockReader()
-                val oldPathPtr = 0x1000L
-                val newPathPtr = 0x2000L
+                val targetPtr = 0x1000L
+                val linkPtr = 0x2000L
                 val newDirFd = 5L
 
-                reader.addressToString[oldPathPtr] = "source.txt"
-                reader.addressToString[newPathPtr] = "target.txt"
+                reader.addressToString[targetPtr] = "../dangling-target.txt"
+                reader.addressToString[linkPtr] = "link.txt"
                 reader.linkToPath["cwd"] = "/home/user"
                 reader.linkToPath["fd/5"] = "/opt/app"
 
-                // SYMLINKAT(oldpath, newdirfd, newpath)
-                val event = makeRawEvent("SYMLINKAT", listOf(oldPathPtr, newDirFd, newPathPtr))
-                val resolved = makeResolver(reader).resolve(event)
+                val symlinkAt = makeRawEvent("SYMLINKAT", listOf(targetPtr, newDirFd, linkPtr))
+                assertEquals(listOf("/opt/app/link.txt"), makeResolver(reader).resolve(symlinkAt).paths)
 
-                assertEquals(listOf("/home/user/source.txt", "/opt/app/target.txt"), resolved.paths)
+                val symlink = makeRawEvent("SYMLINK", listOf(targetPtr, linkPtr))
+                assertEquals(listOf("/home/user/link.txt"), makeResolver(reader).resolve(symlink).paths)
+
+                val mknod = makeRawEvent("MKNOD", listOf(linkPtr, 0L, 0L))
+                assertEquals(listOf("/home/user/link.txt"), makeResolver(reader).resolve(mknod).paths)
+
+                val mknodat = makeRawEvent("MKNODAT", listOf(newDirFd, linkPtr, 0L, 0L))
+                assertEquals(listOf("/opt/app/link.txt"), makeResolver(reader).resolve(mknodat).paths)
+
+                val fchmodat2 = makeRawEvent("FCHMODAT2", listOf(newDirFd, linkPtr, 0L, 0L))
+                assertEquals(listOf("/opt/app/link.txt"), makeResolver(reader).resolve(fchmodat2).paths)
+            }
+        }
+    }
+
+    @Test
+    fun `FTRUNCATE UTIMENSAT null EXECVEAT AT_EMPTY_PATH and LinkTarget states resolve cleanly`() {
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                var nextTarget: TraceeMemoryReader.LinkTarget =
+                    TraceeMemoryReader.LinkTarget.PathTarget("/opt/bin/tool", deleted = false)
+                val emptyPtr = 0x3000L
+                val reader =
+                    object : ProfilerMemoryReader {
+                        context(arena: NativeArena)
+                        override fun readStringFromProcess(
+                            tid: Tid,
+                            remoteAddr: Long,
+                            maxLen: Int,
+                        ): String? = if (remoteAddr == emptyPtr) "" else "rel.txt"
+
+                        context(arena: NativeArena)
+                        override fun resolveLinkResult(
+                            tid: Tid,
+                            link: String,
+                        ): TraceeMemoryReader.LinkTarget = nextTarget
+                    }
+                val resolver = makeResolver(reader)
+
+                assertEquals(listOf("/opt/bin/tool"), resolver.resolve(makeRawEvent("FTRUNCATE", listOf(5L, 0L))).paths)
+                assertEquals(listOf("/opt/bin/tool"), resolver.resolve(makeRawEvent("UTIMENSAT", listOf(5L, 0L, 0L, 0L))).paths)
+                val atEmpty = NativeConstants.AT_EMPTY_PATH.toLong()
+                assertEquals(
+                    listOf("/opt/bin/tool"),
+                    resolver.resolve(makeRawEvent("EXECVEAT", listOf(5L, 0L, 0L, 0L, atEmpty))).paths,
+                )
+                assertEquals(
+                    listOf("/opt/bin/tool"),
+                    resolver.resolve(makeRawEvent("EXECVEAT", listOf(5L, emptyPtr, 0L, 0L, atEmpty))).paths,
+                )
+
+                nextTarget = TraceeMemoryReader.LinkTarget.Truncated
+                val truncated = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("OPEN", listOf(99L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.Truncated, truncated.failures.single().reason)
+
+                nextTarget = TraceeMemoryReader.LinkTarget.PseudoTarget("pipe:[12]")
+                assertEquals(PathResolution.NotApplicable, resolver.resolve(makeRawEvent("FTRUNCATE", listOf(5L, 0L))).pathResolution)
+                val relPseudo = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("OPENAT", listOf(5L, 99L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, relPseudo.failures.single().reason)
+
+                nextTarget = TraceeMemoryReader.LinkTarget.Unreadable
+                val unreadable = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("FTRUNCATE", listOf(5L, 0L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, unreadable.failures.single().reason)
             }
         }
     }

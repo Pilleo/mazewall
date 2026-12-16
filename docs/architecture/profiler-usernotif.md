@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -28,6 +28,13 @@ last_verified: 2026-12-15
 - **`BillOfBehavior`**: Immutable value object capturing allowed/observed syscalls, filesystem read/write paths, and network intents.
 - **Monoidal composition**: Multiple observed runs compose associatively (`combine`) without losing attribution uncertainty (`PathResolutionFailure` stays explicit rather than inventing a clean path).
 - **Export / review separation**: `BobYamlExporter` serializes discovered profiles for human review. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
+
+## `SUBPROCESS_USER_NOTIF` (`MazewallProfiler.profileProcess`)
+
+- **Ephemeral launcher & single-owner listener handoff (`SubprocessObservedLauncher`)**: Installs `PR_SET_NO_NEW_PRIVS` + `SECCOMP_FILTER_FLAG_NEW_LISTENER` (normalized via `F_DUPFD_CLOEXEC >= 3` / `FD_CLOEXEC` and `O_NONBLOCK`, never Landlock and never `TSYNC`) on `mazewall-profile-spawn-N`, transfers `notifFd` atomically through `ListenerFdSlot`, awaits collector startup before `posix_spawn`, and registers `notifFd` with `ExtraChildCloseSink` for `ExplicitCloses`.
+- **3-rule `CLONE_VFORK` gate (`SubprocessUserNotifCollector`)**: Discards events from `spawnerTid`, skips pre-`execve` child setup until the child's first `EXECVE`/`EXECVEAT`, then records child + descendant filesystem opens/mutations, execs, sockets/`CONNECT`/`BIND`, and `io_uring_*`.
+- **Drain & `io_uring` contract**: Polls `[notifFd, stopEventFd]` checking `POLLIN` before `POLLHUP`, performs one `receiveOne` per wakeup, guards remote reads (`process_vm_readv`, `readlink`, `pidfdGetFd` + `getsockopt`) with `SECCOMP_IOCTL_NOTIF_ID_VALID` before/after, and defaults `SubprocessIoUringMode.DENY` to `-EPERM` (yielding `BLOCKED`/`DISABLED_FOR_HYBRID` with `complete = true`; `ALLOW` records `IO_URING_*` -> `BLIND`/`complete = false`).
+- **Pure compiler (`SubprocessSpecCompiler`)**: Shared identically by `ProfilingResult.toProcessSandboxSpec` and `ProfileDocument.toProcessSandboxSpec`. Classifies `/proc/*` and `/dev/fd/*` before canonicalization, strips baseline `SAFE_CHAR_DEVICES`/`SYSTEM_LIB_DIRS`/`PT_INTERP`, omits `#!` scripts and `ENOENT` probes with warnings, inspects writes with `NOFOLLOW_LINKS` + nearest existing ancestor promotion under the Forbidden Promotion Ceiling (`/` and depth-1 dirs, `/var/tmp`, `/dev/shm`, `/var/lock`, `/run/lock`, `/usr/local`, `user.home`), and maps observed TCP endpoints into `ProcessNetworkPolicy`.
 
 ## Upstream Status
 

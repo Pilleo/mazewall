@@ -1,17 +1,97 @@
 package io.mazewall.profiler
 
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.api.IoUringVisibility
+import io.mazewall.profiler.api.ObservationCorrelation
+import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.PathResolutionQuality
+import io.mazewall.profiler.api.ProfileDocument
+import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileEvidence
 import io.mazewall.profiler.api.ProfileIntegrity
+import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
+import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class ProfilingCoverageTest {
+    @Test
+    fun `subprocess coverage classifies denied unseen and blind io_uring modes accurately`() {
+        val disabledEnv = ProfileEnvironment("6.12.0", EbpfLoad.Denied("unprivileged"), ioUringDisabled = true)
+        val blocked =
+            ProfilingCoverage.inferSubprocess(
+                strategyReason = "DENY io_uring",
+                observations = emptyList(),
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = disabledEnv,
+                deniedIoUringAttempts = 2,
+                extraWarnings = listOf("extra advisory"),
+            )
+        assertEquals(IoUringVisibility.BLOCKED, blocked.ioUring)
+        assertTrue(blocked.complete)
+        assertTrue(blocked.warnings.any { "blocked 2 io_uring" in it })
+        assertTrue("extra advisory" in blocked.warnings)
+
+        val docJson = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), blocked).toProfileDocumentJson()
+        val roundTripped = ProfileDocument.fromJson(docJson)
+        assertEquals(ProfileStrategy.SUBPROCESS_USER_NOTIF, roundTripped.coverage.strategy)
+        assertEquals(IoUringVisibility.BLOCKED, roundTripped.coverage.ioUring)
+        assertTrue(roundTripped.coverage.complete)
+
+        val disabledUnused =
+            ProfilingCoverage.inferSubprocess(
+                strategyReason = "DENY io_uring",
+                observations = emptyList(),
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = disabledEnv,
+                deniedIoUringAttempts = 0,
+            )
+        assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, disabledUnused.ioUring)
+        assertTrue(disabledUnused.complete)
+
+        val enabledEnv = disabledEnv.copy(ioUringDisabled = false)
+        val allowUnseen =
+            ProfilingCoverage.inferSubprocess(
+                strategyReason = "ALLOW io_uring",
+                observations = emptyList(),
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = enabledEnv,
+            )
+        assertEquals(IoUringVisibility.UNSEEN, allowUnseen.ioUring)
+        assertTrue(allowUnseen.complete)
+
+        val uringObs =
+            listOf(
+                ProfileObservation.Syscall(
+                    ObservationCorrelation(1, Tid(1)),
+                    ObservationSource.USER_NOTIF,
+                    Syscall.IO_URING_SETUP.name,
+                ),
+            )
+        val allowBlind =
+            ProfilingCoverage.inferSubprocess(
+                strategyReason = "ALLOW io_uring",
+                observations = uringObs,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = enabledEnv,
+            )
+        assertEquals(IoUringVisibility.BLIND, allowBlind.ioUring)
+        assertEquals(false, allowBlind.complete)
+    }
+
     @Test
     fun `evidence reports complete and incomplete profiles honestly`() {
         val complete = ProfilingCoverage.absent().copy(drainComplete = true, integrity = ProfileIntegrity(true))

@@ -303,6 +303,18 @@ public class MazewallProfiler private constructor(
             options: HotSpotOptions,
         ): HotSpotProfilingSession = RealHotSpotSessionFactory.observe(target, options)
 
+        /** Profiles an external process tree starting from [spec] under ephemeral `USER_NOTIF` containment. */
+        @io.mazewall.enforcer.api.MazewallExperimental
+        @org.jetbrains.annotations.ApiStatus.Experimental
+        @JvmStatic
+        @JvmOverloads
+        public fun profileProcess(
+            spec: io.mazewall.enforcer.api.ProcessSandboxSpec,
+            options: SubprocessProfileOptions = SubprocessProfileOptions.defaults(),
+        ): ProfilingResult<SandboxedProcessOutcome> =
+            io.mazewall.profiler.internal.engine.SubprocessProfileRunner
+                .run(spec, options)
+
         public fun open(options: ProfileOptions = ProfileOptions()): MazewallProfiler {
             return open(options, null, RealHotSpotSessionFactory)
         }
@@ -354,6 +366,9 @@ public class MazewallProfiler private constructor(
                 "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
                     "Descendant strace is an internal floor/lab probe, not a workload API."
             }
+            require(options.strategy != ProfileStrategy.SUBPROCESS_USER_NOTIF) {
+                "SUBPROCESS_USER_NOTIF profiles an external ProcessSandboxSpec; call MazewallProfiler.profileProcess(spec, options)."
+            }
             val env = ProfileEnvironment(
                 kernelRelease = runCatching { Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim() }
                     .getOrElse { System.getProperty("os.version") ?: "unknown" },
@@ -379,6 +394,8 @@ public class MazewallProfiler private constructor(
                     ProfileStrategy.USER_NOTIF to "explicit USER_NOTIF"
                 ProfileStrategy.STRACE ->
                     ProfileStrategy.STRACE to "explicit STRACE"
+                ProfileStrategy.SUBPROCESS_USER_NOTIF ->
+                    ProfileStrategy.SUBPROCESS_USER_NOTIF to "explicit SUBPROCESS_USER_NOTIF"
                 ProfileStrategy.HYBRID_NO_URING ->
                     ProfileStrategy.HYBRID_NO_URING to "USER_NOTIF with io_uring disabled by the operator"
                 ProfileStrategy.EBPF ->
