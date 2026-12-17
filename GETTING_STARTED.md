@@ -121,18 +121,17 @@ dependencies {
 
 ---
 
-## Choose your application
+## Standalone Example Applications
 
 | Application | What you can adapt | Run guide |
 |---|---|---|
-| Koog, no Spring | Bounded document reader, real offline scripted AIAgent and generated process-backed Markdown outline | [Document agent](demos/koog-document-agent/README.md) |
-| Spring, no agent | HTTP report, Security, same-datasource audit/rollback, readiness and owned shutdown | [Report API](demos/spring-report-api/README.md) |
+| Spring HTTP API | HTTP report, Security, same-datasource audit/rollback, readiness and owned shutdown | [Report API](demos/spring-report-api/README.md) |
+| Spring sandbox (non-web) | Ordinary Java service code, real JDBC, and separately approved finished-JAR binding | [Spring sandbox](demos/spring-boot-sandbox/README.md#start-here-ordinary-report-generation) |
 
-Both are independent JDK25 projects consuming published libraries, not included
+Both are independent JDK 25 projects consuming published libraries, not included
 mazewall source builds. Start with the ordinary business files; each guide shows the
 explicit bootstrap, exact binding and separate test-only controls. A dependency or
-annotation alone never installs protection. Keep the minimal non-web
-[Spring example](demos/spring-boot-sandbox/README.md) when you do not need HTTP/Security.
+annotation alone never installs protection.
 
 Use a selected immutable version plus actual downloaded checksums for a released
 evaluation kit. Generated local distributions and green publication CI are not
@@ -388,9 +387,10 @@ keep that evidence distinct from exception-based inference and preserve causes.
 1. **Inspect evidence and causes:** Use observed event diagnostics where available; do not infer an exact syscall or enforcing layer from a generic permission exception. Unobserved swallowed kernel errors cannot be recovered from invocation evidence.
 2. **Auto-generate a policy:** Rather than guessing which syscalls or paths to whitelist, run your target workload under the `:profiler` inside a unit test:
    Follow the [coverage-preserving profiler recipe](profiler/README.md#quick-start).
-   Export through `result.toDsl(...)`, `result.toPolicy(...)` and
-   `result.toProfileDocumentJson()` so measured coverage is retained. Incomplete
-   coverage refuses conversion; profiling is candidate discovery, not review approval.
+   Export through `result.toRuntimeProfileYaml("workload")`, `result.toDsl(...)`,
+   `result.toPolicy(...)`, and `result.toProfileDocumentJson()` so measured coverage
+   is retained. Incomplete coverage refuses conversion; profiling is candidate
+   discovery, not review approval.
 
 ---
 
