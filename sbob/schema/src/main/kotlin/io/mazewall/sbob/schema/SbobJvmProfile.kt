@@ -1,0 +1,436 @@
+package io.mazewall.sbob.schema
+
+import io.mazewall.sbob.schema.internal.YamlSupport
+import io.mazewall.sbob.schema.internal.invalidConfig
+import io.mazewall.sbob.schema.internal.optionalBoolean
+import io.mazewall.sbob.schema.internal.optionalMap
+import io.mazewall.sbob.schema.internal.optionalMapList
+import io.mazewall.sbob.schema.internal.optionalString
+import io.mazewall.sbob.schema.internal.optionalStringList
+import io.mazewall.sbob.schema.internal.requireString
+import kotlinx.serialization.Serializable
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Mazewall JVM & native companion behavioral enforcement contract (`META-INF/sbob/sbob-jvm.yaml`).
+ */
+@Serializable
+public data class SbobJvmProfile(
+    public val schemaVersion: String = SCHEMA_VERSION,
+    public val runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT,
+    public val subject: Subject,
+    public val runtimeInvariants: RuntimeInvariants = RuntimeInvariants(),
+    public val classUniverse: ClassUniverse,
+    public val jdkModules: JdkModules,
+    public val nativeLibraries: NativeLibraries = NativeLibraries(),
+    public val processEffects: ProcessEffects,
+    public val scopedEntrypoints: List<ScopedEntrypoint> = emptyList(),
+    public val audit: Audit = Audit(),
+) {
+    /** Analyzed subject artifact identity and AOT entrypoints. */
+    @Serializable
+    public data class Subject(
+        public val jarName: String,
+        public val containerJarPath: String? = null,
+        public val nativeBinaryPath: String? = null,
+        public val unsealedArchiveSha256: String,
+        public val canonicalContentSha256: String,
+        public val springBootVersion: String,
+        public val startClass: String,
+        public val aotInitializer: String,
+        public val analysisJdk: AnalysisJdk,
+    )
+
+    /** JDK toolchain metadata used to compute module closure and bytecode analysis. */
+    @Serializable
+    public data class AnalysisJdk(
+        public val version: String,
+        public val os: String,
+        public val arch: String,
+    )
+
+    /** Runtime startup flags and packaging invariants verified before allowing execution. */
+    @Serializable
+    public data class RuntimeInvariants(
+        public val requireSpringAotEnabled: Boolean = true,
+        public val forbidJvmAotAndAppCdsCache: Boolean = true,
+        public val allowedPackagingLayouts: List<PackagingLayout> = listOf(PackagingLayout.FAT_JAR),
+        public val requireReadOnlyAppRootMount: Boolean = true,
+        public val landlockTsyncPolicy: LandlockTsyncPolicy = LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1,
+        public val requirePerfDataDisabled: Boolean = true,
+        public val profilePolicy: ProfilePolicy = ProfilePolicy.CONFIG_ONLY,
+        public val compiledActiveProfiles: List<String> = emptyList(),
+        public val forbidPropertiesLauncherExternalPath: Boolean = true,
+        public val forbidFileLoggingEnvOverride: Boolean = true,
+    )
+
+    /** Closed class, loader, proxy, and hidden-class allowlists linked by SHA-256. */
+    @Serializable
+    public data class ClassUniverse(
+        public val loaderDigestPath: String = "META-INF/sbob/sbob-loader.sha256",
+        public val loaderDigestSha256: String,
+        public val allowlistPath: String = "META-INF/sbob/sbob-classes.allow",
+        public val allowlistSha256: String,
+        public val proxyAllowlistPath: String = "META-INF/sbob/sbob-proxies.allow",
+        public val proxyAllowlistSha256: String,
+        public val phase0PreInitClasses: List<String> = emptyList(),
+        public val hiddenClassLambdaHosts: List<String> = emptyList(),
+        public val allowedJdkHiddenClassCallers: List<String> = DEFAULT_HIDDEN_CLASS_CALLERS,
+    )
+
+    /** Minimal JDK module sets for bytecode imports and stripped `jlink` images. */
+    @Serializable
+    public data class JdkModules(
+        public val appJdkModules: List<String>,
+        public val jlinkModules: List<String>,
+    )
+
+    /** Bundled JNI shared library digest allowlist and scratch unpack behavior. */
+    @Serializable
+    public data class NativeLibraries(
+        public val startupScratchUnpack: Boolean = false,
+        public val bundledLoadAllowed: List<BundledLibrary> = emptyList(),
+    )
+
+    /** Single modeled native shared library allowed to load from the verified subject archive. */
+    @Serializable
+    public data class BundledLibrary(
+        public val entryPath: String,
+        public val sha256: String,
+        public val jniSummaryCatalogId: String,
+    )
+
+    /** Whole-process, denied, and steady-state-droppable effect ceilings. */
+    @Serializable
+    public data class ProcessEffects(
+        public val required: List<JvmEffect>,
+        public val absentAndDenied: List<JvmEffect>,
+        public val steadyStatePostStartupDrop: List<JvmEffect>,
+    ) {
+        /** Derives the active Landlock/Seccomp write profile from filesystem mutation reachability. */
+        public val writeProfile: WriteProfile
+            get() =
+                if (JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in absentAndDenied) {
+                    WriteProfile.W0
+                } else if (JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in steadyStatePostStartupDrop) {
+                    WriteProfile.W1
+                } else {
+                    WriteProfile.W2
+                }
+    }
+
+    /** Per-handler capability enclave computed via bean-scoped local RTA. */
+    @Serializable
+    public data class ScopedEntrypoint(
+        public val id: String,
+        public val triggerType: TriggerType,
+        public val executionModel: ExecutionModel,
+        public val handlerEffects: List<JvmEffect>,
+        public val envelopeEffects: List<JvmEffect>,
+        public val deniedEffects: List<JvmEffect>,
+    )
+
+    /** Signed audit metadata for active escape waivers and optional evaluation date. */
+    @Serializable
+    public data class Audit(
+        public val appliedWaivers: List<AppliedWaiver> = emptyList(),
+        public val referenceDateUtc: String? = null,
+    )
+
+    /** Summary of an applied build-time waiver committed inside `sbob-jvm.yaml`. */
+    @Serializable
+    public data class AppliedWaiver(
+        public val id: String,
+        public val sha256: String,
+        public val expiresOnUtc: String? = null,
+    )
+
+    /** Encodes this profile into deterministic YAML. */
+    public fun toYaml(): String = SbobJvmProfileCodec.toYaml(this)
+
+    public companion object {
+        public const val SCHEMA_VERSION: String = "1.5.4"
+
+        public val DEFAULT_HIDDEN_CLASS_CALLERS: List<String> = listOf(
+            "java/lang/invoke/InnerClassLambdaMetafactory",
+            "java/lang/invoke/InvokerBytecodeGenerator",
+            "java/lang/invoke/BoundMethodHandle\$Factory",
+            "java/lang/invoke/MethodHandleImpl\$BindCaller",
+            "java/lang/invoke/MethodHandleProxies",
+            "java/lang/invoke/StringConcatFactory",
+            "java/lang/invoke/SwitchBootstraps",
+            "jdk/internal/reflect/MethodHandleAccessorFactory",
+        )
+
+        /** Parses a `sbob-jvm.yaml` payload with fail-closed validation. */
+        public fun fromYaml(yaml: String): SbobJvmProfile = SbobJvmProfileCodec.fromYaml(yaml)
+    }
+}
+
+internal object SbobJvmProfileCodec {
+    fun toYaml(profile: SbobJvmProfile): String = YamlSupport.dumpYaml(encodeRoot(profile))
+
+    fun fromYaml(yaml: String): SbobJvmProfile {
+        val root = YamlSupport.loadRootMap(yaml, "sbob-jvm.yaml")
+        return SbobJvmProfile(
+            schemaVersion = root.requireString("schemaVersion", "sbob-jvm.yaml"),
+            runtimeKind = enumValue(root.requireString("runtimeKind", "sbob-jvm.yaml")),
+            subject = decodeSubject(requireSection(root, "subject")),
+            runtimeInvariants = decodeInvariants(root.optionalMap("runtimeInvariants")),
+            classUniverse = decodeClassUniverse(requireSection(root, "classUniverse")),
+            jdkModules = decodeJdkModules(requireSection(root, "jdkModules")),
+            nativeLibraries = decodeNativeLibraries(root.optionalMap("nativeLibraries")),
+            processEffects = decodeProcessEffects(requireSection(root, "processEffects")),
+            scopedEntrypoints = root.optionalMapList("scopedEntrypoints").map(::decodeScoped),
+            audit = decodeAudit(root.optionalMap("audit")),
+        )
+    }
+
+    private fun requireSection(
+        root: Map<String, Any?>,
+        key: String,
+    ): Map<String, Any?> = root.optionalMap(key) ?: throw invalidConfig("Missing '$key' in sbob-jvm.yaml")
+
+    private fun encodeRoot(profile: SbobJvmProfile): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        out["schemaVersion"] = profile.schemaVersion
+        out["runtimeKind"] = profile.runtimeKind.name
+        out["subject"] = encodeSubject(profile.subject)
+        out["runtimeInvariants"] = encodeInvariants(profile.runtimeInvariants)
+        out["classUniverse"] = encodeClassUniverse(profile.classUniverse)
+        out["jdkModules"] = encodeJdkModules(profile.jdkModules)
+        out["nativeLibraries"] = encodeNativeLibraries(profile.nativeLibraries)
+        out["processEffects"] = encodeProcessEffects(profile.processEffects)
+        out["scopedEntrypoints"] = profile.scopedEntrypoints.map(::encodeScoped)
+        out["audit"] = encodeAudit(profile.audit)
+        return out
+    }
+
+    private fun encodeSubject(subject: SbobJvmProfile.Subject): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        out["jarName"] = subject.jarName
+        subject.containerJarPath?.let { out["containerJarPath"] = it }
+        subject.nativeBinaryPath?.let { out["nativeBinaryPath"] = it }
+        out["unsealedArchiveSha256"] = subject.unsealedArchiveSha256
+        out["canonicalContentSha256"] = subject.canonicalContentSha256
+        out["springBootVersion"] = subject.springBootVersion
+        out["startClass"] = subject.startClass
+        out["aotInitializer"] = subject.aotInitializer
+        out["analysisJdk"] = mapOf(
+            "version" to subject.analysisJdk.version,
+            "os" to subject.analysisJdk.os,
+            "arch" to subject.analysisJdk.arch,
+        )
+        return out
+    }
+
+    private fun encodeInvariants(inv: SbobJvmProfile.RuntimeInvariants): Map<String, Any?> =
+        linkedMapOf(
+            "requireSpringAotEnabled" to inv.requireSpringAotEnabled,
+            "forbidJvmAotAndAppCdsCache" to inv.forbidJvmAotAndAppCdsCache,
+            "allowedPackagingLayouts" to inv.allowedPackagingLayouts.map { it.name },
+            "requireReadOnlyAppRootMount" to inv.requireReadOnlyAppRootMount,
+            "landlockTsyncPolicy" to inv.landlockTsyncPolicy.name,
+            "requirePerfDataDisabled" to inv.requirePerfDataDisabled,
+            "profilePolicy" to inv.profilePolicy.name,
+            "compiledActiveProfiles" to inv.compiledActiveProfiles,
+            "forbidPropertiesLauncherExternalPath" to inv.forbidPropertiesLauncherExternalPath,
+            "forbidFileLoggingEnvOverride" to inv.forbidFileLoggingEnvOverride,
+        )
+
+    private fun encodeClassUniverse(universe: SbobJvmProfile.ClassUniverse): Map<String, Any?> =
+        linkedMapOf(
+            "loaderDigestPath" to universe.loaderDigestPath,
+            "loaderDigestSha256" to universe.loaderDigestSha256,
+            "allowlistPath" to universe.allowlistPath,
+            "allowlistSha256" to universe.allowlistSha256,
+            "proxyAllowlistPath" to universe.proxyAllowlistPath,
+            "proxyAllowlistSha256" to universe.proxyAllowlistSha256,
+            "phase0PreInitClasses" to universe.phase0PreInitClasses,
+            "hiddenClassLambdaHosts" to universe.hiddenClassLambdaHosts,
+            "allowedJdkHiddenClassCallers" to universe.allowedJdkHiddenClassCallers,
+        )
+
+    private fun encodeJdkModules(modules: SbobJvmProfile.JdkModules): Map<String, Any?> =
+        linkedMapOf(
+            "appJdkModules" to modules.appJdkModules,
+            "jlinkModules" to modules.jlinkModules,
+        )
+
+    private fun encodeNativeLibraries(libs: SbobJvmProfile.NativeLibraries): Map<String, Any?> =
+        linkedMapOf(
+            "startupScratchUnpack" to libs.startupScratchUnpack,
+            "bundledLoadAllowed" to libs.bundledLoadAllowed.map { lib ->
+                linkedMapOf(
+                    "entryPath" to lib.entryPath,
+                    "sha256" to lib.sha256,
+                    "jniSummaryCatalogId" to lib.jniSummaryCatalogId,
+                )
+            },
+        )
+
+    private fun encodeProcessEffects(effects: SbobJvmProfile.ProcessEffects): Map<String, Any?> =
+        linkedMapOf(
+            "required" to effects.required.map { it.name },
+            "absentAndDenied" to effects.absentAndDenied.map { it.name },
+            "steadyStatePostStartupDrop" to effects.steadyStatePostStartupDrop.map { it.name },
+        )
+
+    private fun encodeScoped(scoped: SbobJvmProfile.ScopedEntrypoint): Map<String, Any?> =
+        linkedMapOf(
+            "id" to scoped.id,
+            "triggerType" to scoped.triggerType.name,
+            "executionModel" to scoped.executionModel.name,
+            "handlerEffects" to scoped.handlerEffects.map { it.name },
+            "envelopeEffects" to scoped.envelopeEffects.map { it.name },
+            "deniedEffects" to scoped.deniedEffects.map { it.name },
+        )
+
+    private fun encodeAudit(audit: SbobJvmProfile.Audit): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        out["appliedWaivers"] = audit.appliedWaivers.map(::encodeAppliedWaiver)
+        // Reproducibility contract: omit referenceDateUtc when appliedWaivers is empty unless explicitly set.
+        if (audit.referenceDateUtc != null && (audit.appliedWaivers.isNotEmpty() || audit.referenceDateUtc.isNotEmpty())) {
+            out["referenceDateUtc"] = audit.referenceDateUtc
+        }
+        return out
+    }
+
+    private fun encodeAppliedWaiver(waiver: SbobJvmProfile.AppliedWaiver): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>("id" to waiver.id, "sha256" to waiver.sha256)
+        waiver.expiresOnUtc?.let { out["expiresOnUtc"] = it }
+        return out
+    }
+
+    private fun decodeSubject(map: Map<String, Any?>): SbobJvmProfile.Subject {
+        val jdkMap = map.optionalMap("analysisJdk")
+            ?: throw invalidConfig("Missing 'analysisJdk' in sbob-jvm.yaml")
+        return SbobJvmProfile.Subject(
+            jarName = map.requireString("jarName", "subject"),
+            containerJarPath = map.optionalString("containerJarPath"),
+            nativeBinaryPath = map.optionalString("nativeBinaryPath"),
+            unsealedArchiveSha256 = requireValidHash(map.requireString("unsealedArchiveSha256", "subject"), "unsealedArchiveSha256"),
+            canonicalContentSha256 = requireValidHash(map.requireString("canonicalContentSha256", "subject"), "canonicalContentSha256"),
+            springBootVersion = map.requireString("springBootVersion", "subject"),
+            startClass = map.requireString("startClass", "subject"),
+            aotInitializer = map.requireString("aotInitializer", "subject"),
+            analysisJdk = SbobJvmProfile.AnalysisJdk(
+                version = jdkMap.requireString("version", "analysisJdk"),
+                os = jdkMap.requireString("os", "analysisJdk"),
+                arch = jdkMap.requireString("arch", "analysisJdk"),
+            ),
+        )
+    }
+
+    private fun decodeInvariants(map: Map<String, Any?>?): SbobJvmProfile.RuntimeInvariants {
+        if (map == null) {
+            return SbobJvmProfile.RuntimeInvariants()
+        }
+        val layouts = map.optionalStringList("allowedPackagingLayouts").map { enumValue<PackagingLayout>(it) }
+        val tsync = map.optionalString("landlockTsyncPolicy")?.let { enumValue<LandlockTsyncPolicy>(it) }
+            ?: LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1
+        val policy = map.optionalString("profilePolicy")?.let { enumValue<ProfilePolicy>(it) }
+            ?: ProfilePolicy.CONFIG_ONLY
+        return SbobJvmProfile.RuntimeInvariants(
+            requireSpringAotEnabled = map.optionalBoolean("requireSpringAotEnabled") ?: true,
+            forbidJvmAotAndAppCdsCache = map.optionalBoolean("forbidJvmAotAndAppCdsCache") ?: true,
+            allowedPackagingLayouts = layouts.ifEmpty { listOf(PackagingLayout.FAT_JAR) },
+            requireReadOnlyAppRootMount = map.optionalBoolean("requireReadOnlyAppRootMount") ?: true,
+            landlockTsyncPolicy = tsync,
+            requirePerfDataDisabled = map.optionalBoolean("requirePerfDataDisabled") ?: true,
+            profilePolicy = policy,
+            compiledActiveProfiles = map.optionalStringList("compiledActiveProfiles"),
+            forbidPropertiesLauncherExternalPath = map.optionalBoolean("forbidPropertiesLauncherExternalPath") ?: true,
+            forbidFileLoggingEnvOverride = map.optionalBoolean("forbidFileLoggingEnvOverride") ?: true,
+        )
+    }
+
+    private fun decodeClassUniverse(map: Map<String, Any?>): SbobJvmProfile.ClassUniverse =
+        SbobJvmProfile.ClassUniverse(
+            loaderDigestPath = map.optionalString("loaderDigestPath") ?: "META-INF/sbob/sbob-loader.sha256",
+            loaderDigestSha256 = requireValidHash(map.requireString("loaderDigestSha256", "classUniverse"), "loaderDigestSha256"),
+            allowlistPath = map.optionalString("allowlistPath") ?: "META-INF/sbob/sbob-classes.allow",
+            allowlistSha256 = requireValidHash(map.requireString("allowlistSha256", "classUniverse"), "allowlistSha256"),
+            proxyAllowlistPath = map.optionalString("proxyAllowlistPath") ?: "META-INF/sbob/sbob-proxies.allow",
+            proxyAllowlistSha256 = requireValidHash(map.requireString("proxyAllowlistSha256", "classUniverse"), "proxyAllowlistSha256"),
+            phase0PreInitClasses = map.optionalStringList("phase0PreInitClasses"),
+            hiddenClassLambdaHosts = map.optionalStringList("hiddenClassLambdaHosts"),
+            allowedJdkHiddenClassCallers = map
+                .optionalStringList("allowedJdkHiddenClassCallers")
+                .ifEmpty { SbobJvmProfile.DEFAULT_HIDDEN_CLASS_CALLERS },
+        )
+
+    private fun decodeJdkModules(map: Map<String, Any?>): SbobJvmProfile.JdkModules =
+        SbobJvmProfile.JdkModules(
+            appJdkModules = map.optionalStringList("appJdkModules"),
+            jlinkModules = map.optionalStringList("jlinkModules"),
+        )
+
+    private fun decodeNativeLibraries(map: Map<String, Any?>?): SbobJvmProfile.NativeLibraries {
+        if (map == null) {
+            return SbobJvmProfile.NativeLibraries()
+        }
+        val bundled = map.optionalMapList("bundledLoadAllowed").map { entry ->
+            SbobJvmProfile.BundledLibrary(
+                entryPath = entry.requireString("entryPath", "bundledLoadAllowed"),
+                sha256 = requireValidHash(entry.requireString("sha256", "bundledLoadAllowed"), "bundledLoadAllowed.sha256"),
+                jniSummaryCatalogId = entry.requireString("jniSummaryCatalogId", "bundledLoadAllowed"),
+            )
+        }
+        return SbobJvmProfile.NativeLibraries(
+            startupScratchUnpack = map.optionalBoolean("startupScratchUnpack") ?: false,
+            bundledLoadAllowed = bundled,
+        )
+    }
+
+    private fun decodeProcessEffects(map: Map<String, Any?>): SbobJvmProfile.ProcessEffects =
+        SbobJvmProfile.ProcessEffects(
+            required = map.optionalStringList("required").map { enumValue<JvmEffect>(it) },
+            absentAndDenied = map.optionalStringList("absentAndDenied").map { enumValue<JvmEffect>(it) },
+            steadyStatePostStartupDrop = map.optionalStringList("steadyStatePostStartupDrop").map { enumValue<JvmEffect>(it) },
+        )
+
+    private fun decodeScoped(map: Map<String, Any?>): SbobJvmProfile.ScopedEntrypoint =
+        SbobJvmProfile.ScopedEntrypoint(
+            id = map.requireString("id", "scopedEntrypoints"),
+            triggerType = enumValue(map.requireString("triggerType", "scopedEntrypoints")),
+            executionModel = enumValue(map.requireString("executionModel", "scopedEntrypoints")),
+            handlerEffects = map.optionalStringList("handlerEffects").map { enumValue<JvmEffect>(it) },
+            envelopeEffects = map.optionalStringList("envelopeEffects").map { enumValue<JvmEffect>(it) },
+            deniedEffects = map.optionalStringList("deniedEffects").map { enumValue<JvmEffect>(it) },
+        )
+
+    private fun decodeAudit(map: Map<String, Any?>?): SbobJvmProfile.Audit {
+        if (map == null) {
+            return SbobJvmProfile.Audit()
+        }
+        val waivers = map.optionalMapList("appliedWaivers").map { entry ->
+            SbobJvmProfile.AppliedWaiver(
+                id = entry.requireString("id", "appliedWaivers"),
+                sha256 = requireValidHash(entry.requireString("sha256", "appliedWaivers"), "appliedWaivers.sha256"),
+                expiresOnUtc = entry.optionalString("expiresOnUtc"),
+            )
+        }
+        return SbobJvmProfile.Audit(
+            appliedWaivers = waivers,
+            referenceDateUtc = map.optionalString("referenceDateUtc"),
+        )
+    }
+
+    private fun requireValidHash(
+        value: String,
+        field: String,
+    ): String {
+        if (!Sha256.isValidHex(value)) {
+            throw invalidConfig("Invalid SHA-256 hex digest in '$field': expected 64 lowercase hex chars")
+        }
+        return value
+    }
+
+    private inline fun <reified E : Enum<E>> enumValue(raw: String): E {
+        val typeName = E::class.simpleName ?: "enum"
+        return enumValues<E>().firstOrNull { it.name == raw }
+            ?: throw invalidConfig("Unsupported $typeName value '$raw'")
+    }
+}

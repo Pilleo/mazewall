@@ -1,0 +1,344 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.SnapshotUniverse
+import io.mazewall.sbob.core.UniverseIdentity
+import io.mazewall.sbob.core.UniverseIndex
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.RuntimeKind
+import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.SbobSealManifest
+import io.mazewall.sbob.schema.Sha256
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.TreeMap
+import java.util.jar.Manifest
+import java.util.zip.ZipInputStream
+import kotlin.io.path.invariantSeparatorsPathString
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+internal object UniverseScanner {
+    fun loadFatJar(
+        jarPath: Path,
+        layout: PackagingLayout,
+        scan: ZipHygieneScanner.CentralDirectoryScan,
+    ): ClasspathUniverse {
+        val rawJarBytes = Files.readAllBytes(jarPath)
+        val unsealedSha = Sha256.hex(rawJarBytes)
+        val rawEntries = readZipEntries(rawJarBytes)
+        val builder = UniverseBuilder(
+            runtimeKind = RuntimeKind.HOTSPOT_AOT,
+            packagingLayout = layout,
+            jarName = jarPath.fileName.toString(),
+            unsealedArchiveSha256 = unsealedSha,
+            isSignedOuterJar = scan.hasOuterSignature,
+        )
+        for ((entryName, content) in rawEntries) {
+            builder.ingestTopLevelEntry(entryName, content)
+        }
+        return builder.build()
+    }
+
+    fun loadExtractedLauncher(appRoot: Path): ClasspathUniverse {
+        if (!Files.isDirectory(appRoot)) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
+                "Extracted launcher appRoot is not a directory: $appRoot",
+            )
+        }
+        val entries = TreeMap<String, ByteArray>()
+        var hasOuterSig = false
+        Files.walk(appRoot).use { stream ->
+            val paths = stream.toList()
+            for (path in paths) {
+                if (Files.isSymbolicLink(path)) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                        "Symlink prohibited inside extracted appRoot: $path",
+                    )
+                }
+                if (Files.isRegularFile(path)) {
+                    val rel = appRoot.relativize(path).invariantSeparatorsPathString
+                    if (ZipHygieneScanner.isSignatureEntry(rel)) {
+                        hasOuterSig = true
+                    }
+                    entries[rel] = Files.readAllBytes(path)
+                }
+            }
+        }
+        val builder = UniverseBuilder(
+            runtimeKind = RuntimeKind.HOTSPOT_AOT,
+            packagingLayout = PackagingLayout.EXTRACTED_LAUNCHER,
+            jarName = appRoot.fileName.toString(),
+            unsealedArchiveSha256 = computeCanonicalHash(entries),
+            isSignedOuterJar = hasOuterSig,
+        )
+        for ((relPath, content) in entries) {
+            builder.ingestTopLevelEntry(relPath, content)
+        }
+        return builder.build()
+    }
+
+    fun loadPreNativeClasspath(
+        classesDirs: List<Path>,
+        dependencyJars: List<Path>,
+        startClass: String,
+        springBootVersion: String,
+        artifactName: String,
+    ): ClasspathUniverse {
+        val builder = UniverseBuilder(
+            runtimeKind = RuntimeKind.GRAALVM_NATIVE,
+            packagingLayout = PackagingLayout.NATIVE_BINARY,
+            jarName = artifactName,
+            unsealedArchiveSha256 = Sha256.hexUtf8("$startClass:$springBootVersion"),
+            isSignedOuterJar = false,
+            initialManifest = mapOf(
+                "Start-Class" to startClass.replace('/', '.'),
+                "Spring-Boot-Version" to springBootVersion,
+            ),
+        )
+        for (dir in classesDirs) {
+            ingestExplodedClassesDir(dir, builder)
+        }
+        for (jar in dependencyJars) {
+            if (Files.isRegularFile(jar)) {
+                builder.ingestLibraryJar(jar.fileName.toString(), Files.readAllBytes(jar))
+            }
+        }
+        return builder.build()
+    }
+
+    private const val HEX_BUFFER_CAPACITY = 4096
+    private const val BYTE_MASK = 0xFF
+    private const val NIBBLE_MASK = 0x0F
+    private const val BITS_PER_NIBBLE = 4
+
+    fun computeCanonicalHash(entries: Map<String, ByteArray>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val baos = ByteArrayOutputStream(HEX_BUFFER_CAPACITY)
+        val out = DataOutputStream(baos)
+        val sortedPaths = entries.keys
+            .filter { path ->
+            !path.endsWith("/") && !path.startsWith(SbobSealManifest.SBOB_PREFIX)
+        }.sorted()
+        for (path in sortedPaths) {
+            val pathBytes = path.toByteArray(StandardCharsets.UTF_8)
+            val content = entries.getValue(path)
+            out.resetAndHash(digest, baos, pathBytes, content)
+        }
+        return encodeDigest(digest.digest())
+    }
+
+    private fun ingestExplodedClassesDir(
+        dir: Path,
+        builder: UniverseBuilder,
+    ) {
+        if (!Files.isDirectory(dir)) {
+            return
+        }
+        Files.walk(dir).use { stream ->
+            for (path in stream) {
+                if (Files.isRegularFile(path)) {
+                    val rel = dir.relativize(path).invariantSeparatorsPathString
+                    builder.ingestTopLevelEntry("BOOT-INF/classes/$rel", Files.readAllBytes(path))
+                }
+            }
+        }
+    }
+
+    private fun DataOutputStream.resetAndHash(
+        digest: MessageDigest,
+        baos: ByteArrayOutputStream,
+        pathBytes: ByteArray,
+        content: ByteArray,
+    ) {
+        baos.reset()
+        writeInt(pathBytes.size)
+        write(pathBytes)
+        writeLong(content.size.toLong())
+        flush()
+        digest.update(baos.toByteArray())
+        digest.update(content)
+    }
+
+    private fun readZipEntries(rawJarBytes: ByteArray): Map<String, ByteArray> {
+        val entries = TreeMap<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(rawJarBytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    entries[entry.name] = zis.readAllBytes()
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return entries
+    }
+
+    private fun encodeDigest(bytes: ByteArray): String {
+        val chars = CharArray(bytes.size * 2)
+        val hex = "0123456789abcdef"
+        for (i in bytes.indices) {
+            val u = bytes[i].toInt() and BYTE_MASK
+            chars[i * 2] = hex[u ushr BITS_PER_NIBBLE]
+            chars[i * 2 + 1] = hex[u and NIBBLE_MASK]
+        }
+        return String(chars)
+    }
+
+    private class UniverseBuilder(
+        private val runtimeKind: RuntimeKind,
+        private val packagingLayout: PackagingLayout,
+        private val jarName: String,
+        private val unsealedArchiveSha256: String,
+        private val isSignedOuterJar: Boolean,
+        initialManifest: Map<String, String> = emptyMap(),
+    ) {
+        private val canonicalEntries = TreeMap<String, ByteArray>()
+        private val mainAttributes = linkedMapOf<String, String>().apply { putAll(initialManifest) }
+        private val appClasses = sortedSetOf<String>()
+        private val libClasses = sortedSetOf<String>()
+        private val loaderClasses = sortedSetOf<String>()
+        private val classBytesByName = linkedMapOf<String, ByteArray>()
+        private val resourcesByPath = linkedMapOf<String, MutableList<ByteArray>>()
+        private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
+
+        fun ingestTopLevelEntry(
+            name: String,
+            content: ByteArray,
+        ) {
+            canonicalEntries[name] = content
+            when {
+                name == "META-INF/MANIFEST.MF" -> parseManifest(content)
+                name.startsWith("org/springframework/boot/loader/") && name.endsWith(".class") -> {
+                    val internal = name.removeSuffix(".class")
+                    loaderClasses.add(internal)
+                    classBytesByName.putIfAbsent(internal, content)
+                }
+                name.startsWith("BOOT-INF/classes/") -> ingestAppEntry(name.removePrefix("BOOT-INF/classes/"), content)
+                name.startsWith("BOOT-INF/lib/") && name.endsWith(".jar") -> ingestLibraryJar(name, content)
+                else -> ingestGenericResourceOrNative(name, content)
+            }
+        }
+
+        fun ingestLibraryJar(
+            jarEntryPath: String,
+            jarBytes: ByteArray,
+        ) {
+            canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
+            val seen = HashSet<String>()
+            ZipInputStream(ByteArrayInputStream(jarBytes)).use { zis ->
+                var nested = zis.nextEntry
+                while (nested != null) {
+                    if (!nested.isDirectory) {
+                        ZipHygieneScanner.validateEntryName(nested.name, seen)
+                        val bytes = zis.readAllBytes()
+                        ingestLibraryEntry(nested.name, bytes)
+                    }
+                    zis.closeEntry()
+                    nested = zis.nextEntry
+                }
+            }
+        }
+
+        fun build(): ClasspathUniverse =
+            SnapshotUniverse(
+                identity =
+                    UniverseIdentity(
+                        runtimeKind = runtimeKind,
+                        packagingLayout = packagingLayout,
+                        jarName = jarName,
+                        mainAttributes = mainAttributes.toMap(),
+                        canonicalContentSha256 = computeCanonicalHash(canonicalEntries),
+                        unsealedArchiveSha256 = unsealedArchiveSha256,
+                        isSignedOuterJar = isSignedOuterJar,
+                    ),
+                index =
+                    UniverseIndex(
+                        appClassNames = appClasses.toSortedSet(),
+                        libraryClassNames = libClasses.toSortedSet(),
+                        loaderClassNames = loaderClasses.toSortedSet(),
+                        classBytesByName = classBytesByName.toMap(),
+                        resourcesByPath = resourcesByPath.mapValues { it.value.toList() },
+                        nativeLibraryEntries = nativeLibs.sortedBy { it.entryPath },
+                    ),
+            )
+
+        private fun parseManifest(bytes: ByteArray) {
+            val manifest = Manifest(ByteArrayInputStream(bytes))
+            for ((k, v) in manifest.mainAttributes) {
+                mainAttributes[k.toString()] = v.toString()
+            }
+        }
+
+        private fun ingestAppEntry(
+            relPath: String,
+            content: ByteArray,
+        ) {
+            if (relPath.endsWith(".class") && !relPath.endsWith("module-info.class")) {
+                val internal = relPath.removeSuffix(".class")
+                appClasses.add(internal)
+                classBytesByName[internal] = content
+            } else {
+                addResource("BOOT-INF/classes/$relPath", content)
+                addResource(relPath, content)
+                recordIfNative("BOOT-INF/classes/$relPath", content)
+            }
+        }
+
+        private fun ingestLibraryEntry(
+            nestedName: String,
+            content: ByteArray,
+        ) {
+            if (nestedName.endsWith(".class") && !nestedName.endsWith("module-info.class")) {
+                if (!nestedName.startsWith("META-INF/versions/")) {
+                    val internal = nestedName.removeSuffix(".class")
+                    libClasses.add(internal)
+                    classBytesByName.putIfAbsent(internal, content)
+                }
+            } else {
+                addResource(nestedName, content)
+                recordIfNative(nestedName, content)
+            }
+        }
+
+        private fun ingestGenericResourceOrNative(
+            name: String,
+            content: ByteArray,
+        ) {
+            if (!name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
+                addResource(name, content)
+                recordIfNative(name, content)
+            }
+        }
+
+        private fun addResource(
+            path: String,
+            content: ByteArray,
+        ) {
+            resourcesByPath.computeIfAbsent(path) { mutableListOf() }.add(content)
+        }
+
+        private fun recordIfNative(
+            path: String,
+            content: ByteArray,
+        ) {
+            if (isSharedLibrary(path)) {
+                nativeLibs.add(ClasspathUniverse.NativeLibraryEntry(path, Sha256.hex(content)))
+            }
+        }
+
+        private fun isSharedLibrary(path: String): Boolean {
+            val lower = path.lowercase()
+            return lower.endsWith(".so") || lower.endsWith(".dylib") || lower.endsWith(".dll")
+        }
+    }
+}

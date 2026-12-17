@@ -1,0 +1,290 @@
+package io.mazewall.sbob.schema.internal
+
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
+import org.snakeyaml.engine.v2.api.Dump
+import org.snakeyaml.engine.v2.api.DumpSettings
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.api.RepresentToNode
+import org.snakeyaml.engine.v2.common.FlowStyle
+import org.snakeyaml.engine.v2.common.ScalarStyle
+import org.snakeyaml.engine.v2.exceptions.YamlEngineException
+import org.snakeyaml.engine.v2.nodes.Tag
+import org.snakeyaml.engine.v2.representer.StandardRepresenter
+
+internal object YamlSupport {
+    private const val MAX_YAML_CODE_POINTS = 4 * 1024 * 1024
+    private const val DUMP_WIDTH = 120
+
+    private val jsonFormat = Json {
+        prettyPrint = false
+        encodeDefaults = true
+    }
+
+    private fun newLoader(): Load {
+        val settings =
+            LoadSettings
+                .builder()
+                .setAllowDuplicateKeys(false)
+                .setAllowRecursiveKeys(false)
+                .setMaxAliasesForCollections(0)
+                .setCodePointLimit(MAX_YAML_CODE_POINTS)
+                .build()
+        return Load(settings)
+    }
+
+    private fun newDumper(): Dump {
+        val settings =
+            DumpSettings
+                .builder()
+                .setDefaultFlowStyle(FlowStyle.BLOCK)
+                .setDefaultScalarStyle(ScalarStyle.PLAIN)
+                .setIndent(2)
+                .setIndicatorIndent(2)
+                .setIndentWithIndicator(true)
+                .setWidth(DUMP_WIDTH)
+                .setSplitLines(false)
+                .build()
+        return Dump(settings, DeterministicRepresenter(settings))
+    }
+
+    fun loadRootMap(
+        yaml: String,
+        sourceName: String,
+    ): Map<String, Any?> {
+        val parsed =
+            try {
+                newLoader().loadFromString(yaml)
+            } catch (ex: YamlEngineException) {
+                val detail = ex.message.orEmpty()
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Failed to parse $sourceName YAML: $detail",
+                    cause = ex,
+                )
+            }
+        return toStringKeyMap(parsed)
+            ?: throw invalidConfig("$sourceName must decode to a YAML mapping")
+    }
+
+    fun dumpYaml(model: Map<String, Any?>): String {
+        val uniqueTree = deepCopyCollections(model)
+        val dumped = newDumper().dumpToString(uniqueTree)
+        return if (dumped.endsWith('\n')) dumped else "$dumped\n"
+    }
+
+    private fun deepCopyCollections(value: Any?): Any? =
+        when (value) {
+            is Map<*, *> -> {
+                val copy = LinkedHashMap<Any?, Any?>(value.size)
+                for ((k, v) in value) {
+                    copy[k] = deepCopyCollections(v)
+                }
+                copy
+            }
+            is List<*> -> {
+                val copy = ArrayList<Any?>(value.size)
+                for (item in value) {
+                    copy.add(deepCopyCollections(item))
+                }
+                copy
+            }
+            else -> value
+        }
+
+    fun toJsonElement(value: Any?): JsonElement =
+        when (value) {
+            null -> JsonNull
+            is JsonElement -> value
+            is Boolean -> JsonPrimitive(value)
+            is Number -> JsonPrimitive(value)
+            is String -> JsonPrimitive(value)
+            is List<*> -> JsonArray(value.map { toJsonElement(it) })
+            is Map<*, *> -> mapToJsonObject(value)
+            else -> JsonPrimitive(value.toString())
+        }
+
+    fun fromJsonElement(element: JsonElement): Any? =
+        when (element) {
+            is JsonNull -> null
+            is JsonPrimitive -> primitiveValue(element)
+            is JsonArray -> element.map { fromJsonElement(it) }
+            is JsonObject -> element.entries.sortedBy { it.key }.associate { it.key to fromJsonElement(it.value) }
+        }
+
+    fun encodeCanonicalJson(element: JsonElement): String = jsonFormat.encodeToString(element)
+
+    fun extractExtra(
+        raw: Map<String, Any?>,
+        knownKeys: Set<String>,
+    ): Map<String, JsonElement> {
+        val extra = linkedMapOf<String, JsonElement>()
+        for (key in raw.keys.sorted()) {
+            if (key !in knownKeys) {
+                extra[key] = toJsonElement(raw[key])
+            }
+        }
+        return extra
+    }
+
+    fun mergeExtra(
+        target: MutableMap<String, Any?>,
+        extra: Map<String, JsonElement>,
+    ) {
+        for (key in extra.keys.sorted()) {
+            target[key] = fromJsonElement(extra.getValue(key))
+        }
+    }
+
+    private fun mapToJsonObject(raw: Map<*, *>): JsonObject {
+        val entries = linkedMapOf<String, JsonElement>()
+        for ((k, v) in raw) {
+            entries[k?.toString().orEmpty()] = toJsonElement(v)
+        }
+        return JsonObject(entries)
+    }
+
+    private fun primitiveValue(element: JsonPrimitive): Any {
+        val boolVal = element.booleanOrNull
+        val longVal = element.longOrNull
+        val doubleVal = element.doubleOrNull
+        return when {
+            element.isString -> element.content
+            boolVal != null -> boolVal
+            longVal != null -> longVal
+            doubleVal != null -> doubleVal
+            else -> element.content
+        }
+    }
+
+    private class DeterministicRepresenter(
+        settings: DumpSettings,
+    ) : StandardRepresenter(settings) {
+        init {
+            representers[String::class.java] = RepresentToNode { data ->
+                val str = data as String
+                val style =
+                    if (needsDoubleQuotes(str)) {
+                        ScalarStyle.DOUBLE_QUOTED
+                    } else {
+                        ScalarStyle.PLAIN
+                    }
+                representScalar(Tag.STR, str, style)
+            }
+        }
+
+        private fun needsDoubleQuotes(value: String): Boolean {
+            if (value.isEmpty() || value in reservedWords) {
+                return true
+            }
+            val first = value.first()
+            val hasEdgeWhitespace = first.isWhitespace() || value.last().isWhitespace()
+            val unsafeStart = first.isDigit() || first == '+' || first == '-' || first in yamlIndicatorPrefixes
+            val unsafeBody =
+                value.contains(": ") ||
+                    value.contains(" #") ||
+                    value.any { ch -> ch == '\n' || ch == '\r' || ch == '\t' }
+            return hasEdgeWhitespace || unsafeStart || unsafeBody
+        }
+
+        private companion object {
+            val reservedWords = setOf(
+                "true",
+                "false",
+                "null",
+                "yes",
+                "no",
+                "on",
+                "off",
+                "~",
+                ".inf",
+                "-.inf",
+                "+.inf",
+                ".nan",
+            )
+            val yamlIndicatorPrefixes = setOf(
+                ':',
+                '*',
+                '@',
+                '{',
+                '[',
+                '}',
+                ']',
+                ',',
+                '&',
+                '!',
+                '?',
+                '>',
+                '|',
+                '%',
+                '`',
+                '\'',
+                '"',
+                '#',
+            )
+        }
+    }
+}
+
+internal fun toStringKeyMap(raw: Any?): Map<String, Any?>? {
+    val map = raw as? Map<*, *> ?: return null
+    val result = LinkedHashMap<String, Any?>(map.size)
+    for ((k, v) in map) {
+        result[k?.toString() ?: "null"] = v
+    }
+    return result
+}
+
+internal fun Map<String, Any?>.requireString(
+    key: String,
+    context: String,
+): String {
+    val raw = this[key] ?: throw invalidConfig("Missing required key '$key' in $context")
+    return raw as? String ?: throw invalidConfig("Key '$key' in $context must be a string")
+}
+
+internal fun Map<String, Any?>.optionalString(key: String): String? = this[key]?.toString()
+
+internal fun Map<String, Any?>.optionalBoolean(key: String): Boolean? =
+    when (val value = this[key]) {
+        null -> null
+        is Boolean -> value
+        else -> throw invalidConfig("Key '$key' must be a boolean")
+    }
+
+internal fun Map<String, Any?>.optionalStringList(key: String): List<String> {
+    val raw = this[key] ?: return emptyList()
+    val list = raw as? List<*> ?: throw invalidConfig("Key '$key' must be a list")
+    return list.map { it?.toString().orEmpty() }
+}
+
+internal fun Map<String, Any?>.optionalStringMap(key: String): Map<String, String> {
+    val raw = this[key] ?: return emptyMap()
+    val map = raw as? Map<*, *> ?: throw invalidConfig("Key '$key' must be a map")
+    return map.entries.associate { (k, v) -> k?.toString().orEmpty() to v?.toString().orEmpty() }
+}
+
+internal fun Map<String, Any?>.optionalMapList(key: String): List<Map<String, Any?>> {
+    val raw = this[key] ?: return emptyList()
+    val list = raw as? List<*> ?: throw invalidConfig("Key '$key' must be a list of maps")
+    return list.map { entry ->
+        toStringKeyMap(entry) ?: throw invalidConfig("Element of '$key' must be a map")
+    }
+}
+
+internal fun Map<String, Any?>.optionalMap(key: String): Map<String, Any?>? {
+    val raw = this[key] ?: return null
+    return toStringKeyMap(raw) ?: throw invalidConfig("Key '$key' must be a map")
+}
+
+internal fun invalidConfig(message: String): SbobFailureException = SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)

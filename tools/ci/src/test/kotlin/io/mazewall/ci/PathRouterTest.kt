@@ -33,6 +33,7 @@ class PathRouterTest {
             "tests/repository/src/test/kotlin/RepoTest.kt",
             "portals/codegen/src/main/kotlin/Gen.kt",
             "portals/worker/src/main/kotlin/Worker.kt",
+            "sbob/schema/src/main/kotlin/Schema.kt",
             "test-support/containers/build.gradle.kts",
         )
         val decision = PathRouter.classifyPaths(safePaths)

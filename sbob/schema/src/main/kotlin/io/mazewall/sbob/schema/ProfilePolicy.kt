@@ -1,0 +1,12 @@
+package io.mazewall.sbob.schema
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Spring active profile handling enforced at generation and runtime startup.
+ */
+@Serializable
+public enum class ProfilePolicy {
+    CONFIG_ONLY,
+    STRICT,
+}

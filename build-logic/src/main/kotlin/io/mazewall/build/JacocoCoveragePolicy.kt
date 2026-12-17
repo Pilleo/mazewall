@@ -33,6 +33,8 @@ object JacocoCoveragePolicy {
             ":portals:codegen" to "0.65",
             ":portals:worker" to "0.55",
             ":integrations:spring:mazewall-spring-boot" to "0.80",
+            ":sbob:schema" to "0.80",
+            ":sbob:core" to "0.75",
         )
 
     // Only modules whose combined floor strictly exceeds UNIT_COVERAGE_FLOORS run

@@ -145,6 +145,7 @@ internal object PathRouter {
         "scripts/",
         "profiler/hotspot-agentless/",
         "profiler-tier-e/",
+        "sbob/",
     )
 
     private val PUBLISH_ONLY_EXACT = setOf(
@@ -206,6 +207,7 @@ internal object PathRouter {
         "profiler/native/",
         "profiler-tier-e/",
         "scripts/",
+        "sbob/",
     )
 
     private val CONFINED_SAFE_SKIP_PREFIXES = listOf(
@@ -220,6 +222,7 @@ internal object PathRouter {
         "profiler/",
         "profiler-tier-e/",
         "test-support/containers/",
+        "sbob/",
     )
 
     private val BASELINE_KERNEL_SAFE_SKIP_PREFIXES = listOf(
@@ -234,6 +237,7 @@ internal object PathRouter {
         "profiler/hotspot-agentless/",
         "profiler/native/",
         "profiler-tier-e/",
+        "sbob/",
     )
 
     private val SAFE_SKIP_EXACT = setOf(

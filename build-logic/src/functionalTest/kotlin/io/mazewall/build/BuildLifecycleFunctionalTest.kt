@@ -145,6 +145,8 @@ class BuildLifecycleFunctionalTest {
                 ":portals:codegen",
                 ":portals:worker",
                 ":test-support:shared",
+                ":sbob:schema",
+                ":sbob:core",
             )
             """.trimIndent(),
         )
@@ -158,7 +160,17 @@ class BuildLifecycleFunctionalTest {
             """.trimIndent(),
         )
         val subprojectsWithAbi =
-            listOf("platform", "enforcer", "profiler", "portals/runtime", "portals/codegen", "portals/worker", "test-support/shared")
+            listOf(
+                "platform",
+                "enforcer",
+                "profiler",
+                "portals/runtime",
+                "portals/codegen",
+                "portals/worker",
+                "test-support/shared",
+                "sbob/schema",
+                "sbob/core",
+            )
         for (mod in subprojectsWithAbi) {
             Files.createDirectories(projectDir.resolve("$mod/src/main/kotlin/example"))
             Files.writeString(projectDir.resolve("$mod/src/main/kotlin/example/Example.kt"), "package example\nclass Example\n")
@@ -173,7 +185,7 @@ class BuildLifecycleFunctionalTest {
         for (mod in listOf("platform", "enforcer", "profiler", "portals/runtime")) {
             Files.writeString(projectDir.resolve("$mod/build.gradle.kts"), baseKernelSubproject)
         }
-        for (mod in listOf("portals/codegen", "portals/worker")) {
+        for (mod in listOf("portals/codegen", "portals/worker", "sbob/schema", "sbob/core")) {
             Files.writeString(
                 projectDir.resolve("$mod/build.gradle.kts"),
                 """
@@ -198,6 +210,8 @@ class BuildLifecycleFunctionalTest {
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":enforcer:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":portals:codegen:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":portals:worker:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:schema:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:core:test ") })
     }
 
     @Test

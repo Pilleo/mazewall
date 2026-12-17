@@ -45,7 +45,7 @@ configure<DetektExtension> {
 val detektTestTaskNames =
     setOf("detektTest", "detektIntegrationTest", "detektFreshJvmTest", "detektConfinedIntegrationTest")
 val coreDetektTestModules =
-    setOf(":", ":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:codegen", ":portals:worker")
+    setOf(":", ":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:codegen", ":portals:worker", ":sbob:schema", ":sbob:core")
 if (!project.path.startsWith(":demos:")) {
     if (project.path != ":detekt-rules" && rootProject.findProject(":detekt-rules") != null) {
         dependencies {

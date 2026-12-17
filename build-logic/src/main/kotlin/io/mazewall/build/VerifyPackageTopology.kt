@@ -31,6 +31,9 @@ object PackageTopologyPolicy {
             ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java"),
             ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java"),
             ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java"),
+            ":sbob:annotations" to listOf("sbob/annotations/src/main/java"),
+            ":sbob:schema" to listOf("sbob/schema/src/main/kotlin", "sbob/schema/src/main/java"),
+            ":sbob:core" to listOf("sbob/core/src/main/kotlin", "sbob/core/src/main/java"),
         )
 
     val RETIRED_PACKAGES =

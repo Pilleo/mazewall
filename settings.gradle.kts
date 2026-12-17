@@ -111,6 +111,9 @@ include(":test-support:enforcer-fixtures")
 include(":demos:cli-demo")
 include(":demos:vulnerable-web-app")
 include(":demos:agent-sandbox-demo")
+include(":sbob:annotations")
+include(":sbob:schema")
+include(":sbob:core")
 
 // Incubating framework adapters are verified explicitly without changing core dependencies.
 if (providers.gradleProperty("includeSpringIntegration").orNull == "true") {

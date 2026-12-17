@@ -42,4 +42,7 @@ GraalVM AOT compilation positions native Image binaries to be better candidates 
 
 These features enforce that the CPU only branches to valid, declared targets — making ROP/JOP gadget chains dramatically harder to execute even if an attacker achieves arbitrary write. Standard OS-level protections (ASLR, NX/DEP, stack canaries via compiler flags) are available and should be explicitly enabled via the linking toolchain.
 
+> [!NOTE]
+> **Active Architecture Design:** See [GraalVM Native Image SBoB Architecture (Path A & Path B)](../../architecture/proposal-sbob-graalvm-native.md) and [SBoB Static Generator Spec](../../architecture/proposal-sbob-static-generator.md) for the concrete `ExplodedAotUniverse` + `Feature.afterAnalysis` static generator design.
+
 ---
