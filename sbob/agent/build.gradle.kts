@@ -75,6 +75,13 @@ val agentBundleJar =
         }
     }
 
+val agentBundleElements =
+    configurations.create("agentBundleElements") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+        outgoing.artifact(agentBundleJar)
+    }
+
 abstract class AgentBundleArgumentProvider : CommandLineArgumentProvider {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)

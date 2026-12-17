@@ -182,6 +182,7 @@ val verifyGradleReproducibility =
                 "test-support/enforcer-fixtures/gradle.lockfile",
                 "demos/cli-demo/gradle.lockfile",
                 "demos/agent-sandbox-demo/gradle.lockfile",
+                "demos/sbob-demo/gradle.lockfile",
                 "demos/vulnerable-web-app/gradle.lockfile",
                 "sbob/annotations/gradle.lockfile",
                 "sbob/schema/gradle.lockfile",
