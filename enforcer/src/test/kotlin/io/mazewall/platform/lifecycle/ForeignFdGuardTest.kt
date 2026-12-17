@@ -44,6 +44,18 @@ class ForeignFdGuardTest {
 
     @Test
     @GuardProcessDescriptors
+    fun discardedLaunchLeavesForeignDescriptorsUntouched() {
+        val child = TestProcessLauncher.startDiscarded(ProcessBuilder("/bin/true"))
+        try {
+            assertTrue(child.waitFor(3, TimeUnit.SECONDS))
+            assertEquals(0, child.exitValue())
+        } finally {
+            if (child.isAlive) child.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    @GuardProcessDescriptors
     fun loggedLaunchCapturesBothStreams(
         @TempDir directory: Path,
     ) {

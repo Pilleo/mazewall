@@ -1,6 +1,7 @@
 package io.mazewall.profiler.collector
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.platform.engine.*
+import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
@@ -24,7 +25,7 @@ class StraceProcessTreeTest {
 
     @Test
     fun `interruption terminates descendants and preserves interrupt status`() {
-        val process = ProcessBuilder("sh", "-c", "sh -c 'trap \"\" TERM; while :; do :; done' & wait").start()
+        val process = TestProcessLauncher.startDiscarded(ProcessBuilder("sh", "-c", "sh -c 'trap \"\" TERM; while :; do :; done' & wait"))
         val child = awaitDescendant(process)
         val interrupted = AtomicBoolean()
         val waiter = Thread {
@@ -46,6 +47,7 @@ class StraceProcessTreeTest {
         } finally {
             child.destroyForcibly()
             process.destroyForcibly()
+            TestProcessLauncher.closeStreams(process)
             waiter.interrupt()
             waiter.join(5_000)
         }
@@ -92,6 +94,7 @@ class StraceProcessTreeTest {
         } finally {
             grandchildPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
             owned.process.destroyForcibly()
+            TestProcessLauncher.closeStreams(owned.process)
         }
     }
 
@@ -124,6 +127,7 @@ class StraceProcessTreeTest {
         } finally {
             bgPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
             owned.process.destroyForcibly()
+            TestProcessLauncher.closeStreams(owned.process)
         }
     }
 
@@ -134,8 +138,9 @@ class StraceProcessTreeTest {
         val fakePgid = callerPgid + 10_000
         val signaledTargets = CopyOnWriteArrayList<Int>()
         val process =
-            ProcessBuilder("sh", "-c", "sleep 12 </dev/null >/dev/null 2>&1")
-                .start()
+            TestProcessLauncher.startDiscarded(
+                ProcessBuilder("sh", "-c", "sleep 12 </dev/null >/dev/null 2>&1"),
+            )
         val owned = OwnedStraceProcess(process, fakePgid)
         val mockProcess =
             object : NativeProcess by realProcess {
@@ -173,6 +178,7 @@ class StraceProcessTreeTest {
             Thread.interrupted()
             process.destroyForcibly()
             process.waitFor()
+            TestProcessLauncher.closeStreams(process)
         }
     }
 

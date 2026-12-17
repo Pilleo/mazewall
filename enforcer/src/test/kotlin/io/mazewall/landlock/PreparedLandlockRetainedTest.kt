@@ -1,6 +1,8 @@
 package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.execution.ConfinedHelperRuntimeDrainTest
+import io.mazewall.platform.lifecycle.TestProcessLauncher
+import io.mazewall.platform.lifecycle.UsesProcessDescriptors
 import io.mazewall.platform.process.JvmChildProcess
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,6 +18,7 @@ import kotlin.test.assertTrue
 
 @Execution(ExecutionMode.CONCURRENT)
 @ReadsSystemProperty
+@UsesProcessDescriptors
 class PreparedLandlockRetainedTest {
     @TempDir lateinit var directory: Path
 
@@ -44,9 +47,9 @@ class PreparedLandlockRetainedTest {
             PreparedLandlockRetainedProbe::class.java.name,
             directory.toString(),
             mode,
-        ).redirectErrorStream(true).redirectOutput(output.toFile())
+        )
         JvmChildProcess.stripInheritedJvmOptions(builder.environment())
-        val child = builder.start()
+        val child = TestProcessLauncher.startWithLog(builder, output)
         try {
             assertTrue(child.waitFor(45, TimeUnit.SECONDS), "Retained-owner probe must finish")
             val transcript = Files.readString(output)

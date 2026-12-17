@@ -388,9 +388,9 @@ class HotSpotCollectionAccountingTest {
 
     @Test
     fun `forged true report with proof-looking envelope and synthetic definitions is rejected`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
         val validSha = "c".repeat(64)
 
@@ -481,9 +481,9 @@ class HotSpotCollectionAccountingTest {
 
     @Test
     fun `forged report with string-valued raw is rejected as malformed raw`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
         val parsedDoc = Json.parseToJsonElement(encoded) as JsonObject
         val docMap = parsedDoc.toMutableMap()
@@ -499,9 +499,9 @@ class HotSpotCollectionAccountingTest {
 
     @Test
     fun `document local count or byte mismatch is rejected`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         assertFalse(snapshot.collectionLossComplete)
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
 
@@ -530,9 +530,9 @@ class HotSpotCollectionAccountingTest {
 
     @Test
     fun `legacy-false document with arithmetic overflow in terminal counts is rejected`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         assertFalse(snapshot.collectionLossComplete)
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
 
@@ -565,9 +565,9 @@ class HotSpotCollectionAccountingTest {
 
     @Test
     fun `legacy-false document with arithmetic overflow in occurrence counts is rejected`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         assertFalse(snapshot.collectionLossComplete)
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
 

@@ -17,6 +17,19 @@ internal object TestProcessLauncher {
             .redirectErrorStream(true)
             .start()
 
+    fun startDiscarded(builder: ProcessBuilder): Process =
+        builder
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+
+    fun closeStreams(process: Process) {
+        for (stream in listOf(process.inputStream, process.outputStream, process.errorStream)) {
+            runCatching { stream.close() }
+        }
+    }
+
     fun startInherited(builder: ProcessBuilder): Process = builder.inheritIO().start()
 
     fun readLog(log: Path): String = Files.newInputStream(log).use { input -> input.readNBytes(65_536).toString(Charsets.UTF_8) }
