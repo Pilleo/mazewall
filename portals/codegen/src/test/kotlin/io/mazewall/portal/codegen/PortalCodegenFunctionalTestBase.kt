@@ -379,6 +379,7 @@ open class PortalCodegenFunctionalTestBase {
             buildList {
                 add("--stacktrace")
                 add("--build-cache")
+                add("--configuration-cache")
                 add("--offline")
                 add("--max-workers=1")
                 addAll(arguments)

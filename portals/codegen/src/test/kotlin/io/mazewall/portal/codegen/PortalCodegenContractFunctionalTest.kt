@@ -20,6 +20,7 @@ import org.gradle.testkit.runner.UnexpectedBuildFailure
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
@@ -31,6 +32,7 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+@Tag("portal-testkit")
 class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
     @Test
@@ -76,7 +78,10 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
             .split(java.io.File.pathSeparatorChar)
             .map { Path.of(it).fileName.toString() }
             .filter { it.startsWith("kotlin-reflect-") && it.endsWith(".jar") }
-        assertEquals(listOf("kotlin-reflect-2.4.21.jar"), jars)
+        val expectedKotlinVersion = requireNotNull(System.getProperty("portal.codegen.kotlinVersion")) {
+            "Missing portal.codegen.kotlinVersion system property"
+        }
+        assertEquals(listOf("kotlin-reflect-$expectedKotlinVersion.jar"), jars)
     }
 
     @Test
@@ -121,7 +126,7 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
             applyKotlinPlugin = false,
         )
 
-        val result = runner("build", "plainJavaPortalExample").build()
+        val result = runner("classes", "plainJavaPortalExample").build()
 
         assertBuilt(result, ":compileKotlin")
         assertBuilt(result, ":compilePortalWorkerKotlin")
@@ -320,7 +325,7 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
             }
             """.trimIndent(),
         )
-        val valid = runner("portalCheck", "--configuration-cache").build()
+        val valid = runner("portalCheck").build()
         assertBuilt(valid, ":portalCheck")
     }
 

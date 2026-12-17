@@ -5,8 +5,11 @@ import org.junit.jupiter.api.Test
 
 class BuildPolicyTest {
     @Test
-    fun `ci environment keeps conservative worker, fork, and adaptive heap budgets`() {
-        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 12, totalMemGiB = 62))
+    fun `ci environment scales bounded worker, fork, and adaptive heap budgets`() {
+        assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 12, totalMemGiB = 62))
+        assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 12))
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 3, totalMemGiB = 12))
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 11))
         assertEquals("256m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 8))
         assertEquals("768m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 16))
         assertEquals("768m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 62))

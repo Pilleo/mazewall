@@ -105,36 +105,61 @@ val stageTestKitMavenRepo =
         manifestFile.set(layout.buildDirectory.file("testkit-m2-manifest.txt"))
     }
 
+val kotlinVersion = libs.versions.kotlin.get()
+
+fun runtimeProjectJar(projectPath: String): FileCollection =
+    configurations.runtimeClasspath
+        .get()
+        .incoming
+        .artifactView {
+            attributes.attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                objects.named(LibraryElements.JAR),
+            )
+            componentFilter { id ->
+                id is ProjectComponentIdentifier && id.projectPath == projectPath
+            }
+        }.files
+
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("portal-testkit")
+    }
+    include("**/*Test.class", "**/*Tests.class")
+    exclude("**/*\$*.class")
+    jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
+    systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
+}
+
+tasks.register<Test>("functionalTest") {
+    group = "verification"
+    description = "Runs Gradle TestKit end-to-end portal codegen functional tests."
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("portal-testkit")
+    }
     include("**/*Test.class", "**/*Tests.class")
     exclude("**/*\$*.class")
     val isCi =
         providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
             providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
-    maxParallelForks =
+    val cpus = Runtime.getRuntime().availableProcessors()
+    val totalMemGiB =
         io.mazewall.build.BuildPolicy
-            .adaptiveFreshJvmForks(
-                isCi,
-                Runtime.getRuntime().availableProcessors(),
-                io.mazewall.build.BuildPolicy
-                    .hostMemoryGiB(),
-            )
+            .hostMemoryGiB()
+    maxParallelForks =
+        if (cpus >= 4 && totalMemGiB >= 12L) {
+            3
+        } else {
+            io.mazewall.build.BuildPolicy
+                .adaptiveFreshJvmForks(isCi, cpus, totalMemGiB)
+        }
+    extensions.findByType<org.gradle.testing.jacoco.plugins.JacocoTaskExtension>()?.isEnabled = false
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
-
-    fun runtimeProjectJar(projectPath: String): FileCollection =
-        configurations.runtimeClasspath
-            .get()
-            .incoming
-            .artifactView {
-                attributes.attribute(
-                    LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-                    objects.named(LibraryElements.JAR),
-                )
-                componentFilter { id ->
-                    id is ProjectComponentIdentifier && id.projectPath == projectPath
-                }
-            }.files
     val fixtureArgs =
         objects.newInstance(io.mazewall.build.PortalCodegenFixtureArguments::class.java).apply {
             portalJar.from(runtimeProjectJar(":portals:runtime"))
@@ -144,4 +169,5 @@ tasks.test {
             offlineMavenRepo.set(stageTestKitMavenRepo.flatMap { it.outputRepoDir })
         }
     jvmArgumentProviders.add(fixtureArgs)
+    systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
 }

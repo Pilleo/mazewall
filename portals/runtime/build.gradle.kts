@@ -127,8 +127,21 @@ fun Test.configurePortalIntegrationSuite() {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     forkEvery = if (requiresFreshPortalQualification) 1 else 0
-    maxParallelForks = 1
+    maxParallelForks =
+        if (requiresFreshPortalQualification) {
+            1
+        } else {
+            io.mazewall.build.BuildPolicy.adaptiveFreshJvmForks(
+                isCi,
+                Runtime.getRuntime().availableProcessors(),
+                io.mazewall.build.BuildPolicy
+                    .hostMemoryGiB(),
+            )
+        }
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }
 

@@ -117,14 +117,14 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
                 if [ "$MAZEWALL_CONFINED_ALLOW_CACHE" = 1 ]; then
-                    set -- :enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED --build-cache --no-daemon --parallel --max-workers=2
+                    set -- :enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED --build-cache --configuration-cache --no-daemon --parallel --max-workers="$5"
                 else
-                    set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true --build-cache --no-daemon --parallel --max-workers=2
+                    set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true --build-cache --configuration-cache --no-daemon --parallel --max-workers="$5"
                 fi
                 if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
                 exec ./gradlew "$@"
-            '\'' sh "$1" "$2" "$3" "$4"
-    ' sh "$uid" "$gid" "$host_userns" "$receipt")
+            '\'' sh "$1" "$2" "$3" "$4" "$5"
+    ' sh "$uid" "$gid" "$host_userns" "$receipt" "$cpus")
 [[ "$id" =~ ^[0-9a-f]{64}$ ]] || exit 2
 printf '%s\n' "$id" > "$receipt/container-id.txt"
 finish() {

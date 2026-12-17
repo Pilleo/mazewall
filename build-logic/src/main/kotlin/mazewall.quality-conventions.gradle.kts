@@ -39,7 +39,7 @@ configure<DetektExtension> {
     }
     source.setFrom(files("src/main/kotlin"))
     failOnSeverity = FailOnSeverity.Error
-    parallel = true
+    parallel = false
 }
 
 val detektTestTaskNames =
@@ -59,6 +59,9 @@ if (!project.path.startsWith(":demos:")) {
         tasks.withType<Detekt>().matching { it.name in detektTestTaskNames }.configureEach {
             config.setFrom(files(testConfig))
             baseline.set(null as java.io.File?)
+            libraries.setFrom(files())
+            friendPaths.setFrom(files())
+            jdkHome.set(null as org.gradle.api.file.Directory?)
         }
     }
     val requiredDetektTasks =
@@ -76,7 +79,9 @@ if (!project.path.startsWith(":demos:")) {
 val javaToolchain = extensions.getByType<JavaPluginExtension>().toolchain
 val javaToolchains = extensions.getByType<JavaToolchainService>()
 tasks.withType<Detekt>().configureEach {
-    jdkHome.set(javaToolchains.launcherFor(javaToolchain).map { it.metadata.installationPath })
+    if (name !in detektTestTaskNames) {
+        jdkHome.set(javaToolchains.launcherFor(javaToolchain).map { it.metadata.installationPath })
+    }
     reports {
         checkstyle.required.set(true)
         html.required.set(false)

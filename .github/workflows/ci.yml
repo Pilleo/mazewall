@@ -84,11 +84,24 @@ jobs:
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+            - name: Restore Gradle Configuration Cache
+              id: gradle-cc
+              if: (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: .gradle/configuration-cache
+                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-core-quality-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Run Host Unit and Reproducibility Gates
               run: >-
                   ./gradlew :unitCheck :verifyGradleReproducibility
                   :portals:runtime:assemble :portals:codegen:assemble :portals:worker:assemble :profiler:assemble
                   --build-cache --configuration-cache --no-daemon --console=plain
+            - name: Save Gradle Configuration Cache
+              if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: .gradle/configuration-cache
+                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-core-quality-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Upload JUnit Results on Failure
               if: failure()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,6 +135,13 @@ jobs:
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+            - name: Restore Gradle Configuration Cache
+              id: gradle-cc
+              if: steps.changes.outputs.any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]'))
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: .gradle/configuration-cache
+                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Run Build Logic Checks
               if: steps.changes.outputs.build_logic == 'true'
               run: ./gradlew -p build-logic check --build-cache --no-daemon --console=plain
@@ -132,6 +152,7 @@ jobs:
               if: steps.changes.outputs.spring_demos == 'true'
               run: >-
                   ./gradlew -PincludeSpringIntegration=true
+                  :portals:codegen:functionalTest
                   :integrations:spring:mazewall-spring-boot:check
                   :integrations:spring:mazewall-spring-boot:assemble
                   :integrations:spring:mazewall-spring-boot-starter:check
@@ -139,7 +160,7 @@ jobs:
                   :demos:cli-demo:check :demos:cli-demo:assemble
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
-                  --build-cache --configuration-cache --no-daemon --continue --console=plain
+                  --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
               if: steps.changes.outputs.consumers == 'true'
               run: |
@@ -147,9 +168,18 @@ jobs:
                       :platform:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
-                      --build-cache --configuration-cache --no-daemon --console=plain
-                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --no-daemon --console=plain
+                      --build-cache --configuration-cache --console=plain
+                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
                   rm -rf tests/consumers/locks/0.1.0-ci
+            - name: Stop Gradle Daemon Before Cache Save
+              if: always() && steps.changes.outputs.any == 'true'
+              run: ./gradlew --stop
+            - name: Save Gradle Configuration Cache
+              if: success() && steps.changes.outputs.any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: .gradle/configuration-cache
+                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Upload JUnit Results on Failure
               if: failure() && steps.changes.outputs.any == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
