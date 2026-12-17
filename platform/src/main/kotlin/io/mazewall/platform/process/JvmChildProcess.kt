@@ -160,11 +160,7 @@ internal object JvmChildProcess {
             val line = StringBuilder()
             var oversized = false
             while (true) {
-                val next = reader.read()
-                if (skipLineFeed) {
-                    skipLineFeed = false
-                    if (next == '\n'.code) continue
-                }
+                val next = readCharSkippingPendingLf(reader)
                 when (next) {
                     -1 -> return line.takeIf { !oversized && it.isNotEmpty() }?.toString()
                     '\r'.code, '\n'.code -> {
@@ -173,17 +169,30 @@ internal object JvmChildProcess {
                         line.setLength(0)
                         oversized = false
                     }
-                    else -> {
-                        if (oversized) continue
-                        if (line.length < maxLineChars) {
-                            line.append(next.toChar())
-                        } else {
-                            oversized = true
-                            onOversizedLine()
-                        }
+                    else -> if (!oversized && !appendWithinBound(line, next.toChar())) {
+                        oversized = true
+                        onOversizedLine()
                     }
                 }
             }
+        }
+
+        private fun readCharSkippingPendingLf(reader: BufferedReader): Int {
+            val ch = reader.read()
+            if (skipLineFeed) {
+                skipLineFeed = false
+                if (ch == '\n'.code) return reader.read()
+            }
+            return ch
+        }
+
+        private fun appendWithinBound(
+            line: StringBuilder,
+            ch: Char,
+        ): Boolean {
+            if (line.length >= maxLineChars) return false
+            line.append(ch)
+            return true
         }
     }
 

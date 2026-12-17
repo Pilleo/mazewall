@@ -167,11 +167,11 @@ internal object LayoutValidator {
         expectedAlignment: Long,
         block: LayoutValidationScope.() -> Unit,
     ) {
-        if (layout.byteSize() != expectedSize) {
-            throw IllegalStateException("FFM StructLayout size mismatch for layout: expected size $expectedSize but got ${layout.byteSize()}")
+        check(layout.byteSize() == expectedSize) {
+            "FFM StructLayout size mismatch for layout: expected size $expectedSize but got ${layout.byteSize()}"
         }
-        if (layout.byteAlignment() != expectedAlignment) {
-            throw IllegalStateException("FFM StructLayout alignment mismatch for layout: expected alignment $expectedAlignment but got ${layout.byteAlignment()}")
+        check(layout.byteAlignment() == expectedAlignment) {
+            "FFM StructLayout alignment mismatch for layout: expected alignment $expectedAlignment but got ${layout.byteAlignment()}"
         }
         LayoutValidationScope(layout).block()
     }
@@ -188,8 +188,8 @@ internal object LayoutValidator {
             } catch (expectedFieldLookupFailure: Exception) {
                 throw IllegalStateException("Field '$fieldName' not found in layout", expectedFieldLookupFailure)
             }
-            if (actualOffset != expectedOffset) {
-                throw IllegalStateException("FFM StructLayout offset mismatch for field '$fieldName': expected offset $expectedOffset but got $actualOffset")
+            check(actualOffset == expectedOffset) {
+                "FFM StructLayout offset mismatch for field '$fieldName': expected offset $expectedOffset but got $actualOffset"
             }
         }
     }

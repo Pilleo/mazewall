@@ -157,225 +157,95 @@ class LiveManagedLayoutTest {
 
     @Test
     fun `v1 codec preserves explicit native role order`() {
-        val expectedRoles = listOf(
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libzip",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libsimdsort",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libzip",
-                "libsimdsort",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libinstrument",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libzip",
-                "libinstrument",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libsimdsort",
-                "libinstrument",
-            ),
-            listOf(
-                "agent",
-                "java",
-                "libjvm",
-                "libjava",
-                "libnio",
-                "libc",
-                "loader",
-                "libstdc++",
-                "libgcc_s",
-                "libm",
-                "libdl",
-                "libpthread",
-                "librt",
-                "libnet",
-                "libjli",
-                "libjimage",
-                "libmanagement",
-                "libmanagement_ext",
-                "libzip",
-                "libsimdsort",
-                "libinstrument",
-            ),
-        )
         val method = LiveStackBootstrap::class.java
             .getDeclaredMethod(
-            "nativeProjectionV1",
-            Map::class.java,
-            LiveStackBootstrap.Profile::class.java,
-            Int::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType,
-        ).apply {
-            isAccessible =
-            true
+                "nativeProjectionV1",
+                Map::class.java,
+                LiveStackBootstrap.Profile::class.java,
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).apply {
+                isAccessible = true
+            }
+        val expectedRoles = v1CodecExpectedRoleMatrix()
+        val invokeV1: (
+            Map<String, LiveStackBootstrap.ArtifactIdentity>,
+            LiveStackBootstrap.Profile?,
+            Int,
+            Boolean,
+            Boolean,
+        ) -> Any? = { map, profile, mask, zipPresent, simdPresent ->
+            method.invoke(null, map, profile, mask, zipPresent, simdPresent)
         }
         for (profile in LiveStackBootstrap.Profile.entries) {
             for (branch in 0..3) {
+                val selected = expectedRoles[profile.ordinal * 4 + branch]
                 for (mask in 1..3) {
-            val selected = expectedRoles[profile.ordinal * 4 + branch]
-            val map = selected.associateWith { LiveStackBootstrap.ArtifactIdentity(it, "/native/$it", "hash", "ab", "source") }
-            val actual = method.invoke(null, map, profile, mask, branch and 1 != 0, branch and 2 != 0) as Array<*>
-            val head = listOf(
-                "mazewall-t4/1",
-                if (profile ==
-                LiveStackBootstrap.Profile.CLOSED_V1
-                ) {
-                    "closed"
-                } else {
-                    "retransform"
-                },
-                    if (branch and 1 !=
-                    0
-                    ) {
-                        "zip-present"
-                    } else {
-                        "zip-absent"
-                    },
-                        if (branch and 2 != 0) "simd-present" else "simd-absent",
-                mask.toString(),
-            )
-            assertEquals(head + selected.flatMap { listOf(it, "/native/$it", "ab") }, actual.toList())
-            if (profile == LiveStackBootstrap.Profile.CLOSED_V1 && branch == 0 && mask == 1) {
-                for ((candidate, selectedProfile, selectedMask) in listOf(Triple(map - "agent", profile, 1), Triple(map, profile, 0), Triple(map, null, 1))) {
-                    val failure = assertThrows(InvocationTargetException::class.java) { method.invoke(null, candidate, selectedProfile, selectedMask, false, false) }
-                    assertEquals(UnsupportedOperationException::class.java, failure.cause?.javaClass)
+                    assertV1ProjectionCase(invokeV1, selected, profile, branch, mask)
                 }
             }
         }
+    }
+
+    private fun v1CodecExpectedRoleMatrix(): List<List<String>> {
+        val base = listOf(
+            "agent",
+            "java",
+            "libjvm",
+            "libjava",
+            "libnio",
+            "libc",
+            "loader",
+            "libstdc++",
+            "libgcc_s",
+            "libm",
+            "libdl",
+            "libpthread",
+            "librt",
+            "libnet",
+            "libjli",
+            "libjimage",
+            "libmanagement",
+            "libmanagement_ext",
+        )
+        return (0..7).map { index ->
+            val optional = buildList {
+                if ((index and 1) != 0) add("libzip")
+                if ((index and 2) != 0) add("libsimdsort")
+                if (index >= 4) add("libinstrument")
+            }
+            base + optional
+        }
+    }
+
+    private fun assertV1ProjectionCase(
+        invokeV1: (
+            Map<String, LiveStackBootstrap.ArtifactIdentity>,
+            LiveStackBootstrap.Profile?,
+            Int,
+            Boolean,
+            Boolean,
+        ) -> Any?,
+        selected: List<String>,
+        profile: LiveStackBootstrap.Profile,
+        branch: Int,
+        mask: Int,
+    ) {
+        val map = selected.associateWith { LiveStackBootstrap.ArtifactIdentity(it, "/native/$it", "hash", "ab", "source") }
+        val actual = invokeV1(map, profile, mask, branch and 1 != 0, branch and 2 != 0) as Array<*>
+        val head = listOf(
+            "mazewall-t4/1",
+            if (profile == LiveStackBootstrap.Profile.CLOSED_V1) "closed" else "retransform",
+            if (branch and 1 != 0) "zip-present" else "zip-absent",
+            if (branch and 2 != 0) "simd-present" else "simd-absent",
+            mask.toString(),
+        )
+        assertEquals(head + selected.flatMap { listOf(it, "/native/$it", "ab") }, actual.toList())
+        if (profile == LiveStackBootstrap.Profile.CLOSED_V1 && branch == 0 && mask == 1) {
+            for ((candidate, selectedProfile, selectedMask) in listOf(Triple(map - "agent", profile, 1), Triple(map, profile, 0), Triple(map, null, 1))) {
+                val failure = assertThrows(InvocationTargetException::class.java) { invokeV1(candidate, selectedProfile, selectedMask, false, false) }
+                assertEquals(UnsupportedOperationException::class.java, failure.cause?.javaClass)
             }
         }
     }

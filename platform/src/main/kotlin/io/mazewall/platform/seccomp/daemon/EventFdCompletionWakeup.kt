@@ -55,12 +55,23 @@ internal class EventFdCompletionWakeup private constructor(
     private val writeBuffer: ManagedSegment,
     private val readBuffer: ManagedSegment,
 ) : SessionCompletionWakeup {
-    private enum class Phase { OPEN, CLOSING, IN_FLIGHT, COMPLETE, UNKNOWN }
+    private sealed interface State {
+        data object Open : State
+
+        data object Closing : State
+
+        data object InFlight : State
+
+        data object Complete : State
+
+        data class Unknown(
+            val failure: Throwable,
+        ) : State
+    }
 
     private val gate = Any()
-    private var phase = Phase.OPEN
+    private var state: State = State.Open
     private var users = 0
-    private var failure: Throwable? = null
 
     init {
         writeBuffer.writeLong(0L, 1L)
@@ -106,10 +117,10 @@ internal class EventFdCompletionWakeup private constructor(
 
     private fun enter(): Boolean =
         synchronized(gate) {
-        if (phase != Phase.OPEN) return false
-        users = Math.addExact(users, 1)
-        true
-    }
+            if (state !is State.Open) return false
+            users = Math.addExact(users, 1)
+            true
+        }
 
     private fun leave() {
         synchronized(gate) {
@@ -129,16 +140,16 @@ internal class EventFdCompletionWakeup private constructor(
     @Suppress("TooGenericExceptionCaught") // retain the exact dispatched close or arena failure before publication
     override fun retire(): SessionRetirement {
         val prior = synchronized(gate) {
-            when (phase) {
-                Phase.COMPLETE -> SessionRetirement.Complete
-                Phase.UNKNOWN -> SessionRetirement.Unknown(checkNotNull(failure))
-                Phase.IN_FLIGHT -> SessionRetirement.Pending
-                Phase.OPEN, Phase.CLOSING -> {
-                    phase = Phase.CLOSING
+            when (val current = state) {
+                State.Complete -> SessionRetirement.Complete
+                is State.Unknown -> SessionRetirement.Unknown(current.failure)
+                State.InFlight -> SessionRetirement.Pending
+                State.Open, State.Closing -> {
+                    state = State.Closing
                     if (users != 0) {
                         SessionRetirement.Pending
                     } else {
-                        phase = Phase.IN_FLIGHT
+                        state = State.InFlight
                         null
                     }
                 }
@@ -148,13 +159,10 @@ internal class EventFdCompletionWakeup private constructor(
         return try {
             closeDescriptor(engine, fd)
             arena.close()
-            synchronized(gate) { phase = Phase.COMPLETE }
+            synchronized(gate) { state = State.Complete }
             SessionRetirement.Complete
         } catch (problem: Throwable) {
-            synchronized(gate) {
-                failure = problem
-                phase = Phase.UNKNOWN
-            }
+            synchronized(gate) { state = State.Unknown(problem) }
             SessionRetirement.Unknown(problem)
         }
     }

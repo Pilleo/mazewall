@@ -559,6 +559,8 @@ internal fun MemorySegment.writeLongBigEndianUnaligned(
     this.set(JAVA_LONG_BE_UNALIGNED, offset, value)
 }
 
+private const val STRERROR_MAX_BYTES = 1024L
+
 internal fun getSystemStrerror(errno: Int): String? {
     val linker = java.lang.foreign.Linker
         .nativeLinker()
@@ -572,5 +574,5 @@ internal fun getSystemStrerror(errno: Int): String? {
         ),
     )
     val segment = strerror.invoke(errno) as java.lang.foreign.MemorySegment
-    return segment.reinterpret(1024).getString(0)
+    return segment.reinterpret(STRERROR_MAX_BYTES).getString(0)
 }

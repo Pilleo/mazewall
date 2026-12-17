@@ -39,6 +39,8 @@ internal object SupervisorSocketUtils {
     public const val MSG_CONTROL_BUF_SIZE: Long = 24L
     public const val SOL_SOCKET: Int = 1
     public const val SCM_RIGHTS: Int = 1
+    private const val SUN_PATH_MAX_BYTES = 108
+    private const val MSG_DONTWAIT = 0x40
 
     public fun setupSockAddrUn(
         arena: io.mazewall.ffi.memory.NativeArena,
@@ -49,8 +51,8 @@ internal object SupervisorSocketUtils {
         sockaddrUn.setSunFamily(AF_UNIX.toShort())
         val pathBytes = socketPath.toByteArray(StandardCharsets.UTF_8)
         // Strict bounds check to prevent native buffer overflow / OutOfBoundsException on long paths
-        require(pathBytes.size < 108) {
-            "Socket path too long: $socketPath (length: ${pathBytes.size}, max: 107)"
+        require(pathBytes.size < SUN_PATH_MAX_BYTES) {
+            "Socket path too long: $socketPath (length: ${pathBytes.size}, max: ${SUN_PATH_MAX_BYTES - 1})"
         }
         val pathSeg = sockaddrUn.getSunPath()
         MemorySegment.copy(pathBytes, 0, pathSeg, ValueLayout.JAVA_BYTE, 0L, pathBytes.size)
@@ -85,48 +87,48 @@ internal object SupervisorSocketUtils {
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
         io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
             val sockaddrUn = setupSockAddrUn(arena, socketPath)
-
             var lastErrno = 0
-            for (retry in 0 until maxRetries) {
-                val fdRes = native.networking.socket(AF_UNIX, SOCK_STREAM or NativeConstants.SOCK_CLOEXEC, 0)
-                when (fdRes) {
-                    is LinuxNative.SyscallResult.Success -> Unit
-                    is LinuxNative.SyscallResult.Error -> {
-                        lastErrno = fdRes.errno
-                        try {
-                            Thread.sleep(delayMs)
-                        } catch (e: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw IllegalStateException("Interrupted while waiting to retry socket creation for $socketPath", e)
-                        }
-                        continue
-                    }
-                }
-                val fd = fdRes.getFdOrThrow("socket", FileDescriptorRole.UnixSocket)
-                var transferred = false
-                try {
-                    val connRes = native.networking.connect(fd, ConfinedSegment(sockaddrUn.segment), SOCKADDR_UN_SIZE)
-                    if (connRes is LinuxNative.SyscallResult.Success) {
-                        transferred = true
-                        return fd
-                    }
-                    lastErrno = (connRes as LinuxNative.SyscallResult.Error).errno
-                } finally {
-                    if (!transferred) {
-                        native.fileSystem.close(fd)
-                    }
-                }
-
-                try {
-                    Thread.sleep(delayMs)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IllegalStateException("Interrupted while waiting to retry socket connection for $socketPath", e)
-                }
+            repeat(maxRetries) {
+                val (connected, errno) = tryConnectOnce(native, sockaddrUn)
+                if (connected != null) return connected
+                lastErrno = errno
+                sleepBeforeRetry(delayMs, socketPath)
             }
-            throw IllegalStateException(
+            error(
                 "Failed to connect to socket at $socketPath after $maxRetries retries. Last errno=$lastErrno",
             )
+        }
+    }
+
+    private fun tryConnectOnce(
+        native: NativeEngine,
+        sockaddrUn: SockaddrUnSegment,
+    ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?, Int> {
+        val fdRes = native.networking.socket(AF_UNIX, SOCK_STREAM or NativeConstants.SOCK_CLOEXEC, 0)
+        if (fdRes is LinuxNative.SyscallResult.Error) return null to fdRes.errno
+        val fd = fdRes.getFdOrThrow("socket", FileDescriptorRole.UnixSocket)
+        var transferred = false
+        try {
+            val connRes = native.networking.connect(fd, ConfinedSegment(sockaddrUn.segment), SOCKADDR_UN_SIZE)
+            if (connRes is LinuxNative.SyscallResult.Success) {
+                transferred = true
+                return fd to 0
+            }
+            return null to (connRes as LinuxNative.SyscallResult.Error).errno
+        } finally {
+            if (!transferred) native.fileSystem.close(fd)
+        }
+    }
+
+    private fun sleepBeforeRetry(
+        delayMs: Long,
+        socketPath: String,
+    ) {
+        try {
+            Thread.sleep(delayMs)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Interrupted while waiting to retry socket connection for $socketPath", e)
         }
     }
 
@@ -169,42 +171,66 @@ internal object SupervisorSocketUtils {
     ): Boolean {
         io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
             val arena = nativeArena.arena
-            val dummyByte = arena.allocate(ValueLayout.JAVA_BYTE)
-            dummyByte.set(ValueLayout.JAVA_BYTE, 0L, 0.toByte())
-
             val controlBuf = arena.allocate(MSG_CONTROL_BUF_SIZE)
-            controlBuf.fill(0)
-            val cmsg = CmsghdrSegment(controlBuf)
-            cmsg.setCmsgLen(CMSG_RIGHTS_LEN)
-            cmsg.setCmsgLevel(SOL_SOCKET)
-            cmsg.setCmsgType(SCM_RIGHTS)
-
-            val iov = IovecSegment(arena.allocate(Layouts.IOVEC))
-            iov.setIovBase(dummyByte)
-            iov.setIovLen(1L)
-
-            val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
-            msg.setMsgIov(iov.segment)
-            msg.setMsgIovlen(1L)
-            msg.setMsgControl(controlBuf)
-            msg.setMsgControllen(CMSG_RIGHTS_LEN)
+            val cmsg = prepareRightsCmsg(controlBuf)
+            val msg = prepareSingleByteMsg(arena, controlBuf, CMSG_RIGHTS_LEN)
             val message = ConfinedSegment(msg.segment)
-            val flags = if (beforeAttempt == null) 0 else 0x40 // MSG_DONTWAIT after readiness polling.
+            val flags = if (beforeAttempt == null) 0 else MSG_DONTWAIT
+            return sendRightsLoop(beforeAttempt, cmsg, message, flags, send)
+        }
+    }
 
-            while (true) {
-                beforeAttempt?.invoke()
-                when (val result = send(cmsg, message, flags)) {
-                    null -> return false
-                    is LinuxNative.SyscallResult.Success -> return result.value == 1L
-                    is LinuxNative.SyscallResult.Error -> {
-                        if (result.errno == NativeConstants.EINTR) continue
-                        if (beforeAttempt != null && result.errno == NativeConstants.EAGAIN) continue
-                        return false
-                    }
-                }
+    private fun prepareRightsCmsg(controlBuf: MemorySegment): CmsghdrSegment {
+        controlBuf.fill(0)
+        return CmsghdrSegment(controlBuf).apply {
+            setCmsgLen(CMSG_RIGHTS_LEN)
+            setCmsgLevel(SOL_SOCKET)
+            setCmsgType(SCM_RIGHTS)
+        }
+    }
+
+    private fun prepareSingleByteMsg(
+        arena: java.lang.foreign.Arena,
+        controlBuf: MemorySegment,
+        controlLen: Long,
+    ): MsghdrSegment {
+        val dummyByte = arena.allocate(ValueLayout.JAVA_BYTE).apply {
+            set(ValueLayout.JAVA_BYTE, 0L, 0.toByte())
+        }
+        val iov = IovecSegment(arena.allocate(Layouts.IOVEC)).apply {
+            setIovBase(dummyByte)
+            setIovLen(1L)
+        }
+        return MsghdrSegment(arena.allocate(Layouts.MSGHDR)).apply {
+            setMsgIov(iov.segment)
+            setMsgIovlen(1L)
+            setMsgControl(controlBuf)
+            setMsgControllen(controlLen)
+        }
+    }
+
+    private fun sendRightsLoop(
+        beforeAttempt: (() -> Unit)?,
+        cmsg: CmsghdrSegment,
+        message: ManagedSegment,
+        flags: Int,
+        send: (CmsghdrSegment, ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>?,
+    ): Boolean {
+        val nonBlocking = beforeAttempt != null
+        while (true) {
+            beforeAttempt?.invoke()
+            when (val result = send(cmsg, message, flags)) {
+                null -> return false
+                is LinuxNative.SyscallResult.Success -> return result.value == 1L
+                is LinuxNative.SyscallResult.Error -> if (!isRetryableSocketErrno(result.errno, nonBlocking)) return false
             }
         }
     }
+
+    private fun isRetryableSocketErrno(
+        errno: Int,
+        nonBlocking: Boolean,
+    ): Boolean = errno == NativeConstants.EINTR || (nonBlocking && errno == NativeConstants.EAGAIN)
 
     public fun recvDescriptor(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>? =
         recvDescriptor(socketFd, FileDescriptorRole.SeccompNotif)
@@ -224,41 +250,38 @@ internal object SupervisorSocketUtils {
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned>? {
         io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
             val arena = nativeArena.arena
-            val dummyByte = arena.allocate(ValueLayout.JAVA_BYTE)
             val controlBuf = arena.allocate(MSG_CONTROL_BUF_SIZE)
+            val msg = prepareSingleByteMsg(arena, controlBuf, MSG_CONTROL_BUF_SIZE)
+            val flags = NativeConstants.MSG_CMSG_CLOEXEC or if (beforeAttempt == null) 0 else MSG_DONTWAIT
+            return recvRightsLoop(socketFd, role, native, controlBuf, msg, flags, beforeAttempt)
+        }
+    }
+
+    private fun <R : FileDescriptorRole> recvRightsLoop(
+        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+        role: R,
+        native: NativeEngine,
+        controlBuf: MemorySegment,
+        msg: MsghdrSegment,
+        flags: Int,
+        beforeAttempt: (() -> Unit)?,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned>? {
+        val nonBlocking = beforeAttempt != null
+        while (true) {
+            beforeAttempt?.invoke()
+            // recvmsg mutates these in/out fields; restore capacity for EINTR retries.
             controlBuf.fill(0)
-
-            val iov = IovecSegment(arena.allocate(Layouts.IOVEC))
-            iov.setIovBase(dummyByte)
-            iov.setIovLen(1L)
-
-            val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
-            msg.setMsgIov(iov.segment)
-            msg.setMsgIovlen(1L)
-            msg.setMsgControl(controlBuf)
             msg.setMsgControllen(MSG_CONTROL_BUF_SIZE)
-
-            while (true) {
-                beforeAttempt?.invoke()
-                // recvmsg mutates these in/out fields; restore capacity for EINTR retries.
-                controlBuf.fill(0)
-                msg.setMsgControllen(MSG_CONTROL_BUF_SIZE)
-                msg.setMsgFlags(0)
-                val res = native.networking.recvmsg(socketFd, ConfinedSegment(msg.segment), NativeConstants.MSG_CMSG_CLOEXEC or if (beforeAttempt == null) 0 else 0x40)
-                if (res is LinuxNative.SyscallResult.Success) {
-                    return validateReceivedDescriptor(
-                        bytesReceived = res.value,
-                        message = msg,
-                        control = controlBuf,
-                        role = role,
-                        fileSystem = native.fileSystem,
-                    )
-                } else {
-                    val errno = (res as LinuxNative.SyscallResult.Error).errno
-                    if (errno == io.mazewall.ffi.NativeConstants.EINTR) continue // EINTR
-                    if (beforeAttempt != null && errno == NativeConstants.EAGAIN) continue
-                    return null
-                }
+            msg.setMsgFlags(0)
+            when (val res = native.networking.recvmsg(socketFd, ConfinedSegment(msg.segment), flags)) {
+                is LinuxNative.SyscallResult.Success -> return validateReceivedDescriptor(
+                    bytesReceived = res.value,
+                    message = msg,
+                    control = controlBuf,
+                    role = role,
+                    fileSystem = native.fileSystem,
+                )
+                is LinuxNative.SyscallResult.Error -> if (!isRetryableSocketErrno(res.errno, nonBlocking)) return null
             }
         }
     }

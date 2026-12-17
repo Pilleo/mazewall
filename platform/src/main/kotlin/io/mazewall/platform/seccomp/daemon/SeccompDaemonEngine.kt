@@ -145,7 +145,6 @@ internal class SeccompDaemonEngine(
 
     public companion object {
         private const val POLL_TIMEOUT_MS = 1000
-        private const val POLLFD_STRUCT_SIZE = 8L
         private const val ACK_BUF_SIZE = 1L
         private const val CONNECTION_WORKER_DRAIN_TIMEOUT_MS = 5_000L
         private const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
@@ -411,39 +410,40 @@ internal class SeccompDaemonEngine(
     @Suppress("TooGenericExceptionCaught") // Cleanup publishes retained ownership before rethrowing the exact fatal cause.
     private fun cleanupConnection(connection: SeccompConnection) {
         synchronized(connection) {
-        incompleteConnections.addIfAbsent(connection)
-        var published = false
-        var publishedOutcome: SeccompCleanupOutcome? = null
+            incompleteConnections.addIfAbsent(connection)
+            var published = false
+            var publishedOutcome: SeccompCleanupOutcome? = null
 
-        fun publish(outcome: SeccompCleanupOutcome) {
-            published = true
-            publishedOutcome = outcome
-            recordCleanup(outcome)
-            hooks.afterConnectionClosed?.invoke(connection.socketFd, outcome)
-        }
-        try {
-            SeccompCleanupInterpreter.close(connection, ::publish)
-        } catch (fatal: Error) {
-            if (!published && hooks.afterConnectionClosed != null) {
-                try {
-                    publish(SeccompCleanupOutcome.Incomplete(listOf(IllegalStateException("Fatal connection cleanup", fatal)), connection.retryableOwnership()))
-                } catch (publicationFailure: Throwable) {
-                    if (publicationFailure !== fatal) fatal.addSuppressed(publicationFailure)
-                }
+            val publish: (SeccompCleanupOutcome) -> Unit = { outcome ->
+                published = true
+                publishedOutcome = outcome
+                recordCleanup(outcome)
+                hooks.afterConnectionClosed?.invoke(connection.socketFd, outcome)
             }
-            throw fatal
-        } finally {
-            handshakeDeadlines.remove(connection)
-            val remaining = connection.retryableOwnership()
-            val releasable = canReleaseConnection(connection, publishedOutcome)
-            if (remaining.isEmpty() && releasable) {
-                incompleteConnections.remove(connection)
-                synchronized(admissionGate) { admissions.removeAll { it.socket === connection.socketFd } }
+            try {
+                SeccompCleanupInterpreter.close(connection, publish)
+            } catch (fatal: Error) {
+                publishFatalCleanup(hooks.afterConnectionClosed, connection, fatal, published, publish)
+                throw fatal
+            } finally {
+                reconcileConnectionTables(connection, publishedOutcome)
             }
-            if (connection.socketFd !in remaining) clientSockets.remove(connection.socketFd)
-            connection.listenerFd?.takeIf { it !in remaining }?.let { activeListeners.remove(it) }
         }
+    }
+
+    private fun reconcileConnectionTables(
+        connection: SeccompConnection,
+        publishedOutcome: SeccompCleanupOutcome?,
+    ) {
+        handshakeDeadlines.remove(connection)
+        val remaining = connection.retryableOwnership()
+        val releasable = canReleaseConnection(connection, publishedOutcome)
+        if (remaining.isEmpty() && releasable) {
+            incompleteConnections.remove(connection)
+            synchronized(admissionGate) { admissions.removeAll { it.socket === connection.socketFd } }
         }
+        if (connection.socketFd !in remaining) clientSockets.remove(connection.socketFd)
+        connection.listenerFd?.takeIf { it !in remaining }?.let { activeListeners.remove(it) }
     }
 
     private fun canReleaseConnection(
@@ -699,7 +699,15 @@ internal class SeccompDaemonEngine(
                 record.session = sessionHandler
             }
             try {
-                runSessionLoop(sessionHandler, socketFd, listenerFd)
+                SeccompSessionReactor.run(
+                    sessionHandler = sessionHandler,
+                    socketFd = socketFd,
+                    listenerFd = listenerFd,
+                    raw = raw,
+                    isGlobalShutdown = ::isGlobalShutdown,
+                    failPoll = failPoll,
+                    triggerGlobalShutdown = ::triggerGlobalShutdown,
+                )
             } finally {
                 sessionHandler.closeWithResult { outcome -> publishSessionOutcome(record, connection, sessionHandler, outcome) }
             }
@@ -729,62 +737,21 @@ internal class SeccompDaemonEngine(
         recordCleanup(outcome)
         if (stop) triggerGlobalShutdown("eventfd retirement unknown")
     }
+}
 
-    private fun runSessionLoop(
-        sessionHandler: SeccompSessionHandler,
-        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-    ) {
-                NativeArena.ofConfined().use { sessionArena ->
-                    val pollFds = sessionArena.allocate(Layouts.POLLFD, 3)
-                    val pfd1 = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
-                    pfd1.setFd(listenerFd.value)
-                    pfd1.setEvents(NativeConstants.POLLIN)
-
-                    val pfd2 = PollFdSegment.of(pollFds.asSlice(POLLFD_STRUCT_SIZE, Layouts.POLLFD_SIZE))
-                    pfd2.setFd(socketFd.value)
-                    pfd2.setEvents(NativeConstants.POLLIN)
-
-                    val pfd3 = PollFdSegment.of(pollFds.asSlice(POLLFD_STRUCT_SIZE * 2, Layouts.POLLFD_SIZE))
-                    pfd3.setFd(sessionHandler.completionWakeupPollFd)
-                    pfd3.setEvents(NativeConstants.POLLIN)
-
-                    while (!isGlobalShutdown()) {
-                        // Expiration and helper completions are reactor events even on idle/EINTR polls.
-                        pfd1.setRevents(0)
-                        pfd2.setRevents(0)
-                        pfd3.setRevents(0)
-                        val pollRes = raw.poll(pollFds, 3L, sessionHandler.pollTimeoutMillis())
-                        val count = pollRes.recover { errno, _ ->
-                            if (errno != NativeConstants.EINTR) failPoll("session", errno)
-                            0L
-                        }
-                        if (count <= 0) {
-                            pfd1.setRevents(0)
-                            pfd2.setRevents(0)
-                            pfd3.setRevents(0)
-                        }
-
-                        var shouldBreak = false
-                        NativeArena.ofConfined().use { iterationArena ->
-                            val action = with(iterationArena) {
-                                sessionHandler.handleActiveListener(pollFds)
-                            }
-                            when (action) {
-                                is LoopAction.Shutdown -> {
-                                    triggerGlobalShutdown("session reactor shutdown action")
-                                    shouldBreak = true
-                                }
-                                is LoopAction.Break -> {
-                                    shouldBreak = true
-                                }
-                                is LoopAction.Continue -> {}
-                            }
-                        }
-                        if (shouldBreak) break
-                        if (isGlobalShutdown()) break
-                    }
-                }
+@Suppress("TooGenericExceptionCaught")
+private fun publishFatalCleanup(
+    afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)?,
+    connection: SeccompConnection,
+    fatal: Error,
+    published: Boolean,
+    publish: (SeccompCleanupOutcome) -> Unit,
+) {
+    if (published || afterConnectionClosed == null) return
+    try {
+        publish(SeccompCleanupOutcome.Incomplete(listOf(IllegalStateException("Fatal connection cleanup", fatal)), connection.retryableOwnership()))
+    } catch (publicationFailure: Throwable) {
+        if (publicationFailure !== fatal) fatal.addSuppressed(publicationFailure)
     }
 }
 

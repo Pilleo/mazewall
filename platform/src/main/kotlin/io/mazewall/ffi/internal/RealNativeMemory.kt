@@ -1,0 +1,237 @@
+package io.mazewall.ffi.internal
+
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.SockFilterSegment
+import io.mazewall.ffi.memory.native
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMemory
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.ebadfUnlessLive
+import io.mazewall.platform.lifecycle.CloneFlags
+import io.mazewall.platform.lifecycle.MemoryAddress
+import io.mazewall.platform.lifecycle.MmapFlags
+import io.mazewall.platform.lifecycle.MmapProt
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.lifecycle.Uid
+import io.mazewall.platform.seccomp.BpfInstruction
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+import java.lang.invoke.MethodHandles
+
+internal object MemorySyscallInvoker {
+    fun processVmReadv(
+        handle: MethodHandle,
+        pid: Int,
+        localIov: MemorySegment,
+        liovcnt: Long,
+        remoteIov: MemorySegment,
+        riovcnt: Long,
+        flags: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
+
+    fun processVmWritev(
+        handle: MethodHandle,
+        pid: Int,
+        localIov: MemorySegment,
+        liovcnt: Long,
+        remoteIov: MemorySegment,
+        riovcnt: Long,
+        flags: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
+
+    fun read(
+        handle: MethodHandle,
+        fd: Int,
+        buf: MemorySegment,
+        count: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, buf, count) as Long }
+
+    fun write(
+        handle: MethodHandle,
+        fd: Int,
+        buf: MemorySegment,
+        count: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, buf, count) as Long }
+}
+
+internal object RealNativeMemory : NativeMemory {
+    private val PROCESS_VM_READV: MethodHandle =
+        RealNativeHelper.downcall(
+            "process_vm_readv",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val PROCESS_VM_WRITEV: MethodHandle =
+        RealNativeHelper.downcall(
+            "process_vm_writev",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val READ: MethodHandle =
+        RealNativeHelper.downcall(
+            "read",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val WRITE: MethodHandle =
+        RealNativeHelper.downcall(
+            "write",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+
+    override fun processVmReadv(
+        pid: Pid,
+        localIov: ManagedSegment,
+        liovcnt: Long,
+        remoteIov: ManagedSegment,
+        riovcnt: Long,
+        flags: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.elements(localIov, liovcnt, Layouts.IOVEC.byteSize())
+        NativeTransfer.elements(remoteIov, riovcnt, Layouts.IOVEC.byteSize())
+        return MemorySyscallInvoker.processVmReadv(
+            PROCESS_VM_READV,
+            pid.value,
+            localIov.native,
+            liovcnt,
+            remoteIov.native,
+            riovcnt,
+            flags,
+        )
+    }
+
+    override fun processVmWritev(
+        pid: Pid,
+        localIov: ManagedSegment,
+        liovcnt: Long,
+        remoteIov: ManagedSegment,
+        riovcnt: Long,
+        flags: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.elements(localIov, liovcnt, Layouts.IOVEC.byteSize())
+        NativeTransfer.elements(remoteIov, riovcnt, Layouts.IOVEC.byteSize())
+        return MemorySyscallInvoker.processVmWritev(
+            PROCESS_VM_WRITEV,
+            pid.value,
+            localIov.native,
+            liovcnt,
+            remoteIov.native,
+            riovcnt,
+            flags,
+        )
+    }
+
+    override fun read(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        count: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.bytes(buf, count, writable = true)
+        fd.ebadfUnlessLive()?.let { return it }
+        return MemorySyscallInvoker.read(READ, fd.value, buf.native, count)
+    }
+
+    override fun write(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        count: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.bytes(buf, count)
+        fd.ebadfUnlessLive()?.let { return it }
+        return MemorySyscallInvoker.write(WRITE, fd.value, buf.native, count)
+    }
+
+    context(arena: NativeArena)
+    override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
+}
+
+internal object RealNativeHelper {
+    private val linker: Linker = Linker.nativeLinker()
+    private val stdlib: SymbolLookup = linker.defaultLookup()
+
+    fun result(
+        ret: Long,
+        errno: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        if (ret < 0) {
+            LinuxNative.SyscallResult.Error(errno, ret)
+        } else {
+            LinuxNative.SyscallResult.Success(ret)
+        }
+
+    fun toLong(value: Any?): Long =
+        when (value) {
+            null -> 0L
+            is Long -> value
+            is Int -> value.toLong()
+            is Short -> value.toLong()
+            is Byte -> value.toLong()
+            is OpenFlags -> value.value.toLong()
+            is MmapProt -> value.value.toLong()
+            is MmapFlags -> value.value.toLong()
+            is CloneFlags -> value.value
+            is Pid -> value.value.toLong()
+            is Tid -> value.value.toLong()
+            is Uid -> value.value.toLong()
+            is MemoryAddress -> value.value
+            is FileDescriptor<*, *, FdOwnership> -> value.value.toLong()
+            else -> throw IllegalArgumentException("Unsupported type for conversion to Long: ${value::class.simpleName ?: value::class.java.name}")
+        }
+
+    fun downcall(
+        name: String,
+        fd: FunctionDescriptor,
+        vararg options: Linker.Option,
+    ): MethodHandle {
+        val symbol = stdlib.find(name).orElse(null)
+        if (symbol != null) {
+            return linker.downcallHandle(symbol, fd, *options)
+        }
+        val expectedType = linker.downcallHandle(fd, *options).type().dropParameterTypes(0, 1)
+        val ex = UnsupportedOperationException("Symbol $name not found in libc")
+        val throwingHandle =
+            MethodHandles.insertArguments(
+                MethodHandles.throwException(expectedType.returnType(), UnsupportedOperationException::class.java),
+                0,
+                ex,
+            )
+        return MethodHandles.dropArguments(throwingHandle, 0, expectedType.parameterList())
+    }
+}

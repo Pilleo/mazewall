@@ -74,8 +74,8 @@ internal class BpfSimulatorTest {
 
     @Test
     fun `matched probes retain valid policy syscall numbers`() {
-        assertEquals(listOf(SyscallProbeMatrix.Probe(1, "policy-nr-1"), SyscallProbeMatrix.Probe(7, "policy-nr-7")), SyscallProbeMatrix.matched(Arch.AMD64, listOf(1, -1, 7)))
-        assertEquals(emptyList(), SyscallProbeMatrix.matched(Arch.AMD64, emptyList()))
+        assertEquals(listOf(SyscallProbeMatrix.Probe(1, "policy-nr-1"), SyscallProbeMatrix.Probe(7, "policy-nr-7")), SyscallProbeMatrix.matched(listOf(1, -1, 7)))
+        assertEquals(emptyList(), SyscallProbeMatrix.matched(emptyList()))
     }
 
     @Test

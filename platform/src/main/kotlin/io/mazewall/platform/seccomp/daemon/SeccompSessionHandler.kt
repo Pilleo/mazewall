@@ -172,82 +172,87 @@ internal class SeccompSessionHandler(
     context(arena: NativeArena)
     public fun handleActiveListener(pollFds: ManagedSegment): LoopAction {
         NotificationLivenessMetrics.counters.reactorPoll()
-        if (isTerminated) {
-            return LoopAction.Break
-        }
-
-        if (pending != null) {
-            drainCompletionWakeup(pollFds)
-            return advancePending(pollFds)
-        }
-
-        // pollFds layout:
-        // [0]: listenerFd (Layouts.POLLFD_SIZE)
-        // [1]: socketFd   (Layouts.POLLFD_SIZE)
-        // [2]: completion wakeup eventfd (Layouts.POLLFD_SIZE)
-        val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
-        drainCompletionWakeup(pollFds)
         if (isTerminated) return LoopAction.Break
+        drainCompletionWakeup(pollFds)
+        return when {
+            isTerminated -> LoopAction.Break
+            pending != null -> advancePending(pollFds)
+            else -> pollIdleSession(pollFds)
+        }
+    }
 
+    context(arena: NativeArena)
+    private fun pollIdleSession(pollFds: ManagedSegment): LoopAction {
         // Process pending seccomp notifications BEFORE checking for shutdown.
         // This ensures a blocked tracee always gets a response even if a shutdown
         // command arrives on the control socket at the same time.
+        val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
         val pfd1 = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
         val listenerRevents = pfd1.getRevents().toInt()
-        if ((listenerRevents and errorOrHup) != 0) {
-            // Linux seccomp_notify_poll emits lone HUP only when no filter users remain.
-            if (listenerRevents == NativeConstants.POLLHUP.toInt()) notifHandler.endStream(SeccompStreamEnd.PRODUCER_EXIT)
-            isTerminated = true
-            return LoopAction.Break
-        }
-
-        if ((listenerRevents and NativeConstants.POLLIN.toInt()) != 0) {
-            notif.fill(0)
-            when (UserNotifReceive.receiveOne(engine.raw, listenerFd, notif)) {
-                ReceiveOutcome.Received -> Unit
-                ReceiveOutcome.RetryAfterPoll,
-                ReceiveOutcome.NotReady,
-                -> return LoopAction.Continue
-                ReceiveOutcome.Closed,
-                is ReceiveOutcome.Failed,
-                -> {
-                    isTerminated = true
-                    return LoopAction.Break
-                }
+        return when {
+            (listenerRevents and errorOrHup) != 0 -> {
+                // Linux seccomp_notify_poll emits lone HUP only when no filter users remain.
+                if (listenerRevents == NativeConstants.POLLHUP.toInt()) notifHandler.endStream(SeccompStreamEnd.PRODUCER_EXIT)
+                isTerminated = true
+                LoopAction.Break
             }
-
-            val startedAtNanos = nanoTime()
-            val current = PendingNotification(
-                notif.readLong(0L),
-                Deadline.afterMillis(NOTIFICATION_TIMEOUT_MS, startedAtNanos),
-                startedAtNanos,
-            )
-            pending = current
-            NotificationLivenessMetrics.counters.started()
-            // Queued tracees must not turn a pending helper wait into a busy listener poll.
-            pfd1.setFd(-1)
-            try {
-                if (isPassThrough) {
-                    current.work = object : NotificationWork {
-                        context(arena: NativeArena)
-                        override fun poll(): NotificationProgress =
-                            NotificationProgress.Ready({
-                            UserNotifReply.encodeContinue(resp, current.id)
-                            UserNotifReply.send(engine.raw, listenerFd, resp)
-                        })
-                    }
-                } else {
-                    current.work = notifHandler.beginNotification(notif, resp, listenerFd, socketFd, current.deadline)
-                }
-                checkNotNull(current.work).bindCompletionWakeup(completionSignal)
-            } catch (expectedNotificationFailure: Throwable) {
-                terminateAfterFailure(current, expectedNotificationFailure)
-            }
-            return advancePending(pollFds)
+            (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> receiveAndAdvanceNotification(pollFds, pfd1)
+            else -> handleControlSocket(pollFds)
         }
-
-        return handleControlSocket(pollFds)
     }
+
+    context(arena: NativeArena)
+    private fun receiveAndAdvanceNotification(
+        pollFds: ManagedSegment,
+        pfd1: PollFdSegment,
+    ): LoopAction {
+        notif.fill(0)
+        when (UserNotifReceive.receiveOne(engine.raw, listenerFd, notif)) {
+            ReceiveOutcome.Received -> Unit
+            ReceiveOutcome.RetryAfterPoll,
+            ReceiveOutcome.NotReady,
+            -> return LoopAction.Continue
+            ReceiveOutcome.Closed,
+            is ReceiveOutcome.Failed,
+            -> {
+                isTerminated = true
+                return LoopAction.Break
+            }
+        }
+        val startedAtNanos = nanoTime()
+        val current = PendingNotification(
+            notif.readLong(0L),
+            Deadline.afterMillis(NOTIFICATION_TIMEOUT_MS, startedAtNanos),
+            startedAtNanos,
+        )
+        pending = current
+        NotificationLivenessMetrics.counters.started()
+        // Queued tracees must not turn a pending helper wait into a busy listener poll.
+        pfd1.setFd(-1)
+        beginNotificationWork(current)
+        return advancePending(pollFds)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    context(arena: NativeArena)
+    private fun beginNotificationWork(current: PendingNotification) {
+        try {
+            current.work = if (isPassThrough) passThroughWork(current.id) else notifHandler.beginNotification(notif, resp, listenerFd, socketFd, current.deadline)
+            checkNotNull(current.work).bindCompletionWakeup(completionSignal)
+        } catch (expectedNotificationFailure: Throwable) {
+            terminateAfterFailure(current, expectedNotificationFailure)
+        }
+    }
+
+    private fun passThroughWork(notificationId: Long): NotificationWork =
+        object : NotificationWork {
+            context(arena: NativeArena)
+            override fun poll(): NotificationProgress =
+                NotificationProgress.Ready({
+                    UserNotifReply.encodeContinue(resp, notificationId)
+                    UserNotifReply.send(engine.raw, listenerFd, resp)
+                })
+        }
 
     private fun handleControlSocket(pollFds: ManagedSegment): LoopAction {
         val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
@@ -267,8 +272,8 @@ internal class SeccompSessionHandler(
 
     private fun drainCompletionWakeup(pollFds: ManagedSegment) {
         // Direct handler fixtures predating the reactor-owned wakeup descriptor use two slots.
-        if (pollFds.byteSize() < Layouts.POLLFD_SIZE * 3) return
-        val wakeupPollFd = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE * 2, Layouts.POLLFD_SIZE))
+        if (pollFds.byteSize() < Layouts.POLLFD_SIZE * POLL_SLOTS_WITH_WAKEUP) return
+        val wakeupPollFd = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE * WAKEUP_POLL_SLOT_INDEX, Layouts.POLLFD_SIZE))
         val revents = wakeupPollFd.getRevents().toInt()
         val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
         if ((revents and errorOrHup) != 0) {
@@ -279,6 +284,7 @@ internal class SeccompSessionHandler(
     }
 
     // SUPPRESSION-RATIONALE: Terminal claim, timeout and Await paths must return independently so a notification cannot reach a second reply branch.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun advancePending(pollFds: ManagedSegment): LoopAction {
         val current = checkNotNull(pending)
@@ -295,37 +301,53 @@ internal class SeccompSessionHandler(
         }
         return when (progress) {
             NotificationProgress.Await -> LoopAction.Continue
-            is NotificationProgress.Ready -> {
-                if (!current.lease.claim()) return LoopAction.Break
-                var primaryFailure: Throwable? = null
-                try {
-                    val outcome = recordReply(current, progress.reply)
-                    if (outcome != UserNotifReplyResult.Sent) isTerminated = true
-                    progress.onReply(outcome)
-                    when (progress.result) {
-                        NotifResult.HANDLED -> Unit
-                        NotifResult.TERMINATE -> isTerminated = true
-                        NotifResult.PASS_THROUGH -> if (!isTerminated) {
-                            notifHandler.endStream(SeccompStreamEnd.PASS_THROUGH)
-                            isPassThrough = true
-                            PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(-1)
-                            closeControlSocket()
-                        }
-                    }
-                } catch (expectedReplyFailure: Throwable) {
-                    isTerminated = true
-                    primaryFailure = expectedReplyFailure
-                } finally {
-                    pending = null
-                    PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
-                    finish(current)
-                    val cleanup = CleanupCollector(primaryFailure)
-                    cleanup.attempt { current.work?.close() }
-                    cleanup.throwIfFailed()
-                }
-                if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
-            }
+            is NotificationProgress.Ready -> completeReadyNotification(current, progress, pollFds)
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun completeReadyNotification(
+        current: PendingNotification,
+        progress: NotificationProgress.Ready,
+        pollFds: ManagedSegment,
+    ): LoopAction {
+        if (!current.lease.claim()) return LoopAction.Break
+        var primaryFailure: Throwable? = null
+        try {
+            val outcome = recordReply(current, progress.reply)
+            if (outcome != UserNotifReplyResult.Sent) isTerminated = true
+            progress.onReply(outcome)
+            handleReadyPostReply(progress.result, pollFds)
+        } catch (expectedReplyFailure: Throwable) {
+            isTerminated = true
+            primaryFailure = expectedReplyFailure
+        } finally {
+            pending = null
+            PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
+            finish(current)
+            val cleanup = CleanupCollector(primaryFailure)
+            cleanup.attempt { current.work?.close() }
+            cleanup.throwIfFailed()
+        }
+        return if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
+    }
+
+    private fun handleReadyPostReply(
+        result: NotifResult,
+        pollFds: ManagedSegment,
+    ) {
+        when (result) {
+            NotifResult.HANDLED -> Unit
+            NotifResult.TERMINATE -> isTerminated = true
+            NotifResult.PASS_THROUGH -> if (!isTerminated) enterPassThrough(pollFds)
+        }
+    }
+
+    private fun enterPassThrough(pollFds: ManagedSegment) {
+        notifHandler.endStream(SeccompStreamEnd.PASS_THROUGH)
+        isPassThrough = true
+        PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(-1)
+        closeControlSocket()
     }
 
     private fun denyAndTerminate(
@@ -465,6 +487,8 @@ internal class SeccompSessionHandler(
 
         private const val DEADLINE_NEAR_MILLIS = 5_000
         private const val IDLE_POLL_MS = 1000
+        private const val WAKEUP_POLL_SLOT_INDEX = 2
+        private const val POLL_SLOTS_WITH_WAKEUP = 3
         private const val SHUTDOWN_COMMAND_BYTE: Byte = 0x53.toByte()
         private const val PASS_THROUGH_COMMAND_BYTE: Byte = 0x54.toByte()
 

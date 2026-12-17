@@ -282,63 +282,74 @@ internal class ChildProcessResources internal constructor(
         if (retired) return
         closed.set(true)
         val cleanup = ResourceRetirement()
-        val retire = cleanup::attempt
-        hook?.let { hook ->
-            retire {
-                if (Thread.currentThread() !== hook) {
-                    try {
-                        launcher.removeShutdownHook(hook)
-                    } catch (_: IllegalStateException) {
-                        // JVM shutdown already owns this hook; every other resource still retires below.
-                    }
-                }
-                this.hook = null
-            }
-        }
-        child?.let { process ->
-            if (!reaped) {
-                retire { process.destroyForcibly() }
-                retire {
-                    check(process.waitFor(2, TimeUnit.SECONDS)) { "Child did not exit after forced termination" }
-                    reaped = true
-                }
-            }
-            if (!inputClosed) {
-                retire {
-                    process.inputStream.close()
-                    inputClosed = true
-                }
-            }
-            if (!errorClosed) {
-                retire {
-                    process.errorStream.close()
-                    errorClosed = true
-                }
-            }
-            if (!outputClosed) {
-                retire {
-                    process.outputStream.close()
-                    outputClosed = true
-                }
-            }
-        }
-        pump?.let { pump ->
-            retire {
-                pump.thread.interrupt()
-                if (Thread.currentThread() !== pump.thread) {
-                    pump.thread.join(PUMP_JOIN_TIMEOUT_MS)
-                    check(!pump.thread.isAlive) { "Child output pump did not retire" }
-                }
-                this.pump = null
-            }
-        }
-        if (!endpointClosed) {
-            retire {
-                endpoint.close()
-                endpointClosed = true
-            }
-        }
+        retireHook(cleanup)
+        retireChildProcess(cleanup)
+        retirePump(cleanup)
+        retireEndpoint(cleanup)
         cleanup.finish()
         retired = true
+    }
+
+    private fun retireHook(cleanup: ResourceRetirement) {
+        val registeredHook = hook ?: return
+        cleanup.attempt {
+            if (Thread.currentThread() !== registeredHook) {
+                try {
+                    launcher.removeShutdownHook(registeredHook)
+                } catch (_: IllegalStateException) {
+                    // JVM shutdown already owns this hook; every other resource still retires below.
+                }
+            }
+            this.hook = null
+        }
+    }
+
+    private fun retireChildProcess(cleanup: ResourceRetirement) {
+        val process = child ?: return
+        if (!reaped) {
+            cleanup.attempt { process.destroyForcibly() }
+            cleanup.attempt {
+                check(process.waitFor(2, TimeUnit.SECONDS)) { "Child did not exit after forced termination" }
+                reaped = true
+            }
+        }
+        if (!inputClosed) {
+            cleanup.attempt {
+                process.inputStream.close()
+                inputClosed = true
+            }
+        }
+        if (!errorClosed) {
+            cleanup.attempt {
+                process.errorStream.close()
+                errorClosed = true
+            }
+        }
+        if (!outputClosed) {
+            cleanup.attempt {
+                process.outputStream.close()
+                outputClosed = true
+            }
+        }
+    }
+
+    private fun retirePump(cleanup: ResourceRetirement) {
+        val activePump = pump ?: return
+        cleanup.attempt {
+            activePump.thread.interrupt()
+            if (Thread.currentThread() !== activePump.thread) {
+                activePump.thread.join(PUMP_JOIN_TIMEOUT_MS)
+                check(!activePump.thread.isAlive) { "Child output pump did not retire" }
+            }
+            this.pump = null
+        }
+    }
+
+    private fun retireEndpoint(cleanup: ResourceRetirement) {
+        if (endpointClosed) return
+        cleanup.attempt {
+            endpoint.close()
+            endpointClosed = true
+        }
     }
 }

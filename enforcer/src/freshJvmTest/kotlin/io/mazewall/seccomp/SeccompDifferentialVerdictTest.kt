@@ -248,9 +248,8 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
         val compiled = policy.compile(arch)
         val probes = SyscallProbeMatrix.structural(arch) +
             SyscallProbeMatrix.matched(
-            arch,
-            listOf(Syscall.CONNECT.numberFor(arch)),
-        )
+                listOf(Syscall.CONNECT.numberFor(arch)),
+            )
 
         ContainedExecutors.installOnCurrentThread(policy)
 
@@ -322,9 +321,8 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
 
         val probes = SyscallProbeMatrix.structural(arch) +
             SyscallProbeMatrix.matched(
-            arch,
-            blocked.map { it.numberFor(arch) },
-        )
+                blocked.map { it.numberFor(arch) },
+            )
         assertKernelVerdictMatchesSimulator(compiled.compiledFilters, probes.map { it.nr }) { nr ->
             kernelDenied(nr)
         }

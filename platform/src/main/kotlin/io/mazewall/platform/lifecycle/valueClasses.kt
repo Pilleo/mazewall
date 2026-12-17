@@ -44,8 +44,10 @@ public value class MemoryAddress(
 ) {
     public fun toLong(): Long = value
 
-    override fun toString(): String = "0x${value.toString(16)}"
+    override fun toString(): String = "0x${value.toString(HEX_RADIX)}"
 }
+
+private const val HEX_RADIX = 16
 
 /**
  * Type-safe wrapper for open system call flags (e.g., O_RDONLY, O_CLOEXEC).

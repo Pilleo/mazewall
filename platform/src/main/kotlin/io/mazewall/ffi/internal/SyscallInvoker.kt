@@ -263,48 +263,6 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, pidfd, targetFd, flags) as Int }
     }
 
-    fun processVmReadv(
-        handle: MethodHandle,
-        pid: Int,
-        localIov: MemorySegment,
-        liovcnt: Long,
-        remoteIov: MemorySegment,
-        riovcnt: Long,
-        flags: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        return longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
-    }
-
-    fun processVmWritev(
-        handle: MethodHandle,
-        pid: Int,
-        localIov: MemorySegment,
-        liovcnt: Long,
-        remoteIov: MemorySegment,
-        riovcnt: Long,
-        flags: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        return longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
-    }
-
-    fun read(
-        handle: MethodHandle,
-        fd: Int,
-        buf: MemorySegment,
-        count: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        return longCall { handle.invokeExact(it, fd, buf, count) as Long }
-    }
-
-    fun write(
-        handle: MethodHandle,
-        fd: Int,
-        buf: MemorySegment,
-        count: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        return longCall { handle.invokeExact(it, fd, buf, count) as Long }
-    }
-
     fun archPrctlLong(
         handle: MethodHandle,
         code: Int,
@@ -329,7 +287,7 @@ internal fun intCall(invoke: (MemorySegment) -> Int): LinuxNative.SyscallResult<
     }
 }
 
-private fun longCall(invoke: (MemorySegment) -> Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+internal fun longCall(invoke: (MemorySegment) -> Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     return ErrnoSegment.withCapturedState { capturedState ->
         val ret = invoke(capturedState.segment)
         RealNativeHelper.result(ret, capturedState.getErrno())
