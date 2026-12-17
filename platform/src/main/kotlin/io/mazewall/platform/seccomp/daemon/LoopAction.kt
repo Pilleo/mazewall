@@ -3,10 +3,10 @@ package io.mazewall.platform.seccomp.daemon
 /**
  * Result of a reactor loop iteration.
  */
-internal sealed class LoopAction {
-    object Continue : LoopAction()
+internal sealed interface LoopAction {
+    data object Continue : LoopAction
 
-    object Break : LoopAction()
+    data object Break : LoopAction
 
-    object Shutdown : LoopAction()
+    data object Shutdown : LoopAction
 }

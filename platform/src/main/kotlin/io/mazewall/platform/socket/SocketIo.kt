@@ -43,40 +43,49 @@ internal object SocketIo {
         poll: SocketPoll,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         require(total >= 0L) { "transfer length must be non-negative" }
-        if (total == 0L) {
-            return LinuxNative.SyscallResult.Success(0L)
-        }
         var offset = 0L
         while (offset < total) {
+            awaitReadable(deadline, poll)?.let { return it }
+            when (val res = readOnce(memory, fd, buf, offset, total)) {
+                is LinuxNative.SyscallResult.Error -> if (res.errno != NativeConstants.EINTR) return res
+                is LinuxNative.SyscallResult.Success -> offset += res.value
+            }
+        }
+        return LinuxNative.SyscallResult.Success(total)
+    }
+
+    private fun awaitReadable(
+        deadline: Deadline,
+        poll: SocketPoll,
+    ): LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>? {
+        while (true) {
             val timeoutMs = deadline.remainingMillis()
             if (timeoutMs <= 0) {
                 return LinuxNative.SyscallResult.Error(NativeConstants.ETIMEDOUT, -1L)
             }
             when (val pollRes = poll.poll(timeoutMs)) {
-                is LinuxNative.SyscallResult.Error -> {
-                    if (pollRes.errno == NativeConstants.EINTR) continue
-                    return pollRes
-                }
+                is LinuxNative.SyscallResult.Error -> if (pollRes.errno != NativeConstants.EINTR) return pollRes
                 is LinuxNative.SyscallResult.Success -> {
-                    if (pollRes.value <= 0L) {
-                        return LinuxNative.SyscallResult.Error(NativeConstants.ETIMEDOUT, pollRes.value)
-                    }
-                }
-            }
-            when (val res = memory.read(fd, slice(buf, offset, total - offset), total - offset)) {
-                is LinuxNative.SyscallResult.Error -> {
-                    if (res.errno == NativeConstants.EINTR) continue
-                    return res
-                }
-                is LinuxNative.SyscallResult.Success -> {
-                    if (res.value <= 0L) {
-                        return LinuxNative.SyscallResult.Error(NativeConstants.EIO, res.value)
-                    }
-                    offset += res.value
+                    return if (pollRes.value <= 0L) LinuxNative.SyscallResult.Error(NativeConstants.ETIMEDOUT, pollRes.value) else null
                 }
             }
         }
-        return LinuxNative.SyscallResult.Success(total)
+    }
+
+    private fun readOnce(
+        memory: NativeMemory,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        offset: Long,
+        total: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        val remaining = total - offset
+        return when (val res = memory.read(fd, slice(buf, offset, remaining), remaining)) {
+            is LinuxNative.SyscallResult.Error -> res
+            is LinuxNative.SyscallResult.Success -> {
+                if (res.value <= 0L) LinuxNative.SyscallResult.Error(NativeConstants.EIO, res.value) else res
+            }
+        }
     }
 
     private fun slice(

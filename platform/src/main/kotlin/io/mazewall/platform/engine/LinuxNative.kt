@@ -117,7 +117,7 @@ internal object LinuxNative : NativeEngine {
             public fun throwErrno(context: String): Nothing {
                 val message = appendErrno(StringBuilder().append(context).append(" failed with errno="))
                     .append(" (raw return=").append(rawValue).append(')').toString()
-                throw IllegalStateException(message)
+                error(message)
             }
 
             override fun toString(): String = appendErrno(StringBuilder().append("Error(errno="))

@@ -50,18 +50,23 @@ public value class ContextId(
         }
 
         val v = value.toInt()
-
-        dst[offset] = (v ushr 24).toByte()
-
-        dst[offset + 1] = ((v ushr 16) and 0xFF).toByte()
-
-        dst[offset + 2] = ((v ushr 8) and 0xFF).toByte()
-        dst[offset + 3] = (v and 0xFF).toByte()
+        dst[offset] = (v ushr SHIFT_BYTE_3).toByte()
+        dst[offset + OFFSET_BYTE_1] = ((v ushr SHIFT_BYTE_2) and BYTE_MASK).toByte()
+        dst[offset + OFFSET_BYTE_2] = ((v ushr SHIFT_BYTE_1) and BYTE_MASK).toByte()
+        dst[offset + OFFSET_BYTE_3] = (v and BYTE_MASK).toByte()
     }
 
     override fun toString(): String = "context($value)"
 
     public companion object {
+        private const val BYTE_MASK = 0xFF
+        private const val SHIFT_BYTE_1 = 8
+        private const val SHIFT_BYTE_2 = 16
+        private const val SHIFT_BYTE_3 = 24
+        private const val OFFSET_BYTE_1 = 1
+        private const val OFFSET_BYTE_2 = 2
+        private const val OFFSET_BYTE_3 = 3
+
         /**
          * Fail-unknown sentinel. Never attribute a guessed context.
          */
@@ -87,10 +92,10 @@ public value class ContextId(
                 "buffer too small for ${WIRE_SIZE_BYTES}-byte context id: size=${src.size}, offset=$offset"
             }
 
-            val v = ((src[offset].toInt() and 0xFF) shl 24) or
-                ((src[offset + 1].toInt() and 0xFF) shl 16) or
-                ((src[offset + 2].toInt() and 0xFF) shl 8) or
-                (src[offset + 3].toInt() and 0xFF)
+            val v = ((src[offset].toInt() and BYTE_MASK) shl SHIFT_BYTE_3) or
+                ((src[offset + OFFSET_BYTE_1].toInt() and BYTE_MASK) shl SHIFT_BYTE_2) or
+                ((src[offset + OFFSET_BYTE_2].toInt() and BYTE_MASK) shl SHIFT_BYTE_1) or
+                (src[offset + OFFSET_BYTE_3].toInt() and BYTE_MASK)
             return ContextId(v.toUInt())
         }
     }

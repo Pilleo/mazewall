@@ -201,7 +201,7 @@ internal interface TraceeMemoryReader {
             if (result is LinuxNative.SyscallResult.Error<*> &&
                 (result.errno == NativeConstants.EPERM || result.errno == NativeConstants.EACCES)
             ) {
-                throw IllegalStateException(
+                error(
                     "Permission denied reading memory from TID ${tid.value} at address 0x${remoteAddr.toString(ADDRESS_RADIX)} (errno=${result.errno})",
                 )
             }

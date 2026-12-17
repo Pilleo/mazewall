@@ -59,12 +59,10 @@ public object MazewallContext {
         context: ContextId,
         block: () -> T,
     ): T {
-        if (Thread.currentThread().isVirtual) {
-            throw IllegalStateException(
-                "MazewallContext is restricted to platform threads: a virtual thread parking " +
-                    "mid-scope would leave its context on the carrier LWP and mis-attribute " +
-                    "the next virtual thread scheduled there.",
-            )
+        check(!Thread.currentThread().isVirtual) {
+            "MazewallContext is restricted to platform threads: a virtual thread parking " +
+                "mid-scope would leave its context on the carrier LWP and mis-attribute " +
+                "the next virtual thread scheduled there."
         }
         val previous = current.get()
         if (previous == context) {

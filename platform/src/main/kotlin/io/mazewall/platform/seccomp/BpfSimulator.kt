@@ -39,55 +39,50 @@ internal object BpfSimulator {
             val inst = program[pc]
             when (inst.code) {
                 0x20.toShort() -> { // BPF_LD | BPF_W | BPF_ABS
-                    accumulator = when {
-                        inst.k == SECCOMP_DATA_NR_OFFSET -> syscallNr
-                        inst.k == SECCOMP_DATA_ARCH_OFFSET -> auditToken
-                        inst.k >= SECCOMP_DATA_ARGS_OFFSET && inst.k < SECCOMP_DATA_ARGS_OFFSET + 48 -> {
-                            // seccomp_data.args[i] are native-endian u64 at 8-byte strides;
-                            // hi/lo word selection matches the emitting compiler's layout.
-                            val idx = (inst.k - SECCOMP_DATA_ARGS_OFFSET) / 8
-                            val shift = if ((inst.k - SECCOMP_DATA_ARGS_OFFSET) % 8 == 4) 32 else 0
-                            ((args.getOrElse(idx) { 0L } ushr shift) and 0xFFFFFFFFL).toInt()
-                        }
-                        else -> error("BpfSimulator cannot load seccomp_data offset ${inst.k} at pc=$pc")
-                    }
+                    accumulator = loadSeccompDataWord(inst.k, syscallNr, auditToken, args, pc)
                     pc++
                 }
-
-                0x15.toShort() -> { // BPF_JMP | BPF_JEQ | BPF_K
-                    pc += if (accumulator == inst.k) inst.jt + 1 else inst.jf + 1
-                }
-
-                0x25.toShort() -> { // BPF_JMP | BPF_JGT | BPF_K (unsigned)
-                    val accUnsigned = accumulator.toLong() and 0xFFFFFFFFL
-                    val kUnsigned = inst.k.toLong() and 0xFFFFFFFFL
-                    pc += if (accUnsigned > kUnsigned) inst.jt + 1 else inst.jf + 1
-                }
-
-                0x45.toShort() -> { // BPF_JMP | BPF_JSET | BPF_K
-                    val accUnsigned = accumulator.toLong() and 0xFFFFFFFFL
-                    val kUnsigned = inst.k.toLong() and 0xFFFFFFFFL
-                    pc += if ((accUnsigned and kUnsigned) != 0L) inst.jt + 1 else inst.jf + 1
-                }
-
-                0x05.toShort() -> { // BPF_JMP | BPF_JA: skip count is in K
-                    pc += inst.k + 1
-                }
-
+                0x15.toShort() -> pc += jumpOffset(accumulator == inst.k, inst) // BPF_JMP | BPF_JEQ | BPF_K
+                0x25.toShort() -> pc += jumpOffset(unsignedValue(accumulator) > unsignedValue(inst.k), inst) // BPF_JMP | BPF_JGT | BPF_K
+                0x45.toShort() -> pc += jumpOffset((unsignedValue(accumulator) and unsignedValue(inst.k)) != 0L, inst) // BPF_JMP | BPF_JSET | BPF_K
+                0x05.toShort() -> pc += inst.k + 1 // BPF_JMP | BPF_JA
                 0x54.toShort() -> { // BPF_ALU | BPF_AND | BPF_K
                     accumulator = accumulator and inst.k
                     pc++
                 }
-
                 0x06.toShort() -> return inst.k // BPF_RET | BPF_K
-
-                else -> throw IllegalStateException(
-                    "BpfSimulator does not implement opcode 0x${inst.code.toUByte().toString(16)} at pc=$pc",
-                )
+                else -> error("BpfSimulator does not implement opcode 0x${inst.code.toUByte().toString(16)} at pc=$pc")
             }
         }
         return null
     }
+
+    private fun loadSeccompDataWord(
+        offset: Int,
+        syscallNr: Int,
+        auditToken: Int,
+        args: LongArray,
+        pc: Int,
+    ): Int =
+        when {
+            offset == SECCOMP_DATA_NR_OFFSET -> syscallNr
+            offset == SECCOMP_DATA_ARCH_OFFSET -> auditToken
+            offset >= SECCOMP_DATA_ARGS_OFFSET && offset < SECCOMP_DATA_ARGS_OFFSET + 48 -> {
+                // seccomp_data.args[i] are native-endian u64 at 8-byte strides;
+                // hi/lo word selection matches the emitting compiler's layout.
+                val idx = (offset - SECCOMP_DATA_ARGS_OFFSET) / 8
+                val shift = if ((offset - SECCOMP_DATA_ARGS_OFFSET) % 8 == 4) 32 else 0
+                ((args.getOrElse(idx) { 0L } ushr shift) and 0xFFFFFFFFL).toInt()
+            }
+            else -> error("BpfSimulator cannot load seccomp_data offset $offset at pc=$pc")
+        }
+
+    private fun jumpOffset(
+        condition: Boolean,
+        inst: BpfInstruction,
+    ): Int = if (condition) inst.jt + 1 else inst.jf + 1
+
+    private fun unsignedValue(value: Int): Long = value.toLong() and 0xFFFFFFFFL
 
     /** Convenience overload resolving the audit token from [arch]. */
     public fun simulate(
@@ -134,8 +129,5 @@ internal object SyscallProbeMatrix {
     }.filter { it.nr !in excludedNrs }
 
     /** Probes for every syscall explicitly named by the policy (matched decisions). */
-    public fun matched(
-        arch: Arch,
-        nrs: Collection<Int>,
-    ): List<Probe> = nrs.filter { it >= 0 }.map { Probe(it, "policy-nr-$it") }
+    public fun matched(nrs: Collection<Int>): List<Probe> = nrs.filter { it >= 0 }.map { Probe(it, "policy-nr-$it") }
 }

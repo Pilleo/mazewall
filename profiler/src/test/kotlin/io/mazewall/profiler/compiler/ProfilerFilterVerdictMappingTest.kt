@@ -74,7 +74,7 @@ class ProfilerFilterVerdictMappingTest {
         )
 
         // Matched-policy probes are derived from the definition itself.
-        val matched = SyscallProbeMatrix.matched(arch, listOf(Syscall.CONNECT.numberFor(arch)))
+        val matched = SyscallProbeMatrix.matched(listOf(Syscall.CONNECT.numberFor(arch)))
         assertTrue(matched.isNotEmpty())
         for (probe in matched) {
             assertEquals(

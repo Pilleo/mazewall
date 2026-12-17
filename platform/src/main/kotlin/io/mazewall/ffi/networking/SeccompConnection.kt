@@ -46,37 +46,37 @@ internal sealed class SeccompConnection(
     public fun closeWithResult(): CloseResult = closeWithResult { }
 
     /** Owners persist the result before cancellation propagates or interruption is restored. */
-    @Suppress("TooGenericExceptionCaught")
     @Synchronized
     internal fun closeWithResult(recordResult: (CloseResult) -> Unit): CloseResult {
         val failures = mutableListOf<Exception>()
-        if (!socketClosedFlag.get()) {
-            try {
-                socketManager.close(socketFd)
-                socketClosedFlag.set(true)
-            } catch (failure: NativeCloseFailure) {
-                socketClosedFlag.set(true)
-                failures += failure
-            } catch (failure: Exception) {
-                if (!FdEpoch.isOwnedThroughEpoch(socketFd.value, socketFd.generation)) socketClosedFlag.set(true)
-                failures += failure
-            }
-        }
-
-        listenerFd?.takeIf { !listenerClosedFlag.get() }?.let { lFd ->
-            try {
-                socketManager.close(lFd)
-                listenerClosedFlag.set(true)
-            } catch (failure: NativeCloseFailure) {
-                listenerClosedFlag.set(true)
-                failures += failure
-            } catch (failure: Exception) {
-                if (!FdEpoch.isOwnedThroughEpoch(lFd.value, lFd.generation)) listenerClosedFlag.set(true)
-                failures += failure
-            }
-        }
+        closeDescriptor(socketFd, socketClosedFlag, failures)
+        listenerFd?.let { closeDescriptor(it, listenerClosedFlag, failures) }
         val result = if (failures.isEmpty()) CloseResult.Closed else CloseResult.Failed(failures.toList())
         recordResult(result)
+        propagateInterruptOrCancellation(failures)
+        return result
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun closeDescriptor(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+        closedFlag: java.util.concurrent.atomic.AtomicBoolean,
+        failures: MutableList<Exception>,
+    ) {
+        if (closedFlag.get()) return
+        try {
+            socketManager.close(fd)
+            closedFlag.set(true)
+        } catch (failure: NativeCloseFailure) {
+            closedFlag.set(true)
+            failures += failure
+        } catch (failure: Exception) {
+            if (!FdEpoch.isOwnedThroughEpoch(fd.value, fd.generation)) closedFlag.set(true)
+            failures += failure
+        }
+    }
+
+    private fun propagateInterruptOrCancellation(failures: List<Exception>) {
         if (failures.any { it is InterruptedException || it is ClosedByInterruptException }) {
             Thread.currentThread().interrupt()
         }
@@ -84,7 +84,6 @@ internal sealed class SeccompConnection(
             failures.filter { it !== cancellation }.forEach(cancellation::addSuppressed)
             throw cancellation
         }
-        return result
     }
 
     /** Only descriptors whose native close has not been attempted remain available for retry. */
