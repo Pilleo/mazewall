@@ -85,7 +85,7 @@ internal class ConfinedHelperRelay(
     private fun tick() {
         pendingSetup?.takeIf { it.isDone }?.let { future ->
             pendingSetup = null
-            when (val result = future.join()) {
+            when (val result: ConfinedSetupResult = future.join()) {
                 is ConfinedSetupResult.Ready -> {
                     val confining = state as? ConfinedHelperState.Confining ?: error("Unexpected relay READY")
                     check(result.binding == confining.manifest.binding)

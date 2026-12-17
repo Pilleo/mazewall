@@ -110,7 +110,7 @@ internal class TraceeAuthorityNotificationWork(
     context(arena: NativeArena)
     private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
         if (!current.pending.isDone) return NotificationProgress.Await
-        val result = current.pending.join()
+        val result: SocketHelperResult = current.pending.join()
         if (!valid()) {
             result.dispose()
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)

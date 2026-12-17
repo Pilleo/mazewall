@@ -131,7 +131,7 @@ class BuildLifecycleFunctionalTest {
                         version("ktlintEngine", "2.0.0")
                         version("kotlin", "2.4.21")
                         library("kotlinxSerialization", "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-                        library("spring-boot4-bom", "org.springframework.boot:spring-boot-dependencies:4.1.1")
+                        library("spring-boot4-bom", "org.springframework.boot:spring-boot-dependencies:4.2.0")
                     }
                 }
             }
@@ -152,7 +152,7 @@ class BuildLifecycleFunctionalTest {
             """
             plugins { id("mazewall.root-conventions") }
             dependencies {
-                testImplementation("org.junit.jupiter:junit-jupiter-api:6.0.3")
+                testImplementation("org.junit.jupiter:junit-jupiter-api:6.1.3")
             }
             """.trimIndent(),
         )

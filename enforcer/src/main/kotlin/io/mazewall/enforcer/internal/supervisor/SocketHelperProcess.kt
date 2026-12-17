@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 internal class SocketHelperProcess internal constructor(
     private val process: Process,
     private val channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    private val endpoint: PrivateUnixEndpoint,
+    endpoint: PrivateUnixEndpoint,
     private val native: NativeEngine = LinuxNative.snapshot(),
     private val confined: ConfinedStartup? = null,
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),

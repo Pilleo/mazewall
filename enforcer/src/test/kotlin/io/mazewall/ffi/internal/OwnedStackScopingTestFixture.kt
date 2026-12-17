@@ -61,16 +61,16 @@ internal fun captureWithMissingAgent(
 }
 
 internal class RecordingCapture(
-    private val completeCapture: Boolean = false,
-    private val wrongOwner: Boolean = false,
-    private val wrongCapacity: Boolean = false,
-    private val wrongEnrollment: Boolean = false,
-    private val wrongMembership: Boolean = false,
-    private val wrongSealed: Boolean = false,
-    private val extraClass: Boolean = false,
-    private val missingMethod: Boolean = false,
-    private val wrongSealedProcess: Boolean = false,
-    private val wrongSealedCapacity: Boolean = false,
+    completeCapture: Boolean = false,
+    wrongOwner: Boolean = false,
+    wrongCapacity: Boolean = false,
+    wrongEnrollment: Boolean = false,
+    wrongMembership: Boolean = false,
+    wrongSealed: Boolean = false,
+    extraClass: Boolean = false,
+    missingMethod: Boolean = false,
+    wrongSealedProcess: Boolean = false,
+    wrongSealedCapacity: Boolean = false,
 ) {
     var beforeEnroll: () -> Unit = {}
     var beforeSeal: () -> Unit = {}

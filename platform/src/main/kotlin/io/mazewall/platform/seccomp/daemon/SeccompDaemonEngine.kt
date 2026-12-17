@@ -48,7 +48,7 @@ internal class SeccompDaemonEngine(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     ) -> SeccompNotifHandler,
-    private val handshakeAckByte: Byte = PROTOCOL_ACK_BYTE,
+    handshakeAckByte: Byte = PROTOCOL_ACK_BYTE,
     private val maxConnections: Int = 200,
     private val engine: NativeEngine = LinuxNative,
     private val socketManager: SocketManager = RealSocketManager,

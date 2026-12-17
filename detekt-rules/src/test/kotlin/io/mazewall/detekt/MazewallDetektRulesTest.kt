@@ -272,7 +272,7 @@ class MazewallDetektRulesTest {
             project {
                 basePath = tempDir
                 inputPaths = listOf(sourceFile)
-                analysisMode = AnalysisMode.full
+                analysisMode = AnalysisMode.Full
             }
             config {
                 useDefaultConfig = false

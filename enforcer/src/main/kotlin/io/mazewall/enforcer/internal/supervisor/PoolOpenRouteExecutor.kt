@@ -19,7 +19,7 @@ internal class PoolOpenRouteExecutor(
         val flags = NewFdFlags.forOpen(OpenFlags(plan.flags.toInt()))
         return when (val imported = descriptors.import(tid, plan.traceeDirfd.value)) {
             is SupervisorDescriptorResult.Denied -> CompletableFuture.completedFuture(SupervisorReplyEffect.Error(imported.errno))
-            is SupervisorDescriptorResult.Opened -> session.submit(operation, imported.descriptor).thenApply { result ->
+            is SupervisorDescriptorResult.Opened -> session.submit(operation, imported.descriptor).thenApply { result: SocketHelperResult ->
                 when (result) {
                     is SocketHelperResult.Opened -> SupervisorReplyEffect.AddFdAndReply(result.descriptor, flags)
                     is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)

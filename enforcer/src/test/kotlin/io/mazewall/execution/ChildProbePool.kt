@@ -28,7 +28,7 @@ internal class ChildProbePool(
     private val mainClassName: String,
     private val coveragePrefix: String,
     private val timeoutSeconds: Long = 45L,
-    private val maxWorkers: Int = configuredParallelism(),
+    maxWorkers: Int = configuredParallelism(),
 ) : AutoCloseable {
     private data class Worker(
         val process: Process,

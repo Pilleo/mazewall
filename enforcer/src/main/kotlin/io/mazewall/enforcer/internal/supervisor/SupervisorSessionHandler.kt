@@ -26,7 +26,7 @@ import java.util.logging.Logger
 
 /** Per-connection USER_NOTIF handler: issues kernel CONTINUE/EPERM/ADDFD verdicts. Coordinates one reducer/effect lifecycle per notification, including deferred socket replies. */
 internal class SupervisorSessionHandler internal constructor(
-    private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     engine: NativeEngine,
     socketManager: SocketManager,

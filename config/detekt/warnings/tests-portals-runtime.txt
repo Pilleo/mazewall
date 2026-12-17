@@ -1,1 +1,1 @@
-portals/runtime/src/test/kotlin/io/mazewall/portal/PortalCreateTest.kt|<error severity="warning" message="Constructor parameter `broker` is unused." source="detekt.UnusedPrivateProperty" />
+portals/runtime/src/test/kotlin/io/mazewall/portal/PortalCreateTest.kt|<error severity="warning" message="Function parameter `broker` is unused." source="detekt.UnusedParameter" />

@@ -1283,7 +1283,7 @@ internal class OwnedDomain(
 
 private class LiveWorkers(
     private val domain: OwnedDomain,
-    private val gate: Any,
+    gate: Any,
     capacity: Int,
     private val native: NativeEngine,
 ) {

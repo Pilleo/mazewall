@@ -80,16 +80,20 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     ) {
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
-        EngineState.UnprivilegedImpl.toString()
-        EngineState.LoadedImpl.toString()
-        EngineState.ConfiguredImpl.toString()
-        SeccompInstallationState.Uninitialized.toString()
-        SeccompInstallationState.PrivilegesLocked::class.java.name
-        SeccompInstallationState.SystemCallApplied.toString()
-        SeccompInstallationState.FallbackPrctlApplied.toString()
-        SeccompInstallationState.Verified.toString()
-        SeccompInstallationState.FilterBuilt::class.java.name
-        SeccompInstallationState.Failed::class.java.name
+        check(
+            listOf<Any>(
+                EngineState.UnprivilegedImpl,
+                EngineState.LoadedImpl,
+                EngineState.ConfiguredImpl,
+                SeccompInstallationState.Uninitialized,
+                SeccompInstallationState.PrivilegesLocked::class.java,
+                SeccompInstallationState.SystemCallApplied,
+                SeccompInstallationState.FallbackPrctlApplied,
+                SeccompInstallationState.Verified,
+                SeccompInstallationState.FilterBuilt::class.java,
+                SeccompInstallationState.Failed::class.java,
+            ).isNotEmpty(),
+        )
 
         updateState(SeccompInstallationState.Uninitialized, useTsync)
         try {
