@@ -32,16 +32,35 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         @Volatile var failure: Throwable? = null
     }
 
+    private sealed interface OwnershipState {
+        data object Open : OwnershipState
+
+        data class Closing(
+            val cycle: CloseCycle,
+        ) : OwnershipState
+
+        data object Failed : OwnershipState
+
+        data object Closed : OwnershipState
+
+        fun toPhase(): PortalOwnershipPhase =
+            when (this) {
+                Open -> PortalOwnershipPhase.OPEN
+                is Closing -> PortalOwnershipPhase.CLOSING
+                Failed -> PortalOwnershipPhase.FAILED
+                Closed -> PortalOwnershipPhase.CLOSED
+            }
+    }
+
     private val lock = Any()
     private val entries = LinkedHashMap<String, Entry<T>>()
-    private var phase = PortalOwnershipPhase.OPEN
-    private var closing: CloseCycle? = null
+    private var ownershipState: OwnershipState = OwnershipState.Open
 
     init {
         require(closeTimeoutMs > 0L)
     }
 
-    fun isAccepting(): Boolean = synchronized(lock) { phase == PortalOwnershipPhase.OPEN }
+    fun isAccepting(): Boolean = synchronized(lock) { ownershipState == OwnershipState.Open }
 
     fun assertOpen() {
         if (!isAccepting()) throw PortalRuntimeClosedException()
@@ -60,7 +79,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
     ): T {
         var creator = false
         val entry = synchronized(lock) {
-            if (phase != PortalOwnershipPhase.OPEN) throw PortalRuntimeClosedException()
+            if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
             entries[key] ?: Entry<T>().also {
                 entries[key] = it
                 creator = true
@@ -78,7 +97,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
                 assertOpen()
                 start(resource)
                 synchronized(lock) {
-                    if (phase != PortalOwnershipPhase.OPEN) throw PortalRuntimeClosedException()
+                    if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
                     entry.ready.complete(resource)
                 }
             } catch (failure: Throwable) {
@@ -110,12 +129,12 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
     override fun close() {
         var closer = false
         val cycle = synchronized(lock) {
-            when (phase) {
-                PortalOwnershipPhase.CLOSED -> return
-                PortalOwnershipPhase.CLOSING -> checkNotNull(closing)
-                PortalOwnershipPhase.OPEN, PortalOwnershipPhase.FAILED -> CloseCycle().also {
-                    closing = it
-                    phase = PortalRuntimeOwnershipLifecycle.evaluate(phase, PortalOwnershipEvent.CLOSE_REQUESTED)
+            when (val current = ownershipState) {
+                OwnershipState.Closed -> return
+                is OwnershipState.Closing -> current.cycle
+                OwnershipState.Open, OwnershipState.Failed -> CloseCycle().also {
+                    check(PortalRuntimeOwnershipLifecycle.evaluate(current.toPhase(), PortalOwnershipEvent.CLOSE_REQUESTED) == PortalOwnershipPhase.CLOSING)
+                    ownershipState = OwnershipState.Closing(it)
                     closer = true
                 }
             }
@@ -194,11 +213,18 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         owners: List<Entry<T>>,
         failure: Throwable?,
     ) = synchronized(lock) {
-        if (failure == null && owners.all { it.acquired.count == 0L && synchronized(it) { it.resource == null || it.retired } }) {
+        val currentPhase = ownershipState.toPhase()
+        val event = if (failure == null && owners.all { it.acquired.count == 0L && synchronized(it) { it.resource == null || it.retired } }) {
             entries.clear()
-            phase = PortalRuntimeOwnershipLifecycle.evaluate(phase, PortalOwnershipEvent.CLOSE_COMPLETED)
+            PortalOwnershipEvent.CLOSE_COMPLETED
         } else {
-            phase = PortalRuntimeOwnershipLifecycle.evaluate(phase, PortalOwnershipEvent.CLOSE_FAILED)
+            PortalOwnershipEvent.CLOSE_FAILED
+        }
+        ownershipState = when (PortalRuntimeOwnershipLifecycle.evaluate(currentPhase, event)) {
+            PortalOwnershipPhase.OPEN -> OwnershipState.Open
+            PortalOwnershipPhase.CLOSING -> ownershipState
+            PortalOwnershipPhase.FAILED -> OwnershipState.Failed
+            PortalOwnershipPhase.CLOSED -> OwnershipState.Closed
         }
     }
 
