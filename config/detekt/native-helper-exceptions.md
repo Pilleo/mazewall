@@ -7,7 +7,6 @@ bypasses the configured `ForbiddenSuppress` rule.
 
 | Boundary | Accepted rule | Reason and executable guard |
 | --- | --- | --- |
-| Platform `RawNativeTransfer.validate` | Complexity; literal UAPI table indices and widths | Keep the explicit syscall pointer schema auditable in one table; unsupported managed pointers still fail closed. Native transfer boundary tests validate negative, overflowing, undersized and missing schemas. |
 | Platform `ControlSocketExchange.poll`, `SeccompSessionHandler.advancePending` | Return count | Each partial transfer yields immediately; timeout/terminal claims must not fall through to another reply. Notification deadline and control exchange tests exercise stalled peers and late completion. |
 | Platform `SupervisorSocketUtils.connectDescriptorWithRetry` | Throw count | Native acquisition, deadline and interruption failures retain independent rollback boundaries; socket retry and descriptor ownership tests exercise failed acquisition. |
 | Enforcer `SocketHelperMain.sendResult`, `SocketHelperProcess.executeAuthority`, `TraceeAuthorityProtocol.readRequest` | Throw count | Validate each private frame identity, bound and descriptor handoff before transfer. Authority protocol/helper contracts assert rejected frames and exact closure. |

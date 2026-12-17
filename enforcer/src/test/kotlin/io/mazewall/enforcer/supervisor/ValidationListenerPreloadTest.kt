@@ -30,4 +30,23 @@ class ValidationListenerPreloadTest {
         assertTrue(names.any { it.contains("JvmVerdict") })
         assertTrue(names.any { it.contains("SupervisedKind") })
     }
+
+    @Test
+    fun `required set includes ValidationPollOutcome and all concrete subtypes`() {
+        val names = ValidationListenerPreload.requiredBinaryNames
+        val expected = listOf(
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Ready",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Retry",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure\$OwnerTerminated",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure\$Interrupted",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure\$TimedOut",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure\$PeerClosed",
+            "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel\$ValidationPollOutcome\$Failure\$PollError",
+        )
+        for (binaryName in expected) {
+            assertTrue(binaryName in names, "Missing preloaded poll outcome class: $binaryName")
+        }
+    }
 }

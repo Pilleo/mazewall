@@ -197,43 +197,69 @@ internal class SupervisorValidationChannel(
         event: Short,
         deadline: Deadline?,
     ) {
-        while (!stopping.get()) {
-            if (Thread.currentThread().isInterrupted) {
-                Thread.currentThread().interrupt()
-                throw InterruptedIOException("validation readiness interrupted")
-            }
-            val remaining = deadline?.remainingMillis()
-            pollFd.setEvents(event)
-            pollFd.setRevents(0)
-            val pollTimeout = validationPollTimeout(remaining)
-            when (val result = native.raw.poll(pollFd.managed, 1, pollTimeout)) {
-                is LinuxNative.SyscallResult.Success -> {
-                    if (result.value == 0L) {
-                        if (pollTimeout == remaining) throw IOException("supervisor validation readiness timed out")
-                        continue
-                    }
-                    // Deterministic injected pollers may report a ready count without filling
-                    // revents; a kernel poll always supplies the mask, so this fallback only
-                    // affects the test seam.
-                    val revents = pollFd.getRevents().toInt().let { value ->
-                        if (value == 0 && result.value > 0L) event.toInt() else value
-                    }
-                    val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
-                    if ((revents and terminal) != 0) throw IOException("validation peer closed during readiness wait")
-                    if ((revents and event.toInt()) != 0) return
-                }
-                is LinuxNative.SyscallResult.Error -> if (result.errno != NativeConstants.EINTR) {
-                    throw IOException("validation poll errno=${result.errno}")
-                }
+        while (true) {
+            when (val outcome = pollOnce(event, deadline)) {
+                ValidationPollOutcome.Ready -> return
+                ValidationPollOutcome.Retry -> Unit
+                is ValidationPollOutcome.Failure -> throw outcome.toException()
             }
         }
-        throw IOException("supervisor installation owner terminated")
     }
 
-    private fun validationPollTimeout(remaining: Int?): Int {
-        if (remaining == null) return STOP_CHECK_INTERVAL_MILLIS
-        if (remaining <= 0) throw IOException("supervisor validation readiness timed out")
-        return minOf(remaining, STOP_CHECK_INTERVAL_MILLIS)
+    private fun pollOnce(
+        event: Short,
+        deadline: Deadline?,
+    ): ValidationPollOutcome {
+        val preflightFailure = checkWaitPreflight()
+        if (preflightFailure != null) return preflightFailure
+        val remaining = deadline?.remainingMillis()
+        val pollTimeout = computePollTimeout(remaining) ?: return ValidationPollOutcome.Failure.TimedOut
+        pollFd.setEvents(event)
+        pollFd.setRevents(0)
+        val result = native.raw.poll(pollFd.managed, 1, pollTimeout)
+        return classifyPollResult(result, pollFd.getRevents().toInt(), event, pollTimeout, remaining)
+    }
+
+    private fun checkWaitPreflight(): ValidationPollOutcome.Failure? =
+        when {
+            stopping.get() -> ValidationPollOutcome.Failure.OwnerTerminated
+            Thread.currentThread().isInterrupted -> {
+                Thread.currentThread().interrupt()
+                ValidationPollOutcome.Failure.Interrupted
+            }
+            else -> null
+        }
+
+    internal sealed interface ValidationPollOutcome {
+        data object Ready : ValidationPollOutcome
+
+        data object Retry : ValidationPollOutcome
+
+        sealed interface Failure : ValidationPollOutcome {
+            fun toException(): IOException
+
+            data object OwnerTerminated : Failure {
+                override fun toException(): IOException = IOException("supervisor installation owner terminated")
+            }
+
+            data object Interrupted : Failure {
+                override fun toException(): IOException = InterruptedIOException("validation readiness interrupted")
+            }
+
+            data object TimedOut : Failure {
+                override fun toException(): IOException = IOException("supervisor validation readiness timed out")
+            }
+
+            data object PeerClosed : Failure {
+                override fun toException(): IOException = IOException("validation peer closed during readiness wait")
+            }
+
+            data class PollError(
+                val errno: Int,
+            ) : Failure {
+                override fun toException(): IOException = IOException("validation poll errno=$errno")
+            }
+        }
     }
 
     public fun sendExecRewriteAck(ok: Boolean) {
@@ -250,8 +276,59 @@ internal class SupervisorValidationChannel(
         }
     }
 
-    private companion object {
-        const val STOP_CHECK_INTERVAL_MILLIS = 100
-        const val INPUT_BUFFER_SIZE = 8192
+    internal companion object {
+        private const val STOP_CHECK_INTERVAL_MILLIS = 100
+        private const val INPUT_BUFFER_SIZE = 8192
+
+        internal fun computePollTimeout(remaining: Int?): Int? =
+            when {
+                remaining == null -> STOP_CHECK_INTERVAL_MILLIS
+                remaining <= 0 -> null
+                else -> minOf(remaining, STOP_CHECK_INTERVAL_MILLIS)
+            }
+
+        internal fun classifyPollResult(
+            result: LinuxNative.SyscallResult<Long, *>,
+            reventsRaw: Int,
+            expectedEvent: Short,
+            pollTimeout: Int,
+            remaining: Int?,
+        ): ValidationPollOutcome =
+            when (result) {
+                is LinuxNative.SyscallResult.Success ->
+                    classifyPollSuccess(result.value, reventsRaw, expectedEvent, pollTimeout, remaining)
+                is LinuxNative.SyscallResult.Error ->
+                    if (result.errno == NativeConstants.EINTR) {
+                        ValidationPollOutcome.Retry
+                    } else {
+                        ValidationPollOutcome.Failure.PollError(result.errno)
+                    }
+            }
+
+        private fun classifyPollSuccess(
+            readyCount: Long,
+            reventsRaw: Int,
+            expectedEvent: Short,
+            pollTimeout: Int,
+            remaining: Int?,
+        ): ValidationPollOutcome {
+            if (readyCount == 0L) {
+                return if (pollTimeout == remaining) {
+                    ValidationPollOutcome.Failure.TimedOut
+                } else {
+                    ValidationPollOutcome.Retry
+                }
+            }
+            // Deterministic injected pollers may report a ready count without filling
+            // revents; a kernel poll always supplies the mask, so this fallback only
+            // affects the test seam.
+            val revents = if (reventsRaw == 0 && readyCount > 0L) expectedEvent.toInt() else reventsRaw
+            val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
+            return when {
+                (revents and terminal) != 0 -> ValidationPollOutcome.Failure.PeerClosed
+                (revents and expectedEvent.toInt()) != 0 -> ValidationPollOutcome.Ready
+                else -> ValidationPollOutcome.Retry
+            }
+        }
     }
 }

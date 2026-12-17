@@ -2,8 +2,12 @@ package io.mazewall.ffi.networking
 
 import io.mazewall.*
 import io.mazewall.enforcer.api.*
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.internal.RawNativeTransfer
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.native
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
@@ -17,7 +21,12 @@ import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.lang.foreign.ValueLayout
+import java.util.stream.Stream
 
 class RawManagedBoundaryValidationTest {
     @Test
@@ -171,5 +180,130 @@ class RawManagedBoundaryValidationTest {
                 { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.processVmReadv.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(1)) } },
             )
         }
+    }
+
+    @ParameterizedTest(name = "validate rejects absent -1L and validates multi-arch schemas on {0}")
+    @MethodSource("supportedArches")
+    fun `validate covers both architectures and fails closed on absent or unknown schemas`(arch: Arch) {
+        NativeArena.ofConfined().use { arena ->
+            val buf32 = arena.allocate(32)
+            val short1 = buf32.asSlice(0, 1)
+            val sockAddr = arena.allocate(16)
+            val len4 = arena.allocate(4).apply { native.set(ValueLayout.JAVA_INT, 0, 16) }
+            val lenOver = arena.allocate(4).apply { native.set(ValueLayout.JAVA_INT, 0, 17) }
+            val pairOut = arena.allocate(8)
+            val msgHdr = arena.allocate(Layouts.MSGHDR.byteSize())
+            val perfDefault = arena.allocate(64)
+            val perfBig = arena.allocate(64).apply { native.set(ValueLayout.JAVA_INT, 4, 128) }
+            val pathBeneath = arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR.byteSize())
+            val netPort = arena.allocate(Layouts.LANDLOCK_NET_PORT_ATTR_SIZE)
+            val sockFprog = arena.allocate(Layouts.SOCK_FPROG.byteSize())
+            val avail = arena.allocate(4)
+            val notifSizes = arena.allocate(6)
+
+            assertAll(
+                { assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(-1L, arrayOf(NativeArg.MemoryArg(buf32)), arch) } },
+                {
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(arch.socketpair.toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(pairOut)), arch)
+                    }
+                },
+                {
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(arch.socketpair.toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(short1)), arch)
+                    }
+                },
+                {
+                    val recvmsgNr = if (arch == Arch.AMD64) 47L else 212L
+                    assertDoesNotThrow { RawNativeTransfer.validate(recvmsgNr, arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(msgHdr)), arch) }
+                    assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(recvmsgNr, arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(short1)), arch) }
+                },
+                { assertDoesNotThrow { RawNativeTransfer.validate(arch.perfEventOpen.toLong(), arrayOf(NativeArg.MemoryArg(perfDefault)), arch) } },
+                { assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(arch.perfEventOpen.toLong(), arrayOf(NativeArg.MemoryArg(perfBig)), arch) } },
+                {
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(NativeConstants.LANDLOCK_ADD_RULE_NR, arrayOf(NativeArg.LongArg(0), NativeArg.LongArg(1), NativeArg.MemoryArg(pathBeneath)), arch)
+                    }
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(NativeConstants.LANDLOCK_ADD_RULE_NR, arrayOf(NativeArg.LongArg(0), NativeArg.LongArg(2), NativeArg.MemoryArg(netPort)), arch)
+                    }
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(NativeConstants.LANDLOCK_ADD_RULE_NR, arrayOf(NativeArg.LongArg(0), NativeArg.LongArg(99), NativeArg.MemoryArg(netPort)), arch)
+                    }
+                },
+                {
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(arch.seccompSyscallNumber.toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(sockFprog)), arch)
+                    }
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(arch.seccompSyscallNumber.toLong(), arrayOf(NativeArg.LongArg(2), NativeArg.LongArg(0), NativeArg.MemoryArg(avail)), arch)
+                    }
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(arch.seccompSyscallNumber.toLong(), arrayOf(NativeArg.LongArg(3), NativeArg.LongArg(0), NativeArg.MemoryArg(notifSizes)), arch)
+                    }
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(arch.seccompSyscallNumber.toLong(), arrayOf(NativeArg.LongArg(99), NativeArg.LongArg(0), NativeArg.MemoryArg(notifSizes)), arch)
+                    }
+                },
+                {
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(
+                            arch.recvfrom.toLong(),
+                            arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(16), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.MemoryArg(len4)),
+                            arch,
+                        )
+                    }
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(
+                            arch.recvfrom.toLong(),
+                            arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(16), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.MemoryArg(lenOver)),
+                            arch,
+                        )
+                    }
+                },
+                {
+                    assertDoesNotThrow {
+                        RawNativeTransfer.validate(
+                            arch.sendto.toLong(),
+                            arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(8), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.LongArg(16)),
+                            arch,
+                        )
+                    }
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(
+                            arch.sendto.toLong(),
+                            arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(8), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.LongArg(17)),
+                            arch,
+                        )
+                    }
+                },
+                {
+                    val ppollNr = if (arch == Arch.AMD64) 271L else 73L
+                    assertThrows<IllegalArgumentException> {
+                        RawNativeTransfer.validate(ppollNr, arrayOf(NativeArg.MemoryArg(short1), NativeArg.LongArg(1), NativeArg.MemoryArg(buf32)), arch)
+                    }
+                    if (arch == Arch.AARCH64) {
+                        assertThrows<IllegalArgumentException> {
+                            RawNativeTransfer.validate(7L, arrayOf(NativeArg.MemoryArg(buf32), NativeArg.LongArg(1), NativeArg.LongArg(0)), arch)
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `validate fails closed on unknown custom Arch`() {
+        NativeArena.ofConfined().use { arena ->
+            val unknown = Arch.AMD64.copy(name = "riscv64")
+            assertThrows<UnsupportedOperationException> {
+                RawNativeTransfer.validate(unknown.read.toLong(), arrayOf(NativeArg.LongArg(0), NativeArg.MemoryArg(arena.allocate(8)), NativeArg.LongArg(8)), unknown)
+            }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun supportedArches(): Stream<Arch> = Stream.of(Arch.AMD64, Arch.AARCH64)
     }
 }
