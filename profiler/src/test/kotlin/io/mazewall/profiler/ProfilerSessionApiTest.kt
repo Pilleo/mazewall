@@ -491,8 +491,8 @@ class ProfilerSessionApiTest {
         assertTrue(symlink.fsWritePaths.contains("/tmp/target"))
         val merged = bob + BillOfBehavior(connects = setOf(NetworkEndpoint("10.0.0.1", 9)))
         assertEquals(2, merged.connects.size)
-        val json = merged.toJson()
-        val parsed = BillOfBehavior.fromJson(json)
+        val json = merged.encodeBehaviorJson()
+        val parsed = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
         assertTrue(parsed.connects.any { it.port == 443 })
         assertTrue(parsed.ioUringOps.contains("IORING_OP_OPENAT"))
     }
@@ -635,7 +635,7 @@ class ProfilerSessionApiTest {
     @Test
     fun `portless IPv6 endpoints survive JSON`() {
         val original = BillOfBehavior(connects = setOf(NetworkEndpoint("2001:db8::1", null)))
-        val parsed = BillOfBehavior.fromJson(original.toJson())
+        val parsed = BillOfBehavior.decodeJson(original.encodeBehaviorJson(), requireKnownSyscalls = false)
         assertEquals(original.connects, parsed.connects)
     }
 

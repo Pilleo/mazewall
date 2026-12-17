@@ -51,7 +51,7 @@ class ProfileDocumentTest {
             ProfilingResult(Unit, BillOfBehavior(syscalls = emptySet()), emptyMap(), ProfilingCoverage.absent())
                 .toProfileDocumentJson()
 
-        listOf("{}", BillOfBehavior(syscalls = emptySet()).toJson(), incomplete).forEach { input ->
+        listOf("{}", BillOfBehavior(syscalls = emptySet()).encodeBehaviorJson(), incomplete).forEach { input ->
             assertFailsWith<IncompleteProfileException> {
                 ProfilingResult.dedicatedWorkerPoliciesFromDocument(input)
             }

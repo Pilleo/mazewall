@@ -163,16 +163,16 @@ fun inspectProfile(result: ProfilingResult<*>) {
     behavior.connects        // Set<NetworkEndpoint> — observed connect destinations
     behavior.ioUringOps      // Set<String> — io_uring opcodes (eBPF collector only)
 
-    behavior.toJson()        // String — SBoB-only JSON
-    behavior.toStackTracesJson() // String — stacks associated with events
-    result.toProfileDocumentJson() // versioned behavior + measured coverage
+    behavior.toRuntimeProfileYaml("my-app") // String — standard SBOB v0.4.0 RuntimeProfile YAML
+    behavior.toStackTracesJson()           // String — stacks associated with events
+    result.toProfileDocumentJson()         // versioned behavior + measured coverage
 }
 ```
 
 The [standalone Portal diagnostics launcher](../docs/public-api.md#migration-from-native-and-platform-apis)
 accepts `--complete-profile`. Supply `result.toProfileDocumentJson()` as shown
-above so the worker can validate the measured coverage. `behavior.toJson()`
-exports only the SBoB.
+above so the worker can validate the measured coverage. `result.toRuntimeProfileYaml(...)`
+or `behavior.toRuntimeProfileYaml(...)` exports the standard SBOB v0.4.0 `RuntimeProfile` YAML manifest.
 
 `ProfileDocument.fromJson(profileDocumentJson)` restores both the SBoB and the complete
 `ProfilingCoverage`. Portal workers reject a missing, legacy, plain-SBoB, or incomplete
@@ -208,8 +208,7 @@ For the critical ACK loop architecture and deadlock prevention rules, see [docs/
 profiler/src/main/kotlin/io/mazewall/profiler/
 │
 ├── Profiler.kt                # ⭐ Primary public entry point: Profiler.profile { }
-├── BillOfBehavior.kt          # Structured behavioral contract output (syscalls, paths, network)
-├── BillOfBehaviorDto.kt       # JSON-serializable DTO for SBoB output
+├── BillOfBehavior.kt          # Structured behavioral contract output (syscalls, paths, network) + SBOB v0.4.0 export
 ├── TraceableWorkload.kt       # Internal descendant-strace child contract (not operator API)
 ├── ProfilingResult.kt         # Result value wrapping BillOfBehavior + metadata
 │

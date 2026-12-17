@@ -494,7 +494,7 @@ class SbobProjectorTest {
     }
 
     @Test
-    fun `SbobParser parseToPolicy and parseJsonToPolicy dispatch RuntimeProfile YAML and keep legacy JSON`(
+    fun `SbobParser parseToPolicy parses RuntimeProfile YAML and rejects legacy private JSON`(
         @TempDir tempDir: Path,
     ) {
         val yaml =
@@ -511,15 +511,22 @@ class SbobProjectorTest {
                 - openat
             """.trimIndent()
 
-        val yamlPolicy = SbobParser.parseJsonToPolicy(yaml, Policy.PURE_COMPUTE_UNSAFE)
-        assertTrue(yamlPolicy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
-        assertTrue(yamlPolicy.isSyscallAllowed(Syscall.OPENAT))
+        val stringPolicy = SbobParser.parseToPolicy(yaml, Policy.PURE_COMPUTE_UNSAFE)
+        assertTrue(stringPolicy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
+        assertTrue(stringPolicy.isSyscallAllowed(Syscall.OPENAT))
 
         val yamlFile = tempDir.resolve("dispatch.yaml")
         Files.writeString(yamlFile, yaml, StandardCharsets.UTF_8)
         assertTrue(SbobParser.parseToPolicy(yamlFile, Policy.PURE_COMPUTE_UNSAFE).isSyscallAllowed(Syscall.OPENAT))
 
-        val legacyPolicy = SbobParser.parseJsonToPolicy("""{"opens":["/etc/passwd"]}""")
-        assertTrue(legacyPolicy.allowedFsReadPaths.any { it.value == "/etc/passwd" })
+        yaml.byteInputStream(StandardCharsets.UTF_8).use { stream ->
+            val streamPolicy = SbobParser.parseToPolicy(stream, Policy.PURE_COMPUTE_UNSAFE)
+            assertTrue(streamPolicy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
+            assertTrue(streamPolicy.isSyscallAllowed(Syscall.OPENAT))
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            SbobParser.parseToPolicy("""{"opens":["/etc/passwd"]}""")
+        }
     }
 }

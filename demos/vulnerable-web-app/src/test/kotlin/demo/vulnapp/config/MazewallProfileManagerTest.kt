@@ -62,7 +62,7 @@ class MazewallProfileManagerTest {
     fun `orderly executor shutdown without collector coverage cannot authorize enforcement`() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(1))
         val manager = MazewallProfileManager.forTesting(owner) {}
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         manager.publish(target)
         assertFailsWith<IncompleteProfileEvidenceException> { ProfileArtifactPublisher.resolveEvidencePath(target) }
     }
@@ -74,7 +74,7 @@ class MazewallProfileManagerTest {
             ProfilingResult(Unit, BillOfBehavior(), emptyMap(), coverage)
         }
         val manager = MazewallProfileManager.forTesting(owner, profiles) {}
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         assertIs<ExecutorDrain.Incomplete.CollectorCoverage>(manager.publish(target))
         val integrity = ObjectMapper().readTree(Files.readString(ProfileArtifactPublisher.readCurrent(target).integrity))
         assertFalse(integrity.path("complete").booleanValue())
@@ -88,7 +88,7 @@ class MazewallProfileManagerTest {
     fun `orderly shutdown with complete collectors permits enforcement`() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(1))
         val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), emptyMap(), collectorCoverage()))) {}
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         assertIs<ExecutorDrain.Complete>(manager.publish(target))
         assertEquals(ProfileArtifactPublisher.readCurrent(target).evidence, ProfileArtifactPublisher.resolveEvidencePath(target))
     }
@@ -102,11 +102,11 @@ class MazewallProfileManagerTest {
         val manager = MazewallProfileManager.forTesting(owner) { shutdown = true }
 
         try {
-            val outcome = manager.publish(directory.resolve("sbob.json"))
+            val outcome = manager.publish(directory.resolve("sbob.yaml"))
 
             assertIs<ExecutorDrain.Incomplete>(outcome)
-            awaitPointer(directory.resolve("sbob.json"))
-            val integrity = Files.readString(ProfileArtifactPublisher.readCurrent(directory.resolve("sbob.json")).integrity)
+            awaitPointer(directory.resolve("sbob.yaml"))
+            val integrity = Files.readString(ProfileArtifactPublisher.readCurrent(directory.resolve("sbob.yaml")).integrity)
             assertTrue(integrity.contains("timeout"))
             assertFalse(shutdown)
         } finally {
@@ -126,7 +126,7 @@ class MazewallProfileManagerTest {
         Thread.currentThread().interrupt()
 
         try {
-            val outcome = manager.publish(directory.resolve("sbob.json"))
+            val outcome = manager.publish(directory.resolve("sbob.yaml"))
 
             assertIs<ExecutorDrain.Incomplete.InProgress>(outcome)
             assertTrue(Thread.currentThread().isInterrupted)

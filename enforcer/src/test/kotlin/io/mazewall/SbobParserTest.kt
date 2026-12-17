@@ -7,8 +7,6 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
-import io.mazewall.platform.syscall.SeccompAction
-import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -23,13 +21,44 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 class SbobParserTest {
+    private fun profileYaml(
+        name: String = "test-profile",
+        body: String = "",
+    ): String =
+        if (body.isBlank()) {
+            """
+            apiVersion: profiles.sbob/v1beta1
+            kind: RuntimeProfile
+            metadata:
+              name: $name
+            spec: {}
+            """.trimIndent()
+        } else {
+            """
+            apiVersion: profiles.sbob/v1beta1
+            kind: RuntimeProfile
+            metadata:
+              name: $name
+            spec:
+            """.trimIndent() + "\n" + body.prependIndent("  ")
+        }
+
     @Test
     fun `a base read root cannot become a write root through pruning`(
         @TempDir root: Path,
     ) {
         val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root.toString()).build()
         val child = root.resolve("learned.txt")
-        val learned = SbobParser.parseJsonToPolicy("""{"fsWritePaths":["$child"]}""", base)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: "$child"
+                        flags: [O_WRONLY]
+                    """.trimIndent(),
+            )
+        val learned = SbobParser.parseToPolicy(yaml, base)
         assertEquals(setOf(child.toString()), learned.allowedFsWritePaths.map { it.value }.toSet())
         assertFalse(learned.allowedFsWritePaths.any { it.value == root.toString() })
     }
@@ -43,7 +72,16 @@ class SbobParserTest {
         val outside = Files.writeString(root.resolve("outside.txt"), "owned outside canary")
         val alias = Files.createSymbolicLink(approved.resolve("alias"), outside)
         val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(approved.toString()).build()
-        val learned = SbobParser.parseJsonToPolicy("""{"opens":["$alias"]}""", base)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: "$alias"
+                        flags: [O_RDONLY]
+                    """.trimIndent(),
+            )
+        val learned = SbobParser.parseToPolicy(yaml, base)
         assertTrue(learned.allowedFsReadPaths.any { it.value == outside.toRealPath().toString() })
         val restricted = learned.restrictFurtherWith(base)
         assertFalse(restricted.allowedFsReadPaths.any { it.value == outside.toString() })
@@ -55,15 +93,16 @@ class SbobParserTest {
         @TempDir root: Path,
     ) {
         val missing = root.resolve("explicitly-required.txt")
-        val base = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .allowFsRead(root.toString())
-            .allowFsRead(SandboxedPath.of(missing.toString(), allowNonExistent = true))
-            .build()
-        val learned = SbobParser.parseJsonToPolicy("{}", base)
+        val base =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .allowFsRead(root.toString())
+                .allowFsRead(SandboxedPath.of(missing.toString(), allowNonExistent = true))
+                .build()
+        val learned = SbobParser.parseToPolicy(profileYaml(), base)
         assertFailsWith<java.nio.file.NoSuchFileException> {
             io.mazewall.enforcer.internal.execution.PreparedResourceSet
-            .capture(learned.definition, LinuxNative.snapshot())
+                .capture(learned.definition, LinuxNative.snapshot())
         }
     }
 
@@ -72,14 +111,25 @@ class SbobParserTest {
     fun `learned children already covered by explicit base roots do not require stale files`(
         @TempDir root: Path,
     ) {
-        val base = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .allowFsRead(root.toString())
-            .allowFsWrite(root.toString())
-            .build()
+        val base =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .allowFsRead(root.toString())
+                .allowFsWrite(root.toString())
+                .build()
         val child = root.resolve("absent-next-run.txt")
-        val json = """{"opens":["$child"],"fsWritePaths":["$child"],"syscalls":["OPENAT"]}"""
-        val learned = SbobParser.parseJsonToPolicy(json, base)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: "$child"
+                        flags: [O_RDWR]
+                    syscalls:
+                      - openat
+                    """.trimIndent(),
+            )
+        val learned = SbobParser.parseToPolicy(yaml, base)
         io.mazewall.enforcer.internal.execution.PreparedResourceSet
             .capture(learned.definition, LinuxNative.snapshot())
             .use { }
@@ -89,27 +139,33 @@ class SbobParserTest {
     }
 
     @Test
-    fun `test parsing simple sbob json`() {
-        val json =
-            """
-            {
-              "opens": ["/etc/hostname", "/tmp/foo/bar"],
-              "fsWritePaths": ["/tmp/write.txt"],
-              "syscalls": ["OPEN", "WRITE", "CONNECT"],
-              "execs": []
-            }
-            """.trimIndent()
+    fun `test parsing simple sbob yaml`() {
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /etc/hostname
+                        flags: [O_RDONLY]
+                      - path: /tmp/foo/bar
+                        flags: [O_RDONLY]
+                      - path: /tmp/write.txt
+                        flags: [O_WRONLY, O_CREAT]
+                    syscalls:
+                      - open
+                      - write
+                      - connect
+                    """.trimIndent(),
+            )
 
-        val base = Policy.PURE_COMPUTE_UNSAFE // blocks OPEN, WRITE, CONNECT
-        val policy = SbobParser.parseJsonToPolicy(json, base)
+        val base = Policy.PURE_COMPUTE_UNSAFE
+        val policy = SbobParser.parseToPolicy(yaml, base)
 
         assertEquals(SeccompAction.ACT_ALLOW, policy.defaultAction)
-        // Verify syscalls are unblocked
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
         assertTrue(policy.isSyscallAllowed(Syscall.WRITE))
         assertTrue(policy.isSyscallAllowed(Syscall.CONNECT))
 
-        // Verify paths are added
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/etc/hostname" })
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/tmp/foo/bar" })
         assertTrue(policy.allowedFsWritePaths.any { it.value == "/tmp/write.txt" })
@@ -119,17 +175,19 @@ class SbobParserTest {
     fun `test parsing from file`(
         @TempDir tempDir: Path,
     ) {
-        val json =
-            """
-            {
-              "opens": ["/etc/hosts"],
-              "fsWritePaths": [],
-              "syscalls": ["OPENAT"],
-              "execs": []
-            }
-            """.trimIndent()
-        val file = tempDir.resolve("sbob.json")
-        Files.writeString(file, json)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /etc/hosts
+                        flags: [O_RDONLY]
+                    syscalls:
+                      - openat
+                    """.trimIndent(),
+            )
+        val file = tempDir.resolve("sbob.yaml")
+        Files.writeString(file, yaml)
 
         val policy = SbobParser.parseToPolicy(file, Policy.PURE_COMPUTE_UNSAFE)
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
@@ -138,8 +196,18 @@ class SbobParserTest {
 
     @Test
     fun `test parsing from stream`() {
-        val json = "{\"opens\": [\"/etc/hosts\"], \"syscalls\": [\"OPEN\"]}"
-        val stream = ByteArrayInputStream(json.toByteArray())
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /etc/hosts
+                        flags: [O_RDONLY]
+                    syscalls:
+                      - open
+                    """.trimIndent(),
+            )
+        val stream = ByteArrayInputStream(yaml.toByteArray())
         val policy = SbobParser.parseToPolicy(stream, Policy.PURE_COMPUTE_UNSAFE)
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
@@ -147,14 +215,22 @@ class SbobParserTest {
 
     @Test
     fun `test parsing with allow list base`() {
-        val json = "{\"syscalls\": [\"OPEN\", \"READ\"]}"
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    syscalls:
+                      - open
+                      - read
+                    """.trimIndent(),
+            )
         val base =
             ProcessPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.WRITE)
                 .build()
-        val policy = SbobParser.parseJsonToPolicy(json, base)
+        val policy = SbobParser.parseToPolicy(yaml, base)
 
         assertEquals(SeccompAction.ACT_ERRNO(), policy.defaultAction)
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
@@ -164,73 +240,109 @@ class SbobParserTest {
 
     @Test
     fun `test escaped json strings`() {
-        val json = "{\"opens\": [\"/tmp/space\\\\path\", \"/tmp/quote\\\"path\"]}"
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val json =
+            """
+            {
+              "apiVersion": "profiles.sbob/v1beta1",
+              "kind": "RuntimeProfile",
+              "metadata": { "name": "escaped-strings" },
+              "spec": {
+                "opens": [
+                  { "path": "/tmp/space\\path", "flags": ["O_RDONLY"] },
+                  { "path": "/tmp/quote\"path", "flags": ["O_RDONLY"] }
+                ]
+              }
+            }
+            """.trimIndent()
+        val policy = SbobParser.parseToPolicy(json)
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/tmp/space\\path" })
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/tmp/quote\"path" })
     }
 
     @Test
     fun `test subpath pruning`() {
-        val json =
-            """
-            {
-              "opens": ["/tmp", "/tmp/foo", "/var/log", "/var/log/app.log"],
-              "fsWritePaths": [],
-              "syscalls": [],
-              "execs": []
-            }
-            """.trimIndent()
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /tmp
+                        flags: [O_RDONLY]
+                      - path: /tmp/foo
+                        flags: [O_RDONLY]
+                      - path: /var/log
+                        flags: [O_RDONLY]
+                      - path: /var/log/app.log
+                        flags: [O_RDONLY]
+                    """.trimIndent(),
+            )
 
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val policy = SbobParser.parseToPolicy(yaml)
 
-        // Should prune /tmp/foo because /tmp covers it, and /var/log/app.log because /var/log covers it
         val readPaths = policy.allowedFsReadPaths.map { it.value }.toSet()
         assertEquals(setOf("/tmp", "/var/log"), readPaths)
     }
 
     @Test
     fun `test path pruning does not over-match siblings`() {
-        // BACKLOG FIX VERIFICATION: /etc/hosts should NOT match /etc/hostname as a parent
-        val json =
-            """
-            {
-              "opens": ["/etc/hosts", "/etc/hostname"],
-              "fsWritePaths": [],
-              "syscalls": [],
-              "execs": []
-            }
-            """.trimIndent()
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /etc/hosts
+                        flags: [O_RDONLY]
+                      - path: /etc/hostname
+                        flags: [O_RDONLY]
+                    """.trimIndent(),
+            )
 
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val policy = SbobParser.parseToPolicy(yaml)
         val readPaths = policy.allowedFsReadPaths.map { it.value }.toSet()
         assertEquals(setOf("/etc/hosts", "/etc/hostname"), readPaths)
     }
 
     @Test
     fun `test parsing empty sbob`() {
-        val json = "{}"
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val policy = SbobParser.parseToPolicy(profileYaml())
         assertTrue(policy.allowedFsReadPaths.isEmpty())
         assertTrue(policy.allowedFsWritePaths.isEmpty())
     }
 
     @Test
     fun `test invalid syscall name ignored`() {
-        val json = "{\"syscalls\": [\"INVALID_SYSCALL\", \"OPEN\"]}"
-        val policy = SbobParser.parseJsonToPolicy(json, Policy.PURE_COMPUTE_UNSAFE)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    syscalls:
+                      - invalid_syscall
+                      - open
+                    """.trimIndent(),
+            )
+        val policy = SbobParser.parseToPolicy(yaml, Policy.PURE_COMPUTE_UNSAFE)
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
     }
 
     @Test
     fun `SBoB removes an observed syscall from an allow-by-default blacklist`() {
-        val blacklist = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .defaultAction(SeccompAction.ACT_ALLOW)
-            .block(Syscall.EXECVE)
-            .build()
+        val blacklist =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .defaultAction(SeccompAction.ACT_ALLOW)
+                .block(Syscall.EXECVE)
+                .build()
 
-        val policy = SbobParser.parseJsonToPolicy("""{"syscalls": ["execve", "unknown_syscall"]}""", blacklist)
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    syscalls:
+                      - execve
+                      - unknown_syscall
+                    """.trimIndent(),
+            )
+        val policy = SbobParser.parseToPolicy(yaml, blacklist)
 
         assertFalse(policy.syscallActions.containsKey(Syscall.EXECVE))
     }
@@ -243,54 +355,99 @@ class SbobParserTest {
             """{"key" ["val"]}""",
             """{"key": "val"} junk""",
             """{"key": "val", , "key2": "val2"}""",
+            ":\n  - bad",
         ],
     )
-    fun `malformed SBoB JSON is rejected`(json: String) {
-        assertFails { SbobParser.parseJsonToPolicy(json) }
+    fun `malformed SBoB manifests are rejected`(input: String) {
+        assertFails { SbobParser.parseToPolicy(input) }
+    }
+
+    @ParameterizedTest(name = "legacy private JSON variant {index} is rejected")
+    @ValueSource(
+        strings = [
+            "{}",
+            """{"opens":["/etc/passwd"]}""",
+            """{"syscalls":["openat"]}""",
+            """{"fsWritePaths":["/tmp/x"]}""",
+        ],
+    )
+    fun `legacy private BillOfBehavior JSON is rejected across entry points`(legacyJson: String) {
+        assertFailsWith<IllegalArgumentException> { SbobParser.parseToPolicy(legacyJson) }
+        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(legacyJson) }
+        assertFailsWith<IllegalArgumentException> { SbobParser.projectYaml(legacyJson) }
     }
 
     @Test
     fun `relative SBoB paths require an explicit working directory and resolve beneath it`() {
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: config/settings.json
+                        flags: [O_RDONLY]
+                    """.trimIndent(),
+            )
         assertFailsWith<IllegalArgumentException> {
-            SbobParser.parseJsonToPolicy("""{"opens": ["config/settings.json"]}""")
+            SbobParser.parseToPolicy(yaml)
         }
 
-        val policy = SbobParser.parseJsonToPolicy(
-            """{"opens": ["config/settings.json"]}""",
-            baseCwd = Path.of("/opt/app"),
-        )
+        val policy =
+            SbobParser.parseToPolicy(
+                yaml,
+                baseCwd = Path.of("/opt/app"),
+            )
 
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/opt/app/config/settings.json" })
     }
 
     @Test
     fun `SBoB normalizes paths before pruning covered descendants`() {
-        val policy = SbobParser.parseJsonToPolicy(
-            """{"opens": ["/etc", "/etc/passwd", "/var/log", "/var/log/syslog", "/tmp/../tmp/foo"]}""",
-        )
+        val yaml =
+            profileYaml(
+                body =
+                    """
+                    opens:
+                      - path: /etc
+                        flags: [O_RDONLY]
+                      - path: /etc/passwd
+                        flags: [O_RDONLY]
+                      - path: /var/log
+                        flags: [O_RDONLY]
+                      - path: /var/log/syslog
+                        flags: [O_RDONLY]
+                      - path: /tmp/../tmp/foo
+                        flags: [O_RDONLY]
+                    """.trimIndent(),
+            )
+        val policy = SbobParser.parseToPolicy(yaml)
 
         assertEquals(setOf("/etc", "/var/log", "/tmp/foo"), policy.allowedFsReadPaths.map { it.value }.toSet())
     }
 
     @Test
-    fun `test complex json structures`() {
+    fun `test complex json structures with unknown fields`() {
         val json = """
             {
+                "apiVersion": "profiles.sbob/v1beta1",
+                "kind": "RuntimeProfile",
                 "metadata": {
-                    "nested_object": { "key": "value" },
-                    "nested_array": [ [ "a", "b" ], [ "c" ] ],
-                    "boolean_val": true,
-                    "null_val": null,
-                    "int_val": 12345
+                    "name": "complex-json",
+                    "extra_meta": { "key": "value" }
                 },
-                "opens": ["/tmp/app_data_[1]/cache"],
-                "fsWritePaths": [
-                    "/tmp/\"escaped\"", "/tmp/\\slash", "/tmp/\n\r\t\b\f\/foo"
-                ]
+                "extra_root": [ [ "a", "b" ], { "boolean_val": true, "null_val": null, "int_val": 12345 } ],
+                "spec": {
+                    "opens": [
+                        { "path": "/tmp/app_data_[1]/cache", "flags": ["O_RDONLY"] },
+                        { "path": "/tmp/\"escaped\"", "flags": ["O_WRONLY"] },
+                        { "path": "/tmp/\\slash", "flags": ["O_WRONLY"] },
+                        { "path": "/tmp/\n\r\t\b\f\/foo", "flags": ["O_WRONLY"] }
+                    ]
+                }
             }
         """.trimIndent()
 
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val policy = SbobParser.parseToPolicy(json)
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/tmp/app_data_[1]/cache" })
         assertTrue(policy.allowedFsWritePaths.any { it.value == "/tmp/\"escaped\"" })
         assertTrue(policy.allowedFsWritePaths.any { it.value == "/tmp/\\slash" })

@@ -80,13 +80,13 @@ internal class MazewallProfileManager private constructor(
         while (current.parentFile != null) {
             if (java.io.File(current, "settings.gradle.kts").exists()) {
                 return java.io
-                    .File(current, "demos/output/sbob.json")
+                    .File(current, "demos/output/sbob.yaml")
                     .toPath()
                     .toAbsolutePath()
             }
             current = current.parentFile
         }
-        return Paths.get("sbob.json").toAbsolutePath()
+        return Paths.get("sbob.yaml").toAbsolutePath()
     }
 
     @Suppress("TooGenericExceptionCaught") // Every recoverable profiler shutdown failure must enter integrity evidence.

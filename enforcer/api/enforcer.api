@@ -3,35 +3,6 @@ public class io/mazewall/enforcer/ContainmentViolationException : java/lang/Runt
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
-public final class io/mazewall/enforcer/api/BillOfBehaviorDto {
-	public static final field Companion Lio/mazewall/enforcer/api/BillOfBehaviorDto$Companion;
-	public fun <init> ()V
-	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getConnects ()Ljava/util/Set;
-	public final fun getExecs ()Ljava/util/Set;
-	public final fun getFsWritePaths ()Ljava/util/Set;
-	public final fun getIoUringOps ()Ljava/util/Set;
-	public final fun getOpens ()Ljava/util/Set;
-	public final fun getStackProfile ()Ljava/util/List;
-	public final fun getSyscalls ()Ljava/util/Set;
-}
-
-public final synthetic class io/mazewall/enforcer/api/BillOfBehaviorDto$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/enforcer/api/BillOfBehaviorDto$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/enforcer/api/BillOfBehaviorDto;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/enforcer/api/BillOfBehaviorDto;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/enforcer/api/BillOfBehaviorDto$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public abstract class io/mazewall/enforcer/api/CanonicalPolicyArtifact {
 	public static final field Companion Lio/mazewall/enforcer/api/CanonicalPolicyArtifact$Companion;
 	public synthetic fun <init> (Lio/mazewall/enforcer/api/RuntimeProfile;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -811,14 +782,20 @@ public final class io/mazewall/enforcer/api/SbobFidelityReport {
 
 public final class io/mazewall/enforcer/api/SbobParser {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/SbobParser;
-	public final fun parseJsonToPolicy (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
-	public static synthetic fun parseJsonToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
 	public final fun parseRuntimeProfile (Ljava/io/InputStream;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun parseRuntimeProfile (Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun parseRuntimeProfile (Ljava/nio/file/Path;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun parseToPolicy (Ljava/io/InputStream;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/io/InputStream;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public final fun parseToPolicy (Ljava/io/InputStream;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/lang/String;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseToPolicy (Ljava/nio/file/Path;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public final fun parseToPolicy (Ljava/nio/file/Path;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun parseToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/io/InputStream;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
+	public static synthetic fun parseToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun parseToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/nio/file/Path;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
 	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;)Lio/mazewall/enforcer/api/SbobProjection;
 	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/SbobProjection;
@@ -914,73 +891,6 @@ public final class io/mazewall/enforcer/api/SeccompMode$Strict : io/mazewall/enf
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/mazewall/enforcer/api/StackFrameDto {
-	public static final field Companion Lio/mazewall/enforcer/api/StackFrameDto$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun component5 ()Ljava/lang/String;
-	public final fun component6 ()Ljava/lang/String;
-	public final fun component7 ()I
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Lio/mazewall/enforcer/api/StackFrameDto;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/StackFrameDto;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Lio/mazewall/enforcer/api/StackFrameDto;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getClassLoader ()Ljava/lang/String;
-	public final fun getClassName ()Ljava/lang/String;
-	public final fun getFileName ()Ljava/lang/String;
-	public final fun getLineNumber ()I
-	public final fun getMethodName ()Ljava/lang/String;
-	public final fun getModule ()Ljava/lang/String;
-	public final fun getModuleVersion ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/mazewall/enforcer/api/StackFrameDto$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/enforcer/api/StackFrameDto$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/enforcer/api/StackFrameDto;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/enforcer/api/StackFrameDto;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/enforcer/api/StackFrameDto$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/enforcer/api/StackProfileEntryDto {
-	public static final field Companion Lio/mazewall/enforcer/api/StackProfileEntryDto$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Long;Ljava/util/Set;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Long;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getArgs ()Ljava/util/List;
-	public final fun getOpenFlagsEvidenceValue ()Ljava/lang/Long;
-	public final fun getOpenFlagsUnknownSymbols ()Ljava/util/Set;
-	public final fun getPaths ()Ljava/util/List;
-	public final fun getStackTrace ()Ljava/util/List;
-	public final fun getSyscall ()Ljava/lang/String;
-}
-
-public final synthetic class io/mazewall/enforcer/api/StackProfileEntryDto$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/enforcer/api/StackProfileEntryDto$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/enforcer/api/StackProfileEntryDto;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/enforcer/api/StackProfileEntryDto;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/enforcer/api/StackProfileEntryDto$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public abstract interface class io/mazewall/enforcer/api/StacktraceScopingPolicy {

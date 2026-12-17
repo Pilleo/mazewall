@@ -43,7 +43,7 @@ class VulnAppApplicationTests {
         val previousLoggingSystem = System.getProperty(LOGGING_SYSTEM_PROPERTY)
         val root = Files.createTempDirectory("mazewall-web-context-")
         val resources = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
-        val output = root.resolve("sbob.json")
+        val output = root.resolve("sbob.yaml")
         System.setProperty(PROFILE_PATH_PROPERTY, output.toString())
         System.setProperty(LOGGING_SYSTEM_PROPERTY, "none")
 

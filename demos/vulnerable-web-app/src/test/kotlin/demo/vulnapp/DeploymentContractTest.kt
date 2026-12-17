@@ -27,7 +27,7 @@ class DeploymentContractTest {
         assertEquals(listOf("profile-artifacts:/app/profiles:ro"), protected["volumes"])
         assertTrue((compose["volumes"] as? Map<*, *>)?.containsKey("profile-artifacts") == true)
         for (service in listOf(profile, protected)) {
-            assertTrue((service["environment"] as List<*>).contains("JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.json"))
+            assertTrue((service["environment"] as List<*>).contains("JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.yaml"))
         }
     }
 

@@ -2,12 +2,9 @@
 
 package io.mazewall.profiler.api
 
-import io.mazewall.enforcer.api.BillOfBehaviorDto
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.api.StackFrameDto
-import io.mazewall.enforcer.api.StackProfileEntryDto
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.Tid
@@ -15,15 +12,15 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.RuntimeProfileExporter
 import io.mazewall.profiler.compiler.SbobObservationEvidence
+import io.mazewall.profiler.internal.BillOfBehaviorDto
+import io.mazewall.profiler.internal.StackFrameDto
+import io.mazewall.profiler.internal.StackProfileEntryDto
 import io.mazewall.profiler.internal.engine.TraceEventKey
 import io.mazewall.profiler.internal.engine.behavioralKey
 import io.mazewall.sbob.PathNormalizer
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import kotlinx.serialization.json.Json
-import java.io.InputStream
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val HEXADECIMAL_RADIX = 16
@@ -418,9 +415,11 @@ public class BillOfBehavior(
     ): String = RuntimeProfileCodec.toYaml(toRuntimeProfile(name, subject, coverage))
 
     /**
-     * Serializes this Bill of Behavior into a clean SBoB JSON string.
+     * Serializes this Bill of Behavior into the internal profiler-envelope JSON payload
+     * used by [ProfileDocument]. External SBOB exports use [toRuntimeProfileYaml].
      */
-    public fun toJson(): String {
+    @JvmSynthetic
+    internal fun encodeBehaviorJson(): String {
         val prunedOpens = PathNormalizer.normalizeAndPrune(opens, null).sorted().toSet()
         val prunedWrites = PathNormalizer.normalizeAndPrune(fsWritePaths, null).sorted().toSet()
         val sortedSyscalls = syscalls.sortedBy { it.name }.map { it.name }.toSet()
@@ -517,17 +516,6 @@ public class BillOfBehavior(
         @JvmStatic
         public fun empty(): BillOfBehavior = EMPTY
 
-        @JvmStatic
-        public fun fromFile(path: Path): BillOfBehavior {
-            return fromJson(Files.readString(path))
-        }
-
-        @JvmStatic
-        public fun fromStream(stream: InputStream): BillOfBehavior {
-            val content = stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            return fromJson(content)
-        }
-
         private fun parseEndpoint(raw: String): NetworkEndpoint {
             val parsedBracketed =
                 if (raw.startsWith("[")) {
@@ -559,9 +547,6 @@ public class BillOfBehavior(
                 else -> NetworkEndpoint(raw, null)
             }
         }
-
-        @JvmStatic
-        public fun fromJson(json: String): BillOfBehavior = decodeJson(json, requireKnownSyscalls = false)
 
         @JvmSynthetic
         internal fun decodeJson(

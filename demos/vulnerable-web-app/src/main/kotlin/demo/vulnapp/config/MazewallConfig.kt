@@ -26,7 +26,7 @@ internal class MazewallConfig(
     private val logger = Logger.getLogger(MazewallConfig::class.java.name)
 
     private fun prepareOperation(basePolicy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>): OwnedServiceOperation {
-        val sbobPath = System.getProperty("mazewall.sbob.path") ?: "/app/sbob.json"
+        val sbobPath = System.getProperty("mazewall.sbob.path") ?: "/app/sbob.yaml"
         val bobFile = Paths.get(sbobPath)
         check(Files.isRegularFile(bobFile)) {
             "Required profile evidence is missing at $sbobPath. Complete profiling and orderly shutdown before enforcement."

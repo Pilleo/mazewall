@@ -1,4 +1,5 @@
 package io.mazewall.profiler.api
+import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
@@ -87,7 +88,7 @@ class BillOfBehaviorTest {
 
     @Test
     fun `unknown syscall names are ignored while decoding persisted behavior`() {
-        val behavior = BillOfBehavior.fromJson(
+        val behavior = BillOfBehavior.decodeJson(
             """
             {
                 "opens": [],
@@ -97,6 +98,7 @@ class BillOfBehaviorTest {
                 "stackProfile": []
             }
             """.trimIndent(),
+            requireKnownSyscalls = false,
         )
 
         assertTrue(behavior.syscalls.isEmpty())
@@ -308,8 +310,8 @@ class BillOfBehaviorTest {
                 execs = setOf("/bin/ls", "/bin/sh"),
             )
 
-        val json = bob.toJson()
-        val parsed = BillOfBehavior.fromJson(json)
+        val json = bob.encodeBehaviorJson()
+        val parsed = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
 
         assertEquals(bob.opens, parsed.opens)
         assertEquals(bob.fsWritePaths, parsed.fsWritePaths)
@@ -328,8 +330,8 @@ class BillOfBehaviorTest {
             ),
         )
 
-        val json = bob.toJson()
-        val parsed = BillOfBehavior.fromJson(json)
+        val json = bob.encodeBehaviorJson()
+        val parsed = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
 
         assertEquals(bob.connects, parsed.connects)
         assertTrue(parsed.connects.contains(NetworkEndpoint("2001:db8::1", null)))
@@ -342,7 +344,7 @@ class BillOfBehaviorTest {
     fun `endpoint parser preserves an empty bracket literal instead of inventing an empty host`() {
         val original = BillOfBehavior(connects = setOf(NetworkEndpoint("[]", null)))
 
-        val parsed = BillOfBehavior.fromJson(original.toJson())
+        val parsed = BillOfBehavior.decodeJson(original.encodeBehaviorJson(), requireKnownSyscalls = false)
 
         assertEquals(setOf(NetworkEndpoint("[]", null)), parsed.connects)
     }
@@ -365,8 +367,8 @@ class BillOfBehaviorTest {
                 syscalls = setOf(Syscall.OPEN),
             )
 
-        val json = bob.toJson()
-        val parsed = BillOfBehavior.fromJson(json)
+        val json = bob.encodeBehaviorJson()
+        val parsed = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
 
         // Verifying that they are pruned to the most generic parent!
         assertEquals(setOf("/home", "/tmp"), parsed.opens)
@@ -383,22 +385,18 @@ class BillOfBehaviorTest {
                 syscalls = setOf(Syscall.OPEN),
             )
 
-        val tempFile = Files.createTempFile("bob_test", ".json")
+        val tempFile = Files.createTempFile("bob_test", ".yaml")
         try {
-            Files.writeString(tempFile, bob.toJson())
+            Files.writeString(tempFile, bob.toRuntimeProfileYaml("bob-test"))
 
-            // Test fromFile
-            val fromFileBob = BillOfBehavior.fromFile(tempFile)
-            assertEquals(bob.opens, fromFileBob.opens)
-            assertEquals(bob.fsWritePaths, fromFileBob.fsWritePaths)
-            assertEquals(bob.syscalls, fromFileBob.syscalls)
+            val fromFileProfile = SbobParser.parseRuntimeProfile(tempFile)
+            assertEquals("bob-test", fromFileProfile.metadata.name)
+            assertEquals(listOf("open"), fromFileProfile.spec.syscalls)
+            assertTrue(fromFileProfile.spec.opens.any { it.path == "/home/user/read" })
 
-            // Test fromStream
             Files.newInputStream(tempFile).use { stream ->
-                val fromStreamBob = BillOfBehavior.fromStream(stream)
-                assertEquals(bob.opens, fromStreamBob.opens)
-                assertEquals(bob.fsWritePaths, fromStreamBob.fsWritePaths)
-                assertEquals(bob.syscalls, fromStreamBob.syscalls)
+                val fromStreamProfile = SbobParser.parseRuntimeProfile(stream)
+                assertEquals(fromFileProfile, fromStreamProfile)
             }
         } finally {
             Files.deleteIfExists(tempFile)
@@ -427,8 +425,8 @@ class BillOfBehaviorTest {
             ),
         )
 
-        val json = bob.toJson()
-        val parsed = BillOfBehavior.fromJson(json)
+        val json = bob.encodeBehaviorJson()
+        val parsed = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
 
         assertEquals(bob.opens, parsed.opens)
         assertEquals(bob.syscalls, parsed.syscalls)
@@ -537,11 +535,11 @@ class BillOfBehaviorTest {
     }
 
     @Test
-    fun `toJson should throw on relative paths`() {
+    fun `encodeBehaviorJson should throw on relative paths`() {
         val bob = BillOfBehavior(opens = setOf("config/settings.json"))
 
         assertFailsWith<IllegalArgumentException> {
-            bob.toJson()
+            bob.encodeBehaviorJson()
         }
     }
 
@@ -617,7 +615,7 @@ class BillOfBehaviorTest {
                         NetworkEndpoint("udp:127.0.0.53", 53),
                     ),
             )
-        val parsed = BillOfBehavior.fromJson(original.toJson())
+        val parsed = BillOfBehavior.decodeJson(original.encodeBehaviorJson(), requireKnownSyscalls = false)
         assertEquals(original.connects, parsed.connects)
     }
 }
