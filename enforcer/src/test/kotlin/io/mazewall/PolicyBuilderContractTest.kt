@@ -11,6 +11,7 @@ import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -51,8 +52,9 @@ class PolicyBuilderContractTest {
         b.block(Syscall.CONNECT)
         val def2 = b.build()
 
-        // def1 should remain stable
-        assertSame(def1, def1, "def1 identity should be stable")
+        // def1 should remain stable and unaffected by subsequent builder mutation
+        assertFalse(def1.syscallActions.containsKey(Syscall.CONNECT), "def1 should not contain subsequent CONNECT rule")
+        assertNotEquals(def1, def2, "def1 and def2 should differ")
 
         // def1 and def2 should be different (or def2 has more blocks)
         assertTrue(def2.syscallActions.containsKey(Syscall.CONNECT), "def2 should have CONNECT")

@@ -3,6 +3,7 @@ import io.mazewall.build.DetektWarningRatchetAction
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
 import io.mazewall.build.ShrinkDetektWarningInventoriesAction
+import io.mazewall.build.ShrinkTestReflectionRatchet
 import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.TestReflectionRatchetPolicy
 import io.mazewall.build.ValidateBacklogAction
@@ -323,7 +324,7 @@ val verifyPackageTopology =
 val verifyTestReflectionRatchet =
     tasks.register<VerifyTestReflectionRatchet>("verifyTestReflectionRatchet") {
         group = "verification"
-        description = "Rejects unallowlisted java.lang.reflect usages and stale allowlist entries in core tests"
+        description = "Rejects unallowlisted/increased reflection usages and stale allowlist entries in core tests"
         val roots = TestReflectionRatchetPolicy.CORE_TEST_ROOTS
         testSourceRoots.from(roots.map(layout.projectDirectory::dir))
         testRelativeRoots.set(roots)
@@ -331,6 +332,14 @@ val verifyTestReflectionRatchet =
         repositoryRoot.set(layout.projectDirectory)
         stampFile.set(layout.buildDirectory.file("verification-stamps/test-reflection-ratchet.stamp"))
     }
+
+tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
+    group = "verification"
+    description = "Shrinks config/detekt/test-reflection-allowlist.txt after cleaning up reflection sites"
+    testRelativeRoots.set(TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+    allowlistFile.set(layout.projectDirectory.file(TestReflectionRatchetPolicy.ALLOWLIST_RELATIVE_PATH))
+    repositoryRoot.set(layout.projectDirectory)
+}
 
 val jpmsModulePaths = setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
 val verifyJpmsModules =

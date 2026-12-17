@@ -2,11 +2,14 @@ package io.mazewall.enforcer.api
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ExactClasspathGrantTest {
     @TempDir
     lateinit var directory: Path

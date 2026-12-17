@@ -77,92 +77,100 @@ class LinuxNativeTest : BaseIntegrationTest() {
 
     @Test
     fun testLayoutAccessors() {
-        Layouts.ERRNO
-        Layouts.SOCK_FILTER
-        Layouts.SOCK_FPROG
-        Layouts.IOVEC
-        Layouts.MSGHDR
-        Layouts.CMSGHDR
-        Layouts.SOCKADDR_UN
-        Layouts.SECCOMP_DATA
-        Layouts.SECCOMP_NOTIF
-        Layouts.SECCOMP_NOTIF_RESP
-        Layouts.LANDLOCK_RULESET_ATTR
-        Layouts.LANDLOCK_PATH_BENEATH_ATTR
+        val layouts =
+            listOf(
+                Layouts.ERRNO,
+                Layouts.SOCK_FILTER,
+                Layouts.SOCK_FPROG,
+                Layouts.IOVEC,
+                Layouts.MSGHDR,
+                Layouts.CMSGHDR,
+                Layouts.SOCKADDR_UN,
+                Layouts.SECCOMP_DATA,
+                Layouts.SECCOMP_NOTIF,
+                Layouts.SECCOMP_NOTIF_RESP,
+                Layouts.LANDLOCK_RULESET_ATTR,
+                Layouts.LANDLOCK_PATH_BENEATH_ATTR,
+            )
+        layouts.forEach { layout ->
+            assertTrue(layout.byteSize() > 0, "Expected positive byteSize for $layout")
+            assertTrue(layout.byteAlignment() > 0, "Expected positive byteAlignment for $layout")
+        }
     }
 
     @Test
     fun testSocketSyscalls() {
-        // test socket()
-        val socketResult =
-        LinuxNative.networking.socket(2, 1, 0) // AF_INET, SOCK_STREAM
-
-        if (socketResult is LinuxNative.SyscallResult.Success) {
-            val fd = socketResult.asFd()
-
-            // test bind (to a random port)
+        val socketResult = LinuxNative.networking.socket(2, 1, 0) // AF_INET, SOCK_STREAM
+        assertTrue(socketResult is LinuxNative.SyscallResult.Success, "Expected socket() to succeed, got $socketResult")
+        val fd = socketResult.asFd()
+        try {
             nativeScope {
                 val addr = allocate(16) // struct sockaddr_in
-
-LinuxNative.networking.bind(fd, addr, 16)
+                addr.writeShort(0, 2.toShort()) // AF_INET
+                val bindResult = LinuxNative.networking.bind(fd, addr, 16)
+                assertTrue(bindResult is LinuxNative.SyscallResult.Success, "Expected bind() to succeed, got $bindResult")
             }
-
-LinuxNative.networking.listen(fd, 5)
-
-            LinuxNative.fileSystem.close(fd)
+            val listenResult = LinuxNative.networking.listen(fd, 5)
+            assertTrue(listenResult is LinuxNative.SyscallResult.Success, "Expected listen() to succeed, got $listenResult")
+        } finally {
+            val closeResult = LinuxNative.fileSystem.close(fd)
+            assertTrue(closeResult is LinuxNative.SyscallResult.Success, "Expected close() to succeed, got $closeResult")
         }
     }
 
     @Test
     fun testSocketpair() =
         nativeScope {
-        val fds = allocate(8)
-        val result =
-        LinuxNative.networking.socketpair(1, 1, 0, fds) // AF_UNIX, SOCK_STREAM
-
-        if (result is LinuxNative.SyscallResult.Success) {
-            LinuxNative.fileSystem.close(
-                TestFileDescriptors
-                .replace<FileDescriptorRole.Generic>(fds.readInt(0)),
-            )
-            LinuxNative.fileSystem.close(
-                TestFileDescriptors
-                .replace<FileDescriptorRole.Generic>(fds.readInt(4)),
-            )
+            val fds = allocate(8)
+            val result = LinuxNative.networking.socketpair(1, 1, 0, fds) // AF_UNIX, SOCK_STREAM
+            assertTrue(result is LinuxNative.SyscallResult.Success, "Expected socketpair() to succeed, got $result")
+            val fd0 = fds.readInt(0)
+            val fd1 = fds.readInt(4)
+            try {
+                assertTrue(fd0 >= 0 && fd1 >= 0 && fd0 != fd1, "Expected two distinct valid descriptors, got $fd0 and $fd1")
+            } finally {
+                val close0 = LinuxNative.fileSystem.close(TestFileDescriptors.replace<FileDescriptorRole.Generic>(fd0))
+                val close1 = LinuxNative.fileSystem.close(TestFileDescriptors.replace<FileDescriptorRole.Generic>(fd1))
+                assertTrue(close0 is LinuxNative.SyscallResult.Success, "Expected close(fd0) to succeed, got $close0")
+                assertTrue(close1 is LinuxNative.SyscallResult.Success, "Expected close(fd1) to succeed, got $close1")
+            }
         }
-    }
 
     @Test
     fun testProcessVmReadv() =
         nativeScope {
-        // Try reading from our own memory
-        val localBuf = allocate(10)
-        localBuf.writeByte(0, 123)
+            // Try reading from our own memory
+            val localBuf = allocate(10)
+            localBuf.writeByte(0, 123)
 
-        val remoteIovec = IovecSegment.of(allocate(Layouts.IOVEC))
-        remoteIovec.setIovBase(localBuf.unwrap)
-        remoteIovec.setIovLen(10L)
+            val remoteIovec = IovecSegment.of(allocate(Layouts.IOVEC))
+            remoteIovec.setIovBase(localBuf.unwrap)
+            remoteIovec.setIovLen(10L)
 
-        val localIovec = IovecSegment.of(allocate(Layouts.IOVEC))
-        val destBuf = allocate(10)
-        localIovec.setIovBase(destBuf.unwrap)
-        localIovec.setIovLen(10L)
+            val localIovec = IovecSegment.of(allocate(Layouts.IOVEC))
+            val destBuf = allocate(10)
+            localIovec.setIovBase(destBuf.unwrap)
+            localIovec.setIovLen(10L)
 
-        val localIovecManaged = localIovec.managed
-        val remoteIovecManaged = remoteIovec.managed
+            val localIovecManaged = localIovec.managed
+            val remoteIovecManaged = remoteIovec.managed
 
-        val result =
-
-LinuxNative.memory.processVmReadv(
-    io.mazewall.platform.lifecycle
-        .Pid(ProcessHandle.current().pid().toInt()),
-    localIovecManaged,
-    1,
-    remoteIovecManaged,
-    1,
-    0, // flags
-)
-    }
+            val result =
+                LinuxNative.memory.processVmReadv(
+                    io.mazewall.platform.lifecycle
+                        .Pid(ProcessHandle.current().pid().toInt()),
+                    localIovecManaged,
+                    1,
+                    remoteIovecManaged,
+                    1,
+                    0, // flags
+                )
+            assertTrue(
+                (result is LinuxNative.SyscallResult.Success && result.value == 10L && destBuf.readByte(0) == 123.toByte()) ||
+                    (result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EPERM),
+                "Expected self process_vm_readv to copy 10 bytes or fail with EPERM, got $result",
+            )
+        }
 
     @Test
     fun testFcntl() {

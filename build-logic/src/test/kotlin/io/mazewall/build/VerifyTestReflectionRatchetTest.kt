@@ -2,6 +2,7 @@ package io.mazewall.build
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -20,22 +21,24 @@ class VerifyTestReflectionRatchetTest {
                 allowlistLines = emptyList(),
             )
         assertFalse(evaluation.hasViolations)
-        assertEquals(emptyList<String>(), evaluation.unallowlisted)
-        assertEquals(emptyList<String>(), evaluation.staleAllowlistEntries)
+        assertEquals(emptyList<TestReflectionRatchetPolicy.SiteCountEntry>(), evaluation.unallowlisted)
+        assertEquals(emptyList<TestReflectionRatchetPolicy.SiteCountEntry>(), evaluation.increased)
+        assertEquals(emptyList<TestReflectionRatchetPolicy.SiteCountEntry>(), evaluation.stale)
         assertEquals(emptyList<String>(), evaluation.duplicateAllowlistEntries)
+        assertEquals(emptyList<String>(), evaluation.malformedAllowlistEntries)
     }
 
     @Test
-    fun `exact allowlisted files with comments and blank lines pass`() {
+    fun `exact site counts with comments and blank lines pass`() {
         val path = "enforcer/src/test/kotlin/AllowedTest.kt"
         val evaluation =
             TestReflectionRatchetPolicy.evaluate(
                 filesByRelativePath =
                     mapOf(
-                        path to "import java.lang.reflect.Method\nclass AllowedTest\n",
+                        path to "import java.lang.reflect.Method\nval f = Foo::class.java.getDeclaredField(\"bar\")\nclass AllowedTest\n",
                         "enforcer/src/test/kotlin/CleanTest.kt" to "class CleanTest\n",
                     ),
-                allowlistLines = listOf("# comment", "", "  $path  "),
+                allowlistLines = listOf("# comment", "", "  $path = 2  "),
             )
         assertFalse(evaluation.hasViolations)
     }
@@ -54,29 +57,70 @@ class VerifyTestReflectionRatchetTest {
                 allowlistLines = emptyList(),
             )
         assertTrue(evaluation.hasViolations)
-        assertEquals(listOf(wildcardFile, qualifiedFile), evaluation.unallowlisted)
+        assertEquals(listOf(wildcardFile, qualifiedFile), evaluation.unallowlisted.map { it.path })
         val formatted = evaluation.formatMessage()
         assertTrue(wildcardFile in formatted)
         assertTrue(qualifiedFile in formatted)
     }
 
     @Test
-    fun `stale allowlist entry fails with stale path`() {
-        val stalePath = "enforcer/src/test/kotlin/CleanedUpTest.kt"
+    fun `increased site count fails with actual and allowed counts`() {
+        val path = "enforcer/src/test/kotlin/AllowedTest.kt"
         val evaluation =
             TestReflectionRatchetPolicy.evaluate(
-                filesByRelativePath = mapOf(stalePath to "class CleanedUpTest\n"),
-                allowlistLines = listOf(stalePath, "enforcer/src/test/kotlin/DeletedTest.kt"),
+                filesByRelativePath =
+                    mapOf(
+                        path to "f.isAccessible = true\ng.setAccessible(true)\n",
+                    ),
+                allowlistLines = listOf("$path = 1"),
+            )
+        assertTrue(evaluation.hasViolations)
+        assertEquals(listOf(TestReflectionRatchetPolicy.SiteCountEntry(path, actualCount = 2, allowedCount = 1)), evaluation.increased)
+        assertTrue(path in evaluation.formatMessage())
+    }
+
+    @Test
+    fun `decreased or zero-count stale allowlist entries fail with stale path`() {
+        val decreasedPath = "enforcer/src/test/kotlin/ReducedTest.kt"
+        val cleanedPath = "enforcer/src/test/kotlin/CleanedUpTest.kt"
+        val evaluation =
+            TestReflectionRatchetPolicy.evaluate(
+                filesByRelativePath =
+                    mapOf(
+                        decreasedPath to "f.isAccessible = true\n",
+                        cleanedPath to "class CleanedUpTest\n",
+                    ),
+                allowlistLines =
+                    listOf(
+                        "$decreasedPath = 2",
+                        "$cleanedPath = 1",
+                        "enforcer/src/test/kotlin/DeletedTest.kt = 3",
+                    ),
             )
         assertTrue(evaluation.hasViolations)
         assertEquals(
             listOf(
-                stalePath,
+                cleanedPath,
                 "enforcer/src/test/kotlin/DeletedTest.kt",
+                decreasedPath,
             ),
-            evaluation.staleAllowlistEntries,
+            evaluation.stale.map { it.path },
         )
-        assertTrue(stalePath in evaluation.formatMessage())
+        assertTrue(decreasedPath in evaluation.formatMessage())
+        assertTrue(cleanedPath in evaluation.formatMessage())
+    }
+
+    @Test
+    fun `malformed or duplicate allowlist lines fail`() {
+        val path = "enforcer/src/test/kotlin/AllowedTest.kt"
+        val evaluation =
+            TestReflectionRatchetPolicy.evaluate(
+                filesByRelativePath = mapOf(path to "f.isAccessible = true\n"),
+                allowlistLines = listOf("$path = 1", "$path = 1", "missingCount", "$path = 0"),
+            )
+        assertTrue(evaluation.hasViolations)
+        assertEquals(listOf(path), evaluation.duplicateAllowlistEntries)
+        assertEquals(listOf("missingCount", "$path = 0"), evaluation.malformedAllowlistEntries)
     }
 
     @Test
@@ -95,37 +139,65 @@ class VerifyTestReflectionRatchetTest {
         val evaluation =
             TestReflectionRatchetPolicy.scanRepository(
                 repositoryRoot = tempDir,
-                allowlistLines = listOf(ktRel, javaRel, ktRel),
+                allowlistLines = listOf("$ktRel = 1", "$javaRel = 1", "$ktRel = 1"),
             )
         assertTrue(evaluation.hasViolations)
-        assertEquals(emptyList<String>(), evaluation.unallowlisted)
-        assertEquals(emptyList<String>(), evaluation.staleAllowlistEntries)
+        assertEquals(emptyList<TestReflectionRatchetPolicy.SiteCountEntry>(), evaluation.unallowlisted)
+        assertEquals(emptyList<TestReflectionRatchetPolicy.SiteCountEntry>(), evaluation.stale)
         assertEquals(listOf(ktRel), evaluation.duplicateAllowlistEntries)
     }
 
     @Test
-    fun `unallowlisted declared member lookup, accessibility toggle, privateLookupIn, or kotlin reflect fails`() {
-        val declaredField = "enforcer/src/test/kotlin/DeclaredFieldTest.kt"
-        val accessible = "enforcer/src/test/kotlin/AccessibleTest.kt"
-        val setAccessible = "enforcer/src/test/java/SetAccessibleTest.java"
-        val lookup = "platform/src/test/kotlin/LookupTest.kt"
-        val kotlinReflect = "portals/codegen/src/test/kotlin/KotlinReflectTest.kt"
+    fun `all reflection patterns including kotlin declared properties trySetAccessible and MethodHandles are caught`() {
+        val files =
+            mapOf(
+                "enforcer/src/test/kotlin/DeclaredFieldTest.kt" to "val f = Foo::class.java.getDeclaredField(\"bar\")\n",
+                "enforcer/src/test/kotlin/DeclaredPropTest.kt" to "val f = Foo::class.java.declaredFields\n",
+                "enforcer/src/test/kotlin/DeclaredClassesTest.kt" to "val c = Foo::class.java.declaredClasses\n",
+                "enforcer/src/test/kotlin/TryAccessibleTest.kt" to "f.trySetAccessible()\n",
+                "enforcer/src/test/java/SetAccessibleTest.java" to "f.setAccessible(true);\n",
+                "platform/src/test/kotlin/LookupTest.kt" to "val l = MethodHandles.lookup()\n",
+                "portals/codegen/src/test/kotlin/KotlinReflectTest.kt" to "import kotlin.reflect.full.memberProperties\n",
+            )
         val evaluation =
             TestReflectionRatchetPolicy.evaluate(
-                filesByRelativePath =
-                    mapOf(
-                        declaredField to "val f = Foo::class.java.getDeclaredField(\"bar\")\n",
-                        accessible to "f.isAccessible = true\n",
-                        setAccessible to "f.setAccessible(true);\n",
-                        lookup to "val l = MethodHandles.privateLookupIn(Foo::class.java, MethodHandles.lookup())\n",
-                        kotlinReflect to "import kotlin.reflect.full.memberProperties\n",
-                    ),
+                filesByRelativePath = files,
                 allowlistLines = emptyList(),
             )
         assertTrue(evaluation.hasViolations)
+        assertEquals(files.keys.sorted(), evaluation.unallowlisted.map { it.path })
+    }
+
+    @Test
+    fun `shrinkAllowlist shrinks reductions and refuses on increased site counts`(
+        @TempDir tempDir: Path,
+    ) {
+        val ktFile = tempDir.resolve("enforcer/src/test/kotlin/SampleTest.kt")
+        val allowlist = tempDir.resolve("config/detekt/test-reflection-allowlist.txt")
+        Files.createDirectories(ktFile.parent)
+        Files.createDirectories(allowlist.parent)
+        Files.writeString(ktFile, "f.isAccessible = true\n")
+        Files.writeString(allowlist, "# Header comment\n\nenforcer/src/test/kotlin/SampleTest.kt = 3\nenforcer/src/test/kotlin/RemovedTest.kt = 1\n")
+
+        val shrunk =
+            TestReflectionRatchetPolicy.shrinkAllowlist(
+                repositoryRoot = tempDir,
+                testRelativeRoots = listOf("enforcer/src/test/kotlin"),
+                allowlistFile = allowlist,
+            )
+        assertEquals(2, shrunk.size)
         assertEquals(
-            listOf(setAccessible, accessible, declaredField, lookup, kotlinReflect).sorted(),
-            evaluation.unallowlisted,
+            "# Header comment\n\nenforcer/src/test/kotlin/SampleTest.kt = 1\n",
+            Files.readString(allowlist),
         )
+
+        Files.writeString(ktFile, "f.isAccessible = true\ng.isAccessible = true\n")
+        assertThrows(IllegalStateException::class.java) {
+            TestReflectionRatchetPolicy.shrinkAllowlist(
+                repositoryRoot = tempDir,
+                testRelativeRoots = listOf("enforcer/src/test/kotlin"),
+                allowlistFile = allowlist,
+            )
+        }
     }
 }

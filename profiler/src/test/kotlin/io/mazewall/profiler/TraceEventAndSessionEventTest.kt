@@ -1,20 +1,12 @@
 package io.mazewall.profiler.api
-import io.mazewall.platform.engine.*
-import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.syscall.*
-import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.MmapFileDescriptor
-import io.mazewall.profiler.api.MmapFlags
-import io.mazewall.profiler.api.MmapProtection
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.internal.engine.SessionEvent
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
-import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.Test
-import java.io.File
 
-class ProfilerReflectionTest2 {
+import io.mazewall.profiler.internal.engine.SessionEvent
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.test.assertIs
+
+class TraceEventAndSessionEventTest {
     @Test
     fun `test SessionEvent functionality`() {
         val notified = SessionEvent.Notified(100L, 1234L, 2L)
@@ -23,11 +15,12 @@ class ProfilerReflectionTest2 {
         val continueReplied = SessionEvent.ContinueReplied(400L, 1234L, 0L)
         val errorReplied = SessionEvent.ErrorReplied(500L, 1234L, 104)
 
-        assertNotNull(notified.toString())
-        assertNotNull(eventSent.toString())
-        assertNotNull(ackReceived.toString())
-        assertNotNull(continueReplied.toString())
-        assertNotNull(errorReplied.toString())
+        assertIs<SessionEvent.Notified>(notified)
+        assertEquals(2L, notified.syscall)
+        assertEquals(200L, eventSent.timestampNanos)
+        assertEquals(1234L, ackReceived.threadId)
+        assertEquals(0L, continueReplied.valToReply)
+        assertEquals(104, errorReplied.errno)
     }
 
     @Test

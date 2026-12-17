@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import org.junit.jupiter.api.util.ReadsSystemProperty
 import java.nio.file.Path
 
 /**
@@ -15,6 +16,7 @@ import java.nio.file.Path
  * whose intentional poison/drain state requires a dedicated disposable process.
  */
 @Execution(ExecutionMode.CONCURRENT)
+@ReadsSystemProperty
 @UsesProcessDescriptors
 class ConfinedHelperRuntimeDrainProbeTest {
     @TempDir lateinit var directory: Path

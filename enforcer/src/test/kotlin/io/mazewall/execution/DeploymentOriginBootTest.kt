@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import org.junit.jupiter.api.util.ReadsSystemProperty
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertTrue
 
 @Execution(ExecutionMode.CONCURRENT)
+@ReadsSystemProperty
 @UsesProcessDescriptors
 class DeploymentOriginBootTest {
     @TempDir lateinit var directory: Path

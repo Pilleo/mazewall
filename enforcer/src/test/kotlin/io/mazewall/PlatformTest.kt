@@ -32,9 +32,6 @@ class PlatformTest {
         val current = Platform.configuredFallback()
         // Default is FAIL
         assertEquals(Platform.FallbackBehavior.FAIL, current)
-
-        assertEquals(Platform.FallbackBehavior.FAIL, Platform.FallbackBehavior.valueOf("FAIL"))
-        assertEquals(Platform.FallbackBehavior.WARN_AND_BYPASS, Platform.FallbackBehavior.valueOf("WARN_AND_BYPASS"))
     }
 
     @Test

@@ -921,7 +921,6 @@ class LiveAuthorizationFlowTest {
         private var workerThread: Thread? = null
         private val workerOwnerRef = AtomicReference<WorkerOwner?>()
         private val receiptRef = AtomicReference<LiveValidationTransport?>()
-        private val leaseRef = AtomicReference<TaskLease?>()
         private val invocationRef = AtomicReference<OwnedInvocation<Int>?>()
         private var startPublish: CountDownLatch? = null
         private var taskPublished: CountDownLatch? = null

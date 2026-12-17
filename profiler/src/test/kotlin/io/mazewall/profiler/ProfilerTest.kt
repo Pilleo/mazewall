@@ -294,9 +294,4 @@ class ProfilerTest {
             delegate.shutdownNow()
         }
     }
-
-    @Test
-    fun `test shutdown with listeners`() {
-        Profiler.shutdown()
-    }
 }

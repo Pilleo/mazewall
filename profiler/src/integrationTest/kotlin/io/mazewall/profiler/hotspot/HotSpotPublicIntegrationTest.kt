@@ -47,7 +47,7 @@ private class HotSpotRootfulExtension :
         checkNotNull(
             context.root
                 .getStore(ExtensionContext.Namespace.create(HotSpotRootfulExtension::class.java))
-                .getOrComputeIfAbsent(
+                .computeIfAbsent(
                     HotSpotRootfulExtension::class.java.name,
                     { ContainerEndpointDiscovery().discover() },
                     EndpointSelection::class.java,
