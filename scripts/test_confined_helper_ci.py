@@ -538,6 +538,20 @@ else:
             self.assertIn("GITHUB_ACTIONS=true", argv2)
             self.assertIn(":enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED", " ".join(argv2))
 
+            # Case 3: default-branch seed mode forces fresh execution (--rerun) without doNotCacheIf
+            env3 = {**base_env, "CI": "true", "GITHUB_ACTIONS": "true", "MAZEWALL_CONFINED_ALLOW_CACHE": "seed"}
+            proc3 = subprocess.run(
+                ["bash", str(runner_path), "--image", image_id, "--gradle-home", str(gradle_home)],
+                env=env3, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(0, proc3.returncode, proc3.stdout + proc3.stderr)
+            argv3 = _json.loads(create_argv_file.read_text(encoding="utf-8"))
+            self.assertIn("MAZEWALL_CONFINED_ALLOW_CACHE=seed", argv3)
+            inner_script = argv3[argv3.index("-c") + 1]
+            seed_branch = inner_script.split('elif [ "$MAZEWALL_CONFINED_ALLOW_CACHE" = seed ]; then', 1)[1].split("else", 1)[0]
+            self.assertIn(":enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --configuration-cache", seed_branch)
+            self.assertNotIn("-Pmazewall.freshKernelEvidence=true", seed_branch)
+
 
 class ContainerRetirementTest(unittest.TestCase):
     def setUp(self):

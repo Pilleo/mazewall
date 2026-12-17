@@ -47,6 +47,25 @@ class PathRouterTest {
         assertFalse(emptyDecision.runGo)
         assertFalse(emptyDecision.runConfined)
         assertEquals(emptyList<PitModule>(), emptyDecision.mutationTasks)
+        assertEquals(
+            mapOf(
+                "native_run" to "false",
+                "go_run" to "false",
+                "mutation_run" to "false",
+                "mutation_tasks" to "",
+                "confined_run" to "false",
+                "baseline_run" to "false",
+                "baseline_tasks" to "",
+                "baseline_verify" to "false",
+                "integrations_build_logic" to "false",
+                "integrations_tools_ci" to "false",
+                "integrations_spring_demos" to "false",
+                "integrations_consumers" to "false",
+                "integrations_any" to "false",
+            ),
+            emptyDecision.githubOutputPairs(RoutingScope.ALL).toMap(),
+        )
+        assertTrue("CI plan" in emptyDecision.summaryLine(RoutingScope.ALL))
     }
 
     @Test
