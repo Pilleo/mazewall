@@ -24,6 +24,7 @@ import io.mazewall.sbob.schema.Sha256
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.nio.charset.StandardCharsets
+import java.util.IdentityHashMap
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md
 
@@ -382,36 +383,73 @@ public object PointsToUniverseExtractor {
         )
     }
 
+    private fun isObjectClassType(internalName: String): Boolean = !internalName.startsWith('[') && internalName !in primitiveDescriptors
+
     private fun convertAnalysisUniverse(universe: AnalysisUniverse): PointsToUniverseData {
         val instantiated = sortedSetOf<String>()
         val reachableClasses = sortedSetOf<String>()
         for (type in universe.types) {
             val internal = toInternalTypeName(type)
-            if (type.isReachable) {
+            if (type.isReachable && isObjectClassType(internal)) {
                 reachableClasses.add(internal)
             }
-            if (type.isInstantiated) {
+            if (type.isInstantiated && isObjectClassType(internal)) {
                 instantiated.add(internal)
             }
         }
+        val activeMethods = universe.methods.filter { it.isImplementationInvoked || it.isReachable }
+        val sigByMethod = IdentityHashMap<AnalysisMethod, MethodSignature>(activeMethods.size)
+        val nativeBySig = linkedMapOf<MethodSignature, Boolean>()
+        for (method in activeMethods) {
+            val sig = toMethodSignature(method)
+            sigByMethod[method] = sig
+            val methodIsNative = (method.modifiers and ClassFile.ACC_NATIVE) != 0
+            nativeBySig[sig] = (nativeBySig[sig] ?: false) || methodIsNative
+        }
+        val callersByCallee = collectCallersByCallee(activeMethods, sigByMethod)
         val nodes =
-            universe.methods
-                .filter { it.isImplementationInvoked || it.isReachable }
-                .map { m ->
-                    val sig = toMethodSignature(m)
-                    val callers = m.callers.mapTo(linkedSetOf()) { toMethodSignature(it) }
-                    PointsToMethodNode(
-                        signature = sig,
-                        callers = callers,
-                        isNative = (m.modifiers and ClassFile.ACC_NATIVE) != 0,
-                        isReachable = true,
-                    )
-                }
+            nativeBySig.entries.map { (sig, isNative) ->
+                PointsToMethodNode(
+                    signature = sig,
+                    callers = callersByCallee[sig].orEmpty(),
+                    isNative = isNative,
+                    isReachable = true,
+                )
+            }
         return PointsToUniverseData(
             instantiatedTypes = instantiated,
             reachableClasses = reachableClasses,
             invokedMethods = nodes,
         )
+    }
+
+    private fun collectCallersByCallee(
+        activeMethods: List<AnalysisMethod>,
+        sigByMethod: IdentityHashMap<AnalysisMethod, MethodSignature>,
+    ): Map<MethodSignature, Set<MethodSignature>> {
+        val callersByCallee = linkedMapOf<MethodSignature, MutableSet<MethodSignature>>()
+        for (caller in activeMethods) {
+            val callerSig = sigByMethod[caller]
+            if (callerSig != null) {
+                recordMethodInvokes(caller, callerSig, sigByMethod, callersByCallee)
+            }
+        }
+        return callersByCallee
+    }
+
+    private fun recordMethodInvokes(
+        caller: AnalysisMethod,
+        callerSig: MethodSignature,
+        sigByMethod: IdentityHashMap<AnalysisMethod, MethodSignature>,
+        callersByCallee: MutableMap<MethodSignature, MutableSet<MethodSignature>>,
+    ) {
+        val invokes = caller.invokes ?: return
+        for (invoke in invokes) {
+            for (callee in invoke.allCallees.orEmpty()) {
+                val calleeSig = sigByMethod[callee] ?: toMethodSignature(callee)
+                callersByCallee.computeIfAbsent(calleeSig) { linkedSetOf() }.add(callerSig)
+            }
+        }
     }
 
     private fun toMethodSignature(method: AnalysisMethod): MethodSignature {

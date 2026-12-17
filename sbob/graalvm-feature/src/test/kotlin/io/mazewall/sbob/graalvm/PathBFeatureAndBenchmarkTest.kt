@@ -53,15 +53,15 @@ class PathBFeatureAndBenchmarkTest {
         val typeUnistd = AnalysisType("Lcom/oracle/svm/core/posix/headers/Unistd\$NoTransitions;", false, true)
         val typeStrArr = AnalysisType("[Ljava/lang/String;", true, true)
 
-        val mainMethod =
+        val readCFunction =
             AnalysisMethod(
-                typeApp,
-                "main",
-                ResolvedSignature.fromList(listOf(typeStrArr), typeVoid),
-                ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                typeUnistd,
+                "read",
+                ResolvedSignature.fromList(emptyList(), typeVoid),
+                ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC or ClassFile.ACC_NATIVE,
                 true,
                 true,
-                emptySet(),
+                emptyList(),
             )
         val readFileMethod =
             AnalysisMethod(
@@ -71,17 +71,17 @@ class PathBFeatureAndBenchmarkTest {
                 ClassFile.ACC_PUBLIC,
                 true,
                 true,
-                setOf(mainMethod),
+                listOf(readCFunction),
             )
-        val readCFunction =
+        val mainMethod =
             AnalysisMethod(
-                typeUnistd,
-                "read",
-                ResolvedSignature.fromList(emptyList(), typeVoid),
-                ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC or ClassFile.ACC_NATIVE,
+                typeApp,
+                "main",
+                ResolvedSignature.fromList(listOf(typeStrArr), typeVoid),
+                ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
                 true,
                 true,
-                setOf(readFileMethod),
+                listOf(readFileMethod),
             )
         val analysisUniverse =
             AnalysisUniverse(
@@ -116,6 +116,14 @@ class PathBFeatureAndBenchmarkTest {
         assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in emittedJvm.processEffects.required)
 
         val snapshot = PointsToUniverseExtractor.fromAnalysisUniverse(analysisUniverse, universe)
+        val readWitness =
+            snapshot.witnessPath(
+                MethodSignature("com/oracle/svm/core/posix/headers/Unistd\$NoTransitions", "read", "()V"),
+            )
+        assertEquals(3, readWitness.size)
+        assertTrue(readWitness.first().contains("com/acme/orders/NativeApp#main"))
+        assertTrue(readWitness.last().contains("Unistd\$NoTransitions#read"))
+
         val report = RtaVsPointsToBenchmark.compare(universe, snapshot)
         assertTrue(report.isSound)
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in report.prunedEffectsByPointsTo)

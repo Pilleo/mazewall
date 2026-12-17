@@ -36,10 +36,112 @@ class GraalVm25LiveDistributionAuditTest {
                 "com/oracle/graal/pointsto/meta/AnalysisUniverse",
                 "com/oracle/graal/pointsto/meta/AnalysisType",
                 "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                "com/oracle/graal/pointsto/meta/InvokeInfo",
                 "com/oracle/graal/pointsto/infrastructure/ResolvedSignature",
             )
         for (spi in requiredSpiClasses) {
             assertTrue(spi in parsed, "Missing GraalVM 25 SPI class: $spi")
+        }
+
+        val requiredSpiDescriptors =
+            listOf(
+                Triple(
+                    "com/oracle/graal/pointsto/infrastructure/ResolvedSignature",
+                    "getParameterType",
+                    "(I)Ljdk/vm/ci/meta/ResolvedJavaType;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/infrastructure/ResolvedSignature",
+                    "getReturnType",
+                    "()Ljdk/vm/ci/meta/ResolvedJavaType;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/infrastructure/ResolvedSignature",
+                    "getParameterCount",
+                    "(Z)I",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisUniverse",
+                    "getTypes",
+                    "()Ljava/util/List;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisUniverse",
+                    "getMethods",
+                    "()Ljava/util/Collection;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisType",
+                    "isInstantiated",
+                    "()Z",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisType",
+                    "isReachable",
+                    "()Z",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "getSignature",
+                    "()Lcom/oracle/graal/pointsto/infrastructure/ResolvedSignature;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "getDeclaringClass",
+                    "()Lcom/oracle/graal/pointsto/meta/AnalysisType;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "getInvokes",
+                    "()Ljava/lang/Iterable;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/InvokeInfo",
+                    "getAllCallees",
+                    "()Ljava/util/Collection;",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "isImplementationInvoked",
+                    "()Z",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "isReachable",
+                    "()Z",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "getModifiers",
+                    "()I",
+                ),
+                Triple(
+                    "com/oracle/graal/pointsto/meta/AnalysisMethod",
+                    "getName",
+                    "()Ljava/lang/String;",
+                ),
+                Triple(
+                    "com/oracle/svm/hosted/FeatureImpl\$AfterAnalysisAccessImpl",
+                    "getUniverse",
+                    "()Lcom/oracle/graal/pointsto/meta/AnalysisUniverse;",
+                ),
+                Triple(
+                    "org/graalvm/nativeimage/hosted/RuntimeForeignAccess",
+                    "registerForDowncall",
+                    "(Ljava/lang/Object;[Ljava/lang/Object;)V",
+                ),
+            )
+        for ((owner, methodName, descriptor) in requiredSpiDescriptors) {
+            val classModel = parsed.getValue(owner)
+            val matched =
+                classModel.methods().any { m ->
+                    m.methodName().equalsString(methodName) &&
+                        m.methodTypeSymbol().descriptorString() == descriptor
+                }
+            assertTrue(
+                matched,
+                "Missing or mismatched GraalVM 25 SPI descriptor $owner.$methodName$descriptor",
+            )
         }
 
         for (key in SvmCFunctionSinkCatalog.allModeledEntries().keys) {
