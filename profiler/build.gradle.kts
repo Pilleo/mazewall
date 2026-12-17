@@ -320,6 +320,7 @@ pitest {
     targetTests.set(
         setOf(
             "io.mazewall.profiler.compiler.BobCompilerTest",
+            "io.mazewall.profiler.compiler.RuntimeProfileExporterTest",
             "io.mazewall.profiler.internal.engine.SyscallPathResolverTest",
             "io.mazewall.profiler.internal.engine.ProfilerSessionMachineTest",
             "io.mazewall.profiler.ProfilingCoverageTest",

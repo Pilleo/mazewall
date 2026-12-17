@@ -94,6 +94,20 @@ public class ProfilingResult<T> private constructor(
     /** Serializes behavior/coverage, never [value] or stacks. Save typed diagnostics via [StructuredProfileEvidence.toJson]. */
     public fun toProfileDocumentJson(): String = ProfileDocument.from(this).toJson()
 
+    /** Exports the observed behavior and measured coverage as an SBOB v0.4.0 `RuntimeProfile`. */
+    @JvmOverloads
+    public fun toRuntimeProfile(
+        name: String,
+        subject: String = io.mazewall.profiler.compiler.RuntimeProfileExporter.DEFAULT_SUBJECT,
+    ): io.mazewall.sbob.schema.RuntimeProfileDocument = behavior.toRuntimeProfile(name, subject, coverage)
+
+    /** Serializes the observed behavior and measured coverage as deterministic SBOB v0.4.0 YAML. */
+    @JvmOverloads
+    public fun toRuntimeProfileYaml(
+        name: String,
+        subject: String = io.mazewall.profiler.compiler.RuntimeProfileExporter.DEFAULT_SUBJECT,
+    ): String = behavior.toRuntimeProfileYaml(name, subject, coverage)
+
     @JvmOverloads
     public fun toPolicy(
         base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE,

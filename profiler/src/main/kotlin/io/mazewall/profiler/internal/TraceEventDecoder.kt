@@ -5,6 +5,7 @@ import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.legacyConnectResolution
+import io.mazewall.profiler.api.legacyExecArgvResolution
 import java.io.DataInputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -22,7 +23,11 @@ internal object TraceEventDecoder {
     ): TraceEventDecodeResult =
         try {
             val version = input.readInt()
-            require(version == PathResolutionWire.VERSION || version == ConnectResolutionWire.VERSION) { "unsupported profiler event version: $version" }
+            require(
+                version == PathResolutionWire.VERSION ||
+                    version == ConnectResolutionWire.VERSION ||
+                    version == ProcessContextWire.VERSION,
+            ) { "unsupported profiler event version: $version" }
             val syscallNameLength = input.readInt()
             val syscallName = readUtf8(input, syscallNameLength, MAX_SYSCALL_NAME_BYTES, "syscall name")
             val argumentCount = input.readInt()
@@ -36,8 +41,25 @@ internal object TraceEventDecoder {
             }
             val resolution = PathResolutionWire.read(input, paths)
             val connection = if (version == ConnectResolutionWire.VERSION) ConnectResolutionWire.read(input, syscallName) else legacyConnectResolution(syscallName)
+            val (execArgv, openerExecutable) =
+                if (version == ProcessContextWire.VERSION) {
+                    ProcessContextWire.read(input, syscallName)
+                } else {
+                    legacyExecArgvResolution(syscallName) to null
+                }
             TraceEventDecodeResult.Event(
-                event = TraceEvent.fromSyscallEvent(SyscallEvent.fromEvidence<SyscallEventState.Resolved>(Tid(tidValue), syscallName, arguments.toList(), resolution, connection)),
+                event =
+                    TraceEvent.fromSyscallEvent(
+                        SyscallEvent.fromEvidence<SyscallEventState.Resolved>(
+                            Tid(tidValue),
+                            syscallName,
+                            arguments.toList(),
+                            resolution,
+                            connection,
+                            execArgvResolution = execArgv,
+                            openerExecutable = openerExecutable,
+                        ),
+                    ),
                 rawArguments = arguments.toList(),
                 syscallNameLength = syscallNameLength,
                 argumentCount = argumentCount,

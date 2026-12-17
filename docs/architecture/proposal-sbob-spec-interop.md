@@ -6,7 +6,7 @@ last_verified: 2026-12-17
 
 # SBOB spec interop
 
-Status: PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy) and PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser` dispatch) implemented; PR 4B (`:profiler` `USER_NOTIF` capture & `BillOfBehavior.toRuntimeProfile`) pending.
+Status: PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy), PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser` dispatch), and PR 4B (`:profiler` rootless `USER_NOTIF` `argv`/`/proc/<tid>/exe`/protocol capture + `BillOfBehavior.toRuntimeProfile` / `RuntimeProfileExporter`) implemented; PR 4C (retiring legacy private `sbob.schema.json` / `BobDeserializer`) pending.
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
 Date: 2026-12-16.
 

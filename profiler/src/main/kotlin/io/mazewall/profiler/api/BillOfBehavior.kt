@@ -13,9 +13,13 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.RuntimeProfileExporter
+import io.mazewall.profiler.compiler.SbobObservationEvidence
 import io.mazewall.profiler.internal.engine.TraceEventKey
 import io.mazewall.profiler.internal.engine.behavioralKey
 import io.mazewall.sbob.PathNormalizer
+import io.mazewall.sbob.schema.RuntimeProfileCodec
+import io.mazewall.sbob.schema.RuntimeProfileDocument
 import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -55,6 +59,8 @@ public class BillOfBehavior(
     public val connects: Set<NetworkEndpoint> = java.util.Set.copyOf(connects)
     public val ioUringOps: Set<String> = java.util.Set.copyOf(ioUringOps)
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
+    internal var sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY
+        private set
     public val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
         get() = stackProfileStorage.snapshot()
 
@@ -66,7 +72,10 @@ public class BillOfBehavior(
         connects: Set<NetworkEndpoint> = this.connects,
         ioUringOps: Set<String> = this.ioUringOps,
         stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = this.stackProfile,
-    ): BillOfBehavior = BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile)
+    ): BillOfBehavior =
+        BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile).also { copied ->
+            copied.sbobEvidence = sbobEvidence.pruneTo(copied.opens, copied.fsWritePaths, copied.execs, copied.connects)
+        }
 
     override fun equals(other: Any?): Boolean =
         other is BillOfBehavior &&
@@ -362,7 +371,9 @@ public class BillOfBehavior(
             connects = connects + other.connects,
             ioUringOps = ioUringOps + other.ioUringOps,
             stackProfile = mergedStackProfile.values.associate { (event, traces) -> event to traces },
-        )
+        ).also { merged ->
+            merged.sbobEvidence = sbobEvidence + other.sbobEvidence
+        }
     }
 
     /**
@@ -380,8 +391,31 @@ public class BillOfBehavior(
             stackProfile = stackProfile.filterKeys { event ->
                 event.paths.none { profile.matches(it) }
             },
-        )
+        ).also { filtered ->
+            filtered.sbobEvidence = sbobEvidence.filterPaths(profile)
+        }
     }
+
+    /**
+     * Exports this learned [BillOfBehavior] into a standard SBOB v0.4.0 [RuntimeProfileDocument]
+     * (never stamping `sbob/managed-by: User`).
+     */
+    @JvmOverloads
+    public fun toRuntimeProfile(
+        name: String,
+        subject: String = RuntimeProfileExporter.DEFAULT_SUBJECT,
+        coverage: ProfilingCoverage? = null,
+    ): RuntimeProfileDocument = RuntimeProfileExporter.export(this, name, subject, coverage)
+
+    /**
+     * Serializes this learned [BillOfBehavior] into deterministic SBOB v0.4.0 YAML.
+     */
+    @JvmOverloads
+    public fun toRuntimeProfileYaml(
+        name: String,
+        subject: String = RuntimeProfileExporter.DEFAULT_SUBJECT,
+        coverage: ProfilingCoverage? = null,
+    ): String = RuntimeProfileCodec.toYaml(toRuntimeProfile(name, subject, coverage))
 
     /**
      * Serializes this Bill of Behavior into a clean SBoB JSON string.
@@ -458,6 +492,21 @@ public class BillOfBehavior(
     }
 
     public companion object {
+        @JvmSynthetic
+        internal fun withEvidence(
+            opens: Set<String> = emptySet(),
+            fsWritePaths: Set<String> = emptySet(),
+            syscalls: Set<Syscall> = emptySet(),
+            execs: Set<String> = emptySet(),
+            connects: Set<NetworkEndpoint> = emptySet(),
+            ioUringOps: Set<String> = emptySet(),
+            stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+            sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY,
+        ): BillOfBehavior =
+            BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile).also {
+                it.sbobEvidence = sbobEvidence
+            }
+
         /**
          * Monoid identity for formal composition (issue-018): an empty SBoB that leaves any
          * other profile unchanged under [plus].

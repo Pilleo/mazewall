@@ -13,9 +13,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
-import io.mazewall.profiler.api.ConnectResolution
-import io.mazewall.profiler.api.OpenFlagsEvidence
-import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.profilerCleanupOutcome
 import io.mazewall.profiler.api.throwIfIncomplete
@@ -175,15 +172,6 @@ internal class ProfilerTraceListener(
         .AtomicBoolean(false)
 
     companion object {
-        private const val DEDUPLICATION_WINDOW_MS = 500L
-        private const val ACCESS_MODE_MASK = 3L
-        private const val O_WRONLY_FLAG = 1L
-        private const val O_RDWR_FLAG = 2L
-        private const val O_CREAT_FLAG = 0x40L
-        private const val O_TRUNC_FLAG = 0x200L
-        private const val O_APPEND_FLAG = 0x400L
-        private const val O_PATH_FLAG = 0x200000L
-        private const val O_TMPFILE_BIT = 0x400000L
         private const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
 
         private const val PASS_THROUGH_COMMAND_BYTE = 0x54.toByte()
@@ -666,7 +654,9 @@ internal class ProfilerTraceListener(
         event: TraceEvent,
         diagnosticRecord: BenchmarkRawSyscallDiagnostics.Record?,
     ) {
-        if (BenchmarkRawSyscallDiagnostics.activeCapture() == null && shouldDeduplicate(event)) {
+        if (BenchmarkRawSyscallDiagnostics.activeCapture() == null &&
+            shouldDeduplicateTraceEvent(event, pathCache, maxDedupEntries, logger)
+        ) {
             return
         }
 
@@ -699,75 +689,6 @@ internal class ProfilerTraceListener(
         val cleanup = cleanupOutcome
         if (cleanup is SeccompCleanupOutcome.Incomplete) cleanup.failures.forEach(failure::addSuppressed)
         throw failure
-    }
-
-    private fun shouldDeduplicate(event: TraceEvent): Boolean {
-        val resolution = event.pathResolution as? PathResolution.Resolved
-        val openMode =
-            if (event is TraceEvent.Open) {
-                when (val flagsEvidence = event.openFlagsEvidence) {
-                    is OpenFlagsEvidence.Complete -> classifyOpenMode(flagsEvidence.value)
-                    is OpenFlagsEvidence.Incomplete -> return false
-                }
-            } else {
-                null
-            }
-        if (resolution == null || event.connectResolution is ConnectResolution.Failed) return false
-        // Encode policy-relevant open mode + typed paths in operand order with lengths so
-        // delimiters inside paths cannot alias another tuple and write/read modes stay distinct.
-        val cacheKey = buildString {
-            append("resolved:")
-            if (openMode != null) {
-                append(openMode).append(':')
-            }
-            append(event.syscallName.length).append(':').append(event.syscallName)
-            for (path in resolution.paths) append(':').append(path.length).append(':').append(path)
-        }
-        val now = System.currentTimeMillis()
-        return synchronized(pathCache) {
-            val lastSeen = pathCache[cacheKey]
-            if (lastSeen != null && now - lastSeen < DEDUPLICATION_WINDOW_MS) {
-                logger.fine("Deduplicated profiler event")
-                true
-            } else {
-                if (lastSeen == null && pathCache.size >= maxDedupEntries) {
-                    evictDedupEntriesLocked(now)
-                }
-                pathCache[cacheKey] = now
-                false
-            }
-        }
-    }
-
-    private fun evictDedupEntriesLocked(now: Long) {
-        val iterator = pathCache.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (now - entry.value >= DEDUPLICATION_WINDOW_MS) {
-                iterator.remove()
-            }
-        }
-        while (pathCache.size >= maxDedupEntries) {
-            val oldestKey = pathCache.minByOrNull { it.value }?.key ?: break
-            pathCache.remove(oldestKey)
-        }
-    }
-
-    private fun classifyOpenMode(flags: Long): String =
-        when {
-            (flags and O_PATH_FLAG) != 0L -> "O_PATH"
-            isWriteOpenFlags(flags) -> "WRITE"
-            else -> "READ"
-        }
-
-    private fun isWriteOpenFlags(flags: Long): Boolean {
-        val accessMode = flags and ACCESS_MODE_MASK
-        return accessMode == O_WRONLY_FLAG ||
-            accessMode == O_RDWR_FLAG ||
-            (flags and O_CREAT_FLAG) != 0L ||
-            (flags and O_TRUNC_FLAG) != 0L ||
-            (flags and O_APPEND_FLAG) != 0L ||
-            (flags and O_TMPFILE_BIT) != 0L
     }
 
     private fun captureStackTrace(event: TraceEvent): Array<StackTraceElement>? {

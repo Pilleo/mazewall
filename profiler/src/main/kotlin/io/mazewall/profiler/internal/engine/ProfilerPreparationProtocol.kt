@@ -78,7 +78,15 @@ internal object ProfilerPreparationProtocol {
             is TraceEventDecodeResult.Event -> {
                 require(decoded.event.syscallName == request.syscallName && frame.available() == 0) { "Preparation response operation mismatch" }
                 require(decoded.rawArguments == request.notification.args.toList()) { "Preparation response arguments mismatch" }
-                SyscallEvent.fromEvidence(Tid(tid), request.syscallName, request.notification.args.toList(), decoded.event.pathResolution, decoded.event.connectResolution)
+                SyscallEvent.fromEvidence(
+                    Tid(tid),
+                    request.syscallName,
+                    request.notification.args.toList(),
+                    decoded.event.pathResolution,
+                    decoded.event.connectResolution,
+                    execArgvResolution = decoded.event.execArgvResolution,
+                    openerExecutable = decoded.event.openerExecutableInternal,
+                )
             }
             is TraceEventDecodeResult.ProtocolViolation -> throw IOException("Malformed preparation response")
         }

@@ -65,6 +65,9 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
         tid: Tid,
         link: String,
     ): String? = with(TraceeMemoryReader.real()) { resolveLink(tid, link) }
+
+    context(arena: NativeArena)
+    public fun resolveExecutable(tid: Tid): String? = null
 }
 
 /**
@@ -76,4 +79,16 @@ internal object RealMemoryReader : ProfilerMemoryReader {
         tid: Tid,
         link: String,
     ): TraceeMemoryReader.LinkTarget = with(TraceeMemoryReader.real()) { resolveLinkResult(tid, link) }
+
+    context(arena: NativeArena)
+    override fun resolveExecutable(tid: Tid): String? = normalizeExecutableTarget(resolveLinkResult(tid, "exe"))
 }
+
+internal fun normalizeExecutableTarget(target: TraceeMemoryReader.LinkTarget): String? =
+    when (target) {
+        is TraceeMemoryReader.LinkTarget.PathTarget -> PathNormalizerHelper.normalizePath(target.path)
+        is TraceeMemoryReader.LinkTarget.PseudoTarget,
+        TraceeMemoryReader.LinkTarget.Truncated,
+        TraceeMemoryReader.LinkTarget.Unreadable,
+        -> null
+    }

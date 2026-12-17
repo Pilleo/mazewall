@@ -37,8 +37,8 @@ internal object RuntimeProfileEncoder {
 
     private fun encodeSpec(spec: Spec): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>()
-        out["architectures"] = spec.architectures
-        out["capabilities"] = spec.capabilities
+        putIfNotEmpty(out, "architectures", spec.architectures)
+        putIfNotEmpty(out, "capabilities", spec.capabilities)
         putList(out, "execs", spec.execs, ::encodeExec)
         putList(out, "opens", spec.opens, ::encodeOpen)
         putIfNotEmpty(out, "syscalls", spec.syscalls)

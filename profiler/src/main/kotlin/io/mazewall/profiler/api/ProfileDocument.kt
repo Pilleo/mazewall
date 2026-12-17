@@ -25,6 +25,20 @@ public class ProfileDocument private constructor(
 ) {
     public fun toJson(): String = serializer.encodeToString(JsonObject.serializer(), encoded())
 
+    /** Exports the observed behavior and measured coverage as an SBOB v0.4.0 `RuntimeProfile`. */
+    @JvmOverloads
+    public fun toRuntimeProfile(
+        name: String,
+        subject: String = io.mazewall.profiler.compiler.RuntimeProfileExporter.DEFAULT_SUBJECT,
+    ): io.mazewall.sbob.schema.RuntimeProfileDocument = behavior.toRuntimeProfile(name, subject, coverage)
+
+    /** Serializes the observed behavior and measured coverage as deterministic SBOB v0.4.0 YAML. */
+    @JvmOverloads
+    public fun toRuntimeProfileYaml(
+        name: String,
+        subject: String = io.mazewall.profiler.compiler.RuntimeProfileExporter.DEFAULT_SUBJECT,
+    ): String = behavior.toRuntimeProfileYaml(name, subject, coverage)
+
     @io.mazewall.enforcer.api.MazewallExperimental
     @org.jetbrains.annotations.ApiStatus.Experimental
     @JvmOverloads

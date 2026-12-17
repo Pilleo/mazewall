@@ -20,14 +20,14 @@ last_verified: 2026-12-17
 
 - Resolving path arguments (`openat`, `openat2`, `execve`, `statx`) reads tracee virtual memory via `process_vm_readv` or `/proc/<pid>/mem`.
 - **Yama constraint**: On hosts with `kernel.yama.ptrace_scope = 1`, cross-thread or non-child `process_vm_readv` fails with `EPERM` unless `PR_SET_PTRACER` permits the profiler daemon or same-process/unconfined read rules allow it. Kernel tests check `KernelEnvironmentFingerprint` explicitly rather than downgrading assertions.
-- **TOCTOU guard**: Always invoke `SECCOMP_IOCTL_NOTIF_ID_VALID` before and after reading tracee path strings (`ENOENT` means tracee terminated; record state and skip without failing healthy notifications).
+- **TOCTOU guard & process context**: Always invoke `SECCOMP_IOCTL_NOTIF_ID_VALID` before and after reading tracee path strings (`ENOENT` means tracee terminated; record state and skip without failing healthy notifications). `ExecArgvResolver` reads bounded `execve`/`execveat` `argv` arrays from tracee memory (`[⋯⋯]` + `partial` on failure), and `ProfilerMemoryReader.resolveExecutable` attributes open flags to `/proc/<tid>/exe` only when resolved on that event.
 - **Iterative Landlock discovery**: Repeated profiling runs combine observed path/port footprints to suggest `PolicyPresets` / Landlock rules without auto-promoting unreviewed broad permissions into production enforcement.
 
 ## `BillOfBehavior` Lifecycle
 
 - **`BillOfBehavior`**: Immutable value object capturing allowed/observed syscalls, filesystem read/write paths, and network intents.
 - **Monoidal composition**: Multiple observed runs compose associatively (`combine`) without losing attribution uncertainty (`PathResolutionFailure` stays explicit rather than inventing a clean path).
-- **Export / review separation**: `BobYamlExporter` serializes discovered profiles for human review. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
+- **Export / review separation**: `RuntimeProfileExporter` (`BillOfBehavior.toRuntimeProfile` / `toRuntimeProfileYaml`, exposed via `ProfilingResult` and `ProfileDocument`) emits learned SBOB v0.4.0 `RuntimeProfile` YAML manifests without `sbob/managed-by: User`. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
 
 ## `SUBPROCESS_USER_NOTIF` (`MazewallProfiler.profileProcess`)
 
