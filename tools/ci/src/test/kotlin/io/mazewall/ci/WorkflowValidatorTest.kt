@@ -160,6 +160,7 @@ class WorkflowValidatorTest {
             listOf(
                 "native",
                 "go",
+                "jvm_enricher",
                 "run",
                 "tasks",
                 "verify_baseline",

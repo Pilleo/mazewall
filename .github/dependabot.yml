@@ -46,6 +46,18 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "gomod"
+    directory: "/profiler/jvm-enricher"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      jvm-enricher-go:
+        patterns:
+          - "*"
+
   - package-ecosystem: "docker"
     directory: "/infra/dev"
     schedule:

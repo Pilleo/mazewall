@@ -37,6 +37,7 @@ internal enum class BaselineKernelTarget(
 internal data class RoutingDecision(
     val runNative: Boolean,
     val runGo: Boolean,
+    val runJvmEnricher: Boolean = false,
     val runConfined: Boolean,
     val mutationTasks: List<PitModule>,
     val baselineKernelTasks: List<BaselineKernelTarget>,
@@ -52,6 +53,7 @@ internal data class RoutingDecision(
             RoutingScope.NATIVE_GO -> listOf(
                 "native" to runNative.toString(),
                 "go" to runGo.toString(),
+                "jvm_enricher" to runJvmEnricher.toString(),
             )
             RoutingScope.MUTATION -> listOf(
                 "run" to mutationTasks.isNotEmpty().toString(),
@@ -80,6 +82,7 @@ internal data class RoutingDecision(
                 listOf(
                     "native_run" to runNative.toString(),
                     "go_run" to runGo.toString(),
+                    "jvm_enricher_run" to runJvmEnricher.toString(),
                     "mutation_run" to mutationTasks.isNotEmpty().toString(),
                     "mutation_tasks" to mutationTasks.joinToString(" ") { it.taskPath },
                     "confined_run" to runConfined.toString(),
@@ -98,7 +101,7 @@ internal data class RoutingDecision(
     fun summaryLine(scope: RoutingScope): String =
         when (scope) {
             RoutingScope.NATIVE_GO ->
-                "Detected native=$runNative, go=$runGo ($reason)"
+                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher ($reason)"
             RoutingScope.MUTATION -> {
                 val tasksStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 "Detected mutation targets: run=${mutationTasks.isNotEmpty()}, tasks=$tasksStr ($reason)"
@@ -115,7 +118,7 @@ internal data class RoutingDecision(
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers)"
             }
         }
 
@@ -144,6 +147,7 @@ internal object PathRouter {
         "infra/",
         "scripts/",
         "profiler/hotspot-agentless/",
+        "profiler/jvm-enricher/",
         "profiler-tier-e/",
         "sbob/",
     )
@@ -162,6 +166,7 @@ internal object PathRouter {
     )
 
     private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
+    private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
 
     private val MUTATION_ALL_PREFIXES = listOf(
         "platform/",
@@ -204,6 +209,7 @@ internal object PathRouter {
         "portals/codegen/",
         "portals/worker/",
         "profiler/hotspot-agentless/",
+        "profiler/jvm-enricher/",
         "profiler/native/",
         "profiler-tier-e/",
         "scripts/",
@@ -235,6 +241,7 @@ internal object PathRouter {
         "tests/",
         "portals/codegen/",
         "profiler/hotspot-agentless/",
+        "profiler/jvm-enricher/",
         "profiler/native/",
         "profiler-tier-e/",
         "sbob/",
@@ -258,6 +265,7 @@ internal object PathRouter {
             is PrDiffResult.FailClosed -> RoutingDecision(
                 runNative = true,
                 runGo = true,
+                runJvmEnricher = true,
                 runConfined = true,
                 mutationTasks = PitModule.entries,
                 baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -272,6 +280,7 @@ internal object PathRouter {
     private fun classifyVerifiedPaths(paths: List<String>): RoutingDecision {
         var runNative = false
         var runGo = false
+        var runJvmEnricher = false
         var runConfined = false
         var runBuildLogic = false
         var runToolsCi = false
@@ -285,6 +294,7 @@ internal object PathRouter {
                 return RoutingDecision(
                     runNative = true,
                     runGo = true,
+                    runJvmEnricher = true,
                     runConfined = true,
                     mutationTasks = PitModule.entries,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -300,6 +310,7 @@ internal object PathRouter {
             if (isCiToolingTrigger(rawPath)) {
                 runNative = true
                 runGo = true
+                runJvmEnricher = true
                 runConfined = true
                 runBuildLogic = true
                 runToolsCi = true
@@ -319,6 +330,9 @@ internal object PathRouter {
             }
             if (rawPath.startsWith(GO_TRIGGER_PREFIX)) {
                 runGo = true
+            }
+            if (rawPath.startsWith(JVM_ENRICHER_TRIGGER_PREFIX)) {
+                runJvmEnricher = true
             }
 
             pitSet.addAll(classifyMutationPath(rawPath))
@@ -345,6 +359,7 @@ internal object PathRouter {
         return RoutingDecision(
             runNative = runNative,
             runGo = runGo,
+            runJvmEnricher = runJvmEnricher,
             runConfined = runConfined,
             mutationTasks = orderedMutation,
             baselineKernelTasks = orderedBaseline,
@@ -379,7 +394,7 @@ internal object PathRouter {
             path.startsWith("platform/") ||
             path.startsWith("enforcer/") ||
             path.startsWith("test-support/") ||
-            (path.startsWith("profiler/") && !path.startsWith("profiler/hotspot-agentless/") && !path.startsWith("profiler/native/"))
+            isKotlinProfilerPath(path)
         ) {
             return IntegrationsFlags(false, false, true, true)
         }
@@ -399,10 +414,16 @@ internal object PathRouter {
         return IntegrationsFlags(true, true, true, true)
     }
 
+    private fun isKotlinProfilerPath(path: String): Boolean =
+        path.startsWith("profiler/") &&
+            !path.startsWith(GO_TRIGGER_PREFIX) &&
+            !path.startsWith(JVM_ENRICHER_TRIGGER_PREFIX) &&
+            !path.startsWith("profiler/native/")
+
     private fun isProfilerKernelPath(path: String): Boolean =
         path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
             path.startsWith("test-support/containers/") ||
-            (path.startsWith("profiler/") && !path.startsWith("profiler/hotspot-agentless/") && !path.startsWith("profiler/native/"))
+            isKotlinProfilerPath(path)
 
     private fun isPortalsKernelPath(path: String): Boolean =
         path.startsWith("portals/worker/") ||
@@ -445,7 +466,7 @@ internal object PathRouter {
         if (
             path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
             path.startsWith("test-support/containers/") ||
-            (path.startsWith("profiler/") && !path.startsWith("profiler/hotspot-agentless/") && !path.startsWith("profiler/native/"))
+            isKotlinProfilerPath(path)
         ) {
             return listOf(PitModule.PROFILER)
         }
