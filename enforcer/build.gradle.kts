@@ -37,8 +37,8 @@ sourceSets {
         runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
     }
     create("confinedIntegrationTest") {
-        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
+        compileClasspath += main.get().output
+        runtimeClasspath += main.get().output
     }
 }
 
@@ -60,8 +60,10 @@ val resolvedPlatformJar =
 for (suite in listOf("integrationTest", "freshJvmTest", "confinedIntegrationTest")) {
     kotlinCompilations.named(suite) {
         associateWith(kotlinCompilations.getByName("main"))
-        associateWith(kotlinCompilations.getByName("test"))
-        if (suite != "integrationTest") {
+        if (suite != "confinedIntegrationTest") {
+            associateWith(kotlinCompilations.getByName("test"))
+        }
+        if (suite == "freshJvmTest") {
             associateWith(kotlinCompilations.getByName("integrationTest"))
         }
     }

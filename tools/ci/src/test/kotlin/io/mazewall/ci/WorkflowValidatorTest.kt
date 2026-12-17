@@ -221,6 +221,16 @@ class WorkflowValidatorTest {
         WorkflowValidator.validateRunCiToolActionOutputs(scopeMismatchJobs, mapOf("outputs" to validOutputs), scopeViolations)
         assertTrue(scopeViolations.any { "outputs.tasks" in it && "confined" in it })
 
+        // Undeclared needs.prepare-ci-tool.outputs.* reference in a downstream job fails.
+        val missingPrepareOutJobs =
+            mapOf(
+                "prepare-ci-tool" to mapOf("outputs" to mapOf("jar_sha256" to "\${{ steps.verify.outputs.jar_sha256 }}")),
+                "baseline-kernel" to mapOf("steps" to listOf(mapOf("if" to "needs.prepare-ci-tool.outputs.bogus_flag == 'true'"))),
+            )
+        val prepareOutViolations = mutableListOf<String>()
+        WorkflowValidator.validateRunCiToolActionOutputs(missingPrepareOutJobs, mapOf("outputs" to validOutputs), prepareOutViolations)
+        assertTrue(prepareOutViolations.any { "needs.prepare-ci-tool.outputs.bogus_flag" in it })
+
         val doc = WorkflowValidator.validateRepoPolicy(findRepoRoot())
         assertEquals(emptyList<String>(), doc)
     }

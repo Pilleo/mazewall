@@ -15,7 +15,7 @@ gradle_home=$4
 gradle_profile=${MAZEWALL_CONFINED_GRADLE_PROFILE:-0}
 [[ "$gradle_profile" == 0 || "$gradle_profile" == 1 ]] || exit 2
 confined_allow_cache=${MAZEWALL_CONFINED_ALLOW_CACHE:-0}
-[[ "$confined_allow_cache" == 0 || "$confined_allow_cache" == 1 ]] || exit 2
+[[ "$confined_allow_cache" == 0 || "$confined_allow_cache" == seed || "$confined_allow_cache" == 1 ]] || exit 2
 ci_env=false
 if [[ "${CI:-}" == "true" ]]; then ci_env=true; fi
 github_actions_env=false
@@ -118,6 +118,8 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                 done
                 if [ "$MAZEWALL_CONFINED_ALLOW_CACHE" = 1 ]; then
                     set -- :enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED --build-cache --configuration-cache --no-daemon --parallel --max-workers="$4"
+                elif [ "$MAZEWALL_CONFINED_ALLOW_CACHE" = seed ]; then
+                    set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED --build-cache --configuration-cache --no-daemon --parallel --max-workers="$4"
                 else
                     set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true --build-cache --configuration-cache --no-daemon --parallel --max-workers="$4"
                 fi

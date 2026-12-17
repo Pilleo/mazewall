@@ -8,6 +8,7 @@ internal enum class RoutingScope(
     CONFINED("confined"),
     BASELINE_KERNEL("baseline-kernel"),
     INTEGRATIONS("integrations"),
+    ALL("all"),
     ;
 
     companion object {
@@ -74,6 +75,24 @@ internal data class RoutingDecision(
                 "consumers" to runConsumers.toString(),
                 "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
             )
+            RoutingScope.ALL -> {
+                val baselineNormalized = normalizedBaselineTasks()
+                listOf(
+                    "native_run" to runNative.toString(),
+                    "go_run" to runGo.toString(),
+                    "mutation_run" to mutationTasks.isNotEmpty().toString(),
+                    "mutation_tasks" to mutationTasks.joinToString(" ") { it.taskPath },
+                    "confined_run" to runConfined.toString(),
+                    "baseline_run" to baselineNormalized.isNotEmpty().toString(),
+                    "baseline_tasks" to baselineNormalized.joinToString(" ") { it.taskPath },
+                    "baseline_verify" to verifyBaselineResults.toString(),
+                    "integrations_build_logic" to runBuildLogic.toString(),
+                    "integrations_tools_ci" to runToolsCi.toString(),
+                    "integrations_spring_demos" to runSpringDemos.toString(),
+                    "integrations_consumers" to runConsumers.toString(),
+                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+                )
+            }
         }
 
     fun summaryLine(scope: RoutingScope): String =
@@ -93,6 +112,11 @@ internal data class RoutingDecision(
             }
             RoutingScope.INTEGRATIONS ->
                 "Detected integration targets: build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers ($reason)"
+            RoutingScope.ALL -> {
+                val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
+                val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
+                "CI plan ($reason): native=$runNative, go=$runGo, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers)"
+            }
         }
 
     private fun normalizedBaselineTasks(): List<BaselineKernelTarget> =

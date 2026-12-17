@@ -23,10 +23,24 @@ jobs:
             contents: read
         outputs:
             jar_sha256: ${{ steps.verify.outputs.jar_sha256 }}
+            native_run: ${{ steps.plan.outputs.native_run }}
+            go_run: ${{ steps.plan.outputs.go_run }}
+            mutation_run: ${{ steps.plan.outputs.mutation_run }}
+            mutation_tasks: ${{ steps.plan.outputs.mutation_tasks }}
+            confined_run: ${{ steps.plan.outputs.confined_run }}
+            baseline_run: ${{ steps.plan.outputs.baseline_run }}
+            baseline_tasks: ${{ steps.plan.outputs.baseline_tasks }}
+            baseline_verify: ${{ steps.plan.outputs.baseline_verify }}
+            integrations_build_logic: ${{ steps.plan.outputs.integrations_build_logic }}
+            integrations_tools_ci: ${{ steps.plan.outputs.integrations_tools_ci }}
+            integrations_spring_demos: ${{ steps.plan.outputs.integrations_spring_demos }}
+            integrations_consumers: ${{ steps.plan.outputs.integrations_consumers }}
+            integrations_any: ${{ steps.plan.outputs.integrations_any }}
         steps:
             - name: Checkout Code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  fetch-depth: 0
                   persist-credentials: false
             - name: Restore Cached CI Tool
               id: cache
@@ -68,6 +82,15 @@ jobs:
                   path: ${{ runner.temp }}/mazewall-ci-tool
                   retention-days: 1
                   if-no-files-found: error
+            - name: Plan CI Lanes
+              id: plan
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: |
+                  set -euo pipefail
+                  exec java -Xms32m -Xmx128m -XX:TieredStopAtLevel=1 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+                      -jar "${RUNNER_TEMP}/mazewall-ci-tool/mazewall-ci.jar" route --scope all
 
     core-quality:
         name: Core Host Quality
@@ -119,37 +142,30 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
+              if: needs.prepare-ci-tool.outputs.integrations_any == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
                   persist-credentials: false
-            - name: Detect Integration and Consumer Changes
-              id: changes
-              uses: ./.github/actions/run-ci-tool
-              with:
-                  command: route
-                  scope: integrations
-                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
             - name: Setup JDK 25 & Gradle
-              if: steps.changes.outputs.any == 'true'
+              if: needs.prepare-ci-tool.outputs.integrations_any == 'true'
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
             - name: Restore Gradle Configuration Cache
               id: gradle-cc
-              if: steps.changes.outputs.any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]'))
+              if: needs.prepare-ci-tool.outputs.integrations_any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]'))
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: .gradle/configuration-cache
                   key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Run Build Logic Checks
-              if: steps.changes.outputs.build_logic == 'true'
+              if: needs.prepare-ci-tool.outputs.integrations_build_logic == 'true'
               run: ./gradlew -p build-logic check --build-cache --no-daemon --console=plain
             - name: Run Tools CI Checks
-              if: steps.changes.outputs.tools_ci == 'true'
+              if: needs.prepare-ci-tool.outputs.integrations_tools_ci == 'true'
               run: ./gradlew -p tools/ci check --build-cache --no-daemon --console=plain
             - name: Run Spring Integration and Demo Checks
-              if: steps.changes.outputs.spring_demos == 'true'
+              if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
               run: >-
                   ./gradlew -PincludeSpringIntegration=true
                   :portals:codegen:functionalTest
@@ -162,7 +178,7 @@ jobs:
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
                   --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
-              if: steps.changes.outputs.consumers == 'true'
+              if: needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
               run: |
                   ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
                       :platform:publishMavenJavaPublicationToStagingRepository \
@@ -172,16 +188,16 @@ jobs:
                   ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
                   rm -rf tests/consumers/locks/0.1.0-ci
             - name: Stop Gradle Daemon Before Cache Save
-              if: always() && steps.changes.outputs.any == 'true'
+              if: always() && needs.prepare-ci-tool.outputs.integrations_any == 'true'
               run: ./gradlew --stop
             - name: Save Gradle Configuration Cache
-              if: success() && steps.changes.outputs.any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.integrations_any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: .gradle/configuration-cache
                   key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Upload JUnit Results on Failure
-              if: failure() && steps.changes.outputs.any == 'true'
+              if: failure() && needs.prepare-ci-tool.outputs.integrations_any == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: integrations-and-consumers-junit
@@ -197,20 +213,14 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
+              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
+                  fetch-depth: ${{ needs.prepare-ci-tool.outputs.go_run == 'true' && '0' || '1' }}
                   persist-credentials: false
-            - name: Detect Native and Agentless Go Changes
-              id: changes
-              uses: ./.github/actions/run-ci-tool
-              with:
-                  command: route
-                  scope: native-go
-                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
             - name: Restore Native Ccache
               id: cache-ccache
-              if: steps.changes.outputs.native == 'true'
+              if: needs.prepare-ci-tool.outputs.native_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
@@ -218,7 +228,7 @@ jobs:
                   restore-keys: |
                       native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-
             - name: Run Native Stack Agent CMake and CTest
-              if: steps.changes.outputs.native == 'true'
+              if: needs.prepare-ci-tool.outputs.native_run == 'true'
               run: |
                   if ! command -v ccache >/dev/null 2>&1; then
                       sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
@@ -235,13 +245,13 @@ jobs:
                   ccache --show-stats
                   ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -E '^(live_protected_image_close_test|live_stack_agent_(deployment($|_(shared|negative|absent_binding|init_failure|rebind_check|rebind_commit|resolved_original|resolved_dependency|rollback))|enrollment.*|retransform_(only|shared|refusal)|guard_(runtime|runtime_shared|enable_failure|error_path_.*|hiding_.*|fifo_.*)))$'
             - name: Save Native Ccache
-              if: success() && steps.changes.outputs.native == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-ccache.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.native_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-ccache.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
                   key: native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/native/**') }}
             - name: Set up Go
-              if: steps.changes.outputs.go == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
               uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
               with:
@@ -252,21 +262,21 @@ jobs:
                       profiler/hotspot-agentless/dependencies.lock.json
             - name: Restore Cached govulncheck Binary
               id: cache-govulncheck
-              if: steps.changes.outputs.go == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
                   key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
             - name: Restore Prepared Go Agentless Deps
               id: cache-go-deps
-              if: steps.changes.outputs.go == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: profiler/hotspot-agentless/build/deps
                   key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
             - name: Restore Go Build and Test Cache
               id: cache-go-build
-              if: steps.changes.outputs.go == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-build-cache
@@ -274,7 +284,7 @@ jobs:
                   restore-keys: |
                       go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-
             - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
-              if: steps.changes.outputs.go == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true'
               env:
                   GO_DEPS_CACHE_HIT: ${{ steps.cache-go-deps.outputs.cache-hit }}
                   GOCACHE: ${{ runner.temp }}/go-build-cache
@@ -291,19 +301,19 @@ jobs:
                   python3 scripts/normalize_git_mtimes.py profiler/hotspot-agentless
                   make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
             - name: Save Cached govulncheck Binary
-              if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
                   key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
             - name: Save Prepared Go Agentless Deps
-              if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-deps.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: profiler/hotspot-agentless/build/deps
                   key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
             - name: Save Go Build and Test Cache
-              if: success() && steps.changes.outputs.go == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-build.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-build.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-build-cache
@@ -318,23 +328,16 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
                   persist-credentials: false
-            - name: Detect Baseline Kernel Targets
-              id: targets
-              uses: ./.github/actions/run-ci-tool
-              with:
-                  command: route
-                  scope: baseline-kernel
-                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
             - name: Setup Podman Socket
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               run: bash scripts/setup_ci_podman.sh
             - name: Compute Container Gradle Cache Key
               id: container_cache_key
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               env:
                   WRAPPER_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*') }}
                   DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
@@ -357,7 +360,7 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
             - name: Restore Container Gradle Dependencies
               id: container_gradle_deps
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
@@ -369,7 +372,7 @@ jobs:
                       container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-
             - name: Restore Container Gradle Task Outputs
               id: container_gradle_outputs
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
@@ -380,22 +383,22 @@ jobs:
                       container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Restore Cached Podman Image
               id: cache-podman
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
             - name: Load Cached Podman Image
-              if: steps.targets.outputs.run == 'true' && steps.cache-podman.outputs.cache-hit == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true' && steps.cache-podman.outputs.cache-hit == 'true'
               run: |
                   test -s .cache/podman-image/mazewall-test-runner.tar
                   podman load -i .cache/podman-image/mazewall-test-runner.tar
             - name: Run Privileged Kernel Gate
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               env:
                   CACHE_HOME: ${{ steps.container_cache_key.outputs.cache_home }}
-                  KERNEL_TASKS: ${{ steps.targets.outputs.tasks }}
-                  VERIFY_BASELINE: ${{ steps.targets.outputs.verify-baseline }}
+                  KERNEL_TASKS: ${{ needs.prepare-ci-tool.outputs.baseline_tasks }}
+                  VERIFY_BASELINE: ${{ needs.prepare-ci-tool.outputs.baseline_verify }}
               run: |
                   set -euo pipefail
                   test -f gradle/ci-cache-retention.init.gradle.kts
@@ -432,19 +435,19 @@ jobs:
                   esac
             - name: Export Podman Runner Image
               id: export-podman
-              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
               run: |
                   mkdir -p .cache/podman-image
                   podman save -o .cache/podman-image/mazewall-test-runner.tar mazewall-test-runner
                   test -s .cache/podman-image/mazewall-test-runner.tar
             - name: Save Cached Podman Image
-              if: success() && steps.targets.outputs.run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
                   key: podman-runner-v2-${{ hashFiles('infra/dev/Containerfile') }}
             - name: Save Container Gradle Dependencies
-              if: success() && steps.targets.outputs.run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_deps.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
@@ -453,13 +456,13 @@ jobs:
                       ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/metadata-*
                   key: container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.deps }}
             - name: Save Container Gradle Task Outputs
-              if: success() && steps.targets.outputs.run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_outputs.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_outputs.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
                   key: container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
-              if: failure() && steps.targets.outputs.run == 'true'
+              if: failure() && needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: baseline-kernel-junit
@@ -477,20 +480,12 @@ jobs:
             - name: Checkout Code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
                   persist-credentials: false
             - name: Validate Confined Helper Controls
               run: python3 scripts/test_confined_helper_ci.py
-            - name: Detect Confined Helper Changes
-              id: targets
-              uses: ./.github/actions/run-ci-tool
-              with:
-                  command: route
-                  scope: confined
-                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
             - name: Identify Confined Runner Image
               id: confined_image_key
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               run: |
                   set -euo pipefail
                   base_image="$(bash scripts/confined_ci_image.sh base)"
@@ -499,24 +494,25 @@ jobs:
                   printf 'hash=%s\n' "$(bash scripts/confined_ci_image.sh key "$base_image")" >> "$GITHUB_OUTPUT"
             - name: Restore Confined Runner Image
               id: confined_image_cache
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}
                   key: confined-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}
             - name: Load or Build Confined Runner Image
               id: confined_image
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               run: |
                   set -euo pipefail
                   printf 'id=%s\n' "$(bash scripts/confined_ci_image.sh prepare "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE")" >> "$GITHUB_OUTPUT"
             - name: Identify Confined Gradle Inputs
               id: confined_gradle_key
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               env:
                   WRAPPER_INPUTS: ${{ hashFiles('gradle/wrapper/*') }}
                   DEPENDENCY_INPUTS: ${{ hashFiles('gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
-                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**', '!tools/ci/**') }}
+                  BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**', '!tools/ci/**', '!**/build/**', '!**/.gradle/**') }}
+                  CC_MODE: ${{ github.event_name == 'pull_request' && 'pr' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && 'seed' || 'fresh') }}
               run: |
                   set -euo pipefail
                   kernel_id="$(./scripts/ci_cache_key.sh --host-kernel-id)"
@@ -524,27 +520,34 @@ jobs:
                   test -n "$DEPENDENCY_INPUTS"
                   test -n "$BUILD_INPUTS"
                   test -n "$kernel_id"
+                  test -n "$CC_MODE"
                   {
                       printf 'wrapper=%s\n' "$WRAPPER_INPUTS"
                       printf 'dependencies=%s\n' "$DEPENDENCY_INPUTS"
                       printf 'hash=%s\n' "$BUILD_INPUTS"
                       printf 'kernel=%s\n' "$kernel_id"
+                      printf 'cc_mode=%s\n' "$CC_MODE"
                   } >> "$GITHUB_OUTPUT"
             - name: Restore Confined Gradle Dependencies
               id: confined_gradle_dependencies
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
-                  key: confined-dependencies-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-${{ steps.confined_gradle_key.outputs.dependencies }}
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/jars-9
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/generated-gradle-jars
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/kotlin-dsl
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/groovy-dsl
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/transforms
+                  key: confined-dependencies-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-${{ steps.confined_gradle_key.outputs.dependencies }}
                   restore-keys: |
-                      confined-dependencies-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-
+                      confined-dependencies-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-
             - name: Restore Confined Gradle Task Outputs
               id: confined_gradle_outputs
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
@@ -553,13 +556,22 @@ jobs:
                       confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-
                       confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-
                       confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-
+            - name: Restore Confined Configuration Cache
+              id: confined_cc
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]'))
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                      .gradle/configuration-cache
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/cc-keystore
+                  key: confined-cc-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.cc_mode }}-${{ steps.confined_gradle_key.outputs.hash }}
             - name: Run Fresh Confined Helper Kernel Tests
               id: confined_tests
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
                   MAZEWALL_CONFINED_GRADLE_PROFILE: "1"
-                  MAZEWALL_CONFINED_ALLOW_CACHE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+                  MAZEWALL_CONFINED_ALLOW_CACHE: ${{ github.event_name == 'pull_request' && '1' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && 'seed' || '0') }}
               run: |
                   set -euo pipefail
                   test -f gradle/ci-cache-retention.init.gradle.kts
@@ -586,15 +598,28 @@ jobs:
                       ${{ env.CONFINED_GRADLE_HOME }}/wrapper/dists
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/files-2.1
                       ${{ env.CONFINED_GRADLE_HOME }}/caches/modules-2/metadata-*
-                  key: confined-dependencies-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-${{ steps.confined_gradle_key.outputs.dependencies }}
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/jars-9
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/generated-gradle-jars
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/kotlin-dsl
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/groovy-dsl
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/transforms
+                  key: confined-dependencies-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image_key.outputs.hash }}-${{ steps.confined_gradle_key.outputs.wrapper }}-${{ steps.confined_gradle_key.outputs.dependencies }}
             - name: Save Confined Gradle Task Outputs
               if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.confined_tests.outcome == 'success' && steps.confined_gradle_outputs.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
                   key: confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
+            - name: Save Confined Configuration Cache
+              if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.confined_tests.outcome == 'success' && steps.confined_cc.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                      .gradle/configuration-cache
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/*/cc-keystore
+                  key: confined-cc-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.cc_mode }}-${{ steps.confined_gradle_key.outputs.hash }}
             - name: Upload Confined Helper Evidence
-              if: always() && steps.targets.outputs.run == 'true'
+              if: always() && needs.prepare-ci-tool.outputs.confined_run == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: confined-helper-kernel-evidence
@@ -610,26 +635,19 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
+              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: 0
                   persist-credentials: false
-            - name: Detect Mutation Test Targets
-              id: targets
-              uses: ./.github/actions/run-ci-tool
-              with:
-                  command: route
-                  scope: mutation
-                  expected-sha256: ${{ needs.prepare-ci-tool.outputs.jar_sha256 }}
             - name: Setup JDK 25 & Gradle
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
             - name: Run PIT Mutation Coverage
-              if: steps.targets.outputs.run == 'true'
+              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
               env:
-                  PIT_TASKS: ${{ steps.targets.outputs.tasks }}
+                  PIT_TASKS: ${{ needs.prepare-ci-tool.outputs.mutation_tasks }}
               run: |
                   set -euo pipefail
                   read -r -a tasks <<< "$PIT_TASKS"
