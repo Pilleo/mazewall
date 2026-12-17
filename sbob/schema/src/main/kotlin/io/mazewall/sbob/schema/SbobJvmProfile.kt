@@ -144,6 +144,8 @@ public data class SbobJvmProfile(
         public val id: String,
         public val sha256: String,
         public val expiresOnUtc: String? = null,
+        /** Sorted native method signatures covered by a class-wide or prefix waiver (empty for exact waivers). */
+        public val coveredMethods: List<String> = emptyList(),
     )
 
     /** Encodes this profile into deterministic YAML. */
@@ -300,6 +302,9 @@ internal object SbobJvmProfileCodec {
     private fun encodeAppliedWaiver(waiver: SbobJvmProfile.AppliedWaiver): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>("id" to waiver.id, "sha256" to waiver.sha256)
         waiver.expiresOnUtc?.let { out["expiresOnUtc"] = it }
+        if (waiver.coveredMethods.isNotEmpty()) {
+            out["coveredMethods"] = waiver.coveredMethods.sorted()
+        }
         return out
     }
 
@@ -410,6 +415,7 @@ internal object SbobJvmProfileCodec {
                 id = entry.requireString("id", "appliedWaivers"),
                 sha256 = requireValidHash(entry.requireString("sha256", "appliedWaivers"), "appliedWaivers.sha256"),
                 expiresOnUtc = entry.optionalString("expiresOnUtc"),
+                coveredMethods = entry.optionalStringList("coveredMethods"),
             )
         }
         return SbobJvmProfile.Audit(

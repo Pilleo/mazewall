@@ -24,7 +24,7 @@ internal object JdkModuleClosure {
 
     fun compute(
         reachableClasses: Set<String>,
-        hierarchy: RtaCallGraphEngine.HierarchyIndex,
+        hierarchy: HierarchyIndex,
         jdkIndex: JdkRuntimeIndex,
         layout: PackagingLayout,
     ): SbobJvmProfile.JdkModules {

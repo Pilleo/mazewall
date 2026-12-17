@@ -37,6 +37,16 @@ internal class JdkRuntimeIndex private constructor(
 
     fun owningModule(internalClassName: String): String? = classToModule[internalClassName]
 
+    /**
+     * Target JDK feature release (e.g. `25`) parsed from [jdkVersion]. A classfile-major fallback value
+     * (e.g. `69`) is mapped back to its feature release.
+     */
+    val featureVersion: Int
+        get() {
+            val lead = jdkVersion.takeWhile(Char::isDigit).toIntOrNull() ?: return Runtime.version().feature()
+            return if (lead > CLASSFILE_MAJOR_OFFSET) lead - CLASSFILE_MAJOR_OFFSET else lead
+        }
+
     fun headerOf(internalClassName: String): ClassHeader? {
         val cached = classHierarchyCache[internalClassName]
         val mod = classToModule[internalClassName]
@@ -79,6 +89,7 @@ internal class JdkRuntimeIndex private constructor(
 
     companion object {
         private const val INITIAL_CLASS_MAP_CAPACITY = 32_768
+        private const val CLASSFILE_MAJOR_OFFSET = 44
         private val hiddenLookupMethods =
             setOf("defineHiddenClass", "defineHiddenClassWithClassData", "makeHiddenClassDefiner")
         private val hiddenDefinerMethods = setOf("defineClass", "defineClassAsLookup")

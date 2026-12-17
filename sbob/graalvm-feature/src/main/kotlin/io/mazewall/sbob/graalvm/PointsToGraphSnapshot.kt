@@ -207,7 +207,7 @@ public object PointsToUniverseExtractor {
 
         val appliedWaivers =
             options.waivers.waivers.map { w ->
-                SbobJvmProfile.AppliedWaiver(id = w.id, sha256 = Sha256.hexUtf8(w.toString()), expiresOnUtc = w.expiresOnUtc)
+                SbobJvmProfile.AppliedWaiver(id = w.id, sha256 = w.auditDigest(), expiresOnUtc = w.expiresOnUtc)
             }
         val refDateOut = if (appliedWaivers.isNotEmpty() || nativeOptions.referenceDateUtc != null) evalDate.toString() else null
 

@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core.internal
 
+import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 
@@ -7,6 +8,8 @@ import io.mazewall.sbob.schema.SbobWaivers
 
 /**
  * Modeled third-party JNI library catalog (Netty 4.2 Epoll, Netty 4.2 io_uring) and waiver matching.
+ * Other native drivers (sqlite-jdbc, DuckDB, RocksDB, ...) are onboarded through audited
+ * `JNI_NATIVE_SUMMARY` waivers rather than unverified built-in models.
  */
 internal object JniLibraryCatalog {
     data class JniModel(
@@ -18,7 +21,7 @@ internal object JniLibraryCatalog {
         val phase0PreInitClass: String?,
     )
 
-    private val builtinModels = listOf(
+    val builtinModels: List<JniModel> = listOf(
         JniModel(
             catalogId = "io.netty:netty-transport-native-epoll:4.2",
             classPrefix = "io/netty/channel/epoll/",
@@ -76,22 +79,38 @@ internal object JniLibraryCatalog {
         }
     }
 
+    /**
+     * Returns the most specific [EscapeKind.JNI_NATIVE_SUMMARY] waiver covering [methodSig]:
+     * exact signature, then class-wide (`owner#*`), then the longest package prefix (`pkg/` + `**`).
+     */
+    fun resolveWaiver(
+        methodSig: String,
+        waivers: SbobWaivers,
+    ): SbobWaivers.WaiverEntry? =
+        waivers.waivers
+            .filter { it.escapeKind == EscapeKind.JNI_NATIVE_SUMMARY && it.matchesCaller(methodSig) }
+            .maxByOrNull(::specificity)
+
     fun resolveForNativeMethod(
         methodSig: String,
         waivers: SbobWaivers,
     ): JniModel? {
         val owner = methodSig.substringBefore('#')
         findBuiltinForClass(owner)?.let { return it }
-        val waiver = waivers.waivers.firstOrNull {
-            it.escapeKind == io.mazewall.sbob.schema.EscapeKind.JNI_NATIVE_SUMMARY && it.caller == methodSig
-        } ?: return null
+        val waiver = resolveWaiver(methodSig, waivers) ?: return null
         return JniModel(
             catalogId = waiver.id,
             classPrefix = owner,
             phase0Effects = waiver.declaredEffects,
-            steadyStateEffects = waiver.declaredEffects,
+            steadyStateEffects = waiver.steadyStateEffects ?: waiver.declaredEffects,
             startupScratchUnpack = JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in waiver.declaredEffects,
-            phase0PreInitClass = null,
+            phase0PreInitClass = waiver.phase0PreInitClass,
         )
     }
+
+    /**
+     * Exact waivers win; otherwise the longest pattern wins. A matching `owner#*` is always longer than any
+     * matching `pkg/` + `**` (whose prefix is a strict prefix of `owner`), so length orders class-wide before prefix.
+     */
+    private fun specificity(waiver: SbobWaivers.WaiverEntry): Int = if (waiver.isWildcard) waiver.caller.length else Int.MAX_VALUE
 }

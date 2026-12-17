@@ -67,13 +67,33 @@ internal data class UniverseIndex(
     val classBytesByName: Map<String, ByteArray>,
     val resourcesByPath: Map<String, List<ByteArray>>,
     val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry>,
-)
+    /** `META-INF/versions/<v>/` class overlays from `Multi-Release: true` library JARs, keyed by internal name then v. */
+    val versionedClassBytes: Map<String, Map<Int, ByteArray>> = emptyMap(),
+) {
+    /**
+     * Returns an index where each Multi-Release library class resolves to the highest overlay `v <= targetFeature`,
+     * mirroring `java.util.jar.JarFile` runtime versioning. Overlay-only classes join [libraryClassNames].
+     */
+    fun resolvedFor(targetFeature: Int): UniverseIndex {
+        if (versionedClassBytes.isEmpty()) {
+            return this
+        }
+        val bytes = LinkedHashMap(classBytesByName)
+        val libs = libraryClassNames.toSortedSet()
+        for ((internal, byVersion) in versionedClassBytes) {
+            val selected = byVersion.filterKeys { it <= targetFeature }.maxByOrNull { it.key } ?: continue
+            bytes[internal] = selected.value
+            libs.add(internal)
+        }
+        return copy(classBytesByName = bytes, libraryClassNames = libs, versionedClassBytes = emptyMap())
+    }
+}
 
 /**
  * Immutable snapshot implementation of [ClasspathUniverse].
  */
 internal class SnapshotUniverse(
-    identity: UniverseIdentity,
+    private val identity: UniverseIdentity,
     private val index: UniverseIndex,
     private val hygieneError: SbobFailureException? = null,
 ) : ClasspathUniverse {
@@ -92,6 +112,12 @@ internal class SnapshotUniverse(
 
     override val allClassNames: Set<String> =
         (appClassNames + libraryClassNames + loaderClassNames).toSortedSet()
+
+    /** Returns this universe with Multi-Release overlays resolved for [targetFeature] (identity and hashes unchanged). */
+    fun withMultiReleaseTarget(targetFeature: Int): SnapshotUniverse {
+        val resolved = index.resolvedFor(targetFeature)
+        return if (resolved === index) this else SnapshotUniverse(identity, resolved, hygieneError)
+    }
 
     override fun findClassBytes(internalName: String): ByteArray? = index.classBytesByName[internalName]
 

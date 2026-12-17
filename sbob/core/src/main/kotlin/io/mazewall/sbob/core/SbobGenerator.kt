@@ -24,6 +24,19 @@ public object SbobGenerator {
         options: GeneratorOptions = GeneratorOptions(),
     ): GeneratorResult =
         JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            analyzeResolved(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+        }
+
+    private fun resolveMultiRelease(
+        universe: ClasspathUniverse,
+        jdkIndex: JdkRuntimeIndex,
+    ): ClasspathUniverse = (universe as? SnapshotUniverse)?.withMultiReleaseTarget(jdkIndex.featureVersion) ?: universe
+
+    private fun analyzeResolved(
+        universe: ClasspathUniverse,
+        options: GeneratorOptions,
+        jdkIndex: JdkRuntimeIndex,
+    ): GeneratorResult {
             val contract = ContractValidator.validate(universe, options, jdkIndex)
             val reachability = ReachabilityMetadataParser.parse(universe)
             val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
@@ -66,7 +79,7 @@ public object SbobGenerator {
                     layout = options.packagingLayout,
                 )
 
-            RuntimeProfileProjector.project(
+            return RuntimeProfileProjector.project(
                 universe = universe,
                 options = options,
                 contract = contract,

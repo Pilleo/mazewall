@@ -8,7 +8,6 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobWaivers
-import io.mazewall.sbob.schema.Sha256
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -88,12 +87,26 @@ internal object UnsoundnessGuard {
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
         applied: MutableMap<String, SbobJvmProfile.AppliedWaiver>,
     ) {
+        val covered = linkedMapOf<String, MutableSet<String>>()
+        for (native in callGraph.nativeMethods) {
+            val sig = native.toString()
+            if (JniLibraryCatalog.findBuiltinForClass(native.owner) != null) {
+                continue
+            }
+            JniLibraryCatalog.resolveWaiver(sig, waivers)?.let { waiver ->
+                covered.getOrPut(waiver.id) { sortedSetOf() }.add(sig)
+            }
+        }
         for (waiver in waivers.waivers) {
-            if (waiver.escapeKind == EscapeKind.JNI_NATIVE_SUMMARY) {
-                val sig = runCatching { MethodSignature.parse(waiver.caller) }.getOrNull()
-                if (sig != null && sig in callGraph.phaseAMethods) {
-                    applied[waiver.id] = toAppliedWaiver(waiver)
-                }
+            if (waiver.escapeKind != EscapeKind.JNI_NATIVE_SUMMARY) {
+                continue
+            }
+            val hits = covered[waiver.id].orEmpty()
+            val exactReached =
+                !waiver.isWildcard &&
+                    runCatching { MethodSignature.parse(waiver.caller) }.getOrNull()?.let { it in callGraph.phaseAMethods } == true
+            if (hits.isNotEmpty() || exactReached) {
+                applied[waiver.id] = toAppliedWaiver(waiver, if (waiver.isWildcard) hits.sorted() else emptyList())
             }
         }
     }
@@ -153,10 +166,14 @@ internal object UnsoundnessGuard {
         applied[match.id] = toAppliedWaiver(match)
     }
 
-    private fun toAppliedWaiver(entry: SbobWaivers.WaiverEntry): SbobJvmProfile.AppliedWaiver =
+    private fun toAppliedWaiver(
+        entry: SbobWaivers.WaiverEntry,
+        coveredMethods: List<String> = emptyList(),
+    ): SbobJvmProfile.AppliedWaiver =
         SbobJvmProfile.AppliedWaiver(
             id = entry.id,
-            sha256 = Sha256.hexUtf8(entry.toString()),
+            sha256 = entry.auditDigest(),
             expiresOnUtc = entry.expiresOnUtc,
+            coveredMethods = coveredMethods,
         )
 }

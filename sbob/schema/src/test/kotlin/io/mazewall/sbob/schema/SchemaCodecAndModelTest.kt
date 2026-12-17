@@ -119,7 +119,25 @@ class SchemaCodecAndModelTest {
             )
         val waivedYaml = waived.toYaml()
         assertTrue(waivedYaml.contains("referenceDateUtc: \"2026-12-17\""))
+        assertFalse(waivedYaml.contains("coveredMethods"))
         assertEquals(waived, SbobJvmProfile.fromYaml(waivedYaml))
+
+        val covered =
+            sampleJvmProfile(
+                sampleHash,
+                waivers =
+                    listOf(
+                        SbobJvmProfile.AppliedWaiver(
+                            "WAIVER-PREFIX",
+                            sampleHash,
+                            coveredMethods = listOf("org/a/B#c()V", "org/a/B#d()V"),
+                        ),
+                    ),
+                referenceDateUtc = "2026-12-17",
+            )
+        val coveredYaml = covered.toYaml()
+        assertTrue(coveredYaml.contains("coveredMethods"))
+        assertEquals(covered, SbobJvmProfile.fromYaml(coveredYaml))
     }
 
     @Test
