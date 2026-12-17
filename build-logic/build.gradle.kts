@@ -60,9 +60,7 @@ configure<KtlintExtension> {
 
 dependencyLocking {
     lockAllConfigurations()
-    if (file("gradle.lockfile").isFile) {
-        lockMode.set(LockMode.STRICT)
-    }
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {

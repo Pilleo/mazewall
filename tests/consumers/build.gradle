@@ -38,10 +38,11 @@ configurations {
 }
 
 dependencies {
-    springBaseline platform('org.springframework.boot:spring-boot-dependencies:4.2.0')
+    def springBootVersion = providers.gradleProperty('consumerSpringBootVersion').getOrElse('4.2.0')
+    springBaseline platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
     springBaseline 'org.springframework:spring-aop'
     springBaseline 'org.springframework:spring-jdbc'
-    springCandidate platform('org.springframework.boot:spring-boot-dependencies:4.2.0')
+    springCandidate platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
     springCandidate 'org.springframework:spring-aop'
     springCandidate 'org.springframework:spring-jdbc'
     springCandidate "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"

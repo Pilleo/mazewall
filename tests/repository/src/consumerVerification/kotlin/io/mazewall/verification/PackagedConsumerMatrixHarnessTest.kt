@@ -67,9 +67,11 @@ class PackagedConsumerMatrixHarnessTest {
         assertFalse(arguments.contains("--offline"))
         assertTrue(arguments.none { it.startsWith("-PconsumerOfflineRepo=") })
 
-        val offlineArguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, offlineRepo = directory)
+        val offlineArguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, offlineRepo = directory, springBootVersion = "4.2.0")
         assertTrue(offlineArguments.contains("--offline"))
         assertTrue(offlineArguments.contains("-PconsumerOfflineRepo=$directory"))
+        assertTrue(offlineArguments.contains("-PconsumerSpringBootVersion=4.2.0"))
+        assertTrue(arguments.none { it.startsWith("-PconsumerSpringBootVersion=") })
     }
 
     @Test

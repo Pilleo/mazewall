@@ -1,6 +1,7 @@
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.specs.Specs
 import org.gradle.language.jvm.tasks.ProcessResources
 import java.io.File
@@ -106,17 +107,6 @@ if (includeHotSpotGoBuild) {
     }
 }
 
-sourceSets {
-    create("integrationTest") {
-        compileClasspath += main.get().output + test.get().output
-        runtimeClasspath += main.get().output + test.get().output
-    }
-    create("freshJvmTest") {
-        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-    }
-}
-
 // Standalone failure-triage entrypoint: keeps :runTriage free of :platform/:enforcer/BTF compilation.
 val triageSourceSet = sourceSets.create("triage")
 val triageJar =
@@ -143,18 +133,8 @@ sourceSets.test {
     compileClasspath += toolingSourceSet.output + triageSourceSet.output
     runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
 }
-for (suite in listOf("integrationTest", "freshJvmTest")) {
-    sourceSets.named(suite) {
-        compileClasspath += toolingSourceSet.output + triageSourceSet.output
-        runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
-    }
-    configurations.named("${suite}Implementation") {
-        extendsFrom(configurations.testImplementation.get())
-    }
-    configurations.named("${suite}RuntimeOnly") {
-        extendsFrom(configurations.testRuntimeOnly.get())
-    }
-}
+registerKernelSourceSet("integrationTest", extraSourceSets = listOf("test", "tooling", "triage"))
+registerKernelSourceSet("freshJvmTest", extraSourceSets = listOf("test", "integrationTest", "tooling", "triage"))
 dependencies {
     "triageImplementation"(libs.kotlinxSerialization)
     "toolingImplementation"(project(":test-support:containers"))
@@ -178,19 +158,6 @@ grantFriendAccess(
     ":test-support:enforcer-fixtures",
     ":test-support:containers",
 )
-kotlinCompilations.named("integrationTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-    associateWith(kotlinCompilations.getByName("tooling"))
-    associateWith(kotlinCompilations.getByName("triage"))
-}
-kotlinCompilations.named("freshJvmTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-    associateWith(kotlinCompilations.getByName("tooling"))
-    associateWith(kotlinCompilations.getByName("triage"))
-    associateWith(kotlinCompilations.getByName("integrationTest"))
-}
 kotlinCompilations.named("test") {
     associateWith(kotlinCompilations.getByName("tooling"))
     associateWith(kotlinCompilations.getByName("triage"))

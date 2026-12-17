@@ -49,6 +49,10 @@ public abstract class ConsumerCheckArgumentProvider implements CommandLineArgume
 
     @Optional
     @Input
+    public abstract Property<String> getConsumerSpringBootVersion();
+
+    @Optional
+    @Input
     public abstract Property<String> getConsumerJdk();
 
     @Optional
@@ -73,6 +77,7 @@ public abstract class ConsumerCheckArgumentProvider implements CommandLineArgume
         }
         addIfPresent(args, "consumerVersion", getConsumerVersion());
         addIfPresent(args, "consumerKotlinVersion", getConsumerKotlinVersion());
+        addIfPresent(args, "consumerSpringBootVersion", getConsumerSpringBootVersion());
         addIfPresent(args, "consumerJdk", getConsumerJdk());
         addIfPresent(args, "consumerWriteLocks", getConsumerWriteLocks());
         addIfPresent(args, "verificationLock", getVerificationLock());

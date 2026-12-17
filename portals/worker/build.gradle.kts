@@ -1,5 +1,6 @@
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.registerKernelSourceSet
 
 plugins {
     id("mazewall.quality-conventions")
@@ -32,28 +33,13 @@ kotlin {
     }
 }
 
-sourceSets {
-    create("integrationTest") {
-        compileClasspath += main.get().output + test.get().output
-        runtimeClasspath += main.get().output + test.get().output
-    }
-}
+registerKernelSourceSet("integrationTest")
 
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
 val profileDiagnostics = sourceSets.create("profileDiagnostics")
 kotlinCompilations.named(profileDiagnostics.name) {
     associateWith(kotlinCompilations.getByName("main"))
-}
-kotlinCompilations.named("integrationTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-}
-configurations.named("integrationTestImplementation") {
-    extendsFrom(configurations.testImplementation.get())
-}
-configurations.named("integrationTestRuntimeOnly") {
-    extendsFrom(configurations.testRuntimeOnly.get())
 }
 grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform", ":portals:runtime")
 grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")

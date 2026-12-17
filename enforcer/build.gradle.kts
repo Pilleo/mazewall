@@ -2,9 +2,11 @@ import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
 import io.mazewall.build.ConfinedLaneFingerprintTask
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
+import io.mazewall.build.ManagedT4FixtureArgumentProvider
 import io.mazewall.build.MapFilesAccessCheckAction
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.registerKernelSourceSet
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
 import java.io.File
@@ -26,24 +28,12 @@ kotlin {
 
 configureJpmsModule("io.mazewall.enforcer")
 
-sourceSets {
-    create("integrationTest") {
-        kotlin.exclude("**/CetExploitDemoTest.kt")
-        compileClasspath += main.get().output + test.get().output
-        runtimeClasspath += main.get().output + test.get().output
-    }
-    create("freshJvmTest") {
-        compileClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-        runtimeClasspath += main.get().output + test.get().output + sourceSets["integrationTest"].output
-    }
-    create("confinedIntegrationTest") {
-        compileClasspath += main.get().output
-        runtimeClasspath += main.get().output
-    }
+registerKernelSourceSet("integrationTest") {
+    kotlin.exclude("**/CetExploitDemoTest.kt")
 }
+registerKernelSourceSet("freshJvmTest", extraSourceSets = listOf("test", "integrationTest"))
+registerKernelSourceSet("confinedIntegrationTest", extraSourceSets = emptyList())
 
-val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
-val kotlinCompilations = kotlinExtension.target.compilations
 val resolvedPlatformJar =
     configurations.runtimeClasspath
         .get()
@@ -57,23 +47,6 @@ val resolvedPlatformJar =
                 id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath == ":platform"
             }
         }.files
-for (suite in listOf("integrationTest", "freshJvmTest", "confinedIntegrationTest")) {
-    kotlinCompilations.named(suite) {
-        associateWith(kotlinCompilations.getByName("main"))
-        if (suite != "confinedIntegrationTest") {
-            associateWith(kotlinCompilations.getByName("test"))
-        }
-        if (suite == "freshJvmTest") {
-            associateWith(kotlinCompilations.getByName("integrationTest"))
-        }
-    }
-    configurations.named("${suite}Implementation") {
-        extendsFrom(configurations.testImplementation.get())
-    }
-    configurations.named("${suite}RuntimeOnly") {
-        extendsFrom(configurations.testRuntimeOnly.get())
-    }
-}
 grantFriendAccess(
     setOf("main", "test", "integrationTest", "freshJvmTest", "confinedIntegrationTest"),
     ":platform",
@@ -399,6 +372,19 @@ if (managedT4FixtureEnabled) {
         add("managedT4PlatformFixture", project(mapOf("path" to ":platform", "configuration" to "managedT4FixtureElements")))
     }
     val managedT4FixtureFiles: FileCollection = files(managedT4PlatformFixture)
+    val projectRootDir = layout.projectDirectory.asFile
+
+    fun resolveT4Property(name: String): Provider<String> =
+        providers.gradleProperty(name).map { raw ->
+            projectRootDir
+                .toPath()
+                .resolve(raw)
+                .toFile()
+                .canonicalPath
+        }
+
+    val managedLayoutFixtureJarFile = managedLayoutFixtureJar.flatMap { it.archiveFile }
+
     tasks.register<Test>("managedT4FixtureTest") {
         group = "verification"
         description = "Runs the separately authorized synthetic managed t4 native fixture."
@@ -411,50 +397,18 @@ if (managedT4FixtureEnabled) {
             includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects duplicate nested helper class")
             includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
         }
-        inputs.files(
-            managedT4FixtureFiles,
-            tasks.named<Jar>("jar").flatMap { it.archiveFile },
-            managedLayoutFixtureJar.flatMap { it.archiveFile },
-            configurations.runtimeClasspath,
+        jvmArgumentProviders.add(
+            objects.newInstance(ManagedT4FixtureArgumentProvider::class.java).apply {
+                fixtureFiles.from(managedT4FixtureFiles)
+                enforcerJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+                managedLayoutFixtureJar.set(managedLayoutFixtureJarFile)
+                runtimeFiles.from(configurations.named("runtimeClasspath"))
+                expectedPath.set(resolveT4Property("mazewallT4Expected"))
+                agentPath.set(resolveT4Property("mazewallT4Agent"))
+                vmArgumentsPath.set(resolveT4Property("mazewallT4VmArguments"))
+                supportManifestPath.set(resolveT4Property("mazewallT4SupportManifest"))
+                applicationRootPath.set(resolveT4Property("mazewallT4ApplicationRoot"))
+            },
         )
-        doFirst {
-            val expected = providers.gradleProperty("mazewallT4Expected").orNull ?: error("fixture expectation manifest required")
-            val agent = providers.gradleProperty("mazewallT4Agent").orNull ?: error("fixture agent path required")
-            val vmArguments = providers.gradleProperty("mazewallT4VmArguments").orNull ?: error("fixture VM argument manifest required")
-            val runtime = configurations.runtimeClasspath.get().files
-
-            fun dependency(pattern: Regex) =
-                runtime.singleOrNull { pattern.matches(it.name) }?.canonicalPath
-                    ?: error("Expected exactly one runtime dependency matching ${pattern.pattern}")
-            val ordered =
-                listOf(
-                    managedT4FixtureFiles.singleFile.canonicalPath,
-                    tasks
-                        .named<Jar>("jar")
-                        .get()
-                        .archiveFile
-                        .get()
-                        .asFile.canonicalPath,
-                    dependency(Regex("""^kotlin-stdlib-[0-9].*\.jar$""")),
-                    dependency(Regex("""^kotlinx-serialization-core-jvm-[0-9].*\.jar$""")),
-                    dependency(Regex("""^kotlinx-serialization-json-jvm-[0-9].*\.jar$""")),
-                    dependency(Regex("""^annotations-[0-9].*\.jar$""")),
-                    managedLayoutFixtureJar
-                        .get()
-                        .archiveFile
-                        .get()
-                        .asFile.canonicalPath,
-                )
-            systemProperty("mazewall.managed.t4.fixture.classpath", ordered.joinToString(File.pathSeparator))
-            systemProperty("mazewall.managed.t4.fixture.expected", file(expected).canonicalPath)
-            systemProperty("mazewall.managed.t4.fixture.agent", file(agent).canonicalPath)
-            systemProperty("mazewall.managed.t4.fixture.vmArguments", file(vmArguments).canonicalPath)
-            providers.gradleProperty("mazewallT4SupportManifest").orNull?.let {
-                systemProperty("mazewall.managed.t4.fixture.supportManifest", file(it).canonicalPath)
-            }
-            providers.gradleProperty("mazewallT4ApplicationRoot").orNull?.let {
-                systemProperty("mazewall.managed.t4.fixture.applicationRoot", file(it).canonicalPath)
-            }
-        }
     }
 }

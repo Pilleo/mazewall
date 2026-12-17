@@ -1,6 +1,7 @@
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
 import org.gradle.api.specs.Specs
@@ -49,22 +50,10 @@ kotlin {
     }
 }
 
-sourceSets {
-    create("integrationTest") {
-        compileClasspath += main.get().output + test.get().output
-        runtimeClasspath += main.get().output + test.get().output
-    }
-}
+registerKernelSourceSet("integrationTest")
 
-val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
-val kotlinCompilations = kotlinExtension.target.compilations
 grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform")
 grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
-
-kotlinCompilations.named("integrationTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-}
 
 /**
  * Full runtime classpath for spawned portal workers (issue: worker JVM must load
@@ -89,14 +78,6 @@ val portalWorkerCpArgProvider =
     objects.newInstance(io.mazewall.build.PortalWorkerClasspathArgProvider::class.java).apply {
         workerCp.from(portalWorkerCpFiles)
     }
-
-configurations.named("integrationTestImplementation") {
-    extendsFrom(configurations.testImplementation.get())
-}
-
-configurations.named("integrationTestRuntimeOnly") {
-    extendsFrom(configurations.testRuntimeOnly.get())
-}
 
 fun Test.configurePortalIntegrationSuite() {
     group = "verification"

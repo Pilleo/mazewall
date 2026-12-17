@@ -125,7 +125,10 @@ tasks.register<Test>("consumerCheck") {
                 layout.projectDirectory.file("gradle/libs.versions.toml"),
             )
             consumerVersion.set(providers.gradleProperty("consumerVersion"))
-            consumerKotlinVersion.set(providers.gradleProperty("consumerKotlinVersion"))
+            consumerKotlinVersion.set(providers.gradleProperty("consumerKotlinVersion").orElse(rootKotlinVersion))
+            consumerSpringBootVersion.set(
+                providers.gradleProperty("consumerSpringBootVersion").orElse(libs.findVersion("springBoot4").get().requiredVersion),
+            )
             consumerJdk.set(providers.gradleProperty("consumerJdk"))
             consumerWriteLocks.set(providers.gradleProperty("consumerWriteLocks"))
             verificationLock.set(providers.gradleProperty("verificationLock"))
