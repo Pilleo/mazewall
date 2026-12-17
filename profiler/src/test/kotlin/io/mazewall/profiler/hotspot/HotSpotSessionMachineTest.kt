@@ -5,6 +5,8 @@ import io.mazewall.profiler.internal.hotspot.HotSpotSessionEvent
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionMachine
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionState
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -105,5 +107,57 @@ class HotSpotSessionMachineTest {
         val header = machine.evaluate(start(), HotSpotSessionEvent.Started(identity), 1).state
         val ready = machine.evaluate(header, HotSpotSessionEvent.Ready(identity), 2).state
         return machine.evaluate(ready, HotSpotSessionEvent.BeginWork, 3).state
+    }
+
+    @ParameterizedTest(name = "completion lattice mask={0}")
+    @ValueSource(
+        ints = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+            16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        ],
+    )
+    fun `2x2x2x2x2 completion lattice only transitions to Completed when all 5 finish conditions hold`(mask: Int) {
+        val finishing = HotSpotSessionState.Finishing(
+            session = identity,
+            owner = 7L,
+            deadline = 2_000_000_000L,
+            summaryAccepted = (mask and 1) != 0,
+            stdoutEnded = (mask and 2) != 0,
+            stderrJoined = (mask and 4) != 0,
+            processExited = (mask and 8) != 0,
+            resourcesJoined = (mask and 16) != 0,
+        )
+
+        val evaluated = machine.evaluate(finishing, HotSpotSessionEvent.Tick, 10L)
+        if (mask == 31) {
+            val completed = assertIs<HotSpotSessionState.Completed>(evaluated.state)
+            assertEquals(identity, completed.session)
+        } else {
+            assertIs<HotSpotSessionState.Finishing>(evaluated.state)
+        }
+    }
+
+    @ParameterizedTest(name = "single missing condition bit={0} completes on its final event")
+    @ValueSource(ints = [0, 1, 2, 3, 4])
+    fun `every single missing completion condition transitions to Completed once its event arrives`(missingBit: Int) {
+        val state = HotSpotSessionState.Finishing(
+            session = identity,
+            owner = 7L,
+            deadline = 2_000_000_000L,
+            summaryAccepted = missingBit != 0,
+            stdoutEnded = missingBit != 1,
+            stderrJoined = missingBit != 2,
+            processExited = missingBit != 3,
+            resourcesJoined = missingBit != 4,
+        )
+        val finalEvent = when (missingBit) {
+            0 -> HotSpotSessionEvent.Summary(identity, healthy = true)
+            1 -> HotSpotSessionEvent.StdoutEnded
+            2 -> HotSpotSessionEvent.StderrJoined
+            3 -> HotSpotSessionEvent.ProcessExited(code = 0)
+            else -> HotSpotSessionEvent.ResourcesJoined
+        }
+        val completed = assertIs<HotSpotSessionState.Completed>(machine.evaluate(state, finalEvent, 10L).state)
+        assertEquals(identity, completed.session)
     }
 }

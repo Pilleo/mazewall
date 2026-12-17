@@ -39,6 +39,9 @@ internal class ProfilerService(
     private val runtime: ProfilerRuntime,
 ) {
     private val sessions = ConcurrentHashMap.newKeySet<ProfilerSession>()
+
+    internal fun activeSessions(): Set<ProfilerSession> = sessions.toSet()
+
     private val survivingWorkers = ConcurrentHashMap.newKeySet<Thread>()
     private val cleanupLock = Any()
 

@@ -496,7 +496,7 @@ internal object Landlock {
         }
     }
 
-    private fun calculateFinalAccess(
+    internal fun calculateFinalAccess(
         allowedAccess: Long,
         isFallback: Boolean,
         resolvedPath: String,

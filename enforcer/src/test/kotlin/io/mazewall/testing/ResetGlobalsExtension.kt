@@ -5,7 +5,6 @@ import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
 import org.junit.platform.commons.support.AnnotationSupport
-import java.lang.reflect.AnnotatedElement
 
 /**
  * Project-wide safety net for reversible globals that tests may replace.
@@ -23,13 +22,16 @@ class ResetGlobalsExtension : AfterEachCallback {
     }
 
     internal fun isConcurrentExecution(context: ExtensionContext): Boolean {
-        val methodMode = executionModeOf(context.testMethod.orElse(null))
+        val methodMode =
+            context.testMethod
+                .orElse(null)
+                ?.let { AnnotationSupport.findAnnotation(it, Execution::class.java).orElse(null)?.value }
         if (methodMode != null) {
             return methodMode == ExecutionMode.CONCURRENT
         }
         var current: Class<*>? = context.testClass.orElse(null)
         while (current != null) {
-            val classMode = executionModeOf(current)
+            val classMode = AnnotationSupport.findAnnotation(current, Execution::class.java).orElse(null)?.value
             if (classMode != null) {
                 return classMode == ExecutionMode.CONCURRENT
             }
@@ -37,6 +39,4 @@ class ResetGlobalsExtension : AfterEachCallback {
         }
         return false
     }
-
-    private fun executionModeOf(element: AnnotatedElement?): ExecutionMode? = element?.let { AnnotationSupport.findAnnotation(it, Execution::class.java).orElse(null)?.value }
 }

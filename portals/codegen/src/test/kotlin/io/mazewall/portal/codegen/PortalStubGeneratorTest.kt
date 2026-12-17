@@ -151,13 +151,13 @@ class PortalStubGeneratorTest {
         assertTrue(
             PortalStubGenerator.methodId(
                 SampleGreeter::class.java,
-                SampleGreeter::class.java.getDeclaredMethod("greet", String::class.java),
+                SampleGreeter::class.java.getMethod("greet", String::class.java),
             ) == 367_740_916,
         )
         assertTrue(
             PortalStubGenerator.methodId(
                 SampleGreeter::class.java,
-                SampleGreeter::class.java.getDeclaredMethod("add", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType),
+                SampleGreeter::class.java.getMethod("add", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType),
             ) == 575_993_707,
         )
     }
@@ -372,7 +372,7 @@ class PortalStubGeneratorTest {
 
     @Test
     fun `method id constant cannot be shadowed by its identically named parameter`() {
-        val method = MethodIdShadowService::class.java.getDeclaredMethod("pinned", String::class.java)
+        val method = MethodIdShadowService::class.java.getMethod("pinned", String::class.java)
         assertTrue(PortalStubGenerator.methodId(MethodIdShadowService::class.java, method) == 654_749_016)
 
         val stub =

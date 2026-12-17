@@ -10,12 +10,15 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class InstallationAssessmentTest {
+internal class InstallationAssessmentTest {
     @AfterEach
     fun reset() {
         Platform.resetToDefault()
@@ -47,85 +50,31 @@ class InstallationAssessmentTest {
         assertFailsWith<InstallationRejectedException> { assessment.requireInstallable() }
     }
 
-    @Test
-    fun `landlock policy is blocked when ABI is missing`() {
-        Platform.setProvider(
-            MockPlatformProvider().apply {
-                mockOsName = "Linux"
-                mockKernelSeccompSupport = true
-                mockLandlockAbiVersion = 0
-            },
-        )
-        val policy =
-            WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .allowFsRead("/tmp")
-                .build()
-        val assessment = InstallationAssessor.assess(policy.definition, processWide = false)
-        assertTrue(assessment.landlockRequired)
-        assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.LANDLOCK))
+    data class BlockedAssessmentCase(
+        val label: String,
+        val processWide: Boolean,
+        val configureProvider: MockPlatformProvider.() -> Unit,
+        val policy: () -> PolicyDefinition<*>,
+        val expectedStage: InstallationStage,
+        val verifyAssessment: (InstallationAssessment) -> Unit = {},
+    ) {
+        override fun toString(): String = label
     }
 
-    @Test
-    fun `process-wide Landlock is blocked without TSYNC`() {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("blockedAssessmentCases")
+    fun `blocked capabilities report expected failing stage`(case: BlockedAssessmentCase) {
         Platform.setProvider(
             MockPlatformProvider().apply {
                 mockOsName = "Linux"
                 mockKernelSeccompSupport = true
-                mockLandlockAbiVersion = 5
+                case.configureProvider(this)
             },
         )
-        val policy =
-            WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .allowFsRead("/tmp")
-                .build()
-        val assessment = InstallationAssessor.assess(policy.definition, processWide = true)
-        assertTrue(assessment.landlockRequired)
+        val assessment = InstallationAssessor.assess(case.policy(), processWide = case.processWide)
         assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.LANDLOCK))
-    }
-
-    @Test
-    fun `notify policy is blocked without USER_NOTIF`() {
-        Platform.setProvider(
-            MockPlatformProvider().apply {
-                mockOsName = "Linux"
-                mockKernelSeccompSupport = true
-                mockSeccompUserNotifSupported = false
-            },
-        )
-        val policy =
-            ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
-                .build()
-        val assessment = InstallationAssessor.assess(policy.definition, processWide = false)
-        assertTrue(assessment.userNotifRequired)
-        assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.USER_NOTIF))
-    }
-
-    @Test
-    fun `process-wide USER_NOTIF is never installable`() {
-        Platform.setProvider(
-            MockPlatformProvider().apply {
-                mockOsName = "Linux"
-                mockKernelSeccompSupport = true
-                mockSeccompUserNotifSupported = true
-                mockSeccompTsyncSupported = true
-            },
-        )
-        val policy =
-            ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
-                .build()
-        val assessment = InstallationAssessor.assess(policy.definition, processWide = true)
-        assertTrue(assessment.userNotifRequired)
-        assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.USER_NOTIF))
+        assertTrue(assessment.blockedStages.contains(case.expectedStage))
+        case.verifyAssessment(assessment)
     }
 
     @Test
@@ -149,37 +98,99 @@ class InstallationAssessmentTest {
         assessment.requireInstallable()
     }
 
-    @Test
-    fun `non-Linux platform short-circuits probes and reports PLATFORM blocked stage cleanly`() {
-        Platform.setProvider(
-            MockPlatformProvider().apply {
-                mockOsName = "Mac OS X"
-                mockKernelSeccompSupport = false
-                mockLandlockAbiVersion = 0
-            },
+    companion object {
+        @JvmStatic
+        fun blockedAssessmentCases(): Stream<BlockedAssessmentCase> =
+            Stream.of(
+            BlockedAssessmentCase(
+                label = "landlock policy is blocked when ABI is missing",
+                processWide = false,
+                configureProvider = { mockLandlockAbiVersion = 0 },
+                policy = {
+                    WorkerPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .allowFsRead("/tmp")
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.LANDLOCK,
+                verifyAssessment = { assertTrue(it.landlockRequired) },
+            ),
+            BlockedAssessmentCase(
+                label = "process-wide Landlock is blocked without TSYNC",
+                processWide = true,
+                configureProvider = { mockLandlockAbiVersion = 5 },
+                policy = {
+                    WorkerPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .allowFsRead("/tmp")
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.LANDLOCK,
+                verifyAssessment = { assertTrue(it.landlockRequired) },
+            ),
+            BlockedAssessmentCase(
+                label = "notify policy is blocked without USER_NOTIF",
+                processWide = false,
+                configureProvider = { mockSeccompUserNotifSupported = false },
+                policy = {
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.USER_NOTIF,
+                verifyAssessment = { assertTrue(it.userNotifRequired) },
+            ),
+            BlockedAssessmentCase(
+                label = "process-wide USER_NOTIF is never installable",
+                processWide = true,
+                configureProvider = {
+                    mockSeccompUserNotifSupported = true
+                    mockSeccompTsyncSupported = true
+                },
+                policy = {
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.USER_NOTIF,
+                verifyAssessment = { assertTrue(it.userNotifRequired) },
+            ),
+            BlockedAssessmentCase(
+                label = "non-Linux platform short-circuits probes and reports PLATFORM blocked stage cleanly",
+                processWide = false,
+                configureProvider = {
+                    mockOsName = "Mac OS X"
+                    mockKernelSeccompSupport = false
+                    mockLandlockAbiVersion = 0
+                },
+                policy = { Policy.NO_EXEC_HOTSPOT.definition },
+                expectedStage = InstallationStage.PLATFORM,
+                verifyAssessment = { assertTrue(it.blockingReasons.contains("not Linux")) },
+            ),
+            BlockedAssessmentCase(
+                label = "lockIntelCet policy is blocked when CET is not supported",
+                processWide = false,
+                configureProvider = { mockCetSupported = false },
+                policy = {
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .lockIntelCet()
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.INTEL_CET,
+                verifyAssessment = {
+                    assertTrue(
+                        it.blockingReasons.contains("lockIntelCet is true but Intel CET is not supported on this platform"),
+                    )
+                },
+            ),
         )
-        val assessment = InstallationAssessor.assess(
-            Policy.NO_EXEC_HOTSPOT.definition,
-            processWide = false,
-        )
-        assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.PLATFORM))
-        assertTrue(assessment.blockingReasons.contains("not Linux"))
-    }
-
-    @Test
-    fun `lockIntelCet policy is blocked when CET is not supported`() {
-        Platform.setProvider(
-            MockPlatformProvider().apply {
-                mockOsName = "Linux"
-                mockKernelSeccompSupport = true
-                mockCetSupported = false
-            },
-        )
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
-        val assessment = InstallationAssessor.assess(policy.definition, processWide = false)
-        assertFalse(assessment.installable)
-        assertTrue(assessment.blockedStages.contains(InstallationStage.INTEL_CET))
-        assertTrue(assessment.blockingReasons.contains("lockIntelCet is true but Intel CET is not supported on this platform"))
     }
 }

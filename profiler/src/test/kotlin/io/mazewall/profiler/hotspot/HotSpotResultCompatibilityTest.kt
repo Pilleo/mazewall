@@ -30,8 +30,8 @@ class HotSpotResultCompatibilityTest {
             Int::class.javaPrimitiveType,
             kotlin.jvm.internal.DefaultConstructorMarker::class.java,
         )
-        type.getDeclaredMethod("copy", Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java)
-        type.getDeclaredMethod(
+        type.getMethod("copy", Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java)
+        type.getMethod(
             "copy\$default",
             type,
             Any::class.java,

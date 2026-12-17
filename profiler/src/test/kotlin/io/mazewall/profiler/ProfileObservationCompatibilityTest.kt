@@ -8,7 +8,6 @@ import io.mazewall.profiler.collector.ObservationMerger
 import io.mazewall.profiler.compiler.StraceLogParser
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
-import kotlin.reflect.KClass
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -71,7 +70,7 @@ class ProfileObservationCompatibilityTest {
     @Test
     fun `reflective syscall construction retains the original primary schema and defaults`() {
         val observation = construct(
-            ProfileObservation.Syscall::class,
+            ProfileObservation.Syscall::class.java,
             listOf("correlation", "source", "name", "args", "paths", "openFlags", "contextId", "openFlagsEvidence"),
             listOf("args", "paths", "openFlags", "contextId", "openFlagsEvidence"),
             mapOf("correlation" to correlation, "source" to ObservationSource.STRACE, "name" to "GETPID"),
@@ -86,7 +85,7 @@ class ProfileObservationCompatibilityTest {
     @Test
     fun `reflective uring construction retains the original primary schema and defaults`() {
         val observation = construct(
-            ProfileObservation.IoUring::class,
+            ProfileObservation.IoUring::class.java,
             listOf("correlation", "source", "opcode", "paths"),
             listOf("paths"),
             mapOf("correlation" to correlation, "source" to ObservationSource.EBPF, "opcode" to "NOP"),
@@ -98,7 +97,7 @@ class ProfileObservationCompatibilityTest {
     @Test
     fun `reflective connect construction retains the original primary schema and defaults`() {
         val observation = construct(
-            ProfileObservation.Connect::class,
+            ProfileObservation.Connect::class.java,
             listOf("correlation", "source", "endpoint", "paths"),
             listOf("paths"),
             mapOf("correlation" to correlation, "source" to ObservationSource.EBPF, "endpoint" to endpoint),
@@ -287,9 +286,9 @@ class ProfileObservationCompatibilityTest {
     }
 
     private fun <T : ProfileObservation> construct(
-        type: KClass<T>,
+        type: Class<T>,
         names: List<String>,
         optional: List<String>,
         values: Map<String, Any>,
-    ): T = ObservationConstructorContract.construct(type.java, names, optional, values)
+    ): T = ObservationConstructorContract.construct(type, names, optional, values)
 }

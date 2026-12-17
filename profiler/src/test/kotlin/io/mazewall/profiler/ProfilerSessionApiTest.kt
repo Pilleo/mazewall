@@ -15,6 +15,9 @@ import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.StraceLogParser
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -242,27 +245,30 @@ class ProfilerSessionApiTest {
         assertEquals(NetworkEndpoint("2001:db8::1", 443), (v6 as ProfileObservation.Connect).endpoint)
     }
 
-    @Test
-    fun `partial rename path list is FAILED not RESOLVED`() {
+    data class CoverageInferenceCase(
+        val label: String,
+        val strategy: ProfileStrategy,
+        val observations: List<ProfileObservation>,
+        val environment: ProfileEnvironment,
+        val verify: (ProfilingCoverage) -> Unit,
+    ) {
+        override fun toString(): String = label
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("coverageInferenceCases")
+    fun `coverage inference classifies completeness path quality and uring visibility`(case: CoverageInferenceCase) {
         val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
+            strategy = case.strategy,
             strategyReason = "t",
             processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "RENAME",
-                    paths = listOf("/tmp/old"),
-                ),
-            ),
+            observations = case.observations,
             stacks = StackAttribution.SKIPPED,
             droppedEvents = 0,
             drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
+            environment = case.environment,
         )
-        assertEquals(PathResolutionQuality.FAILED, coverage.pathResolution)
-        assertEquals(false, coverage.complete)
+        case.verify(coverage)
     }
 
     @Test
@@ -282,111 +288,6 @@ class ProfilerSessionApiTest {
         assertFailsWith<IncompleteProfileException> {
             bob.toPolicy(coverage = complete)
         }
-    }
-
-    @Test
-    fun `io_uring OPENAT without flags is incomplete`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.EBPF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.IoUring(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.EBPF,
-                    "IORING_OP_OPENAT",
-                    listOf("/tmp/a"),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Available),
-        )
-        assertEquals(false, coverage.complete)
-        assertTrue(coverage.warnings.contains("io_uring open access mode was not observed"))
-    }
-
-    @Test
-    fun `descriptor-only fstat fchmod fchown do not fail path completeness`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.STRACE,
-                    "FSTAT",
-                    paths = emptyList(),
-                ),
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(2, Tid(1)),
-                    ObservationSource.STRACE,
-                    "FCHMOD",
-                    paths = emptyList(),
-                ),
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(3, Tid(1)),
-                    ObservationSource.STRACE,
-                    "FCHOWN",
-                    paths = emptyList(),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(PathResolutionQuality.NONE, coverage.pathResolution)
-        assertEquals(true, coverage.complete)
-    }
-
-    @Test
-    fun `unmapped syscall names make coverage incomplete`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.STRACE,
-                    "RECVMSG",
-                    paths = emptyList(),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(false, coverage.complete)
-        assertTrue(coverage.warnings.any { it.contains("unmapped syscall") && it.contains("RECVMSG") })
-        assertIs<ProfileEvidence.Incomplete>(coverage.evidence())
-    }
-
-    @Test
-    fun `READLINK without a path is FAILED`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "READLINK",
-                    paths = emptyList(),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(PathResolutionQuality.FAILED, coverage.pathResolution)
-        assertEquals(false, coverage.complete)
     }
 
     @Test
@@ -497,31 +398,6 @@ class ProfilerSessionApiTest {
         }
         val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE, coverage = coverage)
         assertTrue(policy.isSyscallAllowed(Syscall.IO_URING_ENTER))
-    }
-
-    @Test
-    fun `hybrid without uring syscalls is DISABLED_FOR_HYBRID and complete`() {
-        val observations = listOf(
-            ProfileObservation.Syscall(
-                ObservationCorrelation(1, Tid(1)),
-                ObservationSource.USER_NOTIF,
-                "OPENAT",
-                paths = listOf("/tmp/x"),
-                openFlags = 0,
-            ),
-        )
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.HYBRID_NO_URING,
-            strategyReason = "test",
-            processWide = false,
-            observations = observations,
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("test", EbpfLoad.Denied("unit"), ioUringDisabled = true),
-        )
-        assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, coverage.ioUring)
-        assertEquals(true, coverage.complete)
     }
 
     @Test
@@ -750,118 +626,10 @@ class ProfilerSessionApiTest {
     }
 
     @Test
-    fun `lowercase io_uring syscall names are still BLIND`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "io_uring_setup",
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(IoUringVisibility.BLIND, coverage.ioUring)
-        assertEquals(false, coverage.complete)
-    }
-
-    @Test
-    fun `max-length paths are TRUNCATED`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "OPENAT",
-                    paths = listOf("x".repeat(4096)),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(PathResolutionQuality.TRUNCATED, coverage.pathResolution)
-        assertEquals(false, coverage.complete)
-    }
-
-    @Test
-    fun `uring write without path is FAILED`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.EBPF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.IoUring(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.EBPF,
-                    "IORING_OP_WRITE",
-                    paths = emptyList(),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Available),
-        )
-        assertEquals(IoUringVisibility.OBSERVED, coverage.ioUring)
-        assertEquals(PathResolutionQuality.FAILED, coverage.pathResolution)
-        assertEquals(false, coverage.complete)
-    }
-
-    @Test
     fun `legacy three-arg ProfilingResult is incomplete`() {
         val result = ProfilingResult(Unit, BillOfBehavior(), emptyMap())
         assertEquals(false, result.coverage.complete)
         assertFailsWith<IncompleteProfileException> { result.toPolicy() }
-    }
-
-    @Test
-    fun `HYBRID_NO_URING without disable evidence is not DISABLED_FOR_HYBRID`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.HYBRID_NO_URING,
-            strategyReason = "t",
-            processWide = false,
-            observations = emptyList(),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x"), ioUringDisabled = null),
-        )
-        assertEquals(IoUringVisibility.UNSEEN, coverage.ioUring)
-        assertEquals(false, coverage.complete)
-    }
-
-    @Test
-    fun `unresolved path-bearing events mark coverage FAILED`() {
-        val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.USER_NOTIF,
-            strategyReason = "t",
-            processWide = false,
-            observations = listOf(
-                ProfileObservation.Syscall(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "OPENAT",
-                    paths = emptyList(),
-                ),
-            ),
-            stacks = StackAttribution.SKIPPED,
-            droppedEvents = 0,
-            drainComplete = true,
-            environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
-        )
-        assertEquals(PathResolutionQuality.FAILED, coverage.pathResolution)
-        assertEquals(false, coverage.complete)
     }
 
     @Test
@@ -959,6 +727,120 @@ class ProfilerSessionApiTest {
             !inInitNs && euid == 0 -> EbpfLoad.UserNamespaceRoot
             !inInitNs -> EbpfLoad.Denied("not in the initial user namespace")
             else -> EbpfLoad.Denied("missing caps")
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun coverageInferenceCases(): Stream<CoverageInferenceCase> {
+            val corr = ObservationCorrelation(1, Tid(1))
+            val deniedEnv = ProfileEnvironment("t", EbpfLoad.Denied("x"))
+            val availableEnv = ProfileEnvironment("t", EbpfLoad.Available)
+            return Stream.of(
+                CoverageInferenceCase(
+                    label = "partial rename path list is FAILED not RESOLVED",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "RENAME", paths = listOf("/tmp/old"))),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(PathResolutionQuality.FAILED, it.pathResolution)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "io_uring OPENAT without flags is incomplete",
+                    strategy = ProfileStrategy.EBPF,
+                    observations = listOf(ProfileObservation.IoUring(corr, ObservationSource.EBPF, "IORING_OP_OPENAT", listOf("/tmp/a"))),
+                    environment = availableEnv,
+                ) {
+                    assertEquals(false, it.complete)
+                    assertTrue(it.warnings.contains("io_uring open access mode was not observed"))
+                },
+                CoverageInferenceCase(
+                    label = "descriptor-only fstat fchmod fchown do not fail path completeness",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf("FSTAT", "FCHMOD", "FCHOWN").mapIndexed { index, name ->
+                        ProfileObservation.Syscall(ObservationCorrelation(index + 1, Tid(1)), ObservationSource.STRACE, name, paths = emptyList())
+                    },
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(PathResolutionQuality.NONE, it.pathResolution)
+                    assertEquals(true, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "unmapped syscall names make coverage incomplete",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.STRACE, "RECVMSG", paths = emptyList())),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(false, it.complete)
+                    assertTrue(it.warnings.any { w -> w.contains("unmapped syscall") && w.contains("RECVMSG") })
+                    assertIs<ProfileEvidence.Incomplete>(it.evidence())
+                },
+                CoverageInferenceCase(
+                    label = "READLINK without a path is FAILED",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "READLINK", paths = emptyList())),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(PathResolutionQuality.FAILED, it.pathResolution)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "hybrid without uring syscalls is DISABLED_FOR_HYBRID and complete",
+                    strategy = ProfileStrategy.HYBRID_NO_URING,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = listOf("/tmp/x"), openFlags = 0)),
+                    environment = ProfileEnvironment("test", EbpfLoad.Denied("unit"), ioUringDisabled = true),
+                ) {
+                    assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, it.ioUring)
+                    assertEquals(true, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "lowercase io_uring syscall names are still BLIND",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "io_uring_setup")),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(IoUringVisibility.BLIND, it.ioUring)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "max-length paths are TRUNCATED",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = listOf("x".repeat(4096)))),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(PathResolutionQuality.TRUNCATED, it.pathResolution)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "uring write without path is FAILED",
+                    strategy = ProfileStrategy.EBPF,
+                    observations = listOf(ProfileObservation.IoUring(corr, ObservationSource.EBPF, "IORING_OP_WRITE", paths = emptyList())),
+                    environment = availableEnv,
+                ) {
+                    assertEquals(IoUringVisibility.OBSERVED, it.ioUring)
+                    assertEquals(PathResolutionQuality.FAILED, it.pathResolution)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "HYBRID_NO_URING without disable evidence is not DISABLED_FOR_HYBRID",
+                    strategy = ProfileStrategy.HYBRID_NO_URING,
+                    observations = emptyList(),
+                    environment = ProfileEnvironment("t", EbpfLoad.Denied("x"), ioUringDisabled = null),
+                ) {
+                    assertEquals(IoUringVisibility.UNSEEN, it.ioUring)
+                    assertEquals(false, it.complete)
+                },
+                CoverageInferenceCase(
+                    label = "unresolved path-bearing events mark coverage FAILED",
+                    strategy = ProfileStrategy.USER_NOTIF,
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = emptyList())),
+                    environment = deniedEnv,
+                ) {
+                    assertEquals(PathResolutionQuality.FAILED, it.pathResolution)
+                    assertEquals(false, it.complete)
+                },
+            )
         }
     }
 }

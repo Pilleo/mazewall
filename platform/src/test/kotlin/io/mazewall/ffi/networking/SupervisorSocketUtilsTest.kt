@@ -34,12 +34,14 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.lang.reflect.InvocationTargetException
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.stream.Stream
 
-class SupervisorSocketUtilsTest {
+internal class SupervisorSocketUtilsTest {
     @AfterEach
     fun tearDown() {
         LinuxNative.resetToDefault()
@@ -190,8 +192,24 @@ class SupervisorSocketUtilsTest {
         }
     }
 
-    @Test
-    fun `sendDescriptor retries on EINTR and eventually succeeds`() {
+    enum class DescriptorTransferOp {
+        SEND,
+        RECV,
+    }
+
+    data class DescriptorTransferCase(
+        val label: String,
+        val op: DescriptorTransferOp,
+        val eintrCount: Int,
+        val failOnNonEintr: Boolean,
+        val expectedAttempts: Int,
+    ) {
+        override fun toString(): String = label
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("descriptorTransferCases")
+    fun `descriptor transfer handles EINTR retry and non-EINTR error`(case: DescriptorTransferCase) {
         var callCount = 0
         val mockNetworking = object : MockNativeNetworking() {
             override fun sendmsg(
@@ -200,58 +218,25 @@ class SupervisorSocketUtilsTest {
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 callCount++
-                return if (callCount < 3) {
-                    LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
-                } else {
-                    LinuxNative.SyscallResult.Success(1L)
+                return when {
+                    case.failOnNonEintr -> LinuxNative.SyscallResult.Error(13, -1L)
+                    callCount <= case.eintrCount -> LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                    else -> LinuxNative.SyscallResult.Success(1L)
                 }
             }
-        }
 
-        val mockEngine = object : MockNativeEngine(networking = mockNetworking) {}
-        LinuxNative.setEngine(mockEngine)
-
-        val success = SupervisorSocketUtils.sendDescriptor(10, 11)
-        assertTrue(success)
-        assertEquals(3, callCount)
-    }
-
-    @Test
-    fun `sendDescriptor returns false on non-EINTR error`() {
-        var callCount = 0
-        val mockNetworking = object : MockNativeNetworking() {
-            override fun sendmsg(
-                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                msg: ManagedSegment,
-                flags: Int,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                callCount++
-                return LinuxNative.SyscallResult.Error(13, -1L) // EACCES
-            }
-        }
-
-        val mockEngine = object : MockNativeEngine(networking = mockNetworking) {}
-        LinuxNative.setEngine(mockEngine)
-
-        val success = SupervisorSocketUtils.sendDescriptor(10, 11)
-        assertFalse(success)
-        assertEquals(1, callCount)
-    }
-
-    @Test
-    fun `recvDescriptor retries on EINTR and eventually succeeds`() {
-        var callCount = 0
-        val mockNetworking = object : MockNativeNetworking() {
             override fun recvmsg(
                 sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
                 msg: ManagedSegment,
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 callCount++
-                if (callCount < 3) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
+                if (case.failOnNonEintr) {
+                    return LinuxNative.SyscallResult.Error(13, -1L)
                 }
-
+                if (callCount <= case.eintrCount) {
+                    return LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                }
                 val rawMsgSegment = msg.native
                 val msghdr = MsghdrSegment(rawMsgSegment)
                 val controlSegment = msghdr.getMsgControl().reinterpret(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE)
@@ -260,7 +245,6 @@ class SupervisorSocketUtilsTest {
                 cmsghdr.setCmsgLevel(SupervisorSocketUtils.SOL_SOCKET)
                 cmsghdr.setCmsgType(SupervisorSocketUtils.SCM_RIGHTS)
                 cmsghdr.setDataFd(42)
-
                 return LinuxNative.SyscallResult.Success(1L)
             }
         }
@@ -268,35 +252,22 @@ class SupervisorSocketUtilsTest {
         val mockEngine = object : MockNativeEngine(networking = mockNetworking) {}
         LinuxNative.setEngine(mockEngine)
 
-        val socketFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(10)
-        val result = SupervisorSocketUtils.recvDescriptor(socketFd)
-        assertEquals(42, result?.value)
-        assertEquals(3, callCount)
-    }
-
-    @Test
-    fun `recvDescriptor returns null on non-EINTR error`() {
-        var callCount = 0
-        val mockNetworking = object : MockNativeNetworking() {
-            override fun recvmsg(
-                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                msg: ManagedSegment,
-                flags: Int,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                callCount++
-                return LinuxNative.SyscallResult.Error(13, -1L) // EACCES
+        when (case.op) {
+            DescriptorTransferOp.SEND -> {
+                val success = SupervisorSocketUtils.sendDescriptor(10, 11)
+                assertEquals(!case.failOnNonEintr, success)
+            }
+            DescriptorTransferOp.RECV -> {
+                val socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
+                val result = SupervisorSocketUtils.recvDescriptor(socketFd)
+                if (case.failOnNonEintr) {
+                    assertNull(result)
+                } else {
+                    assertEquals(42, result?.value)
+                }
             }
         }
-
-        val mockEngine = object : MockNativeEngine(networking = mockNetworking) {}
-        LinuxNative.setEngine(mockEngine)
-
-        val socketFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(10)
-        val result = SupervisorSocketUtils.recvDescriptor(socketFd)
-        assertNull(result)
-        assertEquals(1, callCount)
+        assertEquals(case.expectedAttempts, callCount)
     }
 
     @Test
@@ -314,20 +285,13 @@ class SupervisorSocketUtilsTest {
                 }
             },
         )
-        val overload = SupervisorSocketUtils::class.java.declaredMethods.singleOrNull { method ->
-            method.name == "recvDescriptor" &&
-                method.parameterTypes.size == 4 &&
-                method.parameterTypes[2] == NativeEngine::class.java
-        }
-
-        assertTrue(overload != null, "descriptor receive must accept an explicitly captured NativeEngine")
-        val result = overload!!.invoke(
-            SupervisorSocketUtils,
-            TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
-            FileDescriptorRole.SeccompNotif,
-            suppliedRuntime,
-            null,
-        )
+        val result =
+            SupervisorSocketUtils.recvDescriptor(
+                TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+                FileDescriptorRole.SeccompNotif,
+                suppliedRuntime,
+                null,
+            )
 
         assertNull(result)
         assertEquals(1, receiveCalls)
@@ -395,24 +359,9 @@ class SupervisorSocketUtilsTest {
                 }
             },
         )
-        val overload = SupervisorSocketUtils::class.java.declaredMethods.singleOrNull { method ->
-            method.name == "connectDescriptorWithRetry" &&
-                method.parameterTypes.contentEquals(
-                    arrayOf(
-                        String::class.java,
-                        NativeEngine::class.java,
-                        Int::class.javaPrimitiveType,
-                        Long::class.javaPrimitiveType,
-                    ),
-                )
+        assertThrows<IllegalStateException> {
+            SupervisorSocketUtils.connectDescriptorWithRetry("/tmp/test.sock", suppliedRuntime, 1, 0L)
         }
-
-        assertTrue(overload != null, "socket connection must accept an explicitly captured NativeEngine")
-        val failure = assertThrows<InvocationTargetException> {
-            overload!!.invoke(SupervisorSocketUtils, "/tmp/test.sock", suppliedRuntime, 1, 0L)
-        }
-
-        assertTrue(failure.cause is IllegalStateException)
         assertEquals(1, socketCalls)
     }
 
@@ -465,15 +414,9 @@ class SupervisorSocketUtilsTest {
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
             },
         )
-        val overload = UnixServerSocket::class.java.declaredMethods.singleOrNull { method ->
-            method.name == "open" &&
-                method.parameterTypes.contentEquals(arrayOf(String::class.java, NativeEngine::class.java))
-        }
+        val socket = UnixServerSocket.open("/tmp/test.sock", suppliedRuntime)
 
-        assertTrue(overload != null, "UNIX server creation must accept an explicitly captured NativeEngine")
-        val socket = overload!!.invoke(UnixServerSocket, "/tmp/test.sock", suppliedRuntime)
-
-        assertEquals(123, (socket as FileDescriptor<*, *, *>).value)
+        assertEquals(123, socket.value)
     }
 
     @Test
@@ -501,5 +444,40 @@ class SupervisorSocketUtilsTest {
 
         assertEquals(99, clientFd.value)
         assertEquals(io.mazewall.ffi.NativeConstants.SOCK_CLOEXEC, accept4Flags)
+    }
+
+    companion object {
+        @JvmStatic
+        fun descriptorTransferCases(): Stream<DescriptorTransferCase> =
+            Stream.of(
+            DescriptorTransferCase(
+                label = "sendDescriptor retries on EINTR and eventually succeeds",
+                op = DescriptorTransferOp.SEND,
+                eintrCount = 2,
+                failOnNonEintr = false,
+                expectedAttempts = 3,
+            ),
+            DescriptorTransferCase(
+                label = "sendDescriptor returns false on non-EINTR error",
+                op = DescriptorTransferOp.SEND,
+                eintrCount = 0,
+                failOnNonEintr = true,
+                expectedAttempts = 1,
+            ),
+            DescriptorTransferCase(
+                label = "recvDescriptor retries on EINTR and eventually succeeds",
+                op = DescriptorTransferOp.RECV,
+                eintrCount = 2,
+                failOnNonEintr = false,
+                expectedAttempts = 3,
+            ),
+            DescriptorTransferCase(
+                label = "recvDescriptor returns null on non-EINTR error",
+                op = DescriptorTransferOp.RECV,
+                eintrCount = 0,
+                failOnNonEintr = true,
+                expectedAttempts = 1,
+            ),
+        )
     }
 }

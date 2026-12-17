@@ -75,7 +75,7 @@ internal object SupervisorSeccompNotifInstaller {
     }
 
     /** Every ownership boundary must retain even a direct Throwable before reporting failure. */
-    private class CoordinatorCleanup(
+    internal class CoordinatorCleanup(
         initial: Throwable? = null,
     ) {
         var failure: Throwable? = initial
@@ -490,7 +490,7 @@ internal object SupervisorSeccompNotifInstaller {
         if (!supported) throw UnsupportedKernelFeatureException("Seccomp User Notifications are required.")
     }
 
-    private fun cleanupFailedInstallation(
+    internal fun cleanupFailedInstallation(
         handshake: SeccompInstallHandshake,
         listener: AtomicReference<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>?>,
         native: NativeEngine,

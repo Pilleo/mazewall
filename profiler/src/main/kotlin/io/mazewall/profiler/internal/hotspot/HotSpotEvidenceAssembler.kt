@@ -16,7 +16,10 @@ internal class HotSpotEvidenceAssembler(
         return replay.finish(receipt)
     }
 
-    fun begin(): Accumulator = Accumulator()
+    fun begin(
+        initialAdmittedPayloadBytes: Long = 0L,
+        initialDiscardedPayloadBytes: Long = 0L,
+    ): Accumulator = Accumulator(initialAdmittedPayloadBytes, initialDiscardedPayloadBytes)
 
     private sealed interface OccurrenceState {
         data object Legacy : OccurrenceState
@@ -45,7 +48,10 @@ internal class HotSpotEvidenceAssembler(
         var recovered = false
     }
 
-    internal inner class Accumulator {
+    internal inner class Accumulator(
+        initialAdmittedPayloadBytes: Long = 0L,
+        initialDiscardedPayloadBytes: Long = 0L,
+    ) {
         private var session: String? = null
         private var target: Pair<Int, ULong>? = null
         private val tracked = linkedMapOf<String, Tracked>()
@@ -58,8 +64,10 @@ internal class HotSpotEvidenceAssembler(
         private var summary: HotSpotReplaySummary? = null
         private var retainedCount = 0
         private var bytes = 0
-        private var admittedPayloadBytes = 0L
-        private var discardedPayloadBytes = 0L
+        internal var admittedPayloadBytes = initialAdmittedPayloadBytes
+            private set
+        internal var discardedPayloadBytes = initialDiscardedPayloadBytes
+            private set
         private var payloadFailure: String? = null
         private var resolved = 0uL
         private var unavailable = 0uL

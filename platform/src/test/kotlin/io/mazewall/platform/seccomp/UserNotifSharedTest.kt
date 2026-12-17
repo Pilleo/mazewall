@@ -23,90 +23,52 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 
-class UserNotifSharedTest {
-    @Test
-    fun `persistent EINTR exhausts the reply budget`() {
+internal class UserNotifSharedTest {
+    data class SendOutcomeCase(
+        val label: String,
+        val eintrCountBeforeSuccess: Int?,
+        val fixedErrno: Int?,
+        val expectedOutcome: UserNotifReplyResult,
+        val expectedAttempts: Int?,
+    ) {
+        override fun toString(): String = label
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("sendOutcomeCases")
+    fun `send handles EINTR retries and kernel reply outcomes`(case: SendOutcomeCase) {
         NativeArena.ofConfined().use { arena ->
             var attempts = 0
             val engine = MockNativeEngine().apply {
-                onIoctl = { _, _, _ ->
-                    attempts++
-                    if (attempts < 100) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
-                    } else {
-                        LinuxNative.SyscallResult.Success(0L)
+                when {
+                    case.eintrCountBeforeSuccess != null -> {
+                        onIoctl = { _, _, _ ->
+                            attempts++
+                            if (attempts <= case.eintrCountBeforeSuccess) {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Success(0L)
+                            }
+                        }
                     }
-                }
-            }
-            assertEquals(
-                UserNotifReplyResult.Failed(NativeConstants.EINTR, UserNotifReplyResult.Operation.SEND),
-                UserNotifReply.send(engine.raw, TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(17), arena.allocate(Layouts.SECCOMP_NOTIF_RESP)),
-            )
-            assertEquals(8, attempts)
-        }
-    }
-
-    @Test
-    fun `send retries EINTR before reporting a sent reply`() {
-        NativeArena.ofConfined().use { arena ->
-            var attempts = 0
-            val engine = MockNativeEngine().apply {
-                onIoctl = { _, _, _ ->
-                    attempts += 1
-                    if (attempts == 1) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
-                    } else {
-                        LinuxNative.SyscallResult.Success(0L)
+                    case.fixedErrno != null -> {
+                        ioctlResult = LinuxNative.SyscallResult.Error(case.fixedErrno, -1L)
                     }
                 }
             }
 
             val outcome = UserNotifReply.send(
                 engine.raw,
-                TestFileDescriptors
-                    .replace<FileDescriptorRole.SeccompNotif>(17),
+                TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(17),
                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
             )
 
-            assertEquals(UserNotifReplyResult.Sent, outcome)
-            assertEquals(2, attempts)
-        }
-    }
-
-    @Test
-    fun `send classifies an expired notification without treating it as sent`() {
-        NativeArena.ofConfined().use { arena ->
-            val engine = MockNativeEngine().apply {
-                ioctlResult = LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
-            }
-
-            val outcome = UserNotifReply.send(
-                engine.raw,
-                TestFileDescriptors
-                    .replace<FileDescriptorRole.SeccompNotif>(17),
-                arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
-            )
-
-            assertEquals(UserNotifReplyResult.NotificationGone, outcome)
-        }
-    }
-
-    @Test
-    fun `send classifies a hard kernel failure`() {
-        NativeArena.ofConfined().use { arena ->
-            val engine = MockNativeEngine().apply {
-                ioctlResult = LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
-            }
-
-            val outcome = UserNotifReply.send(
-                engine.raw,
-                TestFileDescriptors
-                    .replace<FileDescriptorRole.SeccompNotif>(17),
-                arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
-            )
-
-            assertEquals(UserNotifReplyResult.Failed(NativeConstants.EPERM, UserNotifReplyResult.Operation.SEND), outcome)
+            assertEquals(case.expectedOutcome, outcome)
+            case.expectedAttempts?.let { assertEquals(it, attempts) }
         }
     }
 
@@ -155,5 +117,40 @@ class UserNotifSharedTest {
             assertEquals(257, parsed.nr)
             assertArrayEquals(longArrayOf(1, 2, 3, 4, 5, 6), parsed.args)
         }
+    }
+
+    companion object {
+        @JvmStatic
+        fun sendOutcomeCases(): Stream<SendOutcomeCase> =
+            Stream.of(
+            SendOutcomeCase(
+                label = "persistent EINTR exhausts the reply budget",
+                eintrCountBeforeSuccess = 99,
+                fixedErrno = null,
+                expectedOutcome = UserNotifReplyResult.Failed(NativeConstants.EINTR, UserNotifReplyResult.Operation.SEND),
+                expectedAttempts = 8,
+            ),
+            SendOutcomeCase(
+                label = "send retries EINTR before reporting a sent reply",
+                eintrCountBeforeSuccess = 1,
+                fixedErrno = null,
+                expectedOutcome = UserNotifReplyResult.Sent,
+                expectedAttempts = 2,
+            ),
+            SendOutcomeCase(
+                label = "send classifies an expired notification without treating it as sent",
+                eintrCountBeforeSuccess = null,
+                fixedErrno = NativeConstants.ENOENT,
+                expectedOutcome = UserNotifReplyResult.NotificationGone,
+                expectedAttempts = null,
+            ),
+            SendOutcomeCase(
+                label = "send classifies a hard kernel failure",
+                eintrCountBeforeSuccess = null,
+                fixedErrno = NativeConstants.EPERM,
+                expectedOutcome = UserNotifReplyResult.Failed(NativeConstants.EPERM, UserNotifReplyResult.Operation.SEND),
+                expectedAttempts = null,
+            ),
+        )
     }
 }

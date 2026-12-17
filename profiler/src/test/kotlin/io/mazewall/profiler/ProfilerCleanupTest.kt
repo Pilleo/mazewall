@@ -248,24 +248,16 @@ class ProfilerCleanupTest {
 
         fun closeNative(fd: OwnedDescriptor): CloseResult = actual.fileSystem.close(fd)
 
-        @Suppress("UNCHECKED_CAST")
         fun listener(session: ProfilerSession): OwnedDescriptor {
             val value = actual.networking.socket(SupervisorSocketUtils.AF_UNIX, SupervisorSocketUtils.SOCK_STREAM, 0).getOrThrow("acquire cleanup fixture socket")
             val fd = TestFileDescriptors
                 .adopt(value.toInt(), FileDescriptorRole.UnixSocket)
             acquired += fd
-            val field = ProfilerSession::class.java.getDeclaredField("listeners").apply { isAccessible = true }
-            val listeners = field.get(session) as MutableList<ProfilerTraceListener>
-            listeners += ProfilerTraceListener(fd, CopyOnWriteArrayList(), null, ConcurrentHashMap(), { null }, native)
+            session.attachListenerForTest(ProfilerTraceListener(fd, CopyOnWriteArrayList(), null, ConcurrentHashMap(), { null }, native))
             return fd
         }
 
-        @Suppress("UNCHECKED_CAST")
-        fun sessions(): Set<ProfilerSession> =
-            ProfilerService::class.java
-            .getDeclaredField("sessions")
-            .apply { isAccessible = true }
-            .get(service) as Set<ProfilerSession>
+        fun sessions(): Set<ProfilerSession> = service.activeSessions()
 
         override fun close() {
             acquired.filter { it.isLiveForIo() }.forEach { closeNative(it).getOrThrow("release cleanup fixture socket") }

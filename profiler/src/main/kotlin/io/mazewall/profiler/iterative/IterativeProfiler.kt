@@ -149,11 +149,11 @@ internal object IterativeProfiler {
         )
     }
 
-    private fun extractViolationPath(t: Throwable): String? {
+    internal fun extractViolationPath(t: Throwable): String? {
         return extractViolationPath(t, Policy.PURE_COMPUTE_UNSAFE)
     }
 
-    private fun extractViolationPath(
+    internal fun extractViolationPath(
         t: Throwable,
         policy: Policy<*, Uncompiled>,
     ): String? {

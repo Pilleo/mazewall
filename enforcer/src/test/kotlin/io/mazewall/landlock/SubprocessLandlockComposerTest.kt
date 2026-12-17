@@ -235,21 +235,12 @@ internal class SubprocessLandlockComposerTest {
             assertTrue(ruleMasks.all { (it and Landlock.LANDLOCK_ACCESS_FS_READ_DIR) == 0L })
         }
 
-        // Direct test of Landlock.calculateFinalAccess path on char device and symlink
-        val method =
-            Landlock::class.java.getDeclaredMethod(
-                "calculateFinalAccess",
-                Long::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                String::class.java,
-            )
-        method.isAccessible = true
         val fullMask = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR or Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE
-        val result = method.invoke(Landlock, fullMask, false, "/dev/null") as Long
+        val result = Landlock.calculateFinalAccess(fullMask, false, "/dev/null")
         assertEquals(Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE, result)
 
         val link = Files.createSymbolicLink(tempDir.resolve("link"), devNull)
-        val symlinkResult = method.invoke(Landlock, fullMask, false, link.toString()) as Long
+        val symlinkResult = Landlock.calculateFinalAccess(fullMask, false, link.toString())
         assertEquals(fullMask, symlinkResult)
     }
 
