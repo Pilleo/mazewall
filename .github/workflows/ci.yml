@@ -108,24 +108,11 @@ jobs:
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-            - name: Restore Gradle Configuration Cache
-              id: gradle-cc
-              if: (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: .gradle/configuration-cache
-                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-core-quality-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Run Host Unit and Reproducibility Gates
               run: >-
                   ./gradlew :unitCheck :verifyGradleReproducibility
                   :portals:runtime:assemble :portals:codegen:assemble :portals:worker:assemble :profiler:assemble
                   --build-cache --configuration-cache --no-daemon --console=plain
-            - name: Save Gradle Configuration Cache
-              if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: .gradle/configuration-cache
-                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-core-quality-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Upload JUnit Results on Failure
               if: failure()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -152,13 +139,6 @@ jobs:
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-            - name: Restore Gradle Configuration Cache
-              id: gradle-cc
-              if: needs.prepare-ci-tool.outputs.integrations_any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]'))
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: .gradle/configuration-cache
-                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Run Build Logic Checks
               if: needs.prepare-ci-tool.outputs.integrations_build_logic == 'true'
               run: ./gradlew -p build-logic check --build-cache --no-daemon --console=plain
@@ -177,7 +157,8 @@ jobs:
                   :demos:cli-demo:check :demos:cli-demo:assemble
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
-                  --build-cache --configuration-cache --continue --console=plain
+                  :demos:sbob-demo:check :demos:sbob-demo:assemble
+                  --max-workers=2 --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
               if: needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
               run: |
@@ -189,15 +170,6 @@ jobs:
                       --build-cache --configuration-cache --console=plain
                   ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
                   rm -rf tests/consumers/locks/0.1.0-ci
-            - name: Stop Gradle Daemon Before Cache Save
-              if: always() && needs.prepare-ci-tool.outputs.integrations_any == 'true'
-              run: ./gradlew --stop
-            - name: Save Gradle Configuration Cache
-              if: success() && needs.prepare-ci-tool.outputs.integrations_any == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.gradle-cc.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: .gradle/configuration-cache
-                  key: gradle-cc-v1-${{ runner.os }}-${{ runner.arch }}-integrations-${{ hashFiles('**/*.gradle.kts', '!**/build/**', '!**/.gradle/**', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/verification-metadata.xml', 'build-logic/src/**', 'build-logic/gradle.properties', 'build-logic/gradle/verification-metadata.xml', 'build-logic/*.lockfile', '*.lockfile', '*/*.lockfile', '*/*/*.lockfile') }}
             - name: Upload JUnit Results on Failure
               if: failure() && needs.prepare-ci-tool.outputs.integrations_any == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -391,7 +363,7 @@ jobs:
               if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               env:
                   WRAPPER_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*') }}
-                  DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
+                  DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'sbob/schema/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
               run: |
                   set -euo pipefail
                   cache_hash="$(./scripts/ci_cache_key.sh)"
@@ -486,13 +458,13 @@ jobs:
                   esac
             - name: Export Podman Runner Image
               id: export-podman
-              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
               run: |
                   mkdir -p .cache/podman-image
                   podman save -o .cache/podman-image/mazewall-test-runner.tar mazewall-test-runner
                   test -s .cache/podman-image/mazewall-test-runner.tar
             - name: Save Cached Podman Image
-              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.export-podman.outcome == 'success'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ github.workspace }}/.cache/podman-image
@@ -561,7 +533,7 @@ jobs:
               if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               env:
                   WRAPPER_INPUTS: ${{ hashFiles('gradle/wrapper/*') }}
-                  DEPENDENCY_INPUTS: ${{ hashFiles('gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'enforcer/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
+                  DEPENDENCY_INPUTS: ${{ hashFiles('gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'sbob/schema/gradle.lockfile', 'enforcer/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
                   BUILD_INPUTS: ${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/*.lockfile', '**/gradle.properties', '**/gradle/*.toml', '**/gradle/verification-metadata.xml', '**/gradle/wrapper/*', 'build-logic/src/**', '!tools/ci/**', '!**/build/**', '!**/.gradle/**') }}
                   CC_MODE: ${{ github.event_name == 'pull_request' && 'pr' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && 'seed' || 'fresh') }}
               run: |
@@ -631,12 +603,12 @@ jobs:
                   ./scripts/run_confined_helper_tests.sh --image "$CONFINED_IMAGE_ID" --gradle-home "$CONFINED_GRADLE_HOME"
             - name: Export Verified Confined Runner Image
               id: confined_image_export
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_image_cache.outputs.cache-hit != 'true'
+              if: success() && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.confined_tests.outcome == 'success' && steps.confined_image_cache.outputs.cache-hit != 'true'
               env:
                   CONFINED_IMAGE_ID: ${{ steps.confined_image.outputs.id }}
               run: bash scripts/confined_ci_image.sh export "$CONFINED_BASE_IMAGE" "$CONFINED_IMAGE_CACHE" "$CONFINED_IMAGE_ID"
             - name: Save Confined Runner Image
-              if: success() && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && steps.confined_image_export.outcome == 'success'
+              if: success() && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.confined_image_export.outcome == 'success'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ env.CONFINED_IMAGE_CACHE }}

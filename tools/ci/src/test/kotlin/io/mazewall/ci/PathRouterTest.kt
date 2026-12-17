@@ -33,7 +33,7 @@ class PathRouterTest {
             "tests/repository/src/test/kotlin/RepoTest.kt",
             "portals/codegen/src/main/kotlin/Gen.kt",
             "portals/worker/src/main/kotlin/Worker.kt",
-            "sbob/schema/src/main/kotlin/Schema.kt",
+            "sbob/core/src/main/kotlin/Core.kt",
             "test-support/containers/build.gradle.kts",
         )
         val decision = PathRouter.classifyPaths(safePaths)
@@ -166,6 +166,22 @@ class PathRouterTest {
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt")).mutationTasks)
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("test-support/enforcer-fixtures/src/main/kotlin/F.kt")).mutationTasks)
         assertTrue(PathRouter.classifyPaths(listOf("enforcer/src/confinedIntegrationTest/kotlin/ConfinedTest.kt")).runConfined)
+
+        val sbobSchema = PathRouter.classifyPaths(listOf("sbob/schema/src/main/kotlin/Schema.kt"))
+        assertTrue(sbobSchema.runConfined)
+        assertEquals(enforcerExpected, sbobSchema.mutationTasks)
+        assertEquals(listOf(BaselineKernelTarget.FULL), sbobSchema.baselineKernelTasks)
+        assertTrue(sbobSchema.verifyBaselineResults)
+        assertFalse(sbobSchema.runBuildLogic || sbobSchema.runToolsCi)
+        assertTrue(sbobSchema.runSpringDemos && sbobSchema.runConsumers)
+
+        val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
+        assertFalse(sbobCore.runConfined)
+        assertEquals(emptyList<PitModule>(), sbobCore.mutationTasks)
+        assertEquals(emptyList<BaselineKernelTarget>(), sbobCore.baselineKernelTasks)
+        assertFalse(sbobCore.verifyBaselineResults)
+        assertFalse(sbobCore.runBuildLogic || sbobCore.runToolsCi || sbobCore.runConsumers)
+        assertTrue(sbobCore.runSpringDemos)
 
         val d = PathRouter.classifyPaths(listOf("portals/runtime/Codec.kt", "profiler/src/main/kotlin/Profiler.kt"))
         assertEquals(listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME), d.mutationTasks)
@@ -433,6 +449,8 @@ class PathRouterTest {
                 "gradlew",
                 "gradlew.bat",
                 "enforcer/",
+                "sbob/schema/",
+                "sbob/",
                 "test-support/enforcer-fixtures/",
                 "portals/build.gradle.kts",
                 "portals/gradle.lockfile",

@@ -152,11 +152,14 @@ tasks.register<Test>("functionalTest") {
         io.mazewall.build.BuildPolicy
             .hostMemoryGiB()
     maxParallelForks =
-        if (cpus >= 4 && totalMemGiB >= 12L) {
-            3
+        if (isCi) {
+            1
         } else {
-            io.mazewall.build.BuildPolicy
-                .adaptiveFreshJvmForks(isCi, cpus, totalMemGiB)
+            minOf(
+                2,
+                io.mazewall.build.BuildPolicy
+                    .adaptiveFreshJvmForks(false, cpus, totalMemGiB),
+            )
         }
     extensions.findByType<org.gradle.testing.jacoco.plugins.JacocoTaskExtension>()?.isEnabled = false
     jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))

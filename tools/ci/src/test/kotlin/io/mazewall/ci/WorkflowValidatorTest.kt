@@ -84,12 +84,16 @@ class WorkflowValidatorTest {
     }
 
     @Test
-    fun `setup-jdk-gradle policy requires default-branch read-only fallback and TestKit cache exclusion`() {
+    fun `setup-jdk-gradle policy requires default-branch read-only fallback, strict-match, and TestKit cache exclusion`() {
         fun actionDoc(
             readOnlyExpr: String,
+            strictMatchExpr: String?,
             excludes: String?,
         ): Map<String, Any?> {
             val withMap = linkedMapOf<String, Any?>("cache-read-only" to readOnlyExpr)
+            if (strictMatchExpr != null) {
+                withMap["gradle-home-cache-strict-match"] = strictMatchExpr
+            }
             if (excludes != null) {
                 withMap["gradle-home-cache-excludes"] = excludes
             }
@@ -105,10 +109,16 @@ class WorkflowValidatorTest {
             )
         }
 
+        val validStrictMatch =
+            "\${{ inputs.cache-read-only != 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}"
+        val validReadOnly =
+            "\${{ inputs.cache-read-only == 'true' || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}"
+
         val validViolations = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
-                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}",
+                validReadOnly,
+                validStrictMatch,
                 "  caches/mazewall-test-kit  \ncaches/keyrings\n",
             ),
             validViolations,
@@ -118,7 +128,8 @@ class WorkflowValidatorTest {
         val forkAllowed = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
-                "\${{ inputs.cache-read-only != '' && inputs.cache-read-only || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                "\${{ inputs.cache-read-only == 'true' || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                validStrictMatch,
                 "caches/mazewall-test-kit",
             ),
             forkAllowed,
@@ -127,15 +138,34 @@ class WorkflowValidatorTest {
 
         val missingReadOnly = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
-            actionDoc("false", "caches/mazewall-test-kit"),
+            actionDoc("false", validStrictMatch, "caches/mazewall-test-kit"),
             missingReadOnly,
         )
         assertTrue(missingReadOnly.single().contains("cache-read-only"))
 
+        val missingStrictMatch = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(validReadOnly, null, "caches/mazewall-test-kit"),
+            missingStrictMatch,
+        )
+        assertTrue(missingStrictMatch.single().contains("gradle-home-cache-strict-match"))
+
+        val looseStrictMatch = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(
+                validReadOnly,
+                "\${{ github.event.repository.default_branch && !github.event.pull_request.head.repo.fork && dependabot[bot] }}",
+                "caches/mazewall-test-kit",
+            ),
+            looseStrictMatch,
+        )
+        assertTrue(looseStrictMatch.single().contains("gradle-home-cache-strict-match"))
+
         val missingExcludes = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
-                "inputs.cache-read-only github.event.repository.default_branch !github.event.pull_request.head.repo.fork dependabot[bot]",
+                validReadOnly,
+                validStrictMatch,
                 "caches/keyrings\n",
             ),
             missingExcludes,

@@ -123,7 +123,7 @@ if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts
   GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE" ":enforcer:confinedLaneFingerprint")
   SPLIT_CONFINED_LANE=true
 fi
-GRADLE_ARGS+=(--build-cache --configuration-cache)
+GRADLE_ARGS+=(--max-workers=3 --build-cache --configuration-cache)
 
 echo "==> Running the full Gradle build and portal integration tests..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"

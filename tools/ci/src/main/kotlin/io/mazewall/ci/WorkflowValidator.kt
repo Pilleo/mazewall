@@ -268,7 +268,17 @@ internal object WorkflowValidator {
             violations.add("ci.yml: native-and-agentless must not run actions/setup-java (breaks CMake/JNI JDK)")
         }
 
+        val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
+        val baselineDepsHash = asStringMap(baselineSteps["Compute Container Gradle Cache Key"]?.get("env"))?.get("DEPS_HASH") as? String ?: ""
+        if ("'sbob/schema/gradle.lockfile'" !in baselineDepsHash) {
+            violations.add("ci.yml: baseline-kernel DEPS_HASH must include 'sbob/schema/gradle.lockfile'")
+        }
+
         val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
+        val confinedDepInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("DEPENDENCY_INPUTS") as? String ?: ""
+        if ("'sbob/schema/gradle.lockfile'" !in confinedDepInputs) {
+            violations.add("ci.yml: confined-helper-kernel DEPENDENCY_INPUTS must include 'sbob/schema/gradle.lockfile'")
+        }
         val buildInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("BUILD_INPUTS") as? String ?: ""
         if ("!tools/ci/**" !in buildInputs || "!**/build/**" !in buildInputs || "!**/.gradle/**" !in buildInputs) {
             violations.add("ci.yml: confined-helper-kernel BUILD_INPUTS must exclude '!tools/ci/**', '!**/build/**', and '!**/.gradle/**'")
@@ -460,12 +470,22 @@ internal object WorkflowValidator {
         val setupWith = asStringMap(setupStep?.get("with"))
         val readOnlyExpr = setupWith?.get("cache-read-only") as? String ?: ""
         if ("github.event.repository.default_branch" !in readOnlyExpr ||
-            "inputs.cache-read-only" !in readOnlyExpr ||
+            "inputs.cache-read-only == 'true'" !in readOnlyExpr ||
             "!github.event.pull_request.head.repo.fork" !in readOnlyExpr ||
             "dependabot[bot]" !in readOnlyExpr
         ) {
             violations.add(
                 ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must allow writes only on default-branch pushes and non-fork, non-Dependabot PRs",
+            )
+        }
+        val strictMatchExpr = setupWith?.get("gradle-home-cache-strict-match") as? String ?: ""
+        if ("inputs.cache-read-only != 'true'" !in strictMatchExpr ||
+            "github.event.repository.default_branch" !in strictMatchExpr ||
+            "!github.event.pull_request.head.repo.fork" !in strictMatchExpr ||
+            "dependabot[bot]" !in strictMatchExpr
+        ) {
+            violations.add(
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-strict-match must mirror writable branch/PR predicate when cache-read-only != 'true'",
             )
         }
         val excludes = (setupWith?.get("gradle-home-cache-excludes") as? String)
@@ -688,6 +708,7 @@ internal object WorkflowValidator {
                 val cond = step["if"] as? String ?: ""
                 if (stepName in setOf("Save Cached Podman Image", "Save Confined Runner Image")) {
                     if ("github.event_name == 'push'" !in cond ||
+                        "github.ref_type == 'branch'" !in cond ||
                         "github.event.repository.default_branch" !in cond ||
                         "pull_request" in cond
                     ) {
