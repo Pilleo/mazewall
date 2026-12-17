@@ -94,6 +94,33 @@ object SupportedApiSurfacePolicy {
                     "io/mazewall/seccomp/",
                     "java/lang/foreign/",
                 ),
+            "sbob/graalvm-feature/api/graalvm-feature.api" to
+                listOf(
+                    "io/mazewall/sbob/graalvm/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/cli/api/cli.api" to
+                listOf(
+                    "io/mazewall/sbob/cli/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/gradle-plugin/api/gradle-plugin.api" to
+                listOf(
+                    "io/mazewall/sbob/gradle/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
         ) + PORTAL_ARTIFACTS.associate { "portals/$it/api/$it.api" to PORTAL_IMPLEMENTATION_PACKAGES }
 
     private val PLATFORM_TYPE_PATTERN = Regex("""io/mazewall/platform/[\w/$]+""")

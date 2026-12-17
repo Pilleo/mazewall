@@ -1,0 +1,6 @@
+public final class io/mazewall/sbob/cli/SbobCli {
+	public static final field INSTANCE Lio/mazewall/sbob/cli/SbobCli;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintWriter;Ljava/io/PrintWriter;)I
+	public static final fun main ([Ljava/lang/String;)V
+}
+

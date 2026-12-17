@@ -1,0 +1,224 @@
+package io.mazewall.sbob.cli.internal
+
+import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.ExplodedAotUniverse
+import io.mazewall.sbob.core.FatJarUniverse
+import io.mazewall.sbob.core.GeneratorOptions
+import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.SbobGenerator
+import io.mazewall.sbob.core.SealVerifier
+import io.mazewall.sbob.graalvm.PointsToUniverseData
+import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
+import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
+import io.mazewall.sbob.graalvm.SbobArtifactWriter
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.SbobJvmProfile
+import io.mazewall.sbob.schema.SbobSealManifest
+import io.mazewall.sbob.schema.SbobWaivers
+import java.io.PrintWriter
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDate
+import java.util.zip.ZipFile
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+internal object CliCommandExecutor {
+    fun run(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ): Int {
+        when (parsed.subcommand) {
+            "generate" -> executeGenerate(parsed, out)
+            "seal-jar" -> executeSealJar(parsed, out)
+            "attach-signature" -> executeAttachSignature(parsed, out)
+            "verify-digest" -> executeVerifyDigest(parsed, out)
+            "benchmark-graalvm" -> executeBenchmarkGraalvm(parsed, out)
+            "print-jlink" -> executePrintJlink(parsed, out)
+            else -> throw IllegalArgumentException("Unknown subcommand '${parsed.subcommand}'")
+        }
+        return 0
+    }
+
+    private fun executeGenerate(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val outputDir = Path.of(parsed.requiredSingle("output-dir"))
+        val (universe, defaultLayout) = resolveUniverse(parsed)
+        val options = parseGeneratorOptions(parsed, defaultLayout)
+        val result = SbobGenerator.analyze(universe, options)
+        val written = SbobArtifactWriter.emitArtifacts(result, outputDir)
+        out.println("Generated ${written.size} SBoB artifacts in $outputDir (canonical=${result.canonicalContentSha256})")
+    }
+
+    private fun executeSealJar(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val inputJar = Path.of(parsed.requiredSingle("input-jar"))
+        val outputJar = Path.of(parsed.requiredSingle("output-jar"))
+        val options = parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR)
+        val result = JarSealer.sealFatJar(inputJar, outputJar, options)
+        out.println("Sealed $outputJar (canonical=${result.canonicalContentSha256})")
+    }
+
+    private fun executeAttachSignature(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val inputJar = Path.of(parsed.requiredSingle("input-jar"))
+        val outputJar = Path.of(parsed.requiredSingle("output-jar"))
+        val bundlePath = Path.of(parsed.requiredSingle("sigstore-bundle"))
+        val seal = SignatureAttacher.attachSignature(inputJar, bundlePath, outputJar)
+        out.println("Attached signature into $outputJar (canonical=${seal.subject.canonicalContentSha256})")
+    }
+
+    private fun executeVerifyDigest(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val jar = parsed.optionalSingle("jar")
+        val extractedRoot = parsed.optionalSingle("extracted-root")
+        val seal =
+            when {
+                jar != null -> SealVerifier.verifyFatJar(Path.of(jar))
+                extractedRoot != null ->
+                    SealVerifier.verifyExtractedLauncher(
+                        Path.of(extractedRoot),
+                        requireReadOnlyMount = parsed.hasFlag("require-readonly-mount"),
+                    )
+                else -> throw IllegalArgumentException("verify-digest requires --jar or --extracted-root")
+            }
+        out.println("VERIFIED ${seal.subject.jarName} canonical=${seal.subject.canonicalContentSha256}")
+    }
+
+    private fun executeBenchmarkGraalvm(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val (universe, _) = resolveUniverse(parsed)
+        val options = parseGeneratorOptions(parsed, PackagingLayout.NATIVE_BINARY)
+        val rta = SbobGenerator.analyze(universe, options)
+        val snapshotData =
+            PointsToUniverseData(
+                instantiatedTypes = rta.callGraph.instantiatedTypes,
+                reachableClasses = rta.callGraph.reachableClasses,
+                invokedMethods = emptyList(),
+            )
+        val snapshot = PointsToUniverseExtractor.fromUniverseData(snapshotData, universe, options.waivers)
+        val report = RtaVsPointsToBenchmark.compare(universe, snapshot, options)
+        val json = report.toJson()
+        val outputJson = parsed.optionalSingle("output-json")
+        if (outputJson != null) {
+            val dest = Path.of(outputJson)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, json, StandardCharsets.UTF_8)
+        }
+        out.print(json)
+    }
+
+    private fun executePrintJlink(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val jlinkOut = parsed.optionalSingle("jlink-output") ?: "/opt/jre-minimal"
+        val sbobJvmPath = parsed.optionalSingle("sbob-jvm")
+        val jarPath = parsed.optionalSingle("jar")
+        val jvmProfile =
+            when {
+                sbobJvmPath != null -> SbobJvmProfile.fromYaml(Files.readString(Path.of(sbobJvmPath)))
+                jarPath != null -> loadOrAnalyzeJvmProfile(Path.of(jarPath), parsed)
+                else -> throw IllegalArgumentException("print-jlink requires --jar or --sbob-jvm")
+            }
+        val modules = jvmProfile.jdkModules.jlinkModules.joinToString(",")
+        out.println("jlink --add-modules $modules --strip-debug --no-man-pages --no-header-files --output $jlinkOut")
+    }
+
+    private fun loadOrAnalyzeJvmProfile(
+        jarPath: Path,
+        parsed: ParsedCliArgs,
+    ): SbobJvmProfile {
+        ZipFile(jarPath.toFile()).use { zf ->
+            val entry = zf.getEntry(SbobSealManifest.PATH_JVM_YAML)
+            if (entry != null) {
+                zf.getInputStream(entry).use { input ->
+                    return SbobJvmProfile.fromYaml(String(input.readAllBytes(), StandardCharsets.UTF_8))
+                }
+            }
+        }
+        val options = parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR)
+        return SbobGenerator.analyze(FatJarUniverse.open(jarPath, options.packagingLayout), options).jvmProfile
+    }
+
+    private fun resolveUniverse(parsed: ParsedCliArgs): Pair<ClasspathUniverse, PackagingLayout> {
+        val jar = parsed.optionalSingle("jar")
+        val extracted = parsed.optionalSingle("extracted-root")
+        val classDirs = parsed.multi("classes-dir")
+        return when {
+            jar != null -> FatJarUniverse.open(Path.of(jar), parseLayout(parsed, PackagingLayout.FAT_JAR)) to PackagingLayout.FAT_JAR
+            extracted != null -> ExplodedAotUniverse.openExtractedLauncher(Path.of(extracted)) to PackagingLayout.EXTRACTED_LAUNCHER
+            classDirs.isNotEmpty() -> {
+                val startClass = parsed.requiredSingle("start-class")
+                val depJars = parsed.multi("dependency-jar").map { Path.of(it) }
+                ExplodedAotUniverse.openPreNativeClasspath(
+                    classesDirs = classDirs.map { Path.of(it) },
+                    dependencyJars = depJars,
+                    startClass = startClass,
+                ) to PackagingLayout.NATIVE_BINARY
+            }
+            else -> throw IllegalArgumentException("Expected --jar, --extracted-root, or --classes-dir + --start-class")
+        }
+    }
+
+    private fun parseGeneratorOptions(
+        parsed: ParsedCliArgs,
+        defaultLayout: PackagingLayout,
+    ): GeneratorOptions {
+        val waivers =
+            parsed.optionalSingle("waivers")?.let { pathRaw ->
+                val path = Path.of(pathRaw)
+                if (!Files.isRegularFile(path)) {
+                    throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing waivers file: $path")
+                }
+                SbobWaivers.fromYaml(Files.readString(path))
+            } ?: SbobWaivers()
+        val refDate =
+            parsed.optionalSingle("reference-date")?.let { LocalDate.parse(it) }
+                ?: System.getenv("SOURCE_DATE_EPOCH")?.toLongOrNull()?.let { epochSec ->
+                    java.time.Instant
+                        .ofEpochSecond(epochSec)
+                        .atOffset(java.time.ZoneOffset.UTC)
+                        .toLocalDate()
+                }
+        val embedProps = parsed.optionalSingle("embed-spring-aot-property")?.equals("false", ignoreCase = true) != true
+        return GeneratorOptions(
+            packagingLayout = parseLayout(parsed, defaultLayout),
+            containerJarPath = parsed.optionalSingle("container-jar-path"),
+            nativeBinaryPath = parsed.optionalSingle("native-binary-path"),
+            profileName = parsed.optionalSingle("profile-name"),
+            assertVendor = parsed.hasFlag("assert-vendor"),
+            compiledActiveProfiles = parsed.multi("profile"),
+            waivers = waivers,
+            referenceDateUtc = refDate,
+            targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let { Path.of(it) },
+            embedSpringAotProperty = embedProps,
+        )
+    }
+
+    private fun parseLayout(
+        parsed: ParsedCliArgs,
+        defaultLayout: PackagingLayout,
+    ): PackagingLayout {
+        val raw = parsed.optionalSingle("packaging-layout") ?: return defaultLayout
+        return when (raw.lowercase()) {
+            "fat-jar", "fat_jar" -> PackagingLayout.FAT_JAR
+            "extracted-launcher", "extracted_launcher" -> PackagingLayout.EXTRACTED_LAUNCHER
+            "native-binary", "native_binary" -> PackagingLayout.NATIVE_BINARY
+            else -> throw IllegalArgumentException("Unsupported --packaging-layout '$raw'")
+        }
+    }
+}

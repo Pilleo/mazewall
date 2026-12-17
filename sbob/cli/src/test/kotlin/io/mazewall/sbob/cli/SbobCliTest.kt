@@ -1,0 +1,333 @@
+package io.mazewall.sbob.cli
+
+import io.mazewall.sbob.core.SealVerifier
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobSealManifest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.lang.classfile.ClassFile
+import java.lang.constant.ClassDesc
+import java.lang.constant.ConstantDescs
+import java.lang.constant.MethodTypeDesc
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+class SbobCliTest {
+    @Test
+    fun `executes generate seal-jar attach-signature verify-digest benchmark-graalvm and print-jlink cleanly`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("orders-raw.jar"), includeAot = true)
+        val genOut = tmp.resolve("generated")
+        val sealedJar = tmp.resolve("orders-sealed.jar")
+        val signedJar = tmp.resolve("orders-signed.jar")
+        val sigBundle = tmp.resolve("bundle.sigstore.json")
+        Files.writeString(sigBundle, """{"mediaType":"application/vnd.dev.sigstore.bundle+json;version=0.3"}""")
+
+        assertCliSuccess(listOf("generate", "--jar=$rawJar", "--output-dir", genOut.toString(), "--assert-vendor"))
+        assertTrue(Files.isRegularFile(genOut.resolve(SbobSealManifest.PATH_BASE_YAML)))
+        assertTrue(Files.isRegularFile(genOut.resolve(SbobSealManifest.PATH_JVM_YAML)))
+        assertTrue(Files.isRegularFile(genOut.resolve(SbobSealManifest.PATH_SEAL_YAML)))
+
+        assertCliSuccess(
+            listOf(
+                "seal-jar",
+                "--input-jar",
+                rawJar.toString(),
+                "--output-jar",
+                sealedJar.toString(),
+                "--container-jar-path",
+                "/app/orders.jar",
+                "--assert-vendor",
+            ),
+        )
+        assertCliSuccess(listOf("verify-digest", "--jar", sealedJar.toString()))
+
+        assertCliSuccess(
+            listOf(
+                "attach-signature",
+                "--input-jar",
+                sealedJar.toString(),
+                "--sigstore-bundle",
+                sigBundle.toString(),
+                "--output-jar",
+                signedJar.toString(),
+            ),
+        )
+        val verified = SealVerifier.verifyFatJar(signedJar)
+        assertEquals("orders-raw.jar", verified.subject.jarName)
+        ZipFile(signedJar.toFile()).use { zf ->
+            assertTrue(zf.getEntry(SbobSealManifest.PATH_SEAL_SIGNATURE) != null)
+        }
+        assertCliSuccess(listOf("verify-digest", "--jar", signedJar.toString()))
+
+        val benchJson = tmp.resolve("bench.json")
+        val benchOut = assertCliSuccess(
+            listOf(
+                "benchmark-graalvm",
+                "--jar",
+                rawJar.toString(),
+                "--output-json",
+                benchJson.toString(),
+            ),
+        )
+        assertTrue(benchOut.contains("\"isSound\": true"))
+        assertTrue(Files.isRegularFile(benchJson))
+
+        val jlinkCmd = assertCliSuccess(
+            listOf(
+                "print-jlink",
+                "--jar",
+                sealedJar.toString(),
+                "--jlink-output",
+                "/opt/custom-jre",
+            ),
+        )
+        assertTrue(jlinkCmd.startsWith("jlink --add-modules "))
+        assertTrue(jlinkCmd.contains("--output /opt/custom-jre"))
+
+        val helpOut = assertCliSuccess(listOf("generate", "--help"))
+        assertTrue(helpOut.contains("Usage: sbob"))
+    }
+
+    @Test
+    fun `fails closed on non-AOT JARs tampered seals and invalid invocations`(
+        @TempDir tmp: Path,
+    ) {
+        val noAotJar = buildMinimalBoot4AotJar(tmp.resolve("no-aot.jar"), includeAot = false)
+        val (noAotCode, _, noAotErr) = runCli(
+            listOf("generate", "--jar", noAotJar.toString(), "--output-dir", tmp.resolve("out").toString()),
+        )
+        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT.code, noAotCode)
+        assertTrue(noAotErr.contains("ERR_MISSING_SPRING_AOT"))
+
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("ok.jar"), includeAot = true)
+        val sealedJar = tmp.resolve("sealed.jar")
+        assertCliSuccess(listOf("seal-jar", "--input-jar", rawJar.toString(), "--output-jar", sealedJar.toString()))
+
+        val tamperedJar = tamperAllowlistEntry(sealedJar, tmp.resolve("tampered.jar"))
+        val emptyBundle = tmp.resolve("empty.sig")
+        Files.writeString(emptyBundle, "")
+        val (sigCode, _, _) = runCli(
+            listOf(
+                "attach-signature",
+                "--input-jar",
+                tamperedJar.toString(),
+                "--sigstore-bundle",
+                emptyBundle.toString(),
+                "--output-jar",
+                tmp.resolve("out.jar").toString(),
+            ),
+        )
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, sigCode)
+
+        val (badArgsCode, _, badArgsErr) = runCli(listOf("unknown-cmd"))
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, badArgsCode)
+        assertTrue(badArgsErr.contains("ERROR:"))
+    }
+
+    @Test
+    fun `covers pre-native classes waivers print-jlink options and malformed argument errors`(
+        @TempDir tmp: Path,
+    ) {
+        val classesDir = tmp.resolve("pre-native")
+        writeExplodedPreNativeClasses(classesDir)
+        val waiversFile = tmp.resolve("waivers.yaml")
+        Files.writeString(waiversFile, "schemaVersion: \"1.5.3\"\nwaivers: []\n")
+
+        val nativeOut = tmp.resolve("native-out")
+        assertCliSuccess(
+            listOf(
+                "generate",
+                "--classes-dir",
+                classesDir.toString(),
+                "--start-class",
+                "com.acme.orders.OrderApp",
+                "--packaging-layout",
+                "native-binary",
+                "--native-binary-path",
+                "/app/orders-native",
+                "--profile-name",
+                "orders-native",
+                "--profile",
+                "prod",
+                "--waivers",
+                waiversFile.toString(),
+                "--reference-date",
+                "2026-12-01",
+                "--embed-spring-aot-property=false",
+                "--output-dir",
+                nativeOut.toString(),
+            ),
+        )
+        val jlinkFromYaml = assertCliSuccess(listOf("print-jlink", "--sbob-jvm", nativeOut.resolve(SbobSealManifest.PATH_JVM_YAML).toString()))
+        assertTrue(jlinkFromYaml.contains("--add-modules"))
+
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("unsealed.jar"), includeAot = true)
+        assertTrue(assertCliSuccess(listOf("print-jlink", "--jar", rawJar.toString())).contains("java.base"))
+
+        assertCliInvalidConfig(emptyList())
+        assertCliInvalidConfig(listOf("generate", "positional"))
+        assertCliInvalidConfig(listOf("generate", "--jar"))
+        assertCliInvalidConfig(listOf("verify-digest"))
+        assertCliInvalidConfig(listOf("print-jlink"))
+        assertCliInvalidConfig(listOf("generate", "--jar", rawJar.toString(), "--packaging-layout", "bogus"))
+        assertCliInvalidConfig(listOf("generate", "--jar", rawJar.toString(), "--waivers", tmp.resolve("absent.yaml").toString()))
+
+        val sealedJar = tmp.resolve("sealed-for-attach.jar")
+        assertCliSuccess(listOf("seal-jar", "--input-jar", rawJar.toString(), "--output-jar", sealedJar.toString()))
+        val (missingBundleCode, _, _) = runCli(
+            listOf(
+                "attach-signature",
+                "--input-jar",
+                sealedJar.toString(),
+                "--sigstore-bundle",
+                tmp.resolve("no-bundle.json").toString(),
+                "--output-jar",
+                tmp.resolve("never.jar").toString(),
+            ),
+        )
+        assertEquals(ExitCode.ERR_INVALID_INPUT.code, missingBundleCode)
+    }
+
+    private fun assertCliInvalidConfig(args: List<String>) {
+        val (code, _, _) = runCli(args)
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, code, "Expected ERR_INVALID_CONFIGURATION for $args")
+    }
+
+    private fun writeExplodedPreNativeClasses(classesDir: Path) {
+        val cf = ClassFile.of()
+        val appPath = classesDir.resolve("com/acme/orders/OrderApp.class")
+        val aotPath = classesDir.resolve("com/acme/orders/OrderApp__ApplicationContextInitializer.class")
+        Files.createDirectories(appPath.parent)
+        Files.write(appPath, emptyClass(cf, "com/acme/orders/OrderApp"))
+        Files.write(aotPath, emptyClass(cf, "com/acme/orders/OrderApp__ApplicationContextInitializer"))
+    }
+
+    private fun tamperAllowlistEntry(
+        sealedJar: Path,
+        tamperedJar: Path,
+    ): Path {
+        val replacements = HashMap<String, ByteArray>()
+        ZipFile(sealedJar.toFile()).use { zf ->
+            val entries = zf.entries()
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (!e.isDirectory) {
+                    replacements[e.name] =
+                        if (e.name == SbobSealManifest.PATH_CLASSES_ALLOW) {
+                            "com/evil/Backdoor\n".toByteArray(StandardCharsets.UTF_8)
+                        } else {
+                            zf.getInputStream(e).use { it.readAllBytes() }
+                        }
+                }
+            }
+        }
+        ZipOutputStream(Files.newOutputStream(tamperedJar)).use { zos ->
+            for ((name, bytes) in replacements) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return tamperedJar
+    }
+
+    private fun assertCliSuccess(args: List<String>): String {
+        val (code, out, err) = runCli(args)
+        assertEquals(0, code, "CLI failed for $args with err=$err")
+        return out
+    }
+
+    private fun runCli(args: List<String>): Triple<Int, String, String> {
+        val outSw = StringWriter()
+        val errSw = StringWriter()
+        val code = SbobCli.execute(args, PrintWriter(outSw, true), PrintWriter(errSw, true))
+        return Triple(code, outSw.toString(), errSw.toString())
+    }
+
+    private fun buildMinimalBoot4AotJar(
+        dest: Path,
+        includeAot: Boolean,
+    ): Path {
+        val cf = ClassFile.of()
+        val mainBytes = emptyClass(cf, "com/acme/orders/OrderApp")
+        val aotBytes = emptyClass(cf, "com/acme/orders/OrderApp__ApplicationContextInitializer")
+        val launcherBytes = emptyClass(cf, "org/springframework/boot/loader/launch/JarLauncher")
+        val manifest =
+            listOf(
+                "Manifest-Version: 1.0",
+                "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
+                "Spring-Boot-Version: 4.2.0",
+                "Start-Class: com.acme.orders.OrderApp",
+            ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
+
+        JarOutputStream(Files.newOutputStream(dest)).use { jos ->
+            putEntry(jos, "META-INF/MANIFEST.MF", manifest)
+            putEntry(jos, "org/springframework/boot/loader/launch/JarLauncher.class", launcherBytes)
+            putEntry(jos, "BOOT-INF/classes/com/acme/orders/OrderApp.class", mainBytes)
+            if (includeAot) {
+                putEntry(jos, "BOOT-INF/classes/com/acme/orders/OrderApp__ApplicationContextInitializer.class", aotBytes)
+            }
+        }
+        return dest
+    }
+
+    private fun emptyClass(
+        cf: ClassFile,
+        internalName: String,
+    ): ByteArray =
+        cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
+            cb.withVersion(CLASSFILE_MAJOR_25, 0)
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withSuperclass(ConstantDescs.CD_Object)
+            cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                code.aload(0)
+                code.invokespecial(ConstantDescs.CD_Object, "<init>", ConstantDescs.MTD_void)
+                code.return_()
+            }
+            if (internalName.endsWith("OrderApp")) {
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.return_()
+                }
+            }
+        }
+
+    private fun putEntry(
+        jos: JarOutputStream,
+        path: String,
+        bytes: ByteArray,
+    ) {
+        val entry =
+            JarEntry(path).apply {
+                if (path.endsWith(".jar")) {
+                    method = ZipEntry.STORED
+                    size = bytes.size.toLong()
+                    compressedSize = bytes.size.toLong()
+                    crc = CRC32().apply { update(bytes) }.value
+                }
+            }
+        jos.putNextEntry(entry)
+        jos.write(bytes)
+        jos.closeEntry()
+    }
+
+    private companion object {
+        const val CLASSFILE_MAJOR_25 = 69
+    }
+}

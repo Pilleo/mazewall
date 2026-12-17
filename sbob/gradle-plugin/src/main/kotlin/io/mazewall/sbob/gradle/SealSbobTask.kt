@@ -1,0 +1,75 @@
+package io.mazewall.sbob.gradle
+
+import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
+import io.mazewall.sbob.schema.PackagingLayout
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/** Cacheable Gradle task deterministically sealing [inputJar] into [sealedOutputJar] with archive-only `spring.properties`. */
+@CacheableTask
+public abstract class SealSbobTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val inputJar: RegularFileProperty
+
+    @get:Input
+    public abstract val packagingLayout: Property<PackagingLayout>
+
+    @get:Optional
+    @get:Input
+    public abstract val containerJarPath: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val profileName: Property<String>
+
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val waiversFile: RegularFileProperty
+
+    @get:Input
+    public abstract val assertVendor: Property<Boolean>
+
+    @get:Input
+    public abstract val embedSpringAotProperty: Property<Boolean>
+
+    @get:Optional
+    @get:Input
+    public abstract val referenceDateUtc: Property<String>
+
+    @get:OutputFile
+    public abstract val sealedOutputJar: RegularFileProperty
+
+    @TaskAction
+    public fun seal() {
+        val options =
+            TaskOptionsMapper.buildOptions(
+                layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR),
+                containerJarPath = containerJarPath.orNull,
+                nativeBinaryPath = null,
+                profileName = profileName.orNull,
+                waiversFile = waiversFile.orNull?.asFile,
+                assertVendor = assertVendor.getOrElse(false),
+                embedSpringAotProperty = embedSpringAotProperty.getOrElse(true),
+                referenceDateRaw = referenceDateUtc.orNull,
+            )
+        JarSealer.sealFatJar(
+            inputJar = inputJar.get().asFile.toPath(),
+            outputJar = sealedOutputJar.get().asFile.toPath(),
+            options = options,
+        )
+    }
+}

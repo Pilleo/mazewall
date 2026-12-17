@@ -1,0 +1,172 @@
+package io.mazewall.sbob.gradle
+
+import io.mazewall.sbob.core.SealVerifier
+import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.RuntimeKind
+import io.mazewall.sbob.schema.SbobJvmProfile
+import io.mazewall.sbob.schema.SbobSealManifest
+import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.lang.classfile.ClassFile
+import java.lang.constant.ClassDesc
+import java.lang.constant.ConstantDescs
+import java.lang.constant.MethodTypeDesc
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipFile
+
+class SbobGradlePluginTest {
+    @Test
+    fun `registers extension and executes generateSbob sealSbob generateGraalvmSbob and printJlinkCommand`(
+        @TempDir tmp: Path,
+    ) {
+        val projectDir = tmp.resolve("sample-app")
+        Files.createDirectories(projectDir)
+        val inputJar = buildBoot4AotJar(tmp.resolve("sample-raw.jar"))
+        val preNativeClasses = tmp.resolve("pre-native-classes")
+        writePreNativeClasses(preNativeClasses)
+
+        val project = ProjectBuilder.builder().withProjectDir(projectDir.toFile()).build()
+        project.pluginManager.apply("io.mazewall.sbob")
+
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        ext.inputJar.set(inputJar.toFile())
+        ext.containerJarPath.set("/app/sample.jar")
+        ext.assertVendor.set(true)
+        ext.startClass.set("com.acme.orders.SampleApp")
+        ext.nativeBinaryPath.set("/app/sample-native")
+        ext.classesDirs.from(preNativeClasses.toFile())
+
+        val genTask = project.tasks.getByName("generateSbob") as GenerateSbobTask
+        genTask.generate()
+
+        val outDir = ext.outputDir
+            .get()
+            .asFile
+            .toPath()
+        assertTrue(Files.isRegularFile(outDir.resolve(SbobSealManifest.PATH_BASE_YAML)))
+        assertTrue(Files.isRegularFile(outDir.resolve(SbobSealManifest.PATH_JVM_YAML)))
+        assertTrue(Files.isRegularFile(outDir.resolve(SbobSealManifest.PATH_SEAL_YAML)))
+
+        val sealTask = project.tasks.getByName("sealSbob") as SealSbobTask
+        sealTask.seal()
+        val sealedJar = ext.sealedOutputJar
+            .get()
+            .asFile
+            .toPath()
+        val seal = SealVerifier.verifyFatJar(sealedJar)
+        assertEquals("sample-raw.jar", seal.subject.jarName)
+        ZipFile(sealedJar.toFile()).use { zf ->
+            val props = zf.getEntry("BOOT-INF/classes/spring.properties")
+            assertTrue(props != null)
+            assertTrue(
+                String(zf.getInputStream(props).readAllBytes(), StandardCharsets.UTF_8)
+                    .contains("spring.aot.enabled=true"),
+            )
+        }
+        assertFalse(Files.exists(projectDir.resolve("build/resources/main/spring.properties")))
+
+        val jlinkTask = project.tasks.getByName("printJlinkCommand") as PrintJlinkCommandTask
+        jlinkTask.printCommand()
+        val jlinkOut = Files.readString(
+            ext.jlinkCommandFile
+            .get()
+            .asFile
+            .toPath(),
+            StandardCharsets.UTF_8,
+        )
+        assertTrue(jlinkOut.startsWith("jlink --add-modules "))
+        assertTrue(jlinkOut.contains("--output /opt/jre-minimal"))
+
+        val nativeOutDir = tmp.resolve("native-sbob-out")
+        val graalTask = project.tasks.getByName("generateGraalvmSbob") as GenerateGraalvmSbobTask
+        graalTask.outputDir.set(nativeOutDir.toFile())
+        graalTask.generateNative()
+
+        val nativeJvm = SbobJvmProfile.fromYaml(Files.readString(nativeOutDir.resolve(SbobSealManifest.PATH_JVM_YAML)))
+        assertEquals(RuntimeKind.GRAALVM_NATIVE, nativeJvm.runtimeKind)
+        assertEquals(listOf(PackagingLayout.NATIVE_BINARY), nativeJvm.runtimeInvariants.allowedPackagingLayouts)
+        val foreignMeta = nativeOutDir.resolve("META-INF/native-image/io.mazewall.platform/reachability-metadata.json")
+        assertTrue(Files.isRegularFile(foreignMeta))
+        assertTrue(Files.readString(foreignMeta).contains("\"foreign\""))
+    }
+
+    private fun buildBoot4AotJar(dest: Path): Path {
+        val cf = ClassFile.of()
+        val appBytes = buildSimpleClass(cf, "com/acme/orders/SampleApp", withMain = true)
+        val aotBytes = buildSimpleClass(cf, "com/acme/orders/SampleApp__ApplicationContextInitializer", withMain = false)
+        val launcherBytes = buildSimpleClass(cf, "org/springframework/boot/loader/launch/JarLauncher", withMain = false)
+        val manifest =
+            listOf(
+                "Manifest-Version: 1.0",
+                "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
+                "Spring-Boot-Version: 4.2.0",
+                "Start-Class: com.acme.orders.SampleApp",
+            ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
+
+        JarOutputStream(Files.newOutputStream(dest)).use { jos ->
+            listOf(
+                "META-INF/MANIFEST.MF" to manifest,
+                "org/springframework/boot/loader/launch/JarLauncher.class" to launcherBytes,
+                "BOOT-INF/classes/com/acme/orders/SampleApp.class" to appBytes,
+                "BOOT-INF/classes/com/acme/orders/SampleApp__ApplicationContextInitializer.class" to aotBytes,
+            ).forEach { (path, bytes) ->
+                jos.putNextEntry(JarEntry(path))
+                jos.write(bytes)
+                jos.closeEntry()
+            }
+        }
+        return dest
+    }
+
+    private fun writePreNativeClasses(dir: Path) {
+        val cf = ClassFile.of()
+        val pairs =
+            listOf(
+                "com/acme/orders/SampleApp.class" to buildSimpleClass(cf, "com/acme/orders/SampleApp", withMain = true),
+                "com/acme/orders/SampleApp__ApplicationContextInitializer.class" to
+                    buildSimpleClass(cf, "com/acme/orders/SampleApp__ApplicationContextInitializer", withMain = false),
+            )
+        for ((rel, bytes) in pairs) {
+            val out = dir.resolve(rel)
+            Files.createDirectories(out.parent)
+            Files.write(out, bytes)
+        }
+    }
+
+    private fun buildSimpleClass(
+        cf: ClassFile,
+        internalName: String,
+        withMain: Boolean,
+    ): ByteArray =
+        cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
+            cb.withVersion(CLASSFILE_MAJOR_25, 0)
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withSuperclass(ConstantDescs.CD_Object)
+            cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                code.aload(0)
+                code.invokespecial(ConstantDescs.CD_Object, "<init>", ConstantDescs.MTD_void)
+                code.return_()
+            }
+            if (withMain) {
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.return_()
+                }
+            }
+        }
+
+    private companion object {
+        const val CLASSFILE_MAJOR_25 = 69
+    }
+}

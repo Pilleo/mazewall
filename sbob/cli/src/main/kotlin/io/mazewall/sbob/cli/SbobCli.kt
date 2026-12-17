@@ -1,0 +1,70 @@
+package io.mazewall.sbob.cli
+
+import io.mazewall.sbob.cli.internal.CliArgsParser
+import io.mazewall.sbob.cli.internal.CliCommandExecutor
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
+import java.io.PrintWriter
+import kotlin.system.exitProcess
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Standalone fail-closed CLI entry point for offline SBoB generation, JAR sealing,
+ * Sigstore bundle attachment, integrity verification, and GraalVM precision benchmarking.
+ */
+public object SbobCli {
+    /** Standard CLI main entry point delegating to [execute] and exiting with its status code. */
+    @JvmStatic
+    public fun main(args: Array<String>) {
+        val out = PrintWriter(System.out, true)
+        val err = PrintWriter(System.err, true)
+        val code = execute(args.toList(), out, err)
+        out.flush()
+        err.flush()
+        if (code != 0) {
+            exitProcess(code)
+        }
+    }
+
+    /** Executes one CLI invocation cleanly in-process and returns process exit status (`0` or `10`..`25`). */
+    public fun execute(
+        args: List<String>,
+        out: PrintWriter,
+        err: PrintWriter,
+    ): Int {
+        return try {
+            val parsed = CliArgsParser.parse(args)
+            if (parsed.hasFlag("help")) {
+                printUsage(out)
+                0
+            } else {
+                CliCommandExecutor.run(parsed, out)
+            }
+        } catch (ex: SbobFailureException) {
+            err.println("[${ex.exitCode.name} (${ex.exitCode.code})] ${ex.message.orEmpty()}")
+            for (step in ex.witnessChain) {
+                err.println("  at $step")
+            }
+            ex.exitCode.code
+        } catch (ex: IllegalArgumentException) {
+            err.println("ERROR: ${ex.message.orEmpty()}")
+            ExitCode.ERR_INVALID_CONFIGURATION.code
+        }
+    }
+
+    private fun printUsage(out: PrintWriter) {
+        out.println(
+            """
+            Usage: sbob <command> [options]
+            Commands:
+              generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> --output-dir <dir>
+              seal-jar           --input-jar <path> --output-jar <path> [--container-jar-path <path>] [--assert-vendor]
+              attach-signature   --input-jar <path> --sigstore-bundle <file> --output-jar <path>
+              verify-digest      --jar <path> | --extracted-root <dir> [--require-readonly-mount]
+              benchmark-graalvm  --jar <path> | --classes-dir <dir> --start-class <cls> [--output-json <file>]
+              print-jlink        --jar <path> | --sbob-jvm <file> [--jlink-output <dir>]
+            """.trimIndent(),
+        )
+    }
+}

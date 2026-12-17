@@ -35,6 +35,9 @@ object JacocoCoveragePolicy {
             ":integrations:spring:mazewall-spring-boot" to "0.80",
             ":sbob:schema" to "0.80",
             ":sbob:core" to "0.75",
+            ":sbob:graalvm-feature" to "0.75",
+            ":sbob:cli" to "0.75",
+            ":sbob:gradle-plugin" to "0.75",
         )
 
     // Only modules whose combined floor strictly exceeds UNIT_COVERAGE_FLOORS run

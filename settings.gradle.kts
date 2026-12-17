@@ -114,6 +114,9 @@ include(":demos:agent-sandbox-demo")
 include(":sbob:annotations")
 include(":sbob:schema")
 include(":sbob:core")
+include(":sbob:graalvm-feature")
+include(":sbob:cli")
+include(":sbob:gradle-plugin")
 
 // Incubating framework adapters are verified explicitly without changing core dependencies.
 if (providers.gradleProperty("includeSpringIntegration").orNull == "true") {
