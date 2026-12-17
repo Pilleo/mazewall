@@ -3,8 +3,9 @@
 ## Developer preview
 
 The planned `0.1.0-alpha.1` release covers two workflows on **Linux x86-64
-with HotSpot JDK 25**, using the classpath and
-`--enable-native-access=ALL-UNNAMED`.
+with HotSpot JDK 25**, using the classpath with
+`--enable-native-access=ALL-UNNAMED` (or `--enable-native-access=io.mazewall.platform`
+on `--module-path`).
 
 | Workflow | Proposed artifact | Preview surface |
 |---|---|---|
@@ -14,7 +15,7 @@ with HotSpot JDK 25**, using the classpath and
 
 Local external Java and Kotlin consumers passed on Ubuntu 26.04.1 x86-64
 (kernel `7.3.6-x64v3-xanmod1`, OpenJDK `25.0.5.1+2-1-26.04.1-Ubuntu`,
-Kotlin compiler `2.4.20`). The test covered process lockdown and synchronous
+Kotlin consumer compatibility verified across `2.4.20`–`2.4.21`). The test covered process lockdown and synchronous
 profiling from staged Maven artifacts. GitHub Packages distribution for the
 preview and further runtime combinations still require qualification.
 
@@ -26,8 +27,8 @@ Feature floors indicate the minimum kernel ABI needed for a mechanism to initial
 | --- | --- | --- | --- | --- |
 | **Process Lockdown** (`io.mazewall:enforcer` `ProcessLockdown`) | Preview | Linux `x86_64` (`amd64`), Seccomp-BPF + `SECCOMP_FILTER_FLAG_TSYNC` (Linux 3.17+), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API | Hosted CI `ubuntu-26.04` `x86_64` (packaged `consumerCheck` / quickstarts and privileged kernel suites on JDK 25) and local Ubuntu 26.04.1 `x86_64` (kernels `7.2.11`/`7.3.6`, HotSpot JDK 25, Kotlin `2.4.21`); verified across all 4 `ProcessLockdown.Preset`s (`ProcessLockdownKernelTest` + `-Dio.mazewall.selfVerify=true`) | Non-Linux OSes; physical/emulated AArch64 runtime qualification (`issue-768`); `RuntimeProfile.NATIVE_IMAGE` on arbitrary HotSpot JIT workloads |
 | **Managed Workers** (`:enforcer` `ManagedRuntime`, `ContainedExecutors`) | Preview / Experimental | Linux `x86_64`, Seccomp-BPF (`NO_NEW_PRIVS`) + Landlock ABI v1+ (thread-local `flags = 0L`; ABI v8+ for Portal `TSYNC`), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API. Always install Tier 1 baseline *before* local worker filesystem domains (including manually restricted parked siblings) | Hosted CI `Core Quality and Kernel Validation` (`BASELINE`) & `Confined Helper Kernel` (`CONFINED`, rootful Docker `CAP_CHECKPOINT_RESTORE`) on JDK 25 (including packaged `consumerCheck` / quickstarts on JDK 25); prepared-resource ownership & rollback verified in `PreparedCloseOwnershipTest` + `PreparedOperationNativeTest` | Pre-existing sibling JVM threads under ABI v1–v7 (only Landlock-restricted threads are confined); `NATIVE_IMAGE` profile on dynamic HotSpot `MethodHandle`/CodeHeap workloads |
-| **Subprocess Launcher** (`:enforcer` `MazewallProcess`, `@MazewallExperimental`) | Experimental | Linux `x86_64`, Seccomp-BPF + Landlock ABI v1+ (`v4+` required for `AllowTcpConnect`, `v6+` for IPC scoping), `glibc >= 2.34` (`STRICT` requires `posix_spawn_file_actions_addclosefrom_np` + outer `close_range`), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API | Hosted CI `Baseline Privileged Kernel` (`BASELINE`) & `Confined Helper Kernel` (`CONFINED`, rootful Docker `CAP_CHECKPOINT_RESTORE`) on JDK 25 + `MazewallProcessFreshJvmTest` (host tests + kernel matrix `T-01`..`T-10`) | Mutually exclusive with Tier 1 `NO_EXEC_HOTSPOT` on host JVM; `#!` shebangs; L7 hostname/IP/SSRF rules; `prlimit64` quotas; AArch64 (`issue-768`); `:profiler` `SUBPROCESS_USER_NOTIF` |
-| **`USER_NOTIF` Profiler** (`:profiler` `MazewallProfiler`) | Preview | Linux `x86_64`, `SECCOMP_FILTER_FLAG_NEW_LISTENER` (Linux 5.0+), `/proc/self/mem` read (`Yama ptrace_scope <= 1` or `DaemonPtracer`), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API | Hosted CI `Core Quality and Kernel Validation` & packaged `consumerCheck` / quickstarts on JDK 25 + local Ubuntu 26.04.1 `x86_64`, HotSpot JDK 25, Kotlin `2.4.21` (`ProfilerIntegrationTest`, `ProcessWideProfilerIntegrationTest`, `BootstrapDirectoryQualificationNativeTest`) | Appended `-Xbootclasspath/a:` directories outside JVM loader bypass roots when `captureStackTraces = true` (rejected fail-closed); non-Linux hosts |
+| **Subprocess Launcher** (`:enforcer` `MazewallProcess`, `@MazewallExperimental`) | Experimental | Linux `x86_64`, Seccomp-BPF + Landlock ABI v1+ (`v4+` required for `AllowTcpConnect`, `v6+` for IPC scoping), `glibc >= 2.34` (`STRICT` requires `posix_spawn_file_actions_addclosefrom_np` + outer `close_range`), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API | Hosted CI `Baseline Privileged Kernel` (`BASELINE`) & `Confined Helper Kernel` (`CONFINED`, rootful Docker `CAP_CHECKPOINT_RESTORE`) on JDK 25 + `MazewallProcessFreshJvmTest` (host tests + kernel matrix `T-01`..`T-11`) | Mutually exclusive with Tier 1 `NO_EXEC_HOTSPOT` on host JVM; `#!` shebangs; L7 hostname/IP/SSRF rules; `prlimit64` quotas; AArch64 (`issue-768`) |
+| **`USER_NOTIF` Profiler** (`:profiler` `MazewallProfiler`) | Preview | Linux `x86_64`, `SECCOMP_FILTER_FLAG_NEW_LISTENER` (Linux 5.0+), `/proc/self/mem` read (`Yama ptrace_scope <= 1` or `DaemonPtracer`), `--release 25` / `-Xjdk-release=25` bytecode & stdlib API | Hosted CI `Core Quality and Kernel Validation` & packaged `consumerCheck` / quickstarts on JDK 25 + local Ubuntu 26.04.1 `x86_64`, HotSpot JDK 25, Kotlin `2.4.21` (`ProfilerIntegrationTest`, `ProcessWideProfilerIntegrationTest`, `SubprocessUserNotifIntegrationTest`, `BootstrapDirectoryQualificationNativeTest`) — supports in-JVM `USER_NOTIF`, `SUBPROCESS_USER_NOTIF`, and SBOB v0.4.0 YAML export (`toRuntimeProfileYaml`) | Appended `-Xbootclasspath/a:` directories outside JVM loader bypass roots when `captureStackTraces = true` (rejected fail-closed); non-Linux hosts |
 | **Process Portals** (`:portals:runtime`, `:portals:worker`, `:portals:codegen`) | Experimental | Linux `x86_64`, Landlock ABI v8+ (`LANDLOCK_RESTRICT_SELF_TSYNC`) + Seccomp `TSYNC` before worker readiness | Hosted CI `:portals:runtime:integrationTest` on Linux 7.x (`ubuntu-26.04` / local Linux 7.2–7.3) | Kernels below Linux 7.0 / Landlock ABI v8; M2/Track 3 HTTP & production RPC features |
 | **Agentless HotSpot / Tier-E eBPF** (`:profiler` `observeHotSpot`) | Experimental (Deferred to Track 4) | Linux `amd64`, privileged `CAP_BPF` + `CAP_SYS_ADMIN` in initial user namespace, BTF + CO-RE | Pinned `otel_hotspot25_observed_v1` (`Linux amd64`, Temurin `25.0.4.1+1-LTS` tiered G1); host Go unit suite (`v0.2.0` SDK) | Rootless containers / nested Podman; `VirtualThread`; ARM64; GraalVM Native Image; general C2 JIT GC method reclamation (`profiler/HOTSPOT_AGENTLESS.md`) |
 
@@ -48,3 +49,10 @@ Feature floors indicate the minimum kernel ABI needed for a mechanism to initial
   coverage before deployment.
 - **Internal.** Platform, native bindings, and internal packages carry no
   compatibility promise. Use the documented Enforcer and Profiler entry points.
+
+## Module Dependency Closure (`jdeps` Audit)
+
+Verified with `jdeps --multi-release 25` against the compiled JPMS JARs:
+
+- **`io.mazewall.platform`**: requires only `java.base`, `java.management`, and `kotlin.stdlib` (zero third-party runtime dependencies).
+- **`io.mazewall.enforcer`**: requires `io.mazewall.platform` (`transitive`), `io.mazewall.sbob.schema` (`transitive`, bringing `snakeyaml-engine`), `java.base`, `java.logging`, `java.management`, `kotlin.stdlib`, and `kotlinx.serialization.core`/`json` (`transitive`), plus optional `requires static` edges on `kotlinx.coroutines.core` and `org.jetbrains.annotations`. No `:profiler`, reflection (`kotlin-reflect`), Jackson, or Netty runtime dependencies enter the enforcer closure.

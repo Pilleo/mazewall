@@ -82,7 +82,15 @@ int exitCode = process.runAndWait(Duration.ofSeconds(5));
 
 In Kotlin, opt in explicitly with `@OptIn(MazewallExperimental::class)`:
 
+<!-- consumer: readme-subprocess -->
 ```kotlin
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.MazewallProcess
+import io.mazewall.enforcer.api.ProcAccess
+import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import java.nio.file.Path
+import java.time.Duration
+
 @OptIn(MazewallExperimental::class)
 fun runTool(workspace: Path): Int {
     val process = MazewallProcess.builder(Path.of("/bin/cat"), "$workspace/input.txt")
@@ -127,6 +135,7 @@ fun profileInTests(workload: () -> Unit) {
     MazewallProfiler.open(options).use { profiler ->
         val result = profiler.profile(workload)
         println("Complete: ${result.coverage.complete}. Warnings: ${result.coverage.warnings}")
+        println(result.toRuntimeProfileYaml("workload"))
         println(result.toProfileDocumentJson())
     }
 }
@@ -307,6 +316,7 @@ fun discoverCandidate(workload: () -> Unit) {
             .base(Policy.PURE_COMPUTE_UNSAFE)
             .forRuntime(RuntimeProfile.HOTSPOT_JIT)
             .build()
+        println(result.toRuntimeProfileYaml("workload")) // SBOB v0.4.0 RuntimeProfile YAML
         println(result.toProfileDocumentJson()) // behavior AND measured coverage
         println(result.toDsl(basePolicyName = "profileBase", base = base))
         // Incomplete coverage throws; it is not authorization to enforce.
@@ -423,8 +433,10 @@ without excluding `check`; any failed verification blocks the commit. See
 
 | Module | Purpose | Status |
 |---|---|---|
-| `:enforcer` | Process lockdown, worker containment, Landlock, and `USER_NOTIF` supervision | Process lockdown is in preview. Worker features are experimental. |
-| `:profiler` | Developer tool — profiles a workload and generates a minimal policy | Synchronous profiling is in preview. Generated policies require validation. |
+| `:platform` | Linux UAPI FFM layouts, native downcalls, owned `FileDescriptor` lifecycle, and socket/daemon transport | Internal ABI boundary (`io.mazewall.platform`) |
+| `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
+| `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
+| `:portals:runtime`, `:portals:worker`, `:portals:codegen` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, and Gradle/KotlinPoet stubs | Experimental OS-process isolation (Linux 7.0+ / Landlock ABI v8) |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |
 | `demos/spring-boot-sandbox` | Finished-JAR singleton, JDBC and owned execution | Standalone published consumer |

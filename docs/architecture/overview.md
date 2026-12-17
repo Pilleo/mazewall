@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.portal"]
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 # Mazewall Architecture Overview
@@ -29,6 +29,7 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 - **Profiler (`io.mazewall.profiler.api`)**: `Profiler.profile` records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement).
 - **Portals (`io.mazewall.portal`)**: `PortalRuntime` and generated stubs isolate untrusted first-party JVM components in child processes with strict payload/FD budgets.
 - **FFM & JPMS Boundary**: Raw `java.lang.foreign`, `io.mazewall.ffi.*`, and `io.mazewall.platform.engine` stay encapsulated inside `:platform` and guarded `:enforcer` adapters (`io.mazewall.ffi.enforcer.*`) via qualified `module-info.java` exports; `ArchitectureTest` rejects FFM imports from public API or application packages, and modular applications grant native FFM access explicitly with `--enable-native-access=io.mazewall.platform`.
+- **Verified `jdeps` Runtime Closures**: `io.mazewall.platform` depends solely on `java.base`, `java.management`, and `kotlin.stdlib`; `io.mazewall.enforcer` depends on `io.mazewall.platform`, `io.mazewall.sbob.schema` (`snakeyaml-engine`), `java.base`, `java.logging`, `java.management`, `kotlin.stdlib`, and `kotlinx.serialization.{core,json}` (plus optional `requires static` on `kotlinx.coroutines.core` and `org.jetbrains.annotations`), keeping profiler/reflection/HTTP stacks out of enforcement artifacts.
 
 ## OS Process & Trust-Boundary Topology
 
