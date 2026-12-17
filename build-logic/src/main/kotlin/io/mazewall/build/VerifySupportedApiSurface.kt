@@ -80,6 +80,77 @@ object SupportedApiSurfacePolicy {
                     "io/mazewall/ffi/",
                     "io/mazewall/seccomp/",
                 ),
+            "sbob/schema/api/schema.api" to
+                listOf(
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/core/api/core.api" to
+                listOf(
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/graalvm-feature/api/graalvm-feature.api" to
+                listOf(
+                    "io/mazewall/sbob/graalvm/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/cli/api/cli.api" to
+                listOf(
+                    "io/mazewall/sbob/cli/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/gradle-plugin/api/gradle-plugin.api" to
+                listOf(
+                    "io/mazewall/sbob/gradle/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/runtime/api/runtime.api" to
+                listOf(
+                    "io/mazewall/sbob/runtime/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/agent/api/agent.api" to
+                listOf(
+                    "io/mazewall/sbob/agent/internal/",
+                    "io/mazewall/sbob/runtime/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
+            "sbob/spring-boot/api/spring-boot.api" to
+                listOf(
+                    "io/mazewall/sbob/spring/internal/",
+                    "io/mazewall/sbob/agent/internal/",
+                    "io/mazewall/sbob/runtime/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
         ) + PORTAL_ARTIFACTS.associate { "portals/$it/api/$it.api" to PORTAL_IMPLEMENTATION_PACKAGES }
 
     private val PLATFORM_TYPE_PATTERN = Regex("""io/mazewall/platform/[\w/$]+""")

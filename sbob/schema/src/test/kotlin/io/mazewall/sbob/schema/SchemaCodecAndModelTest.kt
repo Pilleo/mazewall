@@ -1,0 +1,222 @@
+package io.mazewall.sbob.schema
+
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.LocalDate
+
+class SchemaCodecAndModelTest {
+    @Test
+    fun `exit codes cover disjoint 10 to 25 range and jvm effects contain all 12 domains`() {
+        assertEquals(16, ExitCode.entries.size)
+        assertEquals(
+            16,
+            ExitCode.entries
+            .map { it.code }
+            .toSet()
+            .size,
+        )
+        assertEquals(10, ExitCode.entries.minOf { it.code })
+        assertEquals(25, ExitCode.entries.maxOf { it.code })
+        assertEquals(12, JvmEffect.entries.size)
+        assertTrue(JvmEffect.JVM_EFFECT_IO_URING in JvmEffect.entries)
+    }
+
+    @Test
+    fun `sha256 validates 64 lowercase hex and matches known empty digest`() {
+        val emptyHash = Sha256.hex(ByteArray(0))
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", emptyHash)
+        assertTrue(Sha256.isValidHex(emptyHash))
+        assertFalse(Sha256.isValidHex(emptyHash.dropLast(2)))
+        assertFalse(Sha256.isValidHex(emptyHash.uppercase()))
+    }
+
+    @Test
+    fun `runtime profile yaml round trips cleanly and preserves Clause 1_9 extra fields`() {
+        val execs = SbobPatternRenderer.renderExecs(PackagingLayout.FAT_JAR, "app.jar", "/app/app.jar")
+        val subtract = SbobPatternRenderer.defaultSubtract(PackagingLayout.FAT_JAR, ioUringAbsent = true)
+        val doc =
+            RuntimeProfileDocument(
+                metadata =
+                    RuntimeProfileDocument.Metadata(
+                        name = "order-service",
+                        labels =
+                            mapOf(
+                                RuntimeProfileDocument.LABEL_SUBJECT_TYPE to "container",
+                                RuntimeProfileDocument.LABEL_FRAGMENT_CLASS to "base",
+                            ),
+                        annotations =
+                            mapOf(
+                                RuntimeProfileDocument.ANNOTATION_SPEC_VERSION to "0.4.0",
+                                RuntimeProfileDocument.ANNOTATION_STATUS to "completed",
+                                RuntimeProfileDocument.ANNOTATION_COMPLETION to "partial",
+                            ),
+                    ),
+                spec =
+                    RuntimeProfileDocument.Spec(
+                        architectures = listOf("amd64"),
+                        capabilities = emptyList(),
+                        execs = execs,
+                        endpoints =
+                            listOf(
+                                RuntimeProfileDocument.Endpoint(
+                                    endpoint = SbobPatternRenderer.formatHttpEndpoint(0, "/api/v1/orders/{id}"),
+                                    methods = listOf("GET"),
+                                    direction = "inbound",
+                                ),
+                            ),
+                        subtract = subtract,
+                        extra = mapOf("xVendorExtension" to JsonPrimitive("preserved")),
+                    ),
+            )
+
+        val yaml = RuntimeProfileCodec.toYaml(doc)
+        val parsed = RuntimeProfileCodec.fromYaml(yaml)
+        assertEquals(doc, parsed)
+        assertEquals(
+            ":0/api/v1/orders/⋯",
+            parsed.spec.endpoints
+            .single()
+            .endpoint,
+        )
+        assertEquals(JsonPrimitive("preserved"), parsed.spec.extra["xVendorExtension"])
+        val parsedSub = checkNotNull(parsed.spec.subtract)
+        assertTrue("io_uring_setup" in parsedSub.syscalls)
+        assertTrue(parsedSub.execs.any { it.path == "/*/sh" })
+    }
+
+    @Test
+    fun `pattern renderer rejects double ellipsis in paths and keeps standalone double ellipsis in args`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobPatternRenderer.requireValidPathPattern("/app/⋯⋯")
+        }
+        val fallbackExecs = SbobPatternRenderer.renderExecs(PackagingLayout.FAT_JAR, "orders.jar", null)
+        assertEquals(2, fallbackExecs.size)
+        assertEquals(listOf("⋯⋯", "-jar", "/⋯⋯/orders.jar", "⋯⋯"), fallbackExecs[0].args)
+        assertEquals(listOf("⋯⋯", "-jar", "orders.jar", "⋯⋯"), fallbackExecs[1].args)
+    }
+
+    @Test
+    fun `sbob jvm profile omits referenceDateUtc when no waivers apply and preserves hash across dates`() {
+        val sampleHash = Sha256.hexUtf8("sample")
+        val base = sampleJvmProfile(sampleHash, waivers = emptyList(), referenceDateUtc = null)
+        val yaml = base.toYaml()
+        assertFalse(yaml.contains("referenceDateUtc"))
+        val roundTripped = SbobJvmProfile.fromYaml(yaml)
+        assertNull(roundTripped.audit.referenceDateUtc)
+        assertEquals(WriteProfile.W1, roundTripped.processEffects.writeProfile)
+
+        val waived =
+            sampleJvmProfile(
+                sampleHash,
+                waivers = listOf(SbobJvmProfile.AppliedWaiver("WAIVER-1", sampleHash, "2027-01-01")),
+                referenceDateUtc = "2026-12-17",
+            )
+        val waivedYaml = waived.toYaml()
+        assertTrue(waivedYaml.contains("referenceDateUtc: \"2026-12-17\""))
+        assertEquals(waived, SbobJvmProfile.fromYaml(waivedYaml))
+    }
+
+    @Test
+    fun `seal manifest enforces 7-file closed set and bundle merkle root is deterministic`() {
+        val h1 = Sha256.hexUtf8("f1")
+        val h2 = Sha256.hexUtf8("f2")
+        val manifest =
+            SbobSealManifest(
+                subject = SbobSealManifest.Subject("app.jar", h1),
+                artifacts =
+                    listOf(
+                        SbobSealManifest.ArtifactEntry(SbobSealManifest.PATH_BASE_YAML, "sbob-runtime-profile-base", 100L, h1),
+                        SbobSealManifest.ArtifactEntry(SbobSealManifest.PATH_JVM_YAML, "sbob-jvm-companion", 200L, h2),
+                    ),
+            )
+        assertEquals(manifest, SbobSealManifest.fromYaml(manifest.toYaml()))
+        assertEquals(7, SbobSealManifest.CLOSED_ENTRY_SET.size)
+        assertTrue(SbobSealManifest.PATH_SEAL_YAML in SbobSealManifest.CLOSED_ENTRY_SET)
+        assertTrue(SbobSealManifest.PATH_SEAL_SIGNATURE in SbobSealManifest.CLOSED_ENTRY_SET)
+
+        val frags =
+            listOf(
+                SbobBundleManifest.FragmentDigest("b.yaml", "vendor", h2),
+                SbobBundleManifest.FragmentDigest("a.yaml", "base", h1),
+            )
+        val root1 = SbobBundleManifest.computeMerkleRoot(frags)
+        val root2 = SbobBundleManifest.computeMerkleRoot(frags.reversed())
+        assertEquals(root1, root2)
+        assertNotEquals(h1, root1)
+    }
+
+    @Test
+    fun `waivers check expiry and yaml parser fails closed on duplicate keys or aliases`() {
+        val waiverYaml =
+            """
+            schemaVersion: "1.5.4"
+            waivers:
+              - id: W-1
+                caller: com/acme/Loader#load()V
+                escapeKind: DYNAMIC_CLASS_FOR_NAME
+                allowedTargets: [com/acme/PluginA]
+                declaredEffects: [JVM_EFFECT_NET_CONNECT_TCP]
+                justification: closed plugin enum
+                expiresOnUtc: "2026-12-31"
+            """.trimIndent()
+        val parsed = SbobWaivers.fromYaml(waiverYaml)
+        val entry = parsed.waivers.single()
+        assertFalse(entry.isExpiredOn(LocalDate.of(2026, 12, 31)))
+        assertTrue(entry.isExpiredOn(LocalDate.of(2027, 1, 1)))
+        assertEquals(parsed, SbobWaivers.fromYaml(parsed.toYaml()))
+
+        assertThrows(SbobFailureException::class.java) {
+            RuntimeProfileCodec.fromYaml("apiVersion: a\napiVersion: b\n")
+        }
+        assertThrows(SbobFailureException::class.java) {
+            RuntimeProfileCodec.fromYaml("a: &x [1]\nb: [*x, *x]\n")
+        }
+    }
+
+    private fun sampleJvmProfile(
+        hash: String,
+        waivers: List<SbobJvmProfile.AppliedWaiver>,
+        referenceDateUtc: String?,
+    ): SbobJvmProfile =
+        SbobJvmProfile(
+            subject =
+                SbobJvmProfile.Subject(
+                    jarName = "orders.jar",
+                    containerJarPath = "/app/app.jar",
+                    unsealedArchiveSha256 = hash,
+                    canonicalContentSha256 = hash,
+                    springBootVersion = "4.2.0",
+                    startClass = "com/acme/App",
+                    aotInitializer = "com/acme/App__ApplicationContextInitializer",
+                    analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
+                ),
+            classUniverse =
+                SbobJvmProfile.ClassUniverse(
+                    loaderDigestSha256 = hash,
+                    allowlistSha256 = hash,
+                    proxyAllowlistSha256 = hash,
+                ),
+            jdkModules =
+                SbobJvmProfile.JdkModules(
+                    appJdkModules = listOf("java.base"),
+                    jlinkModules = listOf("java.base", "java.instrument"),
+                ),
+            processEffects =
+                SbobJvmProfile.ProcessEffects(
+                    required = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                    absentAndDenied = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                    steadyStatePostStartupDrop = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                ),
+            audit =
+                SbobJvmProfile.Audit(
+                    appliedWaivers = waivers,
+                    referenceDateUtc = referenceDateUtc,
+                ),
+        )
+}

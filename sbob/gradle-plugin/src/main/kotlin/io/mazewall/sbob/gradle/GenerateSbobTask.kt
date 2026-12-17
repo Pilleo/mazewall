@@ -1,0 +1,74 @@
+package io.mazewall.sbob.gradle
+
+import io.mazewall.sbob.core.FatJarUniverse
+import io.mazewall.sbob.core.SbobGenerator
+import io.mazewall.sbob.graalvm.SbobArtifactWriter
+import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
+import io.mazewall.sbob.schema.PackagingLayout
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/** Cacheable Gradle task analyzing [inputJar] and writing all 6 `META-INF/sbob/` artifacts into [outputDir]. */
+@CacheableTask
+public abstract class GenerateSbobTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val inputJar: RegularFileProperty
+
+    @get:Input
+    public abstract val packagingLayout: Property<PackagingLayout>
+
+    @get:Optional
+    @get:Input
+    public abstract val containerJarPath: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val profileName: Property<String>
+
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val waiversFile: RegularFileProperty
+
+    @get:Input
+    public abstract val assertVendor: Property<Boolean>
+
+    @get:Optional
+    @get:Input
+    public abstract val referenceDateUtc: Property<String>
+
+    @get:OutputDirectory
+    public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR)
+        val universe = FatJarUniverse.open(inputJar.get().asFile.toPath(), layout)
+        val options =
+            TaskOptionsMapper.buildOptions(
+                layout = layout,
+                containerJarPath = containerJarPath.orNull,
+                nativeBinaryPath = null,
+                profileName = profileName.orNull,
+                waiversFile = waiversFile.orNull?.asFile,
+                assertVendor = assertVendor.getOrElse(false),
+                embedSpringAotProperty = true,
+                referenceDateRaw = referenceDateUtc.orNull,
+            )
+        val result = SbobGenerator.analyze(universe, options)
+        SbobArtifactWriter.emitArtifacts(result, outputDir.get().asFile.toPath())
+    }
+}

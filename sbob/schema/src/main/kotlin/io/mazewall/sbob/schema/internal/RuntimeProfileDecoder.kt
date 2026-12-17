@@ -1,0 +1,243 @@
+package io.mazewall.sbob.schema.internal
+
+import io.mazewall.sbob.schema.RuntimeProfileDocument
+import io.mazewall.sbob.schema.RuntimeProfileDocument.ContainerSpec
+import io.mazewall.sbob.schema.RuntimeProfileDocument.Endpoint
+import io.mazewall.sbob.schema.RuntimeProfileDocument.ExecCall
+import io.mazewall.sbob.schema.RuntimeProfileDocument.Metadata
+import io.mazewall.sbob.schema.RuntimeProfileDocument.NetworkNeighbor
+import io.mazewall.sbob.schema.RuntimeProfileDocument.OpenCall
+import io.mazewall.sbob.schema.RuntimeProfileDocument.Port
+import io.mazewall.sbob.schema.RuntimeProfileDocument.Spec
+import io.mazewall.sbob.schema.RuntimeProfileDocument.Subtract
+import kotlinx.serialization.json.JsonElement
+
+internal object RuntimeProfileDecoder {
+    private val docKeys = setOf("apiVersion", "kind", "subject", "metadata", "spec", "status")
+    private val metadataKeys = setOf("name", "namespace", "labels", "annotations")
+    private val execKeys = setOf("path", "args", "envs", "argsRequired", "argsRegex")
+    private val openKeys = setOf("path", "flags", "processes")
+    private val endpointKeys = setOf("endpoint", "methods", "internal", "direction", "headers", "extensions")
+    private val portKeys = setOf("name", "protocol", "port")
+    private val neighborKeys =
+        setOf(
+            "identifier",
+            "type",
+            "dns",
+            "dnsNames",
+            "ports",
+            "podSelector",
+            "namespaceSelector",
+            "ipAddress",
+            "ipAddresses",
+            "serviceRefNamespace",
+            "serviceRefName",
+            "serviceSelector",
+            "entity",
+            "extensions",
+        )
+    private val subtractKeys =
+        setOf("capabilities", "execs", "opens", "syscalls", "endpoints", "ingress", "egress")
+    private val specKeys =
+        setOf(
+            "architectures",
+            "capabilities",
+            "execs",
+            "opens",
+            "syscalls",
+            "endpoints",
+            "ingress",
+            "egress",
+            "seccompProfile",
+            "imageID",
+            "imageTag",
+            "rulePolicies",
+            "identifiedCallStacks",
+            "subtract",
+            "matchLabels",
+            "matchExpressions",
+            "containers",
+            "initContainers",
+            "ephemeralContainers",
+        )
+    private val containerKeys =
+        setOf(
+            "name",
+            "capabilities",
+            "execs",
+            "opens",
+            "syscalls",
+            "endpoints",
+            "ingress",
+            "egress",
+            "seccompProfile",
+            "imageID",
+            "imageTag",
+            "rulePolicies",
+            "identifiedCallStacks",
+            "subtract",
+        )
+
+    fun decode(yaml: String): RuntimeProfileDocument {
+        val root = YamlSupport.loadRootMap(yaml, "sbob.base.yaml")
+        val metadataMap = root.optionalMap("metadata")
+            ?: throw invalidConfig("Missing required 'metadata' in RuntimeProfile")
+        val specMap = root.optionalMap("spec")
+            ?: throw invalidConfig("Missing required 'spec' in RuntimeProfile")
+        val statusMap = root.optionalMap("status")?.mapValues { (_, v) -> YamlSupport.toJsonElement(v) }
+        return RuntimeProfileDocument(
+            apiVersion = root.requireString("apiVersion", "RuntimeProfile"),
+            kind = root.requireString("kind", "RuntimeProfile"),
+            subject = root.optionalString("subject") ?: RuntimeProfileDocument.SUBJECT_CONTAINER,
+            metadata = decodeMetadata(metadataMap),
+            spec = decodeSpec(specMap),
+            status = statusMap,
+            extra = YamlSupport.extractExtra(root, docKeys),
+        )
+    }
+
+    private fun decodeMetadata(map: Map<String, Any?>): Metadata =
+        Metadata(
+            name = map.requireString("name", "metadata"),
+            namespace = map.optionalString("namespace"),
+            labels = map.optionalStringMap("labels"),
+            annotations = map.optionalStringMap("annotations"),
+            extra = YamlSupport.extractExtra(map, metadataKeys),
+        )
+
+    private fun decodeSpec(map: Map<String, Any?>): Spec =
+        Spec(
+            architectures = map.optionalStringList("architectures"),
+            capabilities = map.optionalStringList("capabilities"),
+            execs = map.optionalMapList("execs").map(::decodeExec),
+            opens = map.optionalMapList("opens").map(::decodeOpen),
+            syscalls = map.optionalStringList("syscalls"),
+            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
+            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
+            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+            seccompProfile = map["seccompProfile"]?.let(YamlSupport::toJsonElement),
+            imageID = map.optionalString("imageID"),
+            imageTag = map.optionalString("imageTag"),
+            rulePolicies = decodeJsonMap(map.optionalMap("rulePolicies")),
+            identifiedCallStacks = map["identifiedCallStacks"]?.let(YamlSupport::toJsonElement),
+            subtract = map.optionalMap("subtract")?.let(::decodeSubtract),
+            matchLabels = map.optionalMap("matchLabels")?.mapValues { it.value?.toString().orEmpty() },
+            matchExpressions = decodeJsonList(map["matchExpressions"]),
+            containers = decodeContainerList(map, "containers"),
+            initContainers = decodeContainerList(map, "initContainers"),
+            ephemeralContainers = decodeContainerList(map, "ephemeralContainers"),
+            extra = YamlSupport.extractExtra(map, specKeys),
+        )
+
+    private fun decodeContainerList(
+        map: Map<String, Any?>,
+        key: String,
+    ): List<ContainerSpec>? =
+        if (!map.containsKey(key)) {
+            null
+        } else {
+            map.optionalMapList(key).map(::decodeContainer)
+        }
+
+    private fun decodeContainer(map: Map<String, Any?>): ContainerSpec =
+        ContainerSpec(
+            name = map.requireString("name", "container"),
+            capabilities = map.optionalStringList("capabilities"),
+            execs = map.optionalMapList("execs").map(::decodeExec),
+            opens = map.optionalMapList("opens").map(::decodeOpen),
+            syscalls = map.optionalStringList("syscalls"),
+            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
+            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
+            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+            seccompProfile = map["seccompProfile"]?.let(YamlSupport::toJsonElement),
+            imageID = map.optionalString("imageID"),
+            imageTag = map.optionalString("imageTag"),
+            rulePolicies = decodeJsonMap(map.optionalMap("rulePolicies")),
+            identifiedCallStacks = map["identifiedCallStacks"]?.let(YamlSupport::toJsonElement),
+            subtract = map.optionalMap("subtract")?.let(::decodeSubtract),
+            extra = YamlSupport.extractExtra(map, containerKeys),
+        )
+
+    private fun decodeExec(map: Map<String, Any?>): ExecCall =
+        ExecCall(
+            path = map.requireString("path", "exec"),
+            args = if (map.containsKey("args")) map.optionalStringList("args") else null,
+            envs = map.optionalStringList("envs"),
+            argsRequired = map.optionalBoolean("argsRequired"),
+            argsRegex = map.optionalString("argsRegex"),
+            extra = YamlSupport.extractExtra(map, execKeys),
+        )
+
+    private fun decodeOpen(map: Map<String, Any?>): OpenCall =
+        OpenCall(
+            path = map.requireString("path", "open"),
+            flags = map.optionalStringList("flags"),
+            processes = map.optionalStringList("processes"),
+            extra = YamlSupport.extractExtra(map, openKeys),
+        )
+
+    private fun decodeEndpoint(map: Map<String, Any?>): Endpoint =
+        Endpoint(
+            endpoint = map.requireString("endpoint", "endpoint"),
+            methods = map.optionalStringList("methods"),
+            internal = map.optionalBoolean("internal"),
+            direction = map.optionalString("direction").orEmpty(),
+            headers = map["headers"]?.let(YamlSupport::toJsonElement),
+            extensions = map["extensions"]?.let(YamlSupport::toJsonElement),
+            extra = YamlSupport.extractExtra(map, endpointKeys),
+        )
+
+    private fun decodeNeighbor(map: Map<String, Any?>): NetworkNeighbor =
+        NetworkNeighbor(
+            identifier = map.optionalString("identifier"),
+            type = map.optionalString("type"),
+            dns = map.optionalString("dns"),
+            dnsNames = map.optionalStringList("dnsNames"),
+            ports = map.optionalMapList("ports").map(::decodePort),
+            podSelector = decodeJsonMap(map.optionalMap("podSelector")),
+            namespaceSelector = decodeJsonMap(map.optionalMap("namespaceSelector")),
+            ipAddress = map.optionalString("ipAddress"),
+            ipAddresses = map.optionalStringList("ipAddresses"),
+            serviceRefNamespace = map.optionalString("serviceRefNamespace"),
+            serviceRefName = map.optionalString("serviceRefName"),
+            serviceSelector = decodeJsonMap(map.optionalMap("serviceSelector")),
+            entity = map.optionalString("entity"),
+            extensions = map["extensions"]?.let(YamlSupport::toJsonElement),
+            extra = YamlSupport.extractExtra(map, neighborKeys),
+        )
+
+    private fun decodePort(map: Map<String, Any?>): Port {
+        val rawPort = map["port"]
+        val portNum =
+            when (rawPort) {
+                null -> null
+                is Number -> rawPort.toInt()
+                else -> throw invalidConfig("Key 'port' in network port must be a number")
+            }
+        return Port(
+            name = map.optionalString("name"),
+            protocol = map.optionalString("protocol").orEmpty(),
+            port = portNum,
+            extra = YamlSupport.extractExtra(map, portKeys),
+        )
+    }
+
+    private fun decodeSubtract(map: Map<String, Any?>): Subtract =
+        Subtract(
+            capabilities = map.optionalStringList("capabilities"),
+            execs = map.optionalMapList("execs").map(::decodeExec),
+            opens = map.optionalMapList("opens").map(::decodeOpen),
+            syscalls = map.optionalStringList("syscalls"),
+            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
+            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
+            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+            extra = YamlSupport.extractExtra(map, subtractKeys),
+        )
+
+    private fun decodeJsonMap(raw: Map<String, Any?>?): Map<String, JsonElement>? = raw?.mapValues { YamlSupport.toJsonElement(it.value) }
+
+    private fun decodeJsonList(raw: Any?): List<JsonElement>? {
+        val list = raw as? List<*> ?: return null
+        return list.map { YamlSupport.toJsonElement(it) }
+    }
+}

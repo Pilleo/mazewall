@@ -1,0 +1,170 @@
+package io.mazewall.sbob.runtime
+
+import io.mazewall.sbob.core.VerifiedSealBundle
+import io.mazewall.sbob.runtime.internal.PoisonClassBuilder
+import io.mazewall.sbob.schema.Sha256
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/** Logical classloader classification inspected by [BytecodeGuardEngine]. */
+public enum class LoaderKind {
+    BOOTSTRAP,
+    AGENT,
+    APP_CLASSLOADER,
+    LAUNCHED_CLASSLOADER,
+}
+
+/** Input passed by an instrumentation transformer to evaluate a single class definition or redefinition. */
+public class ClassLoadRequest(
+    public val loaderKind: LoaderKind,
+    public val internalClassName: String?,
+    public val classfileBytes: ByteArray,
+    public val isRedefinition: Boolean = false,
+    public val proxyInterfaces: List<String>? = null,
+    public val isHiddenClass: Boolean = false,
+    public val hiddenLookupCallerInternal: String? = null,
+    public val hiddenNestHostInternal: String? = null,
+)
+
+/** Outcome returned by [BytecodeGuardEngine.evaluate]. */
+public sealed interface ClassLoadDecision {
+    /** Class definition passes all static/dynamic allowlists and proceeds unchanged. */
+    public data object Allow : ClassLoadDecision
+
+    /** Class definition violates the closed SBoB contract and is replaced by throwing poison bytecode. */
+    public class RejectWithPoison(
+        public val reason: String,
+        public val poisonBytes: ByteArray,
+    ) : ClassLoadDecision
+}
+
+/**
+ * Stateful, re-entrancy-safe JVM bytecode & proxy guard enforcing `sbob-classes.allow`,
+ * `sbob-proxies.allow`, `sbob-loader.sha256`, JEP 371 hidden-class 3-check invariants, and
+ * hot-redefinition prevention without requiring `java.lang.instrument` in tests.
+ */
+public class BytecodeGuardEngine(
+    private val bundle: VerifiedSealBundle,
+) {
+    private val inTransform: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+    private val allowedHiddenCallers: Set<String> = bundle.jvmProfile.classUniverse.allowedJdkHiddenClassCallers
+        .toSet()
+    private val allowedHiddenHosts: Set<String> = bundle.jvmProfile.classUniverse.hiddenClassLambdaHosts
+        .toSet()
+
+    /** Validates a single JVM class-load event and returns [ClassLoadDecision]. */
+    public fun evaluate(request: ClassLoadRequest): ClassLoadDecision {
+        val rawName = request.internalClassName ?: "io/mazewall/sbob/poison/UnnamedClass"
+        if (inTransform.get()) {
+            val isBootstrapOrAgent = request.loaderKind == LoaderKind.BOOTSTRAP || request.loaderKind == LoaderKind.AGENT
+            return if (isBootstrapOrAgent) {
+                ClassLoadDecision.Allow
+            } else {
+                poison(rawName, "Re-entrant class transform denied outside bootstrap/agent classloader for '$rawName'")
+            }
+        }
+        inTransform.set(true)
+        try {
+            return evaluateInner(request, rawName)
+        } finally {
+            inTransform.set(false)
+        }
+    }
+
+    /** Executes [action] with the current thread marked inside an active class transformation (for re-entrancy testing). */
+    public fun <T> withTransformInProgress(action: () -> T): T {
+        inTransform.set(true)
+        return try {
+            action()
+        } finally {
+            inTransform.set(false)
+        }
+    }
+
+    private fun evaluateInner(
+        request: ClassLoadRequest,
+        internalName: String,
+    ): ClassLoadDecision {
+        if (request.isRedefinition) {
+            return poison(internalName, "Runtime class redefinition/retransformation forbidden for '$internalName'")
+        }
+        if (request.isHiddenClass) {
+            return evaluateHiddenClass(request, internalName)
+        }
+        return when (request.loaderKind) {
+            LoaderKind.BOOTSTRAP, LoaderKind.AGENT -> ClassLoadDecision.Allow
+            LoaderKind.APP_CLASSLOADER -> evaluateAppClassLoader(internalName, request.classfileBytes)
+            LoaderKind.LAUNCHED_CLASSLOADER -> evaluateLaunchedClassLoader(request, internalName)
+        }
+    }
+
+    private fun evaluateAppClassLoader(
+        internalName: String,
+        bytes: ByteArray,
+    ): ClassLoadDecision {
+        if (!internalName.startsWith(BOOT_LOADER_PREFIX)) {
+            return ClassLoadDecision.Allow
+        }
+        val expectedSha =
+            bundle.loaderClassDigests[internalName]
+                ?: return poison(internalName, "Unexpected Spring Boot loader class not in sbob-loader.sha256: '$internalName'")
+        val actualSha = Sha256.hex(bytes)
+        return if (actualSha == expectedSha) {
+            ClassLoadDecision.Allow
+        } else {
+            poison(internalName, "Loader SHA-256 mismatch for '$internalName': expected=$expectedSha actual=$actualSha")
+        }
+    }
+
+    private fun evaluateLaunchedClassLoader(
+        request: ClassLoadRequest,
+        internalName: String,
+    ): ClassLoadDecision {
+        val proxyIfaces = request.proxyInterfaces
+        if (proxyIfaces != null) {
+            val normalizedTuple = proxyIfaces.map { it.replace('.', '/') }.sorted()
+            return if (normalizedTuple in bundle.allowedProxyTuples) {
+                ClassLoadDecision.Allow
+            } else {
+                poison(internalName, "Unauthorized JDK dynamic proxy interface tuple: $normalizedTuple")
+            }
+        }
+        return if (internalName in bundle.allowedClasses) {
+            ClassLoadDecision.Allow
+        } else {
+            poison(internalName, "Class '$internalName' absent from sealed sbob-classes.allow (${bundle.allowedClasses.size} allowed)")
+        }
+    }
+
+    private fun evaluateHiddenClass(
+        request: ClassLoadRequest,
+        internalName: String,
+    ): ClassLoadDecision {
+        val caller = request.hiddenLookupCallerInternal
+        val host = request.hiddenNestHostInternal
+        val callerOk = caller != null && caller in allowedHiddenCallers
+        val hostOk = host != null && host in allowedHiddenHosts
+        val bytesOk = request.classfileBytes.isNotEmpty()
+        return if (callerOk && hostOk && bytesOk) {
+            ClassLoadDecision.Allow
+        } else {
+            poison(
+                internalName,
+                "Unauthorized hidden class definition: caller=${caller ?: "none"} host=${host ?: "none"} bytes=${request.classfileBytes.size}",
+            )
+        }
+    }
+
+    private fun poison(
+        internalName: String,
+        reason: String,
+    ): ClassLoadDecision.RejectWithPoison =
+        ClassLoadDecision.RejectWithPoison(
+            reason = reason,
+            poisonBytes = PoisonClassBuilder.buildPoisonClassBytes(internalName, reason),
+        )
+
+    private companion object {
+        const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"
+    }
+}

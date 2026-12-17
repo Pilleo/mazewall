@@ -1,0 +1,28 @@
+package io.mazewall.sbob.schema
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Deterministic fail-closed exit codes returned by SBoB generator, verifier, and runtime hooks.
+ */
+@Serializable
+public enum class ExitCode(
+    public val code: Int,
+) {
+    ERR_INVALID_INPUT(10),
+    ERR_INVALID_JDK_IMAGE(11),
+    ERR_MISSING_SPRING_AOT(12),
+    ERR_UNSUPPORTED_SPRING_BOOT(13),
+    ERR_UNBOUND_REFLECTION_OR_ESCAPE(14),
+    ERR_UNMODELED_NATIVE_METHOD(15),
+    ERR_SIGNED_JAR_UNSUPPORTED(16),
+    ERR_UNSUPPORTED_LAUNCHER(17),
+    ERR_INVALID_CONFIGURATION(18),
+    ERR_EXPIRED_WAIVER(19),
+    ERR_UNSUPPORTED_CLASSFILE_VERSION(20),
+    ERR_SBOB_INTEGRITY_VERIFICATION_FAILED(21),
+    ERR_FORBIDDEN_JVM_CACHE_FLAG(22),
+    ERR_UNSUPPORTED_PACKAGING_LAYOUT(23),
+    ERR_KERNEL_CONFINEMENT_UNAVAILABLE(24),
+    ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG(25),
+}

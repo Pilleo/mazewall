@@ -283,6 +283,8 @@ Multi-release class files and `invokedynamic`. The walk has to resolve bootstrap
 ## Related
 
 - [proposal-sbob-spec-interop.md](proposal-sbob-spec-interop.md) — projection procedure and profiler export rules
+- [proposal-sbob-static-generator.md](proposal-sbob-static-generator.md) — full two-pass RTA static generator, fail-closed exit contract (`10`–`25`), and runtime `-javaagent` / `ApplicationReadyEvent` architecture (v1.5.4)
+- [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md) — GraalVM Native Image Path A (exploded AOT classpath) and Path B (`Feature.afterAnalysis` precision oracle) adaptation
 - [jvm-syscall-floor-research.md](../internals/research/jvm-syscall-floor-research.md) — why a profile or a source pass alone is incomplete
 - [profiler-usernotif.md](profiler-usernotif.md) — why a bill is a snapshot of a tuple
 - Master roadmap Track 3 — the frozen fat-JAR ceiling this concept replaces as the working statement

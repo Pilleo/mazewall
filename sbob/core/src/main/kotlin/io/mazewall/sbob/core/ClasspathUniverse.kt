@@ -1,0 +1,157 @@
+package io.mazewall.sbob.core
+
+import io.mazewall.sbob.core.internal.UniverseScanner
+import io.mazewall.sbob.core.internal.ZipHygieneScanner
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.RuntimeKind
+import io.mazewall.sbob.schema.SbobFailureException
+import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Abstract representation of a Spring Boot AOT application universe across HotSpot Fat JARs,
+ * extracted `--launcher` directories, and GraalVM Path A pre-native AOT classpaths.
+ */
+public interface ClasspathUniverse {
+    public val runtimeKind: RuntimeKind
+    public val packagingLayout: PackagingLayout
+    public val jarName: String
+    public val mainAttributes: Map<String, String>
+    public val allClassNames: Set<String>
+    public val appClassNames: Set<String>
+    public val libraryClassNames: Set<String>
+    public val loaderClassNames: Set<String>
+    public val nativeLibraryEntries: List<NativeLibraryEntry>
+    public val canonicalContentSha256: String
+    public val unsealedArchiveSha256: String
+    public val isSignedOuterJar: Boolean
+
+    /** Reads raw classfile bytes for internal name (e.g. `com/acme/Foo`), or null if absent. */
+    public fun findClassBytes(internalName: String): ByteArray?
+
+    /** Reads the first matching resource at archive/classpath path [path], or null if absent. */
+    public fun readResource(path: String): ByteArray?
+
+    /** Reads all matching resources such as merged Spring imports or reachability metadata. */
+    public fun readAllResources(path: String): List<ByteArray>
+
+    /** Lists all unique resource paths matching prefix [prefix]. */
+    public fun listResources(prefix: String): List<String>
+
+    /** Performs fail-closed packaging and archive structural hygiene checks. */
+    public fun validateHygiene()
+
+    /** Bundled shared native library inside the artifact. */
+    public data class NativeLibraryEntry(
+        public val entryPath: String,
+        public val sha256: String,
+    )
+}
+
+internal data class UniverseIdentity(
+    val runtimeKind: RuntimeKind,
+    val packagingLayout: PackagingLayout,
+    val jarName: String,
+    val mainAttributes: Map<String, String>,
+    val canonicalContentSha256: String,
+    val unsealedArchiveSha256: String,
+    val isSignedOuterJar: Boolean,
+)
+
+internal data class UniverseIndex(
+    val appClassNames: Set<String>,
+    val libraryClassNames: Set<String>,
+    val loaderClassNames: Set<String>,
+    val classBytesByName: Map<String, ByteArray>,
+    val resourcesByPath: Map<String, List<ByteArray>>,
+    val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry>,
+)
+
+/**
+ * Immutable snapshot implementation of [ClasspathUniverse].
+ */
+internal class SnapshotUniverse(
+    identity: UniverseIdentity,
+    private val index: UniverseIndex,
+    private val hygieneError: SbobFailureException? = null,
+) : ClasspathUniverse {
+    override val runtimeKind: RuntimeKind = identity.runtimeKind
+    override val packagingLayout: PackagingLayout = identity.packagingLayout
+    override val jarName: String = identity.jarName
+    override val mainAttributes: Map<String, String> = identity.mainAttributes
+    override val canonicalContentSha256: String = identity.canonicalContentSha256
+    override val unsealedArchiveSha256: String = identity.unsealedArchiveSha256
+    override val isSignedOuterJar: Boolean = identity.isSignedOuterJar
+
+    override val appClassNames: Set<String> = index.appClassNames
+    override val libraryClassNames: Set<String> = index.libraryClassNames
+    override val loaderClassNames: Set<String> = index.loaderClassNames
+    override val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry> = index.nativeLibraryEntries
+
+    override val allClassNames: Set<String> =
+        (appClassNames + libraryClassNames + loaderClassNames).toSortedSet()
+
+    override fun findClassBytes(internalName: String): ByteArray? = index.classBytesByName[internalName]
+
+    override fun readResource(path: String): ByteArray? = index.resourcesByPath[path]?.firstOrNull()
+
+    override fun readAllResources(path: String): List<ByteArray> = index.resourcesByPath[path].orEmpty()
+
+    override fun listResources(prefix: String): List<String> =
+        index.resourcesByPath.keys
+        .filter { it.startsWith(prefix) }
+        .sorted()
+
+    override fun validateHygiene() {
+        if (hygieneError != null) {
+            throw hygieneError
+        }
+        if (isSignedOuterJar) {
+            throw SbobFailureException(
+                ExitCode.ERR_SIGNED_JAR_UNSUPPORTED,
+                "Outer signed Fat JARs (META-INF/*.SF|RSA|DSA|EC) are rejected; sign META-INF/sbob/sbob-seal.yaml instead",
+            )
+        }
+    }
+}
+
+/**
+ * Loader for sealed or unsealed Spring Boot 4 AOT Fat JARs.
+ */
+public object FatJarUniverse {
+    /** Opens and validates a Spring Boot AOT Fat JAR from [jarPath]. */
+    public fun open(
+        jarPath: Path,
+        layout: PackagingLayout = PackagingLayout.FAT_JAR,
+    ): ClasspathUniverse {
+        val scan = ZipHygieneScanner.scanJar(jarPath)
+        return UniverseScanner.loadFatJar(jarPath, layout, scan)
+    }
+}
+
+/**
+ * Loader for `jarmode=tools extract --launcher` directories (`EXTRACTED_LAUNCHER`)
+ * and GraalVM Path A exploded pre-native AOT classpaths (`NATIVE_BINARY`).
+ */
+public object ExplodedAotUniverse {
+    /** Loads an extracted `--launcher` directory rejecting symlinks (`NOFOLLOW_LINKS`). */
+    public fun openExtractedLauncher(appRoot: Path): ClasspathUniverse = UniverseScanner.loadExtractedLauncher(appRoot)
+
+    /** Loads exploded main + AOT class directories and dependency JARs for GraalVM Path A analysis. */
+    public fun openPreNativeClasspath(
+        classesDirs: List<Path>,
+        dependencyJars: List<Path>,
+        startClass: String,
+        springBootVersion: String = "4.2.0",
+        artifactName: String = startClass.substringAfterLast('.'),
+    ): ClasspathUniverse =
+        UniverseScanner.loadPreNativeClasspath(
+            classesDirs = classesDirs,
+            dependencyJars = dependencyJars,
+            startClass = startClass,
+            springBootVersion = springBootVersion,
+            artifactName = artifactName,
+        )
+}

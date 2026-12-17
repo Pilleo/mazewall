@@ -31,6 +31,15 @@ object PackageTopologyPolicy {
             ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java"),
             ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java"),
             ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java"),
+            ":sbob:annotations" to listOf("sbob/annotations/src/main/java"),
+            ":sbob:schema" to listOf("sbob/schema/src/main/kotlin", "sbob/schema/src/main/java"),
+            ":sbob:core" to listOf("sbob/core/src/main/kotlin", "sbob/core/src/main/java"),
+            ":sbob:graalvm-feature" to listOf("sbob/graalvm-feature/src/main/kotlin", "sbob/graalvm-feature/src/main/java"),
+            ":sbob:cli" to listOf("sbob/cli/src/main/kotlin", "sbob/cli/src/main/java"),
+            ":sbob:gradle-plugin" to listOf("sbob/gradle-plugin/src/main/kotlin", "sbob/gradle-plugin/src/main/java"),
+            ":sbob:runtime" to listOf("sbob/runtime/src/main/kotlin", "sbob/runtime/src/main/java"),
+            ":sbob:agent" to listOf("sbob/agent/src/main/kotlin", "sbob/agent/src/main/java"),
+            ":sbob:spring-boot" to listOf("sbob/spring-boot/src/main/kotlin", "sbob/spring-boot/src/main/java"),
         )
 
     val RETIRED_PACKAGES =

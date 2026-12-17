@@ -109,9 +109,8 @@ When external `MazewallProcess` usage pulls Track 2 forward, prioritize **high-l
 
 Frozen until Maven Central + `MazewallProcess` have active external users. When thawed:
 
-* Analyze HotSpot Spring Boot Fat JARs offline using `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, `@ConditionalOnClass`, optional `./gradlew processAot`, and **JDK 25 `java.lang.classfile`** to prune inactive auto-configurations (avoiding Tomcat `CGIServlet` false positives) under an explicit closed-JAR post-startup contract.
-* Fail CI SBoB generation if `BOOT-INF/classes` invokes unbounded `Class.forName` / FFM `Linker.downcallHandle` or embeds unverified `.so` blobs in `BOOT-INF/lib/*.jar`.
-* Apply two-phase `ApplicationReadyEvent` lockdown (`execve`/`execveat` via `TSYNC`, `listen` + non-server `accept`/`accept4`, HotSpot-unused LPE syscalls, runtime Landlock ABI v8 `TSYNC` probe vs. `ThreadFactory` fallback) with honest `dlopen`/`mmap(PROT_EXEC)` boundaries.
+* Analyze HotSpot Spring Boot Fat JARs offline using `processAot`, **JDK 25 `java.lang.classfile`**, two-pass RTA, and unified `reachability-metadata.json` to emit SBoB `0.4.0` `RuntimeProfile` + companion JVM allowlists under a fail-closed build & runtime contract — detailed in [proposal-sbob-static-generator.md](../architecture/proposal-sbob-static-generator.md).
+* Fail CI SBoB generation on unbounded `Class.forName` / FFM `Linker.downcallHandle` / unmodeled `ACC_NATIVE` / unsafe Jackson default typing, and enforce `ADR-001` two-stage Landlock-before-Seccomp (`premain` Stage K0 + `ApplicationReadyEvent` Stage K1 with Servlet/WebFlux traffic & MQ gates).
 
 ---
 
@@ -121,7 +120,7 @@ Frozen until Tracks 0–1 land external adoption:
 
 * **Rootless CI SBOB export (`BobYamlExporter` in `:profiler`):** Emit standard SBOB 0.4.0 `RuntimeProfile` YAML manifests (and Kubescape `k8sstormcenter/bob` `base.yaml` vendor fragments as applicable) from rootless `USER_NOTIF` / `SUBPROCESS_USER_NOTIF` runs without `CAP_SYS_ADMIN` or eBPF. Once standard SBOB YAML interop ships, support only the standard YAML format and retire the legacy private JSON (`sbob.schema.json` / `SbobParser.parseJsonToPolicy`) per [proposal-sbob-spec-interop.md](../architecture/proposal-sbob-spec-interop.md).
 * **Privileged node-agent HotSpot collector (`profiler/hotspot-agentless`):** Keep distinct from rootless SBoB export. Its goal is **Kubescape integration** that incrementally accumulates a full SBoB across cluster lifetime rather than capturing 100% of syscalls in one short run, with future focus on capturing **rarer calls and stacktraces** cleanly over time. Native bundle qualification and Kubescape acceptance (`issue-20261019-071745-155` / `issue-20261003-180846-912`) remain deferred on Track 4.
-* **GraalVM Native Image static SBoB:** Incubator backlog (`Feature.afterAnalysis` + ELF `syscall`/`svc #0` checks, strongest on `--static --libc=musl`).
+* **GraalVM Native Image static SBoB:** Path A (exploded AOT classpath mode via `ExplodedAotUniverse`) + Path B (hosted `Feature.afterAnalysis` points-to oracle, `SvmCFunctionSinkCatalog`, `MazewallForeignAccessFeature`, `W^X` `PROT_EXEC` lockdown) — detailed in [proposal-sbob-graalvm-native.md](../architecture/proposal-sbob-graalvm-native.md).
 
 ---
 

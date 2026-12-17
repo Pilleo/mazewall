@@ -1,0 +1,205 @@
+public final class io/mazewall/sbob/graalvm/BenchmarkReport {
+	public fun <init> (Ljava/lang/String;IILjava/util/List;IILjava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/Set;
+	public final fun component11 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()Ljava/util/Set;
+	public final fun component8 ()Ljava/util/Set;
+	public final fun component9 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;IILjava/util/List;IILjava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Z)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/graalvm/BenchmarkReport;Ljava/lang/String;IILjava/util/List;IILjava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZILjava/lang/Object;)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifactName ()Ljava/lang/String;
+	public final fun getMissingInRtaEffects ()Ljava/util/Set;
+	public final fun getPointsToEffects ()Ljava/util/Set;
+	public final fun getPointsToInvokedMethods ()I
+	public final fun getPointsToReachableClasses ()I
+	public final fun getPrunedClassesByPointsTo ()Ljava/util/List;
+	public final fun getPrunedEffectsByPointsTo ()Ljava/util/Set;
+	public final fun getRtaEffects ()Ljava/util/Set;
+	public final fun getRtaPhaseAMethods ()I
+	public final fun getRtaReachableClasses ()I
+	public fun hashCode ()I
+	public final fun isSound ()Z
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/mazewall/sbob/graalvm/BenchmarkReport$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/BenchmarkReport$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/graalvm/BenchmarkReport;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/mazewall/sbob/graalvm/DowncallRegistrationSpec {
+	public static final field Companion Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLjava/lang/Integer;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLjava/lang/Integer;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLjava/lang/Integer;Z)Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLjava/lang/Integer;ZILjava/lang/Object;)Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCapturesErrno ()Z
+	public final fun getFirstVariadicArg ()Ljava/lang/Integer;
+	public final fun getOptionalOnHost ()Z
+	public final fun getParameterLayouts ()Ljava/util/List;
+	public final fun getReturnLayout ()Ljava/lang/String;
+	public final fun getSymbolName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/mazewall/sbob/graalvm/DowncallRegistrationSpec$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/graalvm/DowncallRegistrationSpec;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/mazewall/sbob/graalvm/DowncallRegistrationSpec$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/mazewall/sbob/graalvm/MazewallDowncallCatalog {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/MazewallDowncallCatalog;
+	public final fun getDowncalls ()Ljava/util/List;
+	public final fun renderForeignReachabilityMetadataJson ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/graalvm/MazewallForeignAccessFeature : org/graalvm/nativeimage/hosted/Feature {
+	public fun <init> ()V
+	public fun duringSetup (Lorg/graalvm/nativeimage/hosted/Feature$DuringSetupAccess;)V
+}
+
+public final class io/mazewall/sbob/graalvm/PointsToGraphSnapshot : io/mazewall/sbob/core/CallGraphView {
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)V
+	public fun getCallEdges ()Ljava/util/Map;
+	public fun getDynamicProxyTuples ()Ljava/util/Set;
+	public fun getInstantiatedTypes ()Ljava/util/Set;
+	public fun getLambdaHostClasses ()Ljava/util/Set;
+	public fun getPhase0PreInitClasses ()Ljava/util/Set;
+	public fun getPhaseAMethods ()Ljava/util/Set;
+	public fun getPhaseBMethods ()Ljava/util/Set;
+	public final fun getProcessEffects ()Ljava/util/Set;
+	public fun getReachableClasses ()Ljava/util/Set;
+	public final fun getSteadyStateEffects ()Ljava/util/Set;
+	public fun methodEffects (Lio/mazewall/sbob/core/MethodSignature;)Ljava/util/Set;
+	public fun witnessPath (Lio/mazewall/sbob/core/MethodSignature;)Ljava/util/List;
+}
+
+public final class io/mazewall/sbob/graalvm/PointsToMethodNode {
+	public fun <init> (Lio/mazewall/sbob/core/MethodSignature;Ljava/util/Set;ZZLjava/util/Set;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/core/MethodSignature;Ljava/util/Set;ZZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/mazewall/sbob/core/MethodSignature;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/util/Set;
+	public final fun copy (Lio/mazewall/sbob/core/MethodSignature;Ljava/util/Set;ZZLjava/util/Set;)Lio/mazewall/sbob/graalvm/PointsToMethodNode;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/graalvm/PointsToMethodNode;Lio/mazewall/sbob/core/MethodSignature;Ljava/util/Set;ZZLjava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/graalvm/PointsToMethodNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallers ()Ljava/util/Set;
+	public final fun getDirectCalleeEffects ()Ljava/util/Set;
+	public final fun getSignature ()Lio/mazewall/sbob/core/MethodSignature;
+	public fun hashCode ()I
+	public final fun isNative ()Z
+	public final fun isReachable ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/graalvm/PointsToUniverseData {
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/Set;
+	public final fun component5 ()Ljava/util/Set;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)Lio/mazewall/sbob/graalvm/PointsToUniverseData;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/graalvm/PointsToUniverseData;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/graalvm/PointsToUniverseData;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDynamicProxyTuples ()Ljava/util/Set;
+	public final fun getInstantiatedTypes ()Ljava/util/Set;
+	public final fun getInvokedMethods ()Ljava/util/List;
+	public final fun getLambdaHostClasses ()Ljava/util/Set;
+	public final fun getReachableClasses ()Ljava/util/Set;
+	public final fun getSteadyStateEntrypoints ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/graalvm/PointsToUniverseExtractor {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/PointsToUniverseExtractor;
+	public final fun fromAnalysisUniverse (Lcom/oracle/graal/pointsto/meta/AnalysisUniverse;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/schema/SbobWaivers;)Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;
+	public static synthetic fun fromAnalysisUniverse$default (Lio/mazewall/sbob/graalvm/PointsToUniverseExtractor;Lcom/oracle/graal/pointsto/meta/AnalysisUniverse;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/schema/SbobWaivers;ILjava/lang/Object;)Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;
+	public final fun fromUniverseData (Lio/mazewall/sbob/graalvm/PointsToUniverseData;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/schema/SbobWaivers;)Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;
+	public static synthetic fun fromUniverseData$default (Lio/mazewall/sbob/graalvm/PointsToUniverseExtractor;Lio/mazewall/sbob/graalvm/PointsToUniverseData;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/schema/SbobWaivers;ILjava/lang/Object;)Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;
+	public final fun generateResult (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;Ljava/lang/String;)Lio/mazewall/sbob/core/GeneratorResult;
+	public static synthetic fun generateResult$default (Lio/mazewall/sbob/graalvm/PointsToUniverseExtractor;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorResult;
+}
+
+public final class io/mazewall/sbob/graalvm/RtaVsPointsToBenchmark {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/RtaVsPointsToBenchmark;
+	public final fun compare (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;Z)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public static synthetic fun compare$default (Lio/mazewall/sbob/graalvm/RtaVsPointsToBenchmark;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;ZILjava/lang/Object;)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+}
+
+public final class io/mazewall/sbob/graalvm/SbobArtifactWriter {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/SbobArtifactWriter;
+	public final fun emitArtifacts (Lio/mazewall/sbob/core/GeneratorResult;Ljava/nio/file/Path;)Ljava/util/List;
+}
+
+public final class io/mazewall/sbob/graalvm/SbobNativeImageFeature : org/graalvm/nativeimage/hosted/Feature {
+	public static final field Companion Lio/mazewall/sbob/graalvm/SbobNativeImageFeature$Companion;
+	public static final field PROP_CLASSES_DIRS Ljava/lang/String;
+	public static final field PROP_NATIVE_BINARY_PATH Ljava/lang/String;
+	public static final field PROP_OUTPUT_DIR Ljava/lang/String;
+	public static final field PROP_PROFILE_NAME Ljava/lang/String;
+	public static final field PROP_START_CLASS Ljava/lang/String;
+	public fun <init> ()V
+	public fun afterAnalysis (Lorg/graalvm/nativeimage/hosted/Feature$AfterAnalysisAccess;)V
+}
+
+public final class io/mazewall/sbob/graalvm/SbobNativeImageFeature$Companion {
+	public final fun emitArtifacts (Lio/mazewall/sbob/core/GeneratorResult;Ljava/nio/file/Path;)Ljava/util/List;
+}
+
+public final class io/mazewall/sbob/graalvm/SvmCFunctionSinkCatalog {
+	public static final field INSTANCE Lio/mazewall/sbob/graalvm/SvmCFunctionSinkCatalog;
+	public final fun allModeledEntries ()Ljava/util/Map;
+	public final fun resolve (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/graalvm/SvmSinkResolution;
+}
+
+public final class io/mazewall/sbob/graalvm/SvmSinkResolution {
+	public fun <init> (ZLjava/util/Set;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/util/Set;
+	public final fun copy (ZLjava/util/Set;)Lio/mazewall/sbob/graalvm/SvmSinkResolution;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/graalvm/SvmSinkResolution;ZLjava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/graalvm/SvmSinkResolution;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEffects ()Ljava/util/Set;
+	public final fun getMatched ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

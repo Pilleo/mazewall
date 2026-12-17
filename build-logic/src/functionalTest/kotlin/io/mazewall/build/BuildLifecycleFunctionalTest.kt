@@ -145,6 +145,14 @@ class BuildLifecycleFunctionalTest {
                 ":portals:codegen",
                 ":portals:worker",
                 ":test-support:shared",
+                ":sbob:schema",
+                ":sbob:core",
+                ":sbob:graalvm-feature",
+                ":sbob:cli",
+                ":sbob:gradle-plugin",
+                ":sbob:runtime",
+                ":sbob:agent",
+                ":sbob:spring-boot",
             )
             """.trimIndent(),
         )
@@ -158,7 +166,23 @@ class BuildLifecycleFunctionalTest {
             """.trimIndent(),
         )
         val subprojectsWithAbi =
-            listOf("platform", "enforcer", "profiler", "portals/runtime", "portals/codegen", "portals/worker", "test-support/shared")
+            listOf(
+                "platform",
+                "enforcer",
+                "profiler",
+                "portals/runtime",
+                "portals/codegen",
+                "portals/worker",
+                "test-support/shared",
+                "sbob/schema",
+                "sbob/core",
+                "sbob/graalvm-feature",
+                "sbob/cli",
+                "sbob/gradle-plugin",
+                "sbob/runtime",
+                "sbob/agent",
+                "sbob/spring-boot",
+            )
         for (mod in subprojectsWithAbi) {
             Files.createDirectories(projectDir.resolve("$mod/src/main/kotlin/example"))
             Files.writeString(projectDir.resolve("$mod/src/main/kotlin/example/Example.kt"), "package example\nclass Example\n")
@@ -173,7 +197,20 @@ class BuildLifecycleFunctionalTest {
         for (mod in listOf("platform", "enforcer", "profiler", "portals/runtime")) {
             Files.writeString(projectDir.resolve("$mod/build.gradle.kts"), baseKernelSubproject)
         }
-        for (mod in listOf("portals/codegen", "portals/worker")) {
+        val standardAbiModules =
+            listOf(
+                "portals/codegen",
+                "portals/worker",
+                "sbob/schema",
+                "sbob/core",
+                "sbob/graalvm-feature",
+                "sbob/cli",
+                "sbob/gradle-plugin",
+                "sbob/runtime",
+                "sbob/agent",
+                "sbob/spring-boot",
+            )
+        for (mod in standardAbiModules) {
             Files.writeString(
                 projectDir.resolve("$mod/build.gradle.kts"),
                 """
@@ -198,6 +235,14 @@ class BuildLifecycleFunctionalTest {
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":enforcer:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":portals:codegen:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":portals:worker:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:schema:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:core:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:graalvm-feature:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:cli:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:gradle-plugin:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:runtime:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:agent:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:spring-boot:test ") })
     }
 
     @Test
