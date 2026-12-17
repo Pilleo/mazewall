@@ -48,12 +48,26 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         data object Transferred : Retirement
     }
 
-    private enum class Phase { NEW, RESOLVING, RETAINED, CLAIMED, RETIRING, COMPLETE, UNKNOWN }
+    private sealed interface Phase {
+        data object New : Phase
+
+        data object Resolving : Phase
+
+        data object Retained : Phase
+
+        data object Claimed : Phase
+
+        data object Retiring : Phase
+
+        data object Complete : Phase
+
+        data object Unknown : Phase
+    }
 
     private val native = LinuxNative.snapshot()
     private val gate = Any()
     private val slots = mutableListOf<PreparedPath.DirectSlot>()
-    private var phase = Phase.NEW
+    private var phase: Phase = Phase.New
     private var actor: Thread? = null
     private var history: Throwable? = null
 
@@ -104,8 +118,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         requirePlatformThread()
         require(policy.allowMmapExec == runtime.allowsExecutableMappings)
         synchronized(gate) {
-            check(phase == Phase.NEW)
-            phase = Phase.RESOLVING
+            check(phase == Phase.New)
+            phase = Phase.Resolving
             actor = Thread.currentThread()
         }
         try {
@@ -115,17 +129,17 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             val generation = generation(data.resources.generation, artifact.second, implementation, artifact.first)
             val metadata = Metadata(runtime, data.definition, data.strict, CanonicalPolicyArtifact.worker(runtime, policy).toJson(), implementation, artifact.first, generation)
             synchronized(gate) {
-                check(phase == Phase.RESOLVING && actor === Thread.currentThread())
+                check(phase == Phase.Resolving && actor === Thread.currentThread())
                 staged = metadata
             }
             val result = PreparedOperationResources.direct(this, metadata)
             synchronized(gate) {
-                check(phase == Phase.RESOLVING && actor === Thread.currentThread() && staged === metadata && associated == null)
+                check(phase == Phase.Resolving && actor === Thread.currentThread() && staged === metadata && associated == null)
                 captured = data
                 associated = result
                 staged = null
                 actor = null
-                phase = Phase.RETAINED
+                phase = Phase.Retained
             }
             return result
         } catch (failure: Throwable) {
@@ -136,10 +150,10 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             throw failure
         } finally {
             synchronized(gate) {
-                if (phase == Phase.RESOLVING) {
+                if (phase == Phase.Resolving) {
                 staged = null
                 actor = null
-                phase = Phase.RETAINED
+                phase = Phase.Retained
             }
             }
         }
@@ -147,7 +161,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     fun permitsPublication(metadata: Metadata): Boolean =
         synchronized(gate) {
-        phase == Phase.RESOLVING && actor === Thread.currentThread() && staged === metadata && associated == null
+        phase == Phase.Resolving && actor === Thread.currentThread() && staged === metadata && associated == null
     }
 
     fun attachDirectPermit(
@@ -157,7 +171,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): Boolean =
         synchronized(gate) {
             val existingPermit = claimedPermit
-            if (phase != Phase.RETAINED ||
+            if (phase != Phase.Retained ||
                 retirementRequested ||
                 associated !== result ||
                 existingPermit != null
@@ -174,7 +188,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 claimedPermit = permit
                 validatedClaimActor = null
                 validatedClaimPermit = null
-                phase = Phase.CLAIMED
+                phase = Phase.Claimed
                 true
             }
         }
@@ -187,7 +201,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): Boolean =
         synchronized(gate) {
             val existingValidator = claimValidationActor
-            if (phase != Phase.RETAINED ||
+            if (phase != Phase.Retained ||
                 retirementRequested ||
                 associated !== result ||
                 existingValidator != null ||
@@ -210,7 +224,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): Boolean =
         synchronized(gate) {
             val data = captured
-            phase == Phase.CLAIMED && claimedPermit === permit && associated === result && data != null && data.resources === resources
+            phase == Phase.Claimed && claimedPermit === permit && associated === result && data != null && data.resources === resources
         }
 
     fun requireDirectSource(
@@ -222,7 +236,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         check(runtime.matchesDirectPermit(permit, result, DirectClaimAction.PREPARE_LANDLOCK))
         val data = synchronized(gate) {
             val current = checkNotNull(captured)
-            check(phase == Phase.CLAIMED && claimedRuntime === runtime && claimedPermit === permit && associated === result && current.resources === resources)
+            check(phase == Phase.Claimed && claimedRuntime === runtime && claimedPermit === permit && associated === result && current.resources === resources)
             current
         }
         resources.requireSource(data.definition, native)
@@ -236,7 +250,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): io.mazewall.landlock.PreparedLandlock {
         check(runtime.matchesDirectPermit(permit, result, DirectClaimAction.ALLOCATE_LANDLOCK))
         val resources = synchronized(gate) {
-            check(phase == Phase.CLAIMED && claimedPermit === permit && claimedRuntime === runtime && associated === result)
+            check(phase == Phase.Claimed && claimedPermit === permit && claimedRuntime === runtime && associated === result)
             checkNotNull(captured).resources
         }
         return io.mazewall.landlock.PreparedLandlock
@@ -245,7 +259,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     fun validate(result: PreparedOperationResources) {
         val data = synchronized(gate) {
-            check(((phase == Phase.RETAINED && !retirementRequested) || (phase == Phase.CLAIMED && !runtimeRetirementReserved)) && associated === result)
+            check(((phase == Phase.Retained && !retirementRequested) || (phase == Phase.Claimed && !runtimeRetirementReserved)) && associated === result)
             validators++
             checkNotNull(captured)
         }
@@ -309,7 +323,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(runtime.matchesDirectClaim(permit, result, binding, policy, engine, abi))
             ImplementationArtifact.verifyDirect(declaring, root, data.entries)
             synchronized(gate) {
-                check(phase == Phase.RETAINED && !retirementRequested && associated === result && validatedClaimActor == null)
+                check(phase == Phase.Retained && !retirementRequested && associated === result && validatedClaimActor == null)
                 validatedClaimActor = Thread.currentThread()
                 validatedClaimPermit = permit
             }
@@ -340,7 +354,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         check(runtime.matchesDirectPermit(permit, result, action))
         var interrupted = false
         synchronized(gate) {
-            check(phase == Phase.CLAIMED && associated === result)
+            check(phase == Phase.Claimed && associated === result)
             runtimeRetirementReserved = true
             while (validators != 0) {
                 try {
@@ -364,14 +378,14 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         val permit = synchronized(gate) { checkNotNull(claimedPermit) }
         check(runtime.matchesDirectCarrierRetirement(permit, result, action))
         synchronized(gate) {
-            check(associated === result && phase == Phase.CLAIMED && validators == 0)
-            phase = Phase.RETIRING
+            check(associated === result && phase == Phase.Claimed && validators == 0)
+            phase = Phase.Retiring
             actor = Thread.currentThread()
         }
         for (slot in slots.asReversed()) {
             if (!runtime.matchesDirectCarrierRetirement(permit, result, action)) {
                 synchronized(gate) {
-                    phase = Phase.CLAIMED
+                    phase = Phase.Claimed
                     actor = null
                 }
                 throw DirectPendingException()
@@ -382,14 +396,14 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 val merged = CleanupFailures.merge(history, failure)
                 synchronized(gate) {
                     history = merged
-                    phase = Phase.UNKNOWN
+                    phase = Phase.Unknown
                     actor = null
                 }
                 throw failure
             }
         }
         synchronized(gate) {
-            phase = Phase.COMPLETE
+            phase = Phase.Complete
             actor = null
         }
     }
@@ -402,10 +416,10 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         val runtime = synchronized(gate) { checkNotNull(claimedRuntime) }
         val permit = synchronized(gate) { checkNotNull(claimedPermit) }
         check(runtime.matchesDirectCarrierRetirement(permit, result, action))
-        synchronized(gate) { check(phase == Phase.CLAIMED && associated === result && validators == 0) }
+        synchronized(gate) { check(phase == Phase.Claimed && associated === result && validators == 0) }
     }
 
-    fun directRetirementPending(result: PreparedOperationResources): Boolean = synchronized(gate) { associated === result && phase == Phase.CLAIMED && runtimeRetirementReserved }
+    fun directRetirementPending(result: PreparedOperationResources): Boolean = synchronized(gate) { associated === result && phase == Phase.Claimed && runtimeRetirementReserved }
 
     private fun generation(
         resources: String,
@@ -426,8 +440,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         implementation: Class<*>?,
     ) {
         synchronized(gate) {
-            check(phase == Phase.NEW)
-            phase = Phase.RESOLVING
+            check(phase == Phase.New)
+            phase = Phase.Resolving
             actor = Thread.currentThread()
         }
         try {
@@ -441,7 +455,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         } finally {
             synchronized(gate) {
                 actor = null
-                phase = Phase.RETAINED
+                phase = Phase.Retained
             }
         }
     }
@@ -493,7 +507,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     private fun open(path: Path): PreparedPath {
         val slot = synchronized(gate) {
-            check(phase == Phase.RESOLVING && actor === Thread.currentThread())
+            check(phase == Phase.Resolving && actor === Thread.currentThread())
             PreparedPath.DirectSlot(this, native, path).also { slots.add(it) }
         }
         return slot.open()
@@ -508,13 +522,13 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         source === native &&
             slots.any { it === slot } &&
             actor === Thread.currentThread() &&
-            phase == if (cleanup) Phase.RETIRING else Phase.RESOLVING
+            phase == if (cleanup) Phase.Retiring else Phase.Resolving
     }
 
     fun retirementSnapshot(): PreparedResolutionRetirement {
-        var observedPhase = Phase.NEW
-        var observedHistory: Throwable? = null
-        var transferred = false
+        var observedPhase: Phase
+        var observedHistory: Throwable?
+        var transferred: Boolean
         synchronized(gate) {
             observedPhase = phase
             observedHistory = history
@@ -523,8 +537,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         val saved = observedHistory
         return when {
             transferred -> PreparedResolutionRetirement.Transferred(saved)
-            observedPhase == Phase.COMPLETE -> PreparedResolutionRetirement.Complete(saved)
-            observedPhase == Phase.UNKNOWN -> PreparedResolutionRetirement.Unknown(checkNotNull(saved))
+            observedPhase == Phase.Complete -> PreparedResolutionRetirement.Complete(saved)
+            observedPhase == Phase.Unknown -> PreparedResolutionRetirement.Unknown(checkNotNull(saved))
             else -> PreparedResolutionRetirement.Pending(saved)
         }
     }
@@ -548,7 +562,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         }
         return synchronized(gate) {
             actor = null
-            phase = Phase.COMPLETE
+            phase = Phase.Complete
             Retirement.Complete(history)
         }
     }
@@ -557,20 +571,20 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         synchronized(gate) {
             if (claimedPermit != null) return@synchronized Retirement.Transferred
             when (phase) {
-                Phase.NEW -> {
-                    phase = Phase.COMPLETE
+                Phase.New -> {
+                    phase = Phase.Complete
                     Retirement.Complete(history)
                 }
-                Phase.RESOLVING, Phase.RETIRING -> Retirement.Pending(history)
-                Phase.CLAIMED -> Retirement.Transferred
-                Phase.COMPLETE -> Retirement.Complete(history)
-                Phase.UNKNOWN -> Retirement.Unknown(checkNotNull(history))
-                Phase.RETAINED -> {
+                Phase.Resolving, Phase.Retiring -> Retirement.Pending(history)
+                Phase.Claimed -> Retirement.Transferred
+                Phase.Complete -> Retirement.Complete(history)
+                Phase.Unknown -> Retirement.Unknown(checkNotNull(history))
+                Phase.Retained -> {
                     if (validators != 0) {
                         retirementRequested = true
                         Retirement.Pending(history)
                     } else {
-                        phase = Phase.RETIRING
+                        phase = Phase.Retiring
                         actor = Thread.currentThread()
                         null
                     }
@@ -594,7 +608,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 deliverFatal = fatal
             }
             actor = null
-            phase = Phase.UNKNOWN
+            phase = Phase.Unknown
         }
         return deliverFatal
     }

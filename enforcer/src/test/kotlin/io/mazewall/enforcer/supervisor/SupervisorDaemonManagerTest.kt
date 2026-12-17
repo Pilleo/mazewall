@@ -82,7 +82,7 @@ class SupervisorDaemonManagerTest {
         val state = owner.javaClass
             .getDeclaredField("state")
             .apply { isAccessible = true }
-        state.set(owner, state.type.enumConstants.single { (it as Enum<*>).name == "STARTING" })
+        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
         val inFlight = owner.javaClass
             .getDeclaredField("setupInFlight")
             .apply { isAccessible = true }
@@ -125,7 +125,7 @@ class SupervisorDaemonManagerTest {
     fun `unknown acquisition is not reported pending while setup is still marked in flight`() {
         val owner = ManagedRuntime.newCanonicalAcquisition()
         val state = owner.javaClass.getDeclaredField("state").apply { isAccessible = true }
-        state.set(owner, state.type.enumConstants.single { (it as Enum<*>).name == "UNKNOWN" })
+        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Unknown)
         owner.javaClass
             .getDeclaredField("setupInFlight")
             .apply { isAccessible = true }
@@ -141,12 +141,12 @@ class SupervisorDaemonManagerTest {
         assertSame(cause, status.history)
     }
 
-    private fun startedCanonicalHelper(manager: SupervisorDaemonManager): ManagedRuntime.CanonicalAcquisition {
+    private fun startedCanonicalHelper(manager: SupervisorDaemonManager): io.mazewall.enforcer.api.execution.CanonicalAcquisition {
         val owner = ManagedRuntime.newCanonicalAcquisition()
         val state = owner.javaClass
             .getDeclaredField("state")
             .apply { isAccessible = true }
-        state.set(owner, state.type.enumConstants.single { (it as Enum<*>).name == "STARTING" })
+        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
         owner.javaClass
             .getDeclaredField("startActor")
             .apply { isAccessible = true }
@@ -169,7 +169,7 @@ class SupervisorDaemonManagerTest {
 
     // Test-only composition; the simulated process is not an OS-owned helper.
     internal fun attachSyntheticHistoryHelper(
-        owner: ManagedRuntime.CanonicalAcquisition,
+        owner: io.mazewall.enforcer.api.execution.CanonicalAcquisition,
         relayContext: SupervisorContext,
     ): SyntheticHistoryHelper {
         val entered = CountDownLatch(1)
@@ -203,7 +203,7 @@ class SupervisorDaemonManagerTest {
             .getDeclaredField("state")
             .apply { isAccessible = true }
         val prior = state.get(owner)
-        state.set(owner, state.type.enumConstants.single { (it as Enum<*>).name == "STARTING" })
+        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
         owner.javaClass
             .getDeclaredField("startActor")
             .apply { isAccessible = true }

@@ -192,13 +192,13 @@ class GenericExceptionCatchArchitectureTest {
         return when (item.owner.name) {
             "io.mazewall.enforcer.api.execution.ManagedRuntimeKt" ->
                 item.name == "releaseCarrierHelper" && params == listOf("$prep\$Retained") && ret == "kotlin.Pair"
-            "io.mazewall.enforcer.api.execution.ManagedRuntime\$CheckedOperationsImpl" -> matchesCheckedOpMethod(item.name, ret, params, prep)
-            "io.mazewall.enforcer.api.execution.ManagedRuntime\$CanonicalAcquisition" -> matchesCanonicalMethod(item.name, ret, params)
+            "io.mazewall.enforcer.api.execution.CheckedOperationsImpl" -> matchesCheckedOpMethod(item.name, ret, params, prep)
+            "io.mazewall.enforcer.api.execution.CanonicalAcquisition" -> matchesCanonicalMethod(item.name, ret, params)
             "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations" ->
                 item.name == "canonicalSubmit\$lambda\$0" && ret == "kotlin.Unit" && params == listOf(
                     "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations",
                     "java.lang.Object",
-                    "io.mazewall.enforcer.api.execution.ManagedRuntime\$CanonicalAcquisition",
+                    "io.mazewall.enforcer.api.execution.CanonicalAcquisition",
                 )
             "io.mazewall.enforcer.api.execution.ManagedRuntime\$ScopingFailureBoundary" ->
                 matchesFailureBoundaryMethod(item.name, ret, params, prep)
