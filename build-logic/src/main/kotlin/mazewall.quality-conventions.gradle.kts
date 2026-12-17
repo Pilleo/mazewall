@@ -59,6 +59,7 @@ val coreDetektTestModules =
         ":sbob:cli",
         ":sbob:gradle-plugin",
         ":sbob:runtime",
+        ":sbob:agent",
     )
 if (!project.path.startsWith(":demos:")) {
     if (project.path != ":detekt-rules" && rootProject.findProject(":detekt-rules") != null) {
