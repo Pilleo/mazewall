@@ -242,6 +242,7 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
 
 dependencies {
     api(project(":platform"))
+    api(project(":sbob:schema"))
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.kotlinxCoroutines)
     api(libs.kotlinxSerialization)
@@ -290,6 +291,7 @@ pitest {
             "io.mazewall.enforcer.api.PolicyTest",
             "io.mazewall.seccomp.BpfFilterTest",
             "io.mazewall.enforcer.api.SbobParserTest",
+            "io.mazewall.enforcer.api.SbobProjectorTest",
             "io.mazewall.enforcer.FilterInstallationPlannerTest",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachineTest",
             "io.mazewall.enforcer.ContainmentStateRegistryTest",

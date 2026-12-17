@@ -1,3 +1,5 @@
+import io.mazewall.build.configureJpmsModule
+
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
@@ -22,6 +24,8 @@ kotlin {
     abiValidation()
 }
 
+configureJpmsModule("io.mazewall.sbob.schema")
+
 afterEvaluate {
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         val cleanArgs =
@@ -31,12 +35,6 @@ afterEvaluate {
                 .filterNot { it.contains("MazewallInternal") }
         compilerOptions.freeCompilerArgs.set(cleanArgs)
         compilerOptions.optIn.set(emptyList())
-    }
-}
-
-tasks.withType<Jar>().configureEach {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.schema")
     }
 }
 

@@ -28,7 +28,7 @@ dependencies {
     testCompileOnly(project(":platform"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
-    listOf("enforcer", "platform", "profiler", "portals:runtime", "portals:worker", "portals:codegen").forEach { module ->
+    listOf("enforcer", "platform", "profiler", "portals:runtime", "portals:worker", "portals:codegen", "sbob:schema").forEach { module ->
         testRuntimeOnly(project(":$module"))
     }
 }

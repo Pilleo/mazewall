@@ -1,6 +1,7 @@
 module io.mazewall.enforcer {
     requires transitive kotlin.stdlib;
     requires transitive io.mazewall.platform;
+    requires transitive io.mazewall.sbob.schema;
     requires transitive kotlinx.serialization.core;
     requires transitive kotlinx.serialization.json;
     requires static kotlinx.coroutines.core;

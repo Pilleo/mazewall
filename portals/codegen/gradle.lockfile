@@ -202,6 +202,6 @@ org.ow2.asm:asm-commons:9.11.1=jacocoAnt
 org.ow2.asm:asm-tree:9.11.1=jacocoAnt
 org.ow2.asm:asm:9.11.1=jacocoAnt
 org.slf4j:slf4j-api:2.0.19=ktlint,ktlintRuleset
-org.snakeyaml:snakeyaml-engine:3.2=detekt
+org.snakeyaml:snakeyaml-engine:3.2=detekt,runtimeClasspath,testRuntimeClasspath
 oro:oro:2.0.8=ktlint,ktlintRuleset
 empty=annotationProcessor,detektPlugins,implementationDependenciesMetadata,kotlinCompilerPluginClasspath,kotlinNativeCompilerPluginClasspath,kotlinScriptDefExtensions,ktlintBaselineReporter,testAnnotationProcessor,testImplementationDependenciesMetadata,testKotlinScriptDefExtensions
