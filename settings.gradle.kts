@@ -119,6 +119,7 @@ include(":sbob:cli")
 include(":sbob:gradle-plugin")
 include(":sbob:runtime")
 include(":sbob:agent")
+include(":sbob:spring-boot")
 
 // Incubating framework adapters are verified explicitly without changing core dependencies.
 if (providers.gradleProperty("includeSpringIntegration").orNull == "true") {

@@ -1,0 +1,81 @@
+public abstract interface class io/mazewall/sbob/spring/DeferrableMessageListenerContainer {
+	public abstract fun disableAutoStartup ()V
+	public abstract fun isAutoStartupEnabled ()Z
+	public abstract fun startContainer ()V
+}
+
+public final class io/mazewall/sbob/spring/ManagementChildTrafficGate {
+	public fun <init> (Lio/mazewall/sbob/runtime/PreRatchetGateController;)V
+	public final fun getRootGateController ()Lio/mazewall/sbob/runtime/PreRatchetGateController;
+	public final fun getServletFilter ()Lio/mazewall/sbob/spring/PreRatchetServletFilter;
+	public final fun getWebFilter ()Lio/mazewall/sbob/spring/PreRatchetWebFilter;
+}
+
+public final class io/mazewall/sbob/spring/MessageListenerDeferralBeanPostProcessor : org/springframework/beans/factory/config/BeanPostProcessor {
+	public fun <init> (Lio/mazewall/sbob/runtime/PreRatchetGateController;)V
+	public final fun deferredBeanNames ()Ljava/util/List;
+	public fun postProcessBeforeInitialization (Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+}
+
+public final class io/mazewall/sbob/spring/PreRatchetServletFilter : org/springframework/core/Ordered {
+	public static final field Companion Lio/mazewall/sbob/spring/PreRatchetServletFilter$Companion;
+	public fun <init> (Lio/mazewall/sbob/runtime/PreRatchetGateController;J)V
+	public synthetic fun <init> (Lio/mazewall/sbob/runtime/PreRatchetGateController;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun filterRequest (Ljava/lang/Runnable;)V
+	public fun getOrder ()I
+}
+
+public final class io/mazewall/sbob/spring/PreRatchetServletFilter$Companion {
+}
+
+public final class io/mazewall/sbob/spring/PreRatchetWebFilter : org/springframework/core/Ordered {
+	public fun <init> (Lio/mazewall/sbob/runtime/PreRatchetGateController;)V
+	public final fun filterReactive (Lkotlin/jvm/functions/Function0;)Ljava/util/concurrent/CompletableFuture;
+	public fun getOrder ()I
+}
+
+public final class io/mazewall/sbob/spring/SbobNativeBootstrap {
+	public static final field INSTANCE Lio/mazewall/sbob/spring/SbobNativeBootstrap;
+	public final fun engageNativeStageK0 (Ljava/lang/String;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Ljava/util/Set;ZLio/mazewall/sbob/runtime/KernelEnforcementBackend;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+	public static synthetic fun engageNativeStageK0$default (Lio/mazewall/sbob/spring/SbobNativeBootstrap;Ljava/lang/String;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Ljava/util/Set;ZLio/mazewall/sbob/runtime/KernelEnforcementBackend;ILjava/lang/Object;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+}
+
+public final class io/mazewall/sbob/spring/SbobRuntimeContext {
+	public static final field Companion Lio/mazewall/sbob/spring/SbobRuntimeContext$Companion;
+	public fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/runtime/PreRatchetGateController;Ljava/util/Set;Ljava/nio/file/Path;ZLio/mazewall/sbob/runtime/KernelEnforcementBackend;Lio/mazewall/sbob/runtime/StageK0Receipt;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/runtime/PreRatchetGateController;Ljava/util/Set;Ljava/nio/file/Path;ZLio/mazewall/sbob/runtime/KernelEnforcementBackend;Lio/mazewall/sbob/runtime/StageK0Receipt;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBackend ()Lio/mazewall/sbob/runtime/KernelEnforcementBackend;
+	public final fun getBundle ()Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun getGateController ()Lio/mazewall/sbob/runtime/PreRatchetGateController;
+	public final fun getHaltOnFailure ()Z
+	public final fun getProcFdInfoDir ()Ljava/nio/file/Path;
+	public final fun getProfile ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun getStageK0Receipt ()Lio/mazewall/sbob/runtime/StageK0Receipt;
+	public final fun getWritableOverridePaths ()Ljava/util/Set;
+	public final fun stageK1Receipt ()Lio/mazewall/sbob/runtime/StageK1Receipt;
+}
+
+public final class io/mazewall/sbob/spring/SbobRuntimeContext$Companion {
+	public final fun fromActiveAgentOrNull (Lio/mazewall/sbob/runtime/KernelEnforcementBackend;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+	public static synthetic fun fromActiveAgentOrNull$default (Lio/mazewall/sbob/spring/SbobRuntimeContext$Companion;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ILjava/lang/Object;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+}
+
+public class io/mazewall/sbob/spring/SbobStageK1AutoConfiguration {
+	public fun <init> ()V
+	public fun managementChildTrafficGate (Lio/mazewall/sbob/spring/SbobRuntimeContext;)Lio/mazewall/sbob/spring/ManagementChildTrafficGate;
+	public fun messageListenerDeferralBeanPostProcessor (Lio/mazewall/sbob/spring/SbobRuntimeContext;)Lio/mazewall/sbob/spring/MessageListenerDeferralBeanPostProcessor;
+	public fun preRatchetServletFilter (Lio/mazewall/sbob/spring/SbobRuntimeContext;)Lio/mazewall/sbob/spring/PreRatchetServletFilter;
+	public fun preRatchetWebFilter (Lio/mazewall/sbob/spring/SbobRuntimeContext;)Lio/mazewall/sbob/spring/PreRatchetWebFilter;
+	public fun sbobRuntimeContext ()Lio/mazewall/sbob/spring/SbobRuntimeContext;
+	public fun sbobStageK1RatchetListener (Lio/mazewall/sbob/spring/SbobRuntimeContext;)Lio/mazewall/sbob/spring/SbobStageK1RatchetListener;
+}
+
+public final class io/mazewall/sbob/spring/SbobStageK1RatchetListener : org/springframework/context/ApplicationListener, org/springframework/core/Ordered {
+	public fun <init> (Lio/mazewall/sbob/spring/SbobRuntimeContext;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/spring/SbobRuntimeContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getOrder ()I
+	public synthetic fun onApplicationEvent (Lorg/springframework/context/ApplicationEvent;)V
+	public fun onApplicationEvent (Lorg/springframework/context/event/ContextRefreshedEvent;)V
+	public final fun ratchetRootContext (Lorg/springframework/context/ApplicationContext;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+}
+

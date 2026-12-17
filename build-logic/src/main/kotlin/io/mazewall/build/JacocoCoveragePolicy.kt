@@ -40,6 +40,7 @@ object JacocoCoveragePolicy {
             ":sbob:gradle-plugin" to "0.75",
             ":sbob:runtime" to "0.75",
             ":sbob:agent" to "0.75",
+            ":sbob:spring-boot" to "0.75",
         )
 
     // Only modules whose combined floor strictly exceeds UNIT_COVERAGE_FLOORS run

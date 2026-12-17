@@ -152,6 +152,7 @@ class BuildLifecycleFunctionalTest {
                 ":sbob:gradle-plugin",
                 ":sbob:runtime",
                 ":sbob:agent",
+                ":sbob:spring-boot",
             )
             """.trimIndent(),
         )
@@ -180,6 +181,7 @@ class BuildLifecycleFunctionalTest {
                 "sbob/gradle-plugin",
                 "sbob/runtime",
                 "sbob/agent",
+                "sbob/spring-boot",
             )
         for (mod in subprojectsWithAbi) {
             Files.createDirectories(projectDir.resolve("$mod/src/main/kotlin/example"))
@@ -195,7 +197,20 @@ class BuildLifecycleFunctionalTest {
         for (mod in listOf("platform", "enforcer", "profiler", "portals/runtime")) {
             Files.writeString(projectDir.resolve("$mod/build.gradle.kts"), baseKernelSubproject)
         }
-        for (mod in listOf("portals/codegen", "portals/worker", "sbob/schema", "sbob/core", "sbob/graalvm-feature", "sbob/cli", "sbob/gradle-plugin", "sbob/runtime", "sbob/agent")) {
+        val standardAbiModules =
+            listOf(
+                "portals/codegen",
+                "portals/worker",
+                "sbob/schema",
+                "sbob/core",
+                "sbob/graalvm-feature",
+                "sbob/cli",
+                "sbob/gradle-plugin",
+                "sbob/runtime",
+                "sbob/agent",
+                "sbob/spring-boot",
+            )
+        for (mod in standardAbiModules) {
             Files.writeString(
                 projectDir.resolve("$mod/build.gradle.kts"),
                 """
@@ -227,6 +242,7 @@ class BuildLifecycleFunctionalTest {
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:gradle-plugin:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:runtime:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:agent:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:spring-boot:test ") })
     }
 
     @Test
