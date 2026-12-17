@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -328,7 +327,7 @@ open class PortalCodegenFunctionalTestBase {
 
     protected fun compileApiJar(root: Path): Path {
         val target = root.resolve("api.jar")
-        Files.copy(getOrBuildSharedApiJar(), target, StandardCopyOption.REPLACE_EXISTING)
+        Files.write(target, getOrBuildSharedApiJarBytes())
         return target
     }
 
@@ -421,16 +420,20 @@ open class PortalCodegenFunctionalTestBase {
     }
 
     companion object {
-        @JvmStatic
-        @TempDir
-        lateinit var sharedApiDir: Path
-
         private val apiJarLock = Any()
-        private var cachedApiJar: Path? = null
+        private var cachedApiJarBytes: ByteArray? = null
 
-        private fun getOrBuildSharedApiJar(): Path =
+        private fun getOrBuildSharedApiJarBytes(): ByteArray =
             synchronized(apiJarLock) {
-                cachedApiJar ?: buildSharedApiJar(sharedApiDir).also { cachedApiJar = it }
+                cachedApiJarBytes
+                    ?: run {
+                        val tempDir = Files.createTempDirectory("portal-codegen-shared-api-")
+                        try {
+                            Files.readAllBytes(buildSharedApiJar(tempDir))
+                        } finally {
+                            tempDir.toFile().deleteRecursively()
+                        }
+                    }.also { cachedApiJarBytes = it }
             }
 
         private fun writeCoreApiSources(sources: Path) {

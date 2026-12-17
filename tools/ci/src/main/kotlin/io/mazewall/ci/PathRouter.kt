@@ -149,7 +149,6 @@ internal object PathRouter {
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
         "profiler-tier-e/",
-        "sbob/",
     )
 
     private val PUBLISH_ONLY_EXACT = setOf(
@@ -189,6 +188,7 @@ internal object PathRouter {
 
     private val ENFORCER_PREFIXES = listOf(
         "enforcer/",
+        "sbob/schema/",
         "test-support/enforcer-fixtures/",
     )
 
@@ -392,13 +392,13 @@ internal object PathRouter {
             path.startsWith("config/") ||
             path.startsWith("profiler/native/include/") ||
             path.startsWith("platform/") ||
-            path.startsWith("enforcer/") ||
+            ENFORCER_PREFIXES.any(path::startsWith) ||
             path.startsWith("test-support/") ||
             isKotlinProfilerPath(path)
         ) {
             return IntegrationsFlags(false, false, true, true)
         }
-        if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/")) {
+        if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/") || path.startsWith("sbob/")) {
             return IntegrationsFlags(false, false, true, false)
         }
         if (path.startsWith("tests/consumers/") || path.startsWith("tests/repository/")) {
@@ -480,7 +480,7 @@ internal object PathRouter {
     }
 
     private fun triggersConfined(path: String): Boolean {
-        if (path.startsWith("profiler/native/include/")) {
+        if (path.startsWith("profiler/native/include/") || ENFORCER_PREFIXES.any(path::startsWith)) {
             return true
         }
         if (path in SAFE_SKIP_EXACT || CONFINED_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
