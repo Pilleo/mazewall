@@ -8,10 +8,18 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.sbob.BobDeserializer
 import io.mazewall.sbob.PathNormalizer
 import io.mazewall.sbob.PolicyTransformer
+import io.mazewall.sbob.SbobProjector
+import io.mazewall.sbob.schema.RuntimeProfileCodec
+import io.mazewall.sbob.schema.RuntimeProfileDocument
+import io.mazewall.sbob.schema.SbobFailureException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-spec-interop.md
 
 /**
  * A lightweight parser for Software Bill of Behavior (SBoB) JSON files.
@@ -51,7 +59,66 @@ import java.nio.file.Path
  */
 public object SbobParser {
     /**
-     * Parses a Bill of Behavior from a Path pointing to an SBoB JSON file
+     * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON manifest.
+     */
+    public fun parseRuntimeProfile(yaml: String): RuntimeProfileDocument {
+        val doc =
+            try {
+                RuntimeProfileCodec.fromYaml(yaml)
+            } catch (ex: SbobFailureException) {
+                throw IllegalArgumentException(ex.message ?: "Invalid RuntimeProfile manifest", ex)
+            }
+        SbobProjector.validateEnvelope(doc)
+        return doc
+    }
+
+    /**
+     * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON file.
+     */
+    public fun parseRuntimeProfile(path: Path): RuntimeProfileDocument = parseRuntimeProfile(Files.readString(path, StandardCharsets.UTF_8))
+
+    /**
+     * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON stream.
+     */
+    public fun parseRuntimeProfile(stream: InputStream): RuntimeProfileDocument = parseRuntimeProfile(stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() })
+
+    /**
+     * Serializes [document] into deterministic SBOB v0.4.0 YAML while preserving extra fields.
+     */
+    public fun toYaml(document: RuntimeProfileDocument): String = RuntimeProfileCodec.toYaml(document)
+
+    /**
+     * Serializes [document] into canonical compact SBOB v0.4.0 JSON while preserving extra fields.
+     */
+    public fun toJson(document: RuntimeProfileDocument): String = RuntimeProfileCodec.toJson(document)
+
+    /**
+     * Projects a validated SBOB v0.4.0 [document] onto [base] using best-effort kernel enforcement
+     * and returns both the resulting [Policy] and the explicit [SbobFidelityReport].
+     */
+    @JvmOverloads
+    public fun project(
+        document: RuntimeProfileDocument,
+        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        runtime: RuntimeProfile = RuntimeProfile.HOTSPOT_JIT,
+        container: String? = null,
+        baseCwd: Path? = null,
+    ): SbobProjection = SbobProjector.project(document, base, runtime, container, baseCwd)
+
+    /**
+     * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON string and projects it onto [base].
+     */
+    @JvmOverloads
+    public fun projectYaml(
+        yaml: String,
+        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        runtime: RuntimeProfile = RuntimeProfile.HOTSPOT_JIT,
+        container: String? = null,
+        baseCwd: Path? = null,
+    ): SbobProjection = project(parseRuntimeProfile(yaml), base, runtime, container, baseCwd)
+
+    /**
+     * Parses a Bill of Behavior from a Path pointing to an SBoB JSON or SBOB v0.4.0 YAML file
      * and applies it to a base policy.
      */
     public fun parseToPolicy(
@@ -63,7 +130,7 @@ public object SbobParser {
     }
 
     /**
-     * Parses a Bill of Behavior from a JSON input stream and applies it to a base policy.
+     * Parses a Bill of Behavior from a JSON or SBOB v0.4.0 YAML input stream and applies it to a base policy.
      */
     public fun parseToPolicy(
         stream: InputStream,
@@ -75,7 +142,7 @@ public object SbobParser {
     }
 
     /**
-     * Parses an SBoB JSON string and generates a [Policy].
+     * Parses an SBoB JSON or SBOB v0.4.0 `RuntimeProfile` YAML manifest and generates a [Policy].
      * This is policy learning: observed calls may unblock the starting [base].
      * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
@@ -84,7 +151,10 @@ public object SbobParser {
         base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
         baseCwd: Path? = null,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
-        // 1. DESERIALIZE: Convert JSON to DTO
+        if (isRuntimeProfileManifest(json)) {
+            return projectYaml(json, base = base, baseCwd = baseCwd).policy
+        }
+        // 1. DESERIALIZE: Convert legacy private JSON to DTO
         val dto = BobDeserializer.deserialize(json)
 
         // 2. NORMALIZE & PRUNE: Handle filesystem paths
@@ -94,5 +164,12 @@ public object SbobParser {
         // 3. TRANSFORM: Convert DTO data into a PolicyDefinition
         val def = PolicyTransformer.transform(dto, prunedReads, prunedWrites, base.definition)
         return Policy(def)
+    }
+
+    private fun isRuntimeProfileManifest(input: String): Boolean {
+        val trimmed = input.trimStart()
+        if (!trimmed.startsWith("{")) return true
+        val parsed = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return false
+        return "kind" in parsed || "apiVersion" in parsed
     }
 }

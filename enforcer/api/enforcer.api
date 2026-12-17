@@ -775,14 +775,110 @@ public abstract class io/mazewall/enforcer/api/SandboxedProcess : java/lang/Proc
 	public abstract fun waitFor (JLjava/util/concurrent/TimeUnit;)Z
 }
 
+public final class io/mazewall/enforcer/api/SbobFidelityEntry {
+	public fun <init> (Lio/mazewall/enforcer/api/SbobProjectionCategory;Lio/mazewall/enforcer/api/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public final fun component2 ()Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Lio/mazewall/enforcer/api/SbobProjectionCategory;Lio/mazewall/enforcer/api/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobFidelityEntry;
+	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/SbobFidelityEntry;Lio/mazewall/enforcer/api/SbobProjectionCategory;Lio/mazewall/enforcer/api/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/enforcer/api/SbobFidelityEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCategory ()Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getDisposition ()Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public final fun getSource ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/SbobFidelityReport {
+	public fun <init> (Ljava/util/List;ZZ)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (Ljava/util/List;ZZ)Lio/mazewall/enforcer/api/SbobFidelityReport;
+	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/SbobFidelityReport;Ljava/util/List;ZZILjava/lang/Object;)Lio/mazewall/enforcer/api/SbobFidelityReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getHasUnenforcedEntries ()Z
+	public final fun getHasWidenedGrants ()Z
+	public final fun getRequiresLandlockNetAbi4 ()Z
+	public fun hashCode ()I
+	public final fun isGoverningDocument ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/enforcer/api/SbobParser {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/SbobParser;
 	public final fun parseJsonToPolicy (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun parseJsonToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
+	public final fun parseRuntimeProfile (Ljava/io/InputStream;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun parseRuntimeProfile (Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun parseRuntimeProfile (Ljava/nio/file/Path;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun parseToPolicy (Ljava/io/InputStream;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
 	public final fun parseToPolicy (Ljava/nio/file/Path;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun parseToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/io/InputStream;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun parseToPolicy$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/nio/file/Path;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
+	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun project (Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SbobProjection;
+	public static synthetic fun project$default (Lio/mazewall/enforcer/api/SbobParser;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun projectYaml (Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun projectYaml (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun projectYaml (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun projectYaml (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun projectYaml (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SbobProjection;
+	public static synthetic fun projectYaml$default (Lio/mazewall/enforcer/api/SbobParser;Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/RuntimeProfile;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/enforcer/api/SbobProjection;
+	public final fun toJson (Lio/mazewall/sbob/schema/RuntimeProfileDocument;)Ljava/lang/String;
+	public final fun toYaml (Lio/mazewall/sbob/schema/RuntimeProfileDocument;)Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/SbobProjection {
+	public fun <init> (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/SbobFidelityReport;)V
+	public final fun component1 ()Lio/mazewall/enforcer/api/Policy;
+	public final fun component2 ()Lio/mazewall/enforcer/api/SbobFidelityReport;
+	public final fun copy (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/SbobFidelityReport;)Lio/mazewall/enforcer/api/SbobProjection;
+	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/SbobProjection;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/SbobFidelityReport;ILjava/lang/Object;)Lio/mazewall/enforcer/api/SbobProjection;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPolicy ()Lio/mazewall/enforcer/api/Policy;
+	public final fun getReport ()Lio/mazewall/enforcer/api/SbobFidelityReport;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/SbobProjectionCategory : java/lang/Enum {
+	public static final field CAPABILITY Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field ENDPOINT Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field EXEC_CONSTRAINT Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field EXEC_PATH Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field GOVERNANCE Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field JVM_FLOOR Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field LANDLOCK_ABI Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field NETWORK_UNENFORCED Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field OPEN_CONSTRAINT Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field OPEN_PATH Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field RULE_POLICY Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field SECCOMP_PROFILE Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field SECTION_ABSENT Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field SUBTRACT_UNENFORCED Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field SYSCALL Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static final field TCP_PORT Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjectionCategory;
+	public static fun values ()[Lio/mazewall/enforcer/api/SbobProjectionCategory;
+}
+
+public final class io/mazewall/enforcer/api/SbobProjectionDisposition : java/lang/Enum {
+	public static final field APPLIED Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public static final field IGNORED Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public static final field NOT_ENFORCED Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public static final field WIDENED Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+	public static fun values ()[Lio/mazewall/enforcer/api/SbobProjectionDisposition;
 }
 
 public abstract interface class io/mazewall/enforcer/api/SeccompMode {

@@ -432,7 +432,7 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
     repositoryRoot.set(layout.projectDirectory)
 }
 
-val jpmsModulePaths = setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
+val jpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
 val verifyJpmsModules =
     tasks.register<VerifyJpmsModules>("verifyJpmsModules") {
         group = "verification"
@@ -457,7 +457,7 @@ val verifyJpmsModules =
                         (id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath in jpmsModulePaths) ||
                             (
                                 id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
-                                    id.group in setOf("org.jetbrains.kotlin", "org.jetbrains.kotlinx", "org.jetbrains")
+                                    id.group in setOf("org.jetbrains.kotlin", "org.jetbrains.kotlinx", "org.jetbrains", "org.snakeyaml")
                             )
                     }
                 }.files,
@@ -485,6 +485,7 @@ val verifyJpmsModules =
                     ),
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
+                "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),
             ),
         )
         val launcher =

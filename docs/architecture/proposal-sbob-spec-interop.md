@@ -1,12 +1,12 @@
 ---
-status: proposal
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api"]
-last_verified: 2026-12-16
+status: in-progress
+owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api", "io.mazewall.sbob.schema"]
+last_verified: 2026-12-17
 ---
 
 # SBOB spec interop
 
-Status: design, not implemented.
+Status: PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy) and PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser` dispatch) implemented; PR 4B (`:profiler` `USER_NOTIF` capture & `BillOfBehavior.toRuntimeProfile`) pending.
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
 Date: 2026-12-16.
 
@@ -58,14 +58,14 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 ## Document model
 
-One tree-preserving type in `:enforcer`, public to callers, parsed and written there. YAML uses SnakeYAML with a safe loader: no custom tags, no `Constructor(Any::class.java)`. JSON stays on kotlinx.serialization. Unknown fields, and the difference between absent, empty, and null, round-trip unchanged (1.9).
+Reuses [`:sbob:schema`](../../sbob/schema/src/main/kotlin/io/mazewall/sbob/schema/RuntimeProfileDocument.kt) (`io.mazewall.sbob.schema.RuntimeProfileDocument` and `RuntimeProfileCodec`), exposed via compiled JPMS (`module io.mazewall.sbob.schema`, `requires transitive` from `io.mazewall.enforcer`) rather than duplicating a second model or YAML parser in `:enforcer`. YAML uses `snakeyaml-engine` (`3.2`) with duplicate keys, recursive keys, and alias expansion disabled; JSON stays on `kotlinx.serialization`. Unknown fields and the difference between absent, empty, and null round-trip unchanged (1.9).
 
-`:enforcer` gains `org.yaml:snakeyaml` for this. Legacy private JSON parsing (`sbob.schema.json` / `SbobParser.parseJsonToPolicy`) is kept only until standard SBOB 0.4.0 YAML ships, then retired cleanly pre-1.0.
+Legacy private JSON parsing (`sbob.schema.json` / `BobDeserializer`) is kept during the PR 4A transition until PR 4B completes standard SBOB 0.4.0 YAML generation in `:profiler` and retires legacy private JSON cleanly pre-1.0.
 
-Dispatch:
+Dispatch (`SbobParser.parseJsonToPolicy` / `parseToPolicy`):
 
-- `kind: RuntimeProfile` and an `apiVersion` of `profiles.sbob/` go through the new parser
-- anything else stays on the legacy parser
+- YAML documents and JSON documents carrying `kind` or `apiVersion` go through `parseRuntimeProfile` (`kind: RuntimeProfile` and `apiVersion` starting with `profiles.sbob/`), and project via `SbobProjector`
+- legacy JSON objects without `kind`/`apiVersion` stay on `BobDeserializer` -> `PolicyTransformer` until PR 4B retires them
 
 ## Generation
 

@@ -183,6 +183,7 @@ jobs:
               run: |
                   ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
                       :platform:publishMavenJavaPublicationToStagingRepository \
+                      :sbob:schema:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
                       --build-cache --configuration-cache --console=plain
@@ -835,6 +836,7 @@ jobs:
               run: >-
                   ./gradlew
                   :platform:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:schema:publishMavenJavaPublicationToGitHubPackagesRepository
                   :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
                   :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
                   --build-cache --configuration-cache --no-daemon --console=plain

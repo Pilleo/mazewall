@@ -55,6 +55,7 @@ jobs:
               run: >-
                   ./gradlew -PmazewallPublishVersion="$PREVIEW_VERSION" -PmazewallStagingRepository="$RUNNER_TEMP/preview-maven"
                   :platform:publishMavenJavaPublicationToStagingRepository
+                  :sbob:schema:publishMavenJavaPublicationToStagingRepository
                   :enforcer:publishMavenJavaPublicationToStagingRepository
                   :profiler:publishMavenJavaPublicationToStagingRepository
                   --build-cache --configuration-cache --no-daemon --console=plain
