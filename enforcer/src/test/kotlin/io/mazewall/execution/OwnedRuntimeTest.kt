@@ -61,7 +61,7 @@ class OwnedRuntimeTest {
         val state = owner.javaClass
             .getDeclaredField("state")
             .apply { isAccessible = true }
-        val starting = state.type.enumConstants.single { (it as Enum<*>).name == "STARTING" }
+        val starting = CanonicalAcquisitionState.Starting
         state.set(owner, starting)
         owner.javaClass
             .getDeclaredField("startActor")

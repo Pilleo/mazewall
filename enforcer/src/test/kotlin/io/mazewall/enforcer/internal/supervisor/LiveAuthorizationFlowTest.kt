@@ -1100,7 +1100,7 @@ class LiveAuthorizationFlowTest {
                 assertTrue(ready.await(5, TimeUnit.SECONDS))
 
                 val phaseField = domainInstance.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-                phaseField.set(domainInstance, phaseField.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+                phaseField.set(domainInstance, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                 @Suppress("UNCHECKED_CAST")
                 val pending = domainInstance.javaClass
                     .getDeclaredField("pending")

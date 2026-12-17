@@ -1186,10 +1186,9 @@ internal object PreparedCloseOwnershipProbe {
                 }
                 check(owned.all { it.isLiveForIo() && synchronized(closes) { closes.none { closed -> closed === it } } })
                 check(paths.all { (fd, path) -> Files.isSameFile(Path.of("/proc/self/fd/${fd.value}"), path) })
-                val domains = ManagedRuntime::class.java
-                    .getDeclaredField("domains")
-                    .apply { isAccessible = true }
-                    .get(actualRuntime) as Map<*, *>
+                val sharedField = ManagedRuntime::class.java.getDeclaredField("shared")
+                sharedField.isAccessible = true
+                val domains = (sharedField.get(actualRuntime) as ManagedRuntime.RuntimeState).domains
                 check(domains.isEmpty()) { "No worker domain may be created" }
                 check(actualRuntime.drain(java.time.Duration.ofSeconds(5)) == DrainReport.Complete)
                 val retired = actualOwner.retire() as DirectResolutionCapture.Retirement.Complete

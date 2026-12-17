@@ -66,5 +66,5 @@ internal class LiveObservationEndpoint internal constructor(
 
     fun authorize(request: LiveObservationRequest): LiveAuthorizationVerdict = domain.liveTaskAdmission.authorizeLiveTask(this, request)
 
-    fun revoke() = domain.closeLiveAdmission(this)
+    fun revoke() = domain.revokeLiveEndpoint(this)
 }

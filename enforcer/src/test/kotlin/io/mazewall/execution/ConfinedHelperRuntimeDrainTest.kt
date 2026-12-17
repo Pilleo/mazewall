@@ -408,7 +408,7 @@ class ConfinedHelperRuntimeDrainTest {
         val reviewed: ReviewedOperationArtifact,
         val support: List<ReviewedHelperSupport>,
         val runtime: ManagedRuntime,
-        val canonicalOwner: ManagedRuntime.CanonicalAcquisition?,
+        val canonicalOwner: io.mazewall.enforcer.api.execution.CanonicalAcquisition?,
     ) {
         val prepared = CompletableFuture<InProcessDomain>()
         var preparing: Thread? = null
@@ -462,7 +462,7 @@ class ConfinedHelperRuntimeDrainTest {
         fun dedicatedRetirementThread(): Thread {
             val gate = field(runtime, "lock")
             return synchronized(gate) {
-                val domains = field(runtime, "domains") as Map<*, *>
+                val domains = (runtimeState(runtime) as ManagedRuntime.RuntimeState).domains
                 val domain = assertIs<OwnedDomain>(domains.values.single())
                 val retirement = field(domain, "retirement")
                 field(retirement, "thread") as Thread
@@ -483,22 +483,11 @@ class ConfinedHelperRuntimeDrainTest {
 
         fun helperPhysicallyRetired(): Boolean {
             val owner = checkNotNull(canonicalOwner)
-            val operations = runtime.javaClass
-                .getDeclaredField("operations")
-                .apply { isAccessible = true }
-                .get(runtime)
             val permit = owner.javaClass
                 .getDeclaredField("canonicalPermit")
                 .apply { isAccessible = true }
                 .get(owner)
-            return operations.javaClass
-                .getDeclaredMethod(
-                    "canonicalTransferredHelperRetired",
-                    Any::class.java,
-                    owner.javaClass,
-                    io.mazewall.enforcer.internal.supervisor.SupervisorContext::class.java,
-                ).apply { isAccessible = true }
-                .invoke(operations, permit, owner, endpoint.context) as Boolean
+            return runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, endpoint.context)
         }
 
         fun prepare(reviewedSupport: List<ReviewedHelperSupport> = support) =
@@ -786,7 +775,7 @@ class ConfinedHelperRuntimeDrainTest {
                                     channel.send(byteArrayOf(0xac.toByte()), deadline)
                                     check(receiverReady.await(5, TimeUnit.SECONDS))
                                     val phase = domain.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-                                    phase.set(domain, phase.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+                                    phase.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                     val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
                                         domain,
                                         Callable {
@@ -1679,7 +1668,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         val phaseField = domain.javaClass
                                             .getDeclaredField("phase")
                                             .apply { isAccessible = true }
-                                        phaseField.set(domain, phaseField.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+                                        phaseField.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                         val permit = domain.javaClass
                                             .getDeclaredField("liveCancellationPermit")
                                             .apply { isAccessible = true }
@@ -1706,7 +1695,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         assertIs<ExecutionEnd.NotStarted>(
                                             queued.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS),
                                         )
-                                        assertEquals("FAILED", (phaseField.get(domain) as Enum<*>).name)
+                                        assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(phaseField.get(domain))
                                         assertEquals(0, bodyEntries.get())
                                         return@use
                                     }
@@ -1771,7 +1760,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         val phaseField = domain.javaClass
                                             .getDeclaredField("phase")
                                             .apply { isAccessible = true }
-                                        phaseField.set(domain, phaseField.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+                                        phaseField.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                         val permit = domain.javaClass
                                             .getDeclaredField("liveCancellationPermit")
                                             .apply { isAccessible = true }
@@ -2071,22 +2060,11 @@ class ConfinedHelperRuntimeDrainTest {
             assertSame(historyHelper.manager, helperManager.get(owner))
             assertSame(historyHelper.context, ownerContext.get(owner))
             assertSame(historyHelper.context, managerContext.get(historyHelper.manager))
-            val operations = fixture.runtime.javaClass
-                .getDeclaredField("operations")
-                .apply { isAccessible = true }
-                .get(fixture.runtime)
             val permit = owner.javaClass
                 .getDeclaredField("canonicalPermit")
                 .apply { isAccessible = true }
                 .get(owner)
-            val physical = operations.javaClass
-                .getDeclaredMethod(
-                    "canonicalTransferredHelperRetired",
-                    Any::class.java,
-                    owner.javaClass,
-                    io.mazewall.enforcer.internal.supervisor.SupervisorContext::class.java,
-                ).apply { isAccessible = true }
-            assertEquals(false, physical.invoke(operations, permit, owner, historyHelper.context))
+            assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
             // The relay and capture are synthetic; this proves the domain/session protocol only.
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(
@@ -2132,11 +2110,12 @@ class ConfinedHelperRuntimeDrainTest {
                 fixture.runtime.drain(timeout)
                 assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
                 historyHelper.process.setAlive(false)
-                assertEquals(true, physical.invoke(operations, permit, owner, historyHelper.context))
-                assertEquals(false, physical.invoke(operations, permit, owner, historyHelper.context.copy()))
+                assertEquals(true, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
+                assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context.copy()))
                 val foreign = ManagedRuntime.newCanonicalAcquisition()
-                val rejected = assertFailsWith<java.lang.reflect.InvocationTargetException> { physical.invoke(operations, permit, foreign, historyHelper.context) }
-                assertIs<IllegalStateException>(rejected.cause)
+                assertFailsWith<IllegalStateException> {
+                    fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, foreign, historyHelper.context)
+                }
                 assertEquals(1, recording.workerRetireCalls.get())
                 assertFalse(recording.workerThread.get().isAlive)
                 assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
@@ -2215,7 +2194,7 @@ class ConfinedHelperRuntimeDrainTest {
                 frozen,
             )
             val phase = domain.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-            phase.set(domain, phase.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+            phase.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
             val cancellationPermit = domain.javaClass
                 .getDeclaredField("liveCancellationPermit")
                 .apply { isAccessible = true }
@@ -2397,7 +2376,7 @@ class ConfinedHelperRuntimeDrainTest {
                         frozen,
                     )
                     val foreignPhase = field(foreign, "phase")
-                    foreignPhase.set(foreign, foreignPhase.type.enumConstants.single { (it as Enum<*>).name == "READY" })
+                    foreignPhase.set(foreign, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                     val foreignPermit = field(foreign, "liveCancellationPermit").get(foreign)
                     val unregistered = io.mazewall.enforcer.internal.execution
                         .OwnedInvocation(domain, Callable { 7 }, cancellationPermit)
@@ -2408,8 +2387,8 @@ class ConfinedHelperRuntimeDrainTest {
                         io.mazewall.enforcer.internal.execution.OwnedInvocation.LiveCancellation.Ended,
                         domain.cancelLiveInvocation(unregistered, cancellationPermit),
                     )
-                    assertEquals("READY", (phase.get(domain) as Enum<*>).name)
-                    assertEquals("READY", (foreignPhase.get(foreign) as Enum<*>).name)
+                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, phase.get(domain))
+                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, foreignPhase.get(foreign))
                     assertEquals(0, recording.retireCalls.get())
                     assertEquals(0, recording.beginCalls.get())
                     return@withRuntime
@@ -3935,8 +3914,8 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(failure.message.orEmpty().contains("Direct result confined preparation is not available"))
                 assertTrue(fixture.manager.queue.isEmpty(), "A direct result must not queue a manager task")
                 assertEquals(0, nativeCalls.get())
-                val helperDrain = ManagedRuntime::class.java.getDeclaredField("helperDrainMode").apply { isAccessible = true }
-                assertFalse(helperDrain.getBoolean(fixture.runtime))
+                val helperSweep = ManagedRuntime::class.java.getDeclaredField("helperSweep").apply { isAccessible = true }
+                assertFalse((helperSweep.get(fixture.runtime) as HelperSweepController).mode)
                 direct.validate()
             } finally {
                 release.countDown()
@@ -4355,10 +4334,7 @@ class ConfinedHelperRuntimeDrainTest {
                     it.isAccessible = true
                     it.get(transferred)
                 }
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.values.any { it === domain }, "the transferred domain must be the registered object")
                 val captured = domain.javaClass.getDeclaredField("scoping").let {
                     it.isAccessible = true
@@ -4583,10 +4559,7 @@ class ConfinedHelperRuntimeDrainTest {
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
                 assertFalse(interrupted.get(), "accepted manager job must not be interrupted")
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty(), "failed waiter must prevent later domain registration without drain")
                 assertEquals(1, installs.get())
                 val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
@@ -4852,10 +4825,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertFalse(association.claimFinished.isDone)
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
                 assertSame(if (fatal) observerFailure else timeoutFailure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
             } finally {
@@ -5480,12 +5450,7 @@ class ConfinedHelperRuntimeDrainTest {
                 },
                 )
                 assertEquals(0, creates.get())
-                assertTrue(
-                    ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    (it.get(fixture.runtime) as Map<*, *>).isEmpty()
-                },
-                )
+                assertTrue((runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains.isEmpty())
                 release.countDown()
                 assertSame(failure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
                 assertEquals(0, creates.get())
@@ -5595,10 +5560,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertIs<IllegalStateException>(result.get(5, TimeUnit.SECONDS))
                 assertEquals(before, generation.getLong(runtimeState(fixture.runtime)))
                 assertEquals(nativeCalls, recording.retireCalls.get())
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
             } finally {
                 release.countDown()
@@ -5626,7 +5588,7 @@ class ConfinedHelperRuntimeDrainTest {
             val before = generation.getLong(runtimeState(fixture.runtime))
             val worker = fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker
             val transition = Class
-                .forName("io.mazewall.enforcer.api.execution.ManagedRuntimeKt")
+                .forName("io.mazewall.enforcer.api.execution.ManagedRuntimeScopingSupportKt")
                 .getDeclaredMethod(
                 "transitionScoping",
                 io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
@@ -5717,10 +5679,7 @@ class ConfinedHelperRuntimeDrainTest {
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
                 assertFalse(managerInterrupted.get())
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
                 assertSame(failure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
             } finally {
@@ -6004,10 +5963,7 @@ class ConfinedHelperRuntimeDrainTest {
                     },
                     retiring.retained.disposition,
                 )
-                val domains = ManagedRuntime::class.java.getDeclaredField("domains").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime) as Map<*, *>
-                }
+                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
                 assertFalse(fixture.managerThread.isInterrupted)
             } finally {

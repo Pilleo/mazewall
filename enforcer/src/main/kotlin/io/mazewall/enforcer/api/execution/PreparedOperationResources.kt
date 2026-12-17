@@ -96,9 +96,21 @@ public class PreparedOperationResources private constructor(
 
     internal fun directRetirementPending(): Boolean = directOwner?.directRetirementPending(this) == true
 
-    private enum class Phase { AVAILABLE, TRANSFERRED, CLOSED }
+    private sealed interface Phase {
+        data object Available : Phase {
+            override fun toString(): String = "AVAILABLE"
+        }
 
-    private var phase = Phase.AVAILABLE
+        data object Transferred : Phase {
+            override fun toString(): String = "TRANSFERRED"
+        }
+
+        data object Closed : Phase {
+            override fun toString(): String = "CLOSED"
+        }
+    }
+
+    private var phase: Phase = Phase.Available
     private var retirementStarted = false
     public val implementationClass: Class<*> get() = artifact?.type ?: checkNotNull(directMetadata).implementation
     public val implementationSha256: String = artifact?.sha256 ?: checkNotNull(directMetadata).sha256
@@ -131,7 +143,7 @@ public class PreparedOperationResources private constructor(
         abi: Int,
     ) {
         check(directOwner == null) { "Direct result runtime claim is not available" }
-        check(phase == Phase.AVAILABLE && !retirementStarted) { "Prepared operation resources have already been consumed or closed" }
+        check(phase == Phase.Available && !retirementStarted) { "Prepared operation resources have already been consumed or closed" }
         require(runtime == policy.runtime && policyJson == policy.toJson()) { "Prepared resources do not match reviewed policy/runtime" }
         check(native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
         require(
@@ -140,7 +152,7 @@ public class PreparedOperationResources private constructor(
         if (strictRecipe || definition.allowedFsWritePaths.isNotEmpty()) require(abi >= TRUNCATE_ABI) { "Read-only/read-write recipes require Landlock ABI 3+ for truncate coverage" }
         validateMember(binding)
         validate()
-        phase = Phase.TRANSFERRED
+        phase = Phase.Transferred
     }
 
     internal fun claimDirect(
@@ -200,7 +212,7 @@ public class PreparedOperationResources private constructor(
                 DirectResolutionCapture.Retirement.Transferred -> Unit
             }
         } else {
-            synchronized(this) { if (phase == Phase.AVAILABLE) retireLegacy() }
+            synchronized(this) { if (phase == Phase.Available) retireLegacy() }
         }
     }
 
@@ -210,7 +222,7 @@ public class PreparedOperationResources private constructor(
 
     @Suppress("TooGenericExceptionCaught") // release every acquisition and report the original cleanup failure
     private fun retireLegacy() {
-        if (phase == Phase.CLOSED) return
+        if (phase == Phase.Closed) return
         retirementStarted = true
         var failure: Throwable? = null
         try {
@@ -224,7 +236,7 @@ public class PreparedOperationResources private constructor(
             failure = CleanupFailures.merge(failure, problem)
         }
         failure?.let { throw it }
-        phase = Phase.CLOSED
+        phase = Phase.Closed
     }
 
     public companion object {

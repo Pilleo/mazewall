@@ -16,7 +16,7 @@ enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveInstallati
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonEngineTest.kt = 6
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonManagerTest.kt = 43
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorListenerHealthTest.kt = 1
-enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 397
+enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 374
 enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt = 15
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 99
 enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 197
