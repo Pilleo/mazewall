@@ -1,0 +1,498 @@
+package io.mazewall.ffi.internal
+
+import io.mazewall.platform.engine.CodeGeneration
+import io.mazewall.platform.engine.Enrollment
+import io.mazewall.platform.engine.InstallationOwner
+import io.mazewall.platform.engine.InstallationState
+import io.mazewall.platform.engine.InvocationId
+import io.mazewall.platform.engine.LiveAbsentReason
+import io.mazewall.platform.engine.LiveArgumentMatch
+import io.mazewall.platform.engine.LiveBinding
+import io.mazewall.platform.engine.LiveFailure
+import io.mazewall.platform.engine.LiveFailureReason
+import io.mazewall.platform.engine.LiveFailureStatus
+import io.mazewall.platform.engine.LiveFrame
+import io.mazewall.platform.engine.LiveIncompleteReason
+import io.mazewall.platform.engine.LiveMatchArguments
+import io.mazewall.platform.engine.LivePendingReason
+import io.mazewall.platform.engine.LiveRead
+import io.mazewall.platform.engine.LiveSnapshot
+import io.mazewall.platform.engine.LiveStaleReason
+import io.mazewall.platform.engine.LiveUnsupportedReason
+import io.mazewall.platform.engine.MethodToken
+import io.mazewall.platform.engine.ProcessCookie
+import io.mazewall.platform.engine.ProcessIdentity
+import io.mazewall.platform.engine.ProcessStartTicks
+import io.mazewall.platform.engine.PublicationId
+import io.mazewall.platform.engine.TaskLease
+import io.mazewall.platform.engine.WorkerCapacity
+import io.mazewall.platform.engine.WorkerOwner
+import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.lifecycle.Tid
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout.JAVA_BYTE
+import java.lang.foreign.ValueLayout.JAVA_INT
+import java.lang.foreign.ValueLayout.JAVA_LONG
+
+internal object LiveStackProtocolCodec {
+    private val commonPairs = setOf(
+        STATUS_OK to REASON_NONE,
+        STATUS_INVALID_ARGUMENT to REASON_MALFORMED,
+        STATUS_UNSUPPORTED to REASON_ABI_MISMATCH,
+        STATUS_INTERNAL_FAILURE to REASON_NATIVE_FAILURE,
+    )
+    private val readinessPairs = setOf(
+        STATUS_UNSUPPORTED to REASON_MISSING_BINDING,
+        STATUS_UNSUPPORTED to REASON_RUNTIME_MISMATCH,
+        STATUS_UNSUPPORTED to REASON_RETRANSFORM_UNAVAILABLE,
+    )
+    private val stalePairs = setOf(
+        STATUS_STALE to REASON_IDENTITY_MISMATCH,
+        STATUS_STALE to REASON_GENERATION_INVALID,
+        STATUS_STALE to REASON_SHUTDOWN,
+        STATUS_STALE to REASON_INSTALLATION_REVOKED,
+    )
+    private val busyPair = STATUS_BUSY to REASON_SLOT_CONTENDED
+    private val identityPair = STATUS_STALE to REASON_IDENTITY_MISMATCH
+    private val shutdownPair = STATUS_STALE to REASON_SHUTDOWN
+    private val exhaustedPair = STATUS_EXHAUSTED to REASON_ID_EXHAUSTED
+    private val capacityPair = STATUS_EXHAUSTED to REASON_CAPACITY
+    private val infoPairs = commonPairs + readinessPairs + shutdownPair + exhaustedPair
+    private val operationPairs = LiveStackOperation.entries.associateWith { operation ->
+        commonPairs +
+            when (operation) {
+                LiveStackOperation.Copy ->
+                    readinessPairs +
+                        stalePairs +
+                        setOf(
+                            busyPair,
+                            exhaustedPair,
+                            STATUS_ABSENT to REASON_NO_TASK,
+                            STATUS_ABSENT to REASON_NO_ACTIVE_INVOCATION,
+                            STATUS_INCOMPLETE to REASON_CAPTURE_FAILED,
+                            STATUS_INCOMPLETE to REASON_OVERFLOW,
+                            STATUS_INCOMPLETE to REASON_UNKNOWN_METHOD,
+                            STATUS_INCOMPLETE to REASON_NESTED_OR_CALLBACK,
+                        )
+                LiveStackOperation.Reserve -> readinessPairs + setOf(busyPair, shutdownPair, capacityPair, exhaustedPair)
+                LiveStackOperation.Seal -> readinessPairs + stalePairs + setOf(busyPair, exhaustedPair)
+                LiveStackOperation.Register -> readinessPairs + stalePairs + setOf(busyPair, capacityPair, exhaustedPair)
+                LiveStackOperation.Begin -> stalePairs + setOf(busyPair, exhaustedPair)
+                LiveStackOperation.End -> setOf(identityPair, busyPair)
+                LiveStackOperation.Invalidate -> setOf(identityPair)
+                LiveStackOperation.RetireWorker -> setOf(busyPair, identityPair, STATUS_BUSY to REASON_NOT_PHYSICALLY_RETIRED)
+                LiveStackOperation.RetireInstallation -> setOf(busyPair, identityPair, STATUS_BUSY to REASON_CLEANUP_PENDING)
+            }
+    }
+    private val failureStatuses = mapOf(
+        STATUS_BUSY to LiveFailureStatus.Busy,
+        STATUS_STALE to LiveFailureStatus.Stale,
+        STATUS_UNSUPPORTED to LiveFailureStatus.Unsupported,
+        STATUS_INVALID_ARGUMENT to LiveFailureStatus.InvalidArgument,
+        STATUS_EXHAUSTED to LiveFailureStatus.Exhausted,
+        STATUS_INTERNAL_FAILURE to LiveFailureStatus.InternalFailure,
+    )
+    private val failureReasons = mapOf(
+        REASON_SLOT_CONTENDED to LiveFailureReason.SlotContended,
+        REASON_IDENTITY_MISMATCH to LiveFailureReason.IdentityMismatch,
+        REASON_GENERATION_INVALID to LiveFailureReason.GenerationInvalid,
+        REASON_SHUTDOWN to LiveFailureReason.Shutdown,
+        REASON_MISSING_BINDING to LiveFailureReason.MissingBinding,
+        REASON_RUNTIME_MISMATCH to LiveFailureReason.RuntimeMismatch,
+        REASON_ABI_MISMATCH to LiveFailureReason.AbiMismatch,
+        REASON_CAPACITY to LiveFailureReason.Capacity,
+        REASON_ID_EXHAUSTED to LiveFailureReason.IdExhausted,
+        REASON_MALFORMED to LiveFailureReason.Malformed,
+        REASON_NATIVE_FAILURE to LiveFailureReason.NativeFailure,
+        REASON_RETRANSFORM_UNAVAILABLE to LiveFailureReason.RetransformUnavailable,
+        REASON_INSTALLATION_REVOKED to LiveFailureReason.InstallationRevoked,
+        REASON_NOT_PHYSICALLY_RETIRED to LiveFailureReason.NotPhysicallyRetired,
+        REASON_CLEANUP_PENDING to LiveFailureReason.CleanupPending,
+    )
+    private val incompleteReasons = mapOf(
+        REASON_CAPTURE_FAILED to LiveIncompleteReason.CaptureFailed,
+        REASON_OVERFLOW to LiveIncompleteReason.Overflow,
+        REASON_UNKNOWN_METHOD to LiveIncompleteReason.UnknownMethod,
+        REASON_NESTED_OR_CALLBACK to LiveIncompleteReason.NestedOrCallback,
+    )
+    private val staleReasons = mapOf(
+        REASON_IDENTITY_MISMATCH to LiveStaleReason.IdentityMismatch,
+        REASON_GENERATION_INVALID to LiveStaleReason.GenerationInvalid,
+        REASON_SHUTDOWN to LiveStaleReason.Shutdown,
+        REASON_INSTALLATION_REVOKED to LiveStaleReason.InstallationRevoked,
+    )
+    private val unsupportedReasons = mapOf(
+        REASON_MISSING_BINDING to LiveUnsupportedReason.MissingBinding,
+        REASON_RUNTIME_MISMATCH to LiveUnsupportedReason.RuntimeMismatch,
+        REASON_ABI_MISMATCH to LiveUnsupportedReason.AbiMismatch,
+        REASON_RETRANSFORM_UNAVAILABLE to LiveUnsupportedReason.RetransformUnavailable,
+    )
+
+    fun deploymentProcess(tuple: LongArray): ProcessIdentity {
+        nativeCheck(tuple.size == PROCESS_TUPLE_SIZE && tuple[COOKIE_INDEX] != 0L && tuple[START_TICKS_INDEX] != 0L && tuple[PID_INDEX] in 1..Int.MAX_VALUE.toLong())
+        return ProcessIdentity(Pid(tuple[PID_INDEX].toInt()), ProcessCookie(tuple[COOKIE_INDEX].toULong()), ProcessStartTicks(tuple[START_TICKS_INDEX].toULong()))
+    }
+
+    fun header(
+        output: MemorySegment,
+        bytes: Int,
+        raw: Int,
+    ): Int {
+        nativeCheck(output.byteSize() == bytes.toLong() && output.address() % LiveStackLayouts.alignment == 0L)
+        nativeCheck(
+            output.get(JAVA_INT, LiveStackLayouts.versionOffset) == LIVE_ABI_VERSION &&
+                output.get(JAVA_INT, LiveStackLayouts.bytesOffset) == bytes &&
+                output.get(JAVA_INT, LiveStackLayouts.statusOffset) == raw,
+        )
+        return output.get(JAVA_INT, LiveStackLayouts.reasonOffset)
+    }
+
+    fun validateInfoPayload(
+        output: MemorySegment,
+        process: ProcessIdentity,
+        mask: Int,
+    ) {
+        nativeCheck(
+            output.get(JAVA_LONG, LiveStackLayouts.infoCookie) == process.cookie.value.toLong() &&
+                output.get(JAVA_LONG, LiveStackLayouts.infoStartTicks) == process.startTicks.value.toLong() &&
+                output.get(JAVA_INT, LiveStackLayouts.infoPid) == process.pid.value,
+        )
+        nativeCheck(
+            output.get(JAVA_INT, LiveStackLayouts.infoArch) == LIVE_ARCH_X86_64 &&
+                output.get(JAVA_INT, LiveStackLayouts.infoWorkers) == LIVE_MAX_WORKERS &&
+                output.get(JAVA_INT, LiveStackLayouts.infoClasses) == LIVE_MAX_CLASSES &&
+                output.get(JAVA_INT, LiveStackLayouts.infoMethods) == LIVE_MAX_METHODS &&
+                output.get(JAVA_INT, LiveStackLayouts.infoFrames) == LIVE_MAX_FRAMES,
+        )
+        nativeCheck(mask in 1..ALL_BINDINGS && output.get(JAVA_INT, LiveStackLayouts.infoBindings) == mask && output.get(JAVA_INT, LiveStackLayouts.infoReserved) == 0)
+    }
+
+    fun validateEnrollmentTuple(
+        tuple: LongArray,
+        installationId: Long,
+        classCount: Int,
+        methodCount: Int,
+    ): VerifiedEnrollmentTuple {
+        nativeCheck(tuple.size == ENROLLMENT_TOKEN_START + classCount + methodCount)
+        nativeCheck(tuple[CLASS_COUNT_INDEX] == classCount.toLong() && tuple[METHOD_COUNT_INDEX] == methodCount.toLong())
+        nativeCheck(tuple.all { token -> semanticId(token) })
+        nativeCheck(tuple[GENERATION_INDEX] != installationId && tuple.drop(ENROLLMENT_TOKEN_START).none { token -> token == installationId })
+        val classTokens = tuple.slice(ENROLLMENT_TOKEN_START until ENROLLMENT_TOKEN_START + classCount)
+        val methodTokens = tuple.slice(ENROLLMENT_TOKEN_START + classCount until tuple.size)
+        nativeCheck(classTokens.distinct().size == classCount && methodTokens.distinct().size == methodCount)
+        nativeCheck((classTokens + methodTokens + tuple[GENERATION_INDEX]).distinct().size == classCount + methodCount + 1)
+        return VerifiedEnrollmentTuple(tuple[GENERATION_INDEX], classTokens, methodTokens)
+    }
+
+    fun zeroPayload(output: MemorySegment) {
+        for (offset in LiveStackLayouts.payloadOffset until output.byteSize()) nativeCheck(output.get(JAVA_BYTE, offset) == 0.toByte())
+    }
+
+    fun semanticId(value: Long): Boolean = value in 1..LIVE_MAX_ID
+
+    fun nativeCheck(valid: Boolean) {
+        if (!valid) throw MalformedResult()
+    }
+
+    fun legalInfoPair(
+        status: Int,
+        reason: Int,
+    ): Boolean = (status to reason) in infoPairs
+
+    fun legalOperationPair(
+        operation: LiveStackOperation,
+        status: Int,
+        reason: Int,
+    ): Boolean = (status to reason) in operationPairs.getValue(operation)
+
+    fun failure(
+        status: Int,
+        reason: Int,
+    ): LiveFailure = LiveFailure(requireEntry(failureStatuses[status]), requireEntry(failureReasons[reason]))
+
+    fun readFailure(
+        status: Int,
+        reason: Int,
+    ): LiveRead =
+        when (status) {
+            STATUS_ABSENT -> LiveRead.Absent(if (reason == REASON_NO_TASK) LiveAbsentReason.NoTask else LiveAbsentReason.NoActiveInvocation)
+            STATUS_INCOMPLETE -> LiveRead.Incomplete(requireEntry(incompleteReasons[reason]))
+            STATUS_BUSY -> LiveRead.Busy
+            STATUS_STALE -> LiveRead.Stale(requireEntry(staleReasons[reason]))
+            STATUS_UNSUPPORTED -> LiveRead.Unsupported(requireEntry(unsupportedReasons[reason]))
+            STATUS_INVALID_ARGUMENT -> LiveRead.Incomplete(LiveIncompleteReason.InvalidArgument)
+            STATUS_EXHAUSTED -> LiveRead.Incomplete(LiveIncompleteReason.IdExhausted)
+            STATUS_INTERNAL_FAILURE -> LiveRead.Incomplete(LiveIncompleteReason.NativeFailure)
+            else -> throw MalformedResult()
+        }
+
+    fun pendingReasonForBusyFailure(reason: LiveFailureReason): LivePendingReason =
+        when (reason) {
+            LiveFailureReason.SlotContended -> LivePendingReason.SlotContended
+            LiveFailureReason.NotPhysicallyRetired -> LivePendingReason.NotPhysicallyRetired
+            LiveFailureReason.CleanupPending -> LivePendingReason.CleanupPending
+            LiveFailureReason.IdentityMismatch, LiveFailureReason.GenerationInvalid, LiveFailureReason.Shutdown,
+            LiveFailureReason.MissingBinding, LiveFailureReason.RuntimeMismatch, LiveFailureReason.AbiMismatch,
+            LiveFailureReason.Capacity, LiveFailureReason.IdExhausted, LiveFailureReason.Malformed,
+            LiveFailureReason.RegistrationMissing, LiveFailureReason.NativeFailure, LiveFailureReason.RetransformUnavailable,
+            LiveFailureReason.InstallationRevoked, LiveFailureReason.AdapterNotImplemented,
+            -> throw MalformedResult()
+        }
+
+    fun refusedReadForFailure(failure: LiveFailure): LiveRead =
+        when (failure.reason) {
+            LiveFailureReason.MissingBinding -> LiveRead.Unsupported(LiveUnsupportedReason.MissingBinding)
+            LiveFailureReason.RuntimeMismatch -> LiveRead.Unsupported(LiveUnsupportedReason.RuntimeMismatch)
+            LiveFailureReason.AbiMismatch -> LiveRead.Unsupported(LiveUnsupportedReason.AbiMismatch)
+            LiveFailureReason.RetransformUnavailable -> LiveRead.Unsupported(LiveUnsupportedReason.RetransformUnavailable)
+            LiveFailureReason.AdapterNotImplemented -> LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
+            LiveFailureReason.IdentityMismatch -> LiveRead.Stale(LiveStaleReason.IdentityMismatch)
+            LiveFailureReason.GenerationInvalid -> LiveRead.Stale(LiveStaleReason.GenerationInvalid)
+            LiveFailureReason.Shutdown -> LiveRead.Stale(LiveStaleReason.Shutdown)
+            LiveFailureReason.InstallationRevoked -> LiveRead.Stale(LiveStaleReason.InstallationRevoked)
+            LiveFailureReason.SlotContended -> LiveRead.Busy
+            LiveFailureReason.Malformed -> LiveRead.Incomplete(LiveIncompleteReason.MalformedNativeResult)
+            LiveFailureReason.IdExhausted -> LiveRead.Incomplete(LiveIncompleteReason.IdExhausted)
+            LiveFailureReason.Capacity, LiveFailureReason.RegistrationMissing, LiveFailureReason.NativeFailure,
+            LiveFailureReason.NotPhysicallyRetired, LiveFailureReason.CleanupPending,
+            -> LiveRead.Incomplete(LiveIncompleteReason.NativeFailure)
+        }
+
+    fun decodeMatchStatus(
+        output: MemorySegment,
+        raw: Int,
+    ): LiveArgumentMatch {
+        val reserved = header(output, LiveStackLayouts.matchResultBytes, raw)
+        nativeCheck(reserved == 0 && output.get(JAVA_INT, LiveStackLayouts.matchResultReserved) == 0)
+        return when (raw) {
+            MATCH_STATUS_MATCH -> LiveArgumentMatch.Match
+            MATCH_STATUS_UNAVAILABLE -> LiveArgumentMatch.Unavailable
+            MATCH_STATUS_MALFORMED -> throw MalformedResult()
+            else -> throw MalformedResult()
+        }
+    }
+
+    fun request(
+        process: ProcessIdentity,
+        arena: Arena,
+        operation: LiveStackOperation,
+        owner: InstallationOwner?,
+        worker: WorkerOwner? = null,
+        task: TaskLease? = null,
+        capacity: WorkerCapacity? = null,
+        generation: CodeGeneration? = null,
+        tid: Tid? = null,
+        invocation: InvocationId? = null,
+    ): MemorySegment =
+        arena.allocate(LiveStackLayouts.request).also { request ->
+            writeRequestFields(request, process, operation, owner, worker, task, capacity, generation, tid, invocation)
+        }
+
+    fun matchRequest(
+        process: ProcessIdentity,
+        arena: Arena,
+        task: TaskLease,
+        snapshot: LiveSnapshot,
+        arguments: LiveMatchArguments,
+    ): MemorySegment =
+        arena.allocate(LiveStackLayouts.matchRequest).also { request ->
+            writeRequestFields(
+                target = request,
+                process = process,
+                operation = LiveStackOperation.Copy,
+                owner = task.worker.owner,
+                worker = task.worker,
+                task = task,
+                invocation = snapshot.invocation,
+            )
+            request.set(JAVA_LONG, LiveStackLayouts.matchRequestExpectedPublication, snapshot.publication.value)
+            arguments.encode { kind, dirfdBits, pathBits, flagsBits, modeBits ->
+                request.set(JAVA_INT, LiveStackLayouts.matchRequestKind, kind)
+                request.set(JAVA_INT, LiveStackLayouts.matchRequestFlagsBits, flagsBits)
+                request.set(JAVA_INT, LiveStackLayouts.matchRequestModeBits, modeBits)
+                request.set(JAVA_INT, LiveStackLayouts.matchRequestDirfdBits, dirfdBits)
+                request.set(JAVA_LONG, LiveStackLayouts.matchRequestPathBits, pathBits)
+            }
+            request.set(JAVA_LONG, LiveStackLayouts.matchRequestReserved, 0L)
+        }
+
+    fun decodeReceipt(
+        output: MemorySegment,
+        operation: LiveStackOperation,
+        process: ProcessIdentity,
+        owner: InstallationOwner?,
+        worker: WorkerOwner?,
+        task: TaskLease?,
+        capacity: WorkerCapacity?,
+        generation: CodeGeneration?,
+        tid: Tid?,
+    ): LiveReceipt {
+        validateReceipt(output, operation, process, owner, worker, task, capacity, generation, tid)
+        return LiveReceipt(
+            output.get(JAVA_LONG, LiveStackLayouts.receiptInstallation),
+            output.get(JAVA_LONG, LiveStackLayouts.receiptWorker),
+            output.get(JAVA_LONG, LiveStackLayouts.receiptTask),
+        )
+    }
+
+    fun validateReceipt(
+        output: MemorySegment,
+        operation: LiveStackOperation,
+        process: ProcessIdentity,
+        owner: InstallationOwner?,
+        worker: WorkerOwner?,
+        task: TaskLease?,
+        capacity: WorkerCapacity?,
+        generation: CodeGeneration?,
+        tid: Tid?,
+    ) {
+        nativeCheck(
+            output.get(JAVA_LONG, LiveStackLayouts.receiptCookie) == process.cookie.value.toLong() &&
+                output.get(JAVA_LONG, LiveStackLayouts.receiptStartTicks) == process.startTicks.value.toLong(),
+        )
+        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptPid) == process.pid.value)
+        validateIds(output, operation, owner, worker, task)
+        val expectedGeneration = generation?.value ?: worker?.enrollment?.generation?.value ?: 0
+        nativeCheck(output.get(JAVA_LONG, LiveStackLayouts.receiptGeneration) == expectedGeneration && output.get(JAVA_LONG, LiveStackLayouts.receiptInvocation) == 0L)
+        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptTid) == (tid?.value ?: worker?.tid?.value ?: 0))
+        val retainedCapacity = when (operation) {
+            LiveStackOperation.Reserve -> checkNotNull(capacity).value
+            LiveStackOperation.Seal, LiveStackOperation.Register, LiveStackOperation.RetireWorker -> checkNotNull(owner).capacity.value
+            LiveStackOperation.Copy, LiveStackOperation.Begin, LiveStackOperation.End, LiveStackOperation.Invalidate, LiveStackOperation.RetireInstallation -> 0
+        }
+        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptCapacity) == retainedCapacity && output.get(JAVA_INT, LiveStackLayouts.receiptSlots) == retainedCapacity)
+    }
+
+    fun decodeSnapshot(
+        output: MemorySegment,
+        process: ProcessIdentity,
+        bindingMask: Int,
+        task: TaskLease,
+        expectedInvocation: InvocationId?,
+    ): LiveSnapshot {
+        checkSnapshotIdentity(output, process, task)
+        val invocation = output.get(JAVA_LONG, LiveStackLayouts.snapshotInvocation)
+        val publication = output.get(JAVA_LONG, LiveStackLayouts.snapshotPublication)
+        nativeCheck(semanticId(invocation) && semanticId(publication) && output.get(JAVA_LONG, LiveStackLayouts.snapshotParent) == 0L)
+        val retainedIds = knownIds(task.worker.owner, task.worker, task)
+        nativeCheck(invocation !in retainedIds && publication !in retainedIds && publication != invocation)
+        nativeCheck(expectedInvocation == null || invocation == expectedInvocation.value)
+        val selected = output.get(JAVA_INT, LiveStackLayouts.snapshotBinding)
+        nativeCheck(selected in OPEN0_BINDING..OPENAT0_BINDING && (bindingMask and (1 shl (selected - 1))) != 0)
+        val frames = decodeFrames(output, task.worker.enrollment)
+        return LiveSnapshot(task, InvocationId(invocation), PublicationId(publication), if (selected == OPEN0_BINDING) LiveBinding.Open0 else LiveBinding.Openat0, frames)
+    }
+
+    private fun <T> requireEntry(value: T?): T = value ?: throw MalformedResult()
+
+    private fun writeRequestFields(
+        target: MemorySegment,
+        process: ProcessIdentity,
+        operation: LiveStackOperation,
+        owner: InstallationOwner?,
+        worker: WorkerOwner? = null,
+        task: TaskLease? = null,
+        capacity: WorkerCapacity? = null,
+        generation: CodeGeneration? = null,
+        tid: Tid? = null,
+        invocation: InvocationId? = null,
+    ) {
+        target.fill(0)
+        target.set(JAVA_INT, LiveStackLayouts.requestVersion, LIVE_ABI_VERSION)
+        target.set(JAVA_INT, LiveStackLayouts.requestSize, LiveStackLayouts.requestBytes)
+        target.set(JAVA_INT, LiveStackLayouts.requestOperation, operation.wire)
+        target.set(JAVA_LONG, LiveStackLayouts.requestCookie, process.cookie.value.toLong())
+        target.set(JAVA_LONG, LiveStackLayouts.requestStartTicks, process.startTicks.value.toLong())
+        target.set(JAVA_LONG, LiveStackLayouts.requestInstallation, owner?.installation?.value ?: 0)
+        target.set(JAVA_LONG, LiveStackLayouts.requestWorker, worker?.worker?.value ?: 0)
+        target.set(JAVA_LONG, LiveStackLayouts.requestTask, task?.task?.value ?: 0)
+        target.set(JAVA_LONG, LiveStackLayouts.requestGeneration, generation?.value ?: worker?.enrollment?.generation?.value ?: 0)
+        target.set(JAVA_LONG, LiveStackLayouts.requestInvocation, invocation?.value ?: 0)
+        target.set(JAVA_INT, LiveStackLayouts.requestPid, process.pid.value)
+        target.set(JAVA_INT, LiveStackLayouts.requestTid, tid?.value ?: worker?.tid?.value ?: 0)
+        target.set(JAVA_INT, LiveStackLayouts.requestCapacity, capacity?.value ?: 0)
+    }
+
+    private fun validateIds(
+        output: MemorySegment,
+        operation: LiveStackOperation,
+        owner: InstallationOwner?,
+        worker: WorkerOwner?,
+        task: TaskLease?,
+    ) {
+        val installation = output.get(JAVA_LONG, LiveStackLayouts.receiptInstallation)
+        val workerId = output.get(JAVA_LONG, LiveStackLayouts.receiptWorker)
+        val taskId = output.get(JAVA_LONG, LiveStackLayouts.receiptTask)
+        nativeCheck(if (operation == LiveStackOperation.Reserve) semanticId(installation) else installation == checkNotNull(owner).installation.value)
+        nativeCheck(if (operation == LiveStackOperation.Register) semanticId(workerId) else workerId == (worker?.worker?.value ?: 0))
+        nativeCheck(if (operation == LiveStackOperation.Begin) semanticId(taskId) else taskId == (task?.task?.value ?: 0))
+        if (operation == LiveStackOperation.Register) nativeCheck(workerId !in knownIds(checkNotNull(owner), null, null))
+        if (operation == LiveStackOperation.Begin) nativeCheck(taskId !in knownIds(checkNotNull(owner), worker, null))
+    }
+
+    private fun knownIds(
+        owner: InstallationOwner,
+        worker: WorkerOwner?,
+        task: TaskLease?,
+    ): Set<Long> {
+        val enrollment = when (val state = owner.state) {
+            InstallationState.Staging -> null
+            is InstallationState.Sealed -> state.enrollment
+        }
+        return buildSet {
+            add(owner.installation.value)
+            enrollment?.let { enrolled ->
+                add(enrolled.generation.value)
+                addAll(enrolled.classes.map { entry -> entry.token.value })
+                addAll(enrolled.methods.map { entry -> entry.token.value })
+            }
+            worker?.let { item -> add(item.worker.value) }
+            task?.let { item -> add(item.task.value) }
+        }
+    }
+
+    private fun checkSnapshotIdentity(
+        output: MemorySegment,
+        process: ProcessIdentity,
+        task: TaskLease,
+    ) {
+        nativeCheck(
+            output.get(JAVA_LONG, LiveStackLayouts.snapshotCookie) == process.cookie.value.toLong() &&
+                output.get(JAVA_LONG, LiveStackLayouts.snapshotStartTicks) == process.startTicks.value.toLong(),
+        )
+        nativeCheck(
+            output.get(JAVA_LONG, LiveStackLayouts.snapshotInstallation) == task.worker.owner.installation.value &&
+                output.get(JAVA_LONG, LiveStackLayouts.snapshotWorker) == task.worker.worker.value,
+        )
+        nativeCheck(
+            output.get(JAVA_LONG, LiveStackLayouts.snapshotTask) == task.task.value &&
+                output.get(JAVA_LONG, LiveStackLayouts.snapshotGeneration) == task.worker.enrollment.generation.value,
+        )
+        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.snapshotPid) == process.pid.value && output.get(JAVA_INT, LiveStackLayouts.snapshotTid) == task.worker.tid.value)
+    }
+
+    private fun decodeFrames(
+        output: MemorySegment,
+        enrollment: Enrollment,
+    ): List<LiveFrame> {
+        val count = output.get(JAVA_INT, LiveStackLayouts.snapshotCount)
+        nativeCheck(count in 1..LIVE_MAX_FRAMES)
+        val tokens = enrollment.methods.map { method -> method.token.value }.toSet()
+        val frames = (0 until count).map { index ->
+            val offset = LiveStackLayouts.snapshotFrames + index * LiveStackLayouts.frameStride
+            val token = output.get(JAVA_LONG, offset + LiveStackLayouts.frameToken)
+            nativeCheck(semanticId(token) && token in tokens)
+            LiveFrame(MethodToken(token), output.get(JAVA_LONG, offset + LiveStackLayouts.frameLocation))
+        }
+        val unusedStart = LiveStackLayouts.snapshotFrames + count * LiveStackLayouts.frameStride
+        for (offset in unusedStart until LiveStackLayouts.snapshotBytes.toLong()) nativeCheck(output.get(JAVA_BYTE, offset) == 0.toByte())
+        return frames
+    }
+}
+
+internal data class VerifiedEnrollmentTuple(
+    val generation: Long,
+    val classTokens: List<Long>,
+    val methodTokens: List<Long>,
+)

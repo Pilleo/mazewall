@@ -7,6 +7,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.SupervisorInstallTimeout
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
+import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel.ValidationPollOutcome
 import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeByte
@@ -24,13 +25,19 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.MethodSource
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.ByteBuffer
+import java.util.stream.Stream
 
 @io.mazewall.platform.lifecycle.GuardProcessDescriptors
 class SupervisorValidationChannelTest {
@@ -274,5 +281,188 @@ class SupervisorValidationChannelTest {
         assertEquals(1L, writtenCount)
         assertEquals(0.toByte(), ack)
         channel.close()
+    }
+
+    @ParameterizedTest(name = "computePollTimeout({0}) == {1}")
+    @CsvSource(
+        value = [
+            "null, 100",
+            "0, null",
+            "-5, null",
+            "7, 7",
+            "100, 100",
+            "250, 100",
+        ],
+        nullValues = ["null"],
+    )
+    fun `computePollTimeout bounds waits to remaining deadline and stop interval`(
+        remaining: Int?,
+        expected: Int?,
+    ) {
+        assertEquals(expected, SupervisorValidationChannel.computePollTimeout(remaining))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pollClassificationCases")
+    internal fun `classifyPollResult classifies readiness, timeouts, peer hangup, and errors`(
+        label: String,
+        result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+        reventsRaw: Int,
+        pollTimeout: Int,
+        remaining: Int?,
+        expected: ValidationPollOutcome,
+    ) {
+        val actual = SupervisorValidationChannel.classifyPollResult(
+            result = result,
+            reventsRaw = reventsRaw,
+            expectedEvent = NativeConstants.POLLIN,
+            pollTimeout = pollTimeout,
+            remaining = remaining,
+        )
+        assertEquals(expected, actual, label)
+    }
+
+    @Test
+    fun `ValidationPollOutcome failures produce expected IOExceptions without mutating thread interrupt flag`() {
+        assertFalse(Thread.currentThread().isInterrupted)
+        val interrupted = ValidationPollOutcome.Failure.Interrupted.toException()
+        assertTrue(interrupted is InterruptedIOException)
+        assertFalse(Thread.currentThread().isInterrupted)
+        assertTrue(
+            ValidationPollOutcome.Failure.OwnerTerminated
+            .toException()
+            .message
+            .orEmpty()
+            .contains("owner terminated"),
+        )
+        assertTrue(
+            ValidationPollOutcome.Failure.TimedOut
+            .toException()
+            .message
+            .orEmpty()
+            .contains("timed out"),
+        )
+        assertTrue(
+            ValidationPollOutcome.Failure.PeerClosed
+            .toException()
+            .message
+            .orEmpty()
+            .contains("peer closed"),
+        )
+        assertTrue(
+            ValidationPollOutcome.Failure
+                .PollError(NativeConstants.EIO)
+                .toException()
+                .message
+                .orEmpty()
+                .contains("validation poll errno=${NativeConstants.EIO}"),
+        )
+    }
+
+    companion object {
+        private fun okPoll(value: Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(value)
+
+        private fun errPoll(errno: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(errno, -1L)
+
+        @JvmStatic
+        fun pollClassificationCases(): Stream<org.junit.jupiter.params.provider.Arguments> =
+            Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "zero ready on exact remaining deadline times out",
+                    okPoll(0L),
+                    0,
+                    7,
+                    7,
+                    ValidationPollOutcome.Failure.TimedOut,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "zero ready with null deadline retries",
+                    okPoll(0L),
+                    0,
+                    100,
+                    null,
+                    ValidationPollOutcome.Retry,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "zero ready before final deadline slice retries",
+                    okPoll(0L),
+                    0,
+                    100,
+                    250,
+                    ValidationPollOutcome.Retry,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "POLLERR closes fail-closed",
+                    okPoll(1L),
+                    NativeConstants.POLLERR.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Failure.PeerClosed,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "POLLHUP closes fail-closed",
+                    okPoll(1L),
+                    NativeConstants.POLLHUP.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Failure.PeerClosed,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "POLLNVAL closes fail-closed",
+                    okPoll(1L),
+                    NativeConstants.POLLNVAL.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Failure.PeerClosed,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "POLLIN paired with POLLHUP still fails closed as PeerClosed",
+                    okPoll(1L),
+                    NativeConstants.POLLIN.toInt() or NativeConstants.POLLHUP.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Failure.PeerClosed,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "ready count with zero revents uses test-seam fallback",
+                    okPoll(1L),
+                    0,
+                    100,
+                    null,
+                    ValidationPollOutcome.Ready,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "matching revents is Ready",
+                    okPoll(1L),
+                    NativeConstants.POLLIN.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Ready,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "unrelated non-terminal revents retries",
+                    okPoll(1L),
+                    NativeConstants.POLLOUT.toInt(),
+                    100,
+                    null,
+                    ValidationPollOutcome.Retry,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "EINTR poll retries",
+                    errPoll(NativeConstants.EINTR),
+                    0,
+                    100,
+                    null,
+                    ValidationPollOutcome.Retry,
+                ),
+                org.junit.jupiter.params.provider.Arguments.of(
+                    "non-EINTR poll error returns PollError",
+                    errPoll(NativeConstants.EIO),
+                    0,
+                    100,
+                    null,
+                    ValidationPollOutcome.Failure.PollError(NativeConstants.EIO),
+                ),
+            )
     }
 }
