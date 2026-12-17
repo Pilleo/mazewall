@@ -65,3 +65,45 @@ dependencies {
     testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+abstract class LiveGraalvmFeatureClasspathProvider : org.gradle.process.CommandLineArgumentProvider {
+    @get:org.gradle.api.tasks.InputFiles
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.NONE)
+    abstract val featureClasspath: org.gradle.api.file.ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> = listOf("-Dsbob.graalvm.featureClasspath=${featureClasspath.asPath}")
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("live-graalvm")
+    }
+}
+
+val featureJarTask = tasks.named<org.gradle.jvm.tasks.Jar>("jar")
+val liveGraalvmTestProvider =
+    objects.newInstance(LiveGraalvmFeatureClasspathProvider::class.java).apply {
+        featureClasspath.from(featureJarTask.flatMap { it.archiveFile })
+        featureClasspath.from(configurations.named("runtimeClasspath"))
+    }
+
+val liveGraalvmTestFocused =
+    tasks.register<Test>("liveGraalvmTestFocused") {
+        description = "Executes live GraalVM 25 native-image integration test (requires host GraalVM)."
+        group = org.gradle.language.base.plugins.LifecycleBasePlugin.VERIFICATION_GROUP
+        val testSourceSet = sourceSets.named("test")
+        testClassesDirs = testSourceSet.get().output.classesDirs
+        classpath = testSourceSet.get().runtimeClasspath
+        useJUnitPlatform {
+            includeTags("live-graalvm")
+        }
+        jvmArgumentProviders.add(liveGraalvmTestProvider)
+        outputs.doNotCacheIf("Live GraalVM test depends on host GraalVM installation") { true }
+        mustRunAfter(tasks.named("test"))
+    }
+
+tasks.register("liveGraalvmTest") {
+    description = "Runs live GraalVM 25 native-image integration test (requires host GraalVM)."
+    group = org.gradle.language.base.plugins.LifecycleBasePlugin.VERIFICATION_GROUP
+    dependsOn(liveGraalvmTestFocused)
+}

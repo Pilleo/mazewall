@@ -2,9 +2,10 @@ package com.oracle.graal.pointsto.infrastructure;
 
 import java.util.Collections;
 import java.util.List;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 /** Compile-only mirror of GraalVM PointsTo ResolvedSignature. */
-public final class ResolvedSignature<T> {
+public final class ResolvedSignature<T extends ResolvedJavaType> {
     private final List<T> parameterTypes;
     private final T returnType;
 
@@ -13,7 +14,8 @@ public final class ResolvedSignature<T> {
         this.returnType = returnType;
     }
 
-    public static <T> ResolvedSignature<T> fromList(List<T> parameterTypes, T returnType) {
+    public static <T extends ResolvedJavaType> ResolvedSignature<T> fromList(
+            List<T> parameterTypes, T returnType) {
         return new ResolvedSignature<>(Collections.unmodifiableList(parameterTypes), returnType);
     }
 

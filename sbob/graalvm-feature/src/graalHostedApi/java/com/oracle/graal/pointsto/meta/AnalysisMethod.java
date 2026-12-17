@@ -1,9 +1,10 @@
 package com.oracle.graal.pointsto.meta;
 
 import com.oracle.graal.pointsto.infrastructure.ResolvedSignature;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.List;
 
 /** Compile-only mirror of GraalVM PointsTo AnalysisMethod. */
 public class AnalysisMethod {
@@ -13,7 +14,7 @@ public class AnalysisMethod {
     private final int modifiers;
     private final boolean implementationInvoked;
     private final boolean reachable;
-    private final Set<AnalysisMethod> callers;
+    private final List<InvokeInfo> invokes;
 
     public AnalysisMethod(
             AnalysisType declaringClass,
@@ -22,14 +23,19 @@ public class AnalysisMethod {
             int modifiers,
             boolean implementationInvoked,
             boolean reachable,
-            Set<AnalysisMethod> callers) {
+            Collection<AnalysisMethod> callees) {
         this.declaringClass = declaringClass;
         this.name = name;
         this.signature = signature;
         this.modifiers = modifiers;
         this.implementationInvoked = implementationInvoked;
         this.reachable = reachable;
-        this.callers = new LinkedHashSet<>(callers);
+        if (callees.isEmpty()) {
+            this.invokes = Collections.emptyList();
+        } else {
+            List<AnalysisMethod> snapshot = Collections.unmodifiableList(new ArrayList<>(callees));
+            this.invokes = Collections.singletonList(() -> snapshot);
+        }
     }
 
     public boolean isImplementationInvoked() {
@@ -56,7 +62,7 @@ public class AnalysisMethod {
         return signature;
     }
 
-    public Set<AnalysisMethod> getCallers() {
-        return Collections.unmodifiableSet(callers);
+    public Iterable<? extends InvokeInfo> getInvokes() {
+        return Collections.unmodifiableList(invokes);
     }
 }
