@@ -150,6 +150,7 @@ class BuildLifecycleFunctionalTest {
                 ":sbob:graalvm-feature",
                 ":sbob:cli",
                 ":sbob:gradle-plugin",
+                ":sbob:runtime",
             )
             """.trimIndent(),
         )
@@ -176,6 +177,7 @@ class BuildLifecycleFunctionalTest {
                 "sbob/graalvm-feature",
                 "sbob/cli",
                 "sbob/gradle-plugin",
+                "sbob/runtime",
             )
         for (mod in subprojectsWithAbi) {
             Files.createDirectories(projectDir.resolve("$mod/src/main/kotlin/example"))
@@ -191,7 +193,7 @@ class BuildLifecycleFunctionalTest {
         for (mod in listOf("platform", "enforcer", "profiler", "portals/runtime")) {
             Files.writeString(projectDir.resolve("$mod/build.gradle.kts"), baseKernelSubproject)
         }
-        for (mod in listOf("portals/codegen", "portals/worker", "sbob/schema", "sbob/core", "sbob/graalvm-feature", "sbob/cli", "sbob/gradle-plugin")) {
+        for (mod in listOf("portals/codegen", "portals/worker", "sbob/schema", "sbob/core", "sbob/graalvm-feature", "sbob/cli", "sbob/gradle-plugin", "sbob/runtime")) {
             Files.writeString(
                 projectDir.resolve("$mod/build.gradle.kts"),
                 """
@@ -221,6 +223,7 @@ class BuildLifecycleFunctionalTest {
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:graalvm-feature:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:cli:test ") })
         assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:gradle-plugin:test ") })
+        assertFalse(rootKernel.output.lineSequence().any { it.startsWith(":sbob:runtime:test ") })
     }
 
     @Test

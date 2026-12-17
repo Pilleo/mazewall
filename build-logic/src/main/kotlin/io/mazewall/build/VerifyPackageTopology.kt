@@ -37,6 +37,7 @@ object PackageTopologyPolicy {
             ":sbob:graalvm-feature" to listOf("sbob/graalvm-feature/src/main/kotlin", "sbob/graalvm-feature/src/main/java"),
             ":sbob:cli" to listOf("sbob/cli/src/main/kotlin", "sbob/cli/src/main/java"),
             ":sbob:gradle-plugin" to listOf("sbob/gradle-plugin/src/main/kotlin", "sbob/gradle-plugin/src/main/java"),
+            ":sbob:runtime" to listOf("sbob/runtime/src/main/kotlin", "sbob/runtime/src/main/java"),
         )
 
     val RETIRED_PACKAGES =

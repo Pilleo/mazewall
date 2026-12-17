@@ -1,0 +1,208 @@
+package io.mazewall.sbob.runtime
+
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.sbob.runtime.internal.MazewallKernelEnforcementBackend
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.LandlockTsyncPolicy
+import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.SbobJvmProfile
+import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/** Host kernel feature snapshot inspected before installing Stage K0 / Stage K1 confinement. */
+public data class KernelCapabilities(
+    public val isLinux: Boolean,
+    public val seccompSupported: Boolean,
+    public val seccompTsyncSupported: Boolean,
+    public val landlockSupported: Boolean,
+    public val landlockAbiVersion: Int,
+    public val landlockTsyncSupported: Boolean,
+)
+
+/** Pluggable kernel enforcement SPI allowing deterministic host-safe verification alongside Linux native runs. */
+public interface KernelEnforcementBackend {
+    public fun probeCapabilities(): KernelCapabilities
+
+    public fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>)
+
+    public fun applyProcessLandlockWriteAllowlist(
+        writablePaths: Set<Path>,
+        tsync: Boolean,
+    )
+
+    public fun applyPerTaskIoUringRestriction(allowConnect: Boolean)
+
+    public fun hasActiveIoUringSqPollThread(): Boolean
+}
+
+/** Inputs to Stage K0 (`premain` / early GraalVM native startup) lockdown. */
+public data class StageK0Request(
+    public val profile: SbobJvmProfile,
+    public val flagInput: StartupFlagCheckInput,
+    public val writableOverridePaths: Set<Path> = emptySet(),
+    public val tempDir: Path = Path.of(System.getProperty("java.io.tmpdir", "/tmp")),
+)
+
+/** Ordered receipt emitted after Stage K0 finishes. */
+public data class StageK0Receipt(
+    public val plan: StageK0Plan,
+    public val landlockApplied: Boolean,
+    public val ioUringRestricted: Boolean,
+    public val seccompApplied: Boolean,
+)
+
+/** Inputs to Stage K1 (`ApplicationReadyEvent` ratchet) lockdown. */
+public data class StageK1Request(
+    public val profile: SbobJvmProfile,
+    public val activeProfiles: List<String> = emptyList(),
+    public val environmentProperties: Map<String, String> = emptyMap(),
+    public val envVars: Map<String, String> = emptyMap(),
+    public val writableOverridePaths: Set<Path> = emptySet(),
+    public val procFdInfoDir: Path? = null,
+    public val phase0ClassInitializer: (String) -> Unit = {},
+)
+
+/** Ordered receipt emitted after Stage K1 completes. */
+public data class StageK1Receipt(
+    public val plan: StageK1Plan,
+    public val preInitializedClasses: List<String>,
+    public val landlockTsyncApplied: Boolean,
+    public val seccompTsyncApplied: Boolean,
+)
+
+/**
+ * Shared Stage K0 & Stage K1 kernel lockdown coordinator enforcing ADR-001 ordering
+ * (`Landlock -> PR_SET_NO_NEW_PRIVS / io_uring restrict -> Seccomp TSYNC`) across
+ * both HotSpot `-javaagent` and GraalVM native binaries.
+ */
+public object SbobKernelLockdown {
+    /** Returns the default live Linux [KernelEnforcementBackend]. */
+    public fun defaultBackend(procFdInfoDir: Path = Path.of("/proc/self/fdinfo")): KernelEnforcementBackend = MazewallKernelEnforcementBackend(procFdInfoDir)
+
+    /** Engages Stage K0 fail-closed validation and process lockdown prior to `main()`. */
+    public fun engageStageK0(
+        request: StageK0Request,
+        backend: KernelEnforcementBackend = defaultBackend(),
+    ): StageK0Receipt {
+        rejectVirtualThread("Stage K0")
+        JvmRuntimeFlagValidator.validateStartup(request.profile, request.flagInput)
+        val plan = SbobPolicyCompiler.compileStageK0(request.profile, request.writableOverridePaths, request.tempDir)
+        val caps = backend.probeCapabilities()
+        requireBaselineKernel(caps, request.profile, plan.requiresIoUringPerTaskRestriction)
+
+        val applyLandlock = plan.landlockWritePaths != null && caps.landlockSupported && caps.landlockAbiVersion >= 1
+        if (applyLandlock) {
+            backend.applyProcessLandlockWriteAllowlist(checkNotNull(plan.landlockWritePaths), tsync = false)
+        }
+        if (plan.requiresIoUringPerTaskRestriction) {
+            backend.applyPerTaskIoUringRestriction(plan.allowIoUringConnect)
+        }
+        backend.installProcessSeccomp(plan.seccompPolicy)
+        return StageK0Receipt(
+            plan = plan,
+            landlockApplied = applyLandlock,
+            ioUringRestricted = plan.requiresIoUringPerTaskRestriction,
+            seccompApplied = true,
+        )
+    }
+
+    /** Engages Stage K1 steady-state ratchet strictly after Phase-0 class pre-initialization. */
+    public fun engageStageK1(
+        request: StageK1Request,
+        backend: KernelEnforcementBackend = defaultBackend(request.procFdInfoDir ?: Path.of("/proc/self/fdinfo")),
+    ): StageK1Receipt {
+        rejectVirtualThread("Stage K1")
+        JvmRuntimeFlagValidator.validateEnvironment(
+            profile = request.profile,
+            activeProfiles = request.activeProfiles,
+            properties = request.environmentProperties,
+            envVars = request.envVars,
+            writableOverridePaths = request.writableOverridePaths,
+        )
+        val plan = SbobPolicyCompiler.compileStageK1(request.profile, request.writableOverridePaths)
+        for (internalClass in plan.phase0PreInitClasses) {
+            request.phase0ClassInitializer(internalClass)
+        }
+        if (plan.verifyNoIoUringSqThread && detectSqThread(request.procFdInfoDir, backend)) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Active IORING_SETUP_SQPOLL kernel thread detected in /proc/self/fdinfo at Stage K1",
+            )
+        }
+        val caps = backend.probeCapabilities()
+        requireBaselineKernel(caps, request.profile, requiresAbiV8 = plan.verifyNoIoUringSqThread)
+        val landlockTsync = applyStageK1Landlock(plan, request.profile.runtimeInvariants.landlockTsyncPolicy, caps, backend)
+        backend.installProcessSeccomp(plan.seccompPolicy)
+        return StageK1Receipt(
+            plan = plan,
+            preInitializedClasses = plan.phase0PreInitClasses,
+            landlockTsyncApplied = landlockTsync,
+            seccompTsyncApplied = true,
+        )
+    }
+
+    private fun applyStageK1Landlock(
+        plan: StageK1Plan,
+        tsyncPolicy: LandlockTsyncPolicy,
+        caps: KernelCapabilities,
+        backend: KernelEnforcementBackend,
+    ): Boolean {
+        val narrowed = plan.landlockNarrowedWritePaths ?: return false
+        return when {
+            caps.landlockTsyncSupported -> {
+                backend.applyProcessLandlockWriteAllowlist(narrowed, tsync = true)
+                true
+            }
+            plan.requiresPathScopedLandlockTsync || tsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
+                throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "Stage K1 Landlock TSYNC unavailable on ABI ${caps.landlockAbiVersion} under policy $tsyncPolicy",
+                )
+            else -> false
+        }
+    }
+
+    private fun detectSqThread(
+        overrideDir: Path?,
+        backend: KernelEnforcementBackend,
+    ): Boolean =
+        if (overrideDir != null) {
+            MazewallKernelEnforcementBackend.scanFdInfoDirForSqThread(overrideDir)
+        } else {
+            backend.hasActiveIoUringSqPollThread()
+        }
+
+    private fun rejectVirtualThread(stageName: String) {
+        if (Thread.currentThread().isVirtual) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Refusing $stageName kernel installation on a virtual thread; call from a platform thread",
+            )
+        }
+    }
+
+    private fun requireBaselineKernel(
+        caps: KernelCapabilities,
+        profile: SbobJvmProfile,
+        requiresAbiV8: Boolean,
+    ) {
+        if (!caps.isLinux || !caps.seccompSupported || !caps.seccompTsyncSupported) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Linux kernel with Seccomp-BPF and SECCOMP_FILTER_FLAG_TSYNC is required for SBoB enforcement",
+            )
+        }
+        val needV8 =
+            requiresAbiV8 ||
+                profile.runtimeInvariants.landlockTsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC
+        if (needV8 && !caps.landlockTsyncSupported) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Landlock ABI v8+ TSYNC is required (detected ABI ${caps.landlockAbiVersion})",
+            )
+        }
+    }
+}

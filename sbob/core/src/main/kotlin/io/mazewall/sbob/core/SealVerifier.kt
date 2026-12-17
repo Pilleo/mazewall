@@ -3,6 +3,7 @@ package io.mazewall.sbob.core
 import io.mazewall.sbob.core.internal.UniverseScanner
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobFailureException
@@ -19,9 +20,25 @@ import kotlin.io.path.invariantSeparatorsPathString
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
+ * In-memory, cryptographically verified SBoB artifact bundle parsed in a single pass
+ * from either a sealed Fat JAR or an `EXTRACTED_LAUNCHER` directory.
+ */
+public data class VerifiedSealBundle(
+    public val layout: PackagingLayout,
+    public val sealManifest: SbobSealManifest,
+    public val baseProfile: RuntimeProfileDocument,
+    public val jvmProfile: SbobJvmProfile,
+    public val allowedClasses: Set<String>,
+    public val allowedProxyTuples: Set<List<String>>,
+    public val loaderClassDigests: Map<String, String>,
+    public val springPropertiesContent: String?,
+)
+
+/**
  * TOCTOU-safe fail-closed cryptographic verifier for sealed Fat JARs and `EXTRACTED_LAUNCHER` roots.
  */
 public object SealVerifier {
+    private const val SPRING_PROPERTIES_PATH = "BOOT-INF/classes/spring.properties"
     private val requiredCorePaths = listOf(
         SbobSealManifest.PATH_SEAL_YAML,
         SbobSealManifest.PATH_BASE_YAML,
@@ -32,7 +49,10 @@ public object SealVerifier {
     )
 
     /** Verifies ZIP hygiene, closed-set `META-INF/sbob/` membership, and full SHA-256 chain on [jarPath]. */
-    public fun verifyFatJar(jarPath: Path): SbobSealManifest {
+    public fun verifyFatJar(jarPath: Path): SbobSealManifest = loadVerifiedFatJar(jarPath).sealManifest
+
+    /** Single-pass verified bundle loader for a sealed Fat JAR at [jarPath]. */
+    public fun loadVerifiedFatJar(jarPath: Path): VerifiedSealBundle {
         val scan = ZipHygieneScanner.scanJar(jarPath)
         if (scan.hasOuterSignature) {
             throw SbobFailureException(
@@ -52,14 +72,20 @@ public object SealVerifier {
                 }
             }
         }
-        return verifyInMemoryEntries(entries)
+        return verifyAndParseEntries(PackagingLayout.FAT_JAR, entries)
     }
 
     /** Verifies an extracted `--launcher` directory [appRoot], rejecting symlinks and tampered entries. */
     public fun verifyExtractedLauncher(
         appRoot: Path,
         requireReadOnlyMount: Boolean = false,
-    ): SbobSealManifest {
+    ): SbobSealManifest = loadVerifiedExtractedLauncher(appRoot, requireReadOnlyMount).sealManifest
+
+    /** Single-pass verified bundle loader for an `EXTRACTED_LAUNCHER` root at [appRoot]. */
+    public fun loadVerifiedExtractedLauncher(
+        appRoot: Path,
+        requireReadOnlyMount: Boolean = false,
+    ): VerifiedSealBundle {
         if (!Files.isDirectory(appRoot)) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
@@ -73,7 +99,7 @@ public object SealVerifier {
             )
         }
         val entries = collectSafeExtractedEntries(appRoot)
-        return verifyInMemoryEntries(entries)
+        return verifyAndParseEntries(PackagingLayout.EXTRACTED_LAUNCHER, entries)
     }
 
     private fun collectSafeExtractedEntries(appRoot: Path): Map<String, ByteArray> {
@@ -95,7 +121,10 @@ public object SealVerifier {
         return entries
     }
 
-    private fun verifyInMemoryEntries(entries: Map<String, ByteArray>): SbobSealManifest {
+    private fun verifyAndParseEntries(
+        layout: PackagingLayout,
+        entries: Map<String, ByteArray>,
+    ): VerifiedSealBundle {
         verifyClosedSet(entries.keys)
         verifyRequiredEntriesPresent(entries)
 
@@ -122,9 +151,42 @@ public object SealVerifier {
 
         verifySealArtifacts(seal, actualHashes)
         verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
-        verifyLoaderClassDigests(loaderBytes, entries)
-        return seal
+        val loaderDigests = verifyAndParseLoaderDigests(loaderBytes, entries)
+        val allowedClasses = parseAllowedClasses(classesBytes)
+        val allowedProxies = parseAllowedProxies(proxiesBytes)
+        val springProps = entries[SPRING_PROPERTIES_PATH]?.let { String(it, StandardCharsets.UTF_8) }
+        return VerifiedSealBundle(
+            layout = layout,
+            sealManifest = seal,
+            baseProfile = base,
+            jvmProfile = jvm,
+            allowedClasses = allowedClasses,
+            allowedProxyTuples = allowedProxies,
+            loaderClassDigests = loaderDigests,
+            springPropertiesContent = springProps,
+        )
     }
+
+    private fun parseAllowedClasses(bytes: ByteArray): Set<String> =
+        String(bytes, StandardCharsets.UTF_8)
+            .lineSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .toCollection(linkedSetOf())
+
+    private fun parseAllowedProxies(bytes: ByteArray): Set<List<String>> =
+        String(bytes, StandardCharsets.UTF_8)
+            .lineSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .map { line ->
+                line
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .sorted()
+            }.filter(List<String>::isNotEmpty)
+            .toCollection(linkedSetOf())
 
     private fun verifyClosedSet(entryNames: Set<String>) {
         for (name in entryNames) {
@@ -186,28 +248,26 @@ public object SealVerifier {
         requireEq(jvm.classUniverse.loaderDigestSha256, actualHashes.getValue(SbobSealManifest.PATH_LOADER_SHA256), "sbob-jvm.yaml loaderDigestSha256")
     }
 
-    private fun verifyLoaderClassDigests(
+    private fun verifyAndParseLoaderDigests(
         loaderManifestBytes: ByteArray,
         entries: Map<String, ByteArray>,
-    ) {
+    ): Map<String, String> {
         val text = String(loaderManifestBytes, StandardCharsets.UTF_8)
+        val digestsByInternalName = linkedMapOf<String, String>()
         val listedPaths = HashSet<String>()
         for (rawLine in text.lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty()) {
                 continue
             }
-            val parts = line.split("  ", limit = 2)
-            if (parts.size != 2) {
-                failIntegrity("Malformed line in sbob-loader.sha256: '$line'")
-            }
-            val (expectedSha, entryPath) = parts
+            val (expectedSha, entryPath) = parseLoaderManifestLine(line)
             if (!listedPaths.add(entryPath)) {
                 failIntegrity("Duplicate entry in sbob-loader.sha256: $entryPath")
             }
             val actualBytes =
                 entries[entryPath] ?: failIntegrity("Missing loader class listed in sbob-loader.sha256: $entryPath")
             requireEq(expectedSha, Sha256.hex(actualBytes), "loader digest for $entryPath")
+            digestsByInternalName[entryPath.removeSuffix(".class")] = expectedSha
         }
         val expectedLoaderPaths =
             entries.keys
@@ -219,6 +279,21 @@ public object SealVerifier {
                     "listed=$listedPaths expected=$expectedLoaderPaths",
             )
         }
+        return digestsByInternalName
+    }
+
+    private fun parseLoaderManifestLine(line: String): Pair<String, String> {
+        val spaceParts = line.split("  ", limit = 2)
+        if (spaceParts.size == 2) {
+            return spaceParts[0].trim() to spaceParts[1].trim()
+        }
+        val eqIdx = line.indexOf('=')
+        if (eqIdx > 0) {
+            val path = line.substring(0, eqIdx).trim()
+            val sha = line.substring(eqIdx + 1).trim()
+            return sha to path
+        }
+        failIntegrity("Malformed line in sbob-loader.sha256: '$line'")
     }
 
     private fun failIntegrity(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, message)

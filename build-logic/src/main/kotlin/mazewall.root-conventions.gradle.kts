@@ -117,6 +117,10 @@ tasks.register("unitCheck") {
                                                 ":portals:worker",
                                                 ":sbob:schema",
                                                 ":sbob:core",
+                                                ":sbob:graalvm-feature",
+                                                ":sbob:cli",
+                                                ":sbob:gradle-plugin",
+                                                ":sbob:runtime",
                                             )
                                     )
                             }.map { child.tasks.named(it) }
@@ -183,6 +187,7 @@ val verifyGradleReproducibility =
                 "sbob/graalvm-feature/gradle.lockfile",
                 "sbob/cli/gradle.lockfile",
                 "sbob/gradle-plugin/gradle.lockfile",
+                "sbob/runtime/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles.filter { it.asFile.isFile }
         lockfiles.from(expectedLockfiles)
         libraryLockfiles.from(
@@ -199,6 +204,7 @@ val verifyGradleReproducibility =
                 "sbob/graalvm-feature/gradle.lockfile",
                 "sbob/cli/gradle.lockfile",
                 "sbob/gradle-plugin/gradle.lockfile",
+                "sbob/runtime/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles,
         )
         stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
@@ -313,11 +319,13 @@ val detektWarningTargets =
         DetektInventoryTarget("sbob-graalvm-feature", ":sbob:graalvm-feature", "detektMain", "reports/detekt/main.xml"),
         DetektInventoryTarget("sbob-cli", ":sbob:cli", "detektMain", "reports/detekt/main.xml"),
         DetektInventoryTarget("sbob-gradle-plugin", ":sbob:gradle-plugin", "detektMain", "reports/detekt/main.xml"),
+        DetektInventoryTarget("sbob-runtime", ":sbob:runtime", "detektMain", "reports/detekt/main.xml"),
         DetektInventoryTarget("tests-sbob-schema", ":sbob:schema", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-core", ":sbob:core", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-graalvm-feature", ":sbob:graalvm-feature", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-cli", ":sbob:cli", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-gradle-plugin", ":sbob:gradle-plugin", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget("tests-sbob-runtime", ":sbob:runtime", "detektTest", "reports/detekt/test.xml"),
     )
 
 val detektWarningReports =
@@ -369,6 +377,7 @@ val verifySupportedApiSurface =
             ":sbob:graalvm-feature:checkKotlinAbi",
             ":sbob:cli:checkKotlinAbi",
             ":sbob:gradle-plugin:checkKotlinAbi",
+            ":sbob:runtime:checkKotlinAbi",
         )
         dependsOn(SupportedApiSurfacePolicy.PORTAL_ARTIFACTS.map { ":portals:$it:checkKotlinAbi" })
         val snapshotRelPaths = SupportedApiSurfacePolicy.MODULE_FORBIDDEN_SYMBOLS.keys.toList()

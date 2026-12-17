@@ -168,8 +168,36 @@ public final class io/mazewall/sbob/core/SbobGenerator {
 
 public final class io/mazewall/sbob/core/SealVerifier {
 	public static final field INSTANCE Lio/mazewall/sbob/core/SealVerifier;
+	public final fun loadVerifiedExtractedLauncher (Ljava/nio/file/Path;Z)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public static synthetic fun loadVerifiedExtractedLauncher$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun loadVerifiedFatJar (Ljava/nio/file/Path;)Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public final fun verifyExtractedLauncher (Ljava/nio/file/Path;Z)Lio/mazewall/sbob/schema/SbobSealManifest;
 	public static synthetic fun verifyExtractedLauncher$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/sbob/schema/SbobSealManifest;
 	public final fun verifyFatJar (Ljava/nio/file/Path;)Lio/mazewall/sbob/schema/SbobSealManifest;
+}
+
+public final class io/mazewall/sbob/core/VerifiedSealBundle {
+	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;)V
+	public final fun component1 ()Lio/mazewall/sbob/schema/PackagingLayout;
+	public final fun component2 ()Lio/mazewall/sbob/schema/SbobSealManifest;
+	public final fun component3 ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun component4 ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun component5 ()Ljava/util/Set;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedClasses ()Ljava/util/Set;
+	public final fun getAllowedProxyTuples ()Ljava/util/Set;
+	public final fun getBaseProfile ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun getJvmProfile ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun getLayout ()Lio/mazewall/sbob/schema/PackagingLayout;
+	public final fun getLoaderClassDigests ()Ljava/util/Map;
+	public final fun getSealManifest ()Lio/mazewall/sbob/schema/SbobSealManifest;
+	public final fun getSpringPropertiesContent ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
