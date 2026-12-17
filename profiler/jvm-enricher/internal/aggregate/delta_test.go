@@ -1,0 +1,164 @@
+package aggregate
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"io.mazewall/jvm-enricher/internal/allowlist"
+	"io.mazewall/jvm-enricher/internal/discovery"
+	"io.mazewall/jvm-enricher/internal/otelwire"
+	"io.mazewall/jvm-enricher/internal/schema"
+)
+
+func TestNormalizePathAndProtectedPrefixes(t *testing.T) {
+	// Protected prefixes never collapse or alter segments
+	for _, p := range []string{
+		"/etc/ssl/certs/ca-certificates.crt",
+		"/proc/self/fd/3",
+		"/var/run/secrets/kubernetes.io/serviceaccount/token",
+		"/usr/lib/jvm/temurin-25/lib/server/libjvm.so",
+	} {
+		if got := NormalizePath(p, -100); got != p {
+			t.Fatalf("protected path mutated: %q -> %q", p, got)
+		}
+		if collapsed, ok := CollapseDeepestDynamicSegment(p); ok || collapsed != p {
+			t.Fatalf("protected path collapsed: %q -> %q", p, collapsed)
+		}
+	}
+
+	// Dynamic tokens collapsed outside protected prefixes while preserving version/lib tokens
+	gotUUID := NormalizePath("/tmp/work/550e8400-e29b-41d4-a716-446655440000/123456/blob", -100)
+	if gotUUID != "/tmp/work/<uuid>/<num>/blob" {
+		t.Fatalf("unexpected uuid/num normalization: %q", gotUUID)
+	}
+
+	// Relative non-AT_FDCWD paths stay relative:
+	if gotRel := NormalizePath("config/app.yml", 7); gotRel != "relative:config/app.yml" {
+		t.Fatalf("unexpected relative normalization: %q", gotRel)
+	}
+}
+
+func TestNormalizeFramesCollapsesProxyAndLambda(t *testing.T) {
+	scope := schema.JVMScope{Label: "temurin-25", JVMBuildID: "b", JVMSHA256: "s"}
+	f1 := []schema.StackFrame{
+		{FrameType: "hotspot", FunctionName: "jdk.proxy3.$Proxy42.invoke"},
+		{FrameType: "hotspot", FunctionName: "com.example.App$$Lambda$17/0x00007f001234abcd.run"},
+	}
+	f2 := []schema.StackFrame{
+		{FrameType: "hotspot", FunctionName: "jdk.proxy9.$Proxy99.invoke"},
+		{FrameType: "hotspot", FunctionName: "com.example.App$$Lambda/0x00007f00deadbeef.run"},
+	}
+	id1, err1 := NormalizedStackID(scope, f1)
+	id2, err2 := NormalizedStackID(scope, f2)
+	if err1 != nil || err2 != nil || id1 != id2 {
+		t.Fatalf("proxy/lambda frames failed to converge: %q vs %q (%v, %v)", id1, id2, err1, err2)
+	}
+}
+
+func TestAggregatorQuotasIsolationCollapseAndRetentionGC(t *testing.T) {
+	agg := NewAggregator(Options{
+		Node:          "node-a",
+		MaxOpen:       2,
+		MaxExec:       2,
+		MaxNet:        2,
+		WindowStartNS: 100,
+	})
+	meta := discovery.LocalContainerMeta{PodUID: "pod-1", ContainerID: "cid-1", CgroupID: 42}
+	target := allowlist.AdmittedTarget{
+		PID:        100,
+		CgroupID:   42,
+		Label:      allowlist.Temurin25Label,
+		JVMBuildID: allowlist.Temurin25BuildID,
+		JVMSHA256:  allowlist.Temurin25JVMSHA256,
+	}
+	frames := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "App.work"}}
+	cid, _ := schema.CanonicalStackID(schema.JVMScope{Label: target.Label, JVMBuildID: target.JVMBuildID, JVMSHA256: target.JVMSHA256}, frames)
+
+	recordOpen := func(p string) {
+		agg.Record(otelwire.EnrichedEvent{
+			Target:           target,
+			Status:           otelwire.StatusResolved,
+			Frames:           frames,
+			CanonicalStackID: cid,
+			Event: otelwire.Event{
+				Kind:          otelwire.EventOpenat,
+				DirFD:         -100,
+				Path:          p,
+				CaptureBootNS: 200,
+			},
+		}, meta)
+	}
+
+	// Fill open quota (2)
+	recordOpen("/tmp/cache/shard-1/*")
+	recordOpen("/etc/hosts")
+	// 3rd open collapses /tmp/cache/shard-1/a -> /tmp/cache/shard-1/* matching existing slot 1!
+	recordOpen("/tmp/cache/shard-1/a")
+	// 4th open /var/log/app/x collapses to /var/log/app/* which does NOT exist -> saturates open!
+	recordOpen("/var/log/app/x")
+
+	// Exec and Net MUST still record cleanly despite open saturation!
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event: otelwire.Event{
+			Kind:          otelwire.EventExec,
+			Path:          "/bin/echo",
+			FlagsBits:     otelwire.FlagSpawnCorrelated,
+			CaptureBootNS: 210,
+		},
+	}, meta)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event: otelwire.Event{
+			Kind:          otelwire.EventBind,
+			NetProto:      "tcp",
+			NetAddr:       "127.0.0.1",
+			NetHasPort:    true,
+			NetPort:       0,
+			CaptureBootNS: 220,
+		},
+	}, meta)
+
+	outDir := t.TempDir()
+	path1, doc1, err := agg.FlushToDir(outDir, 300, nil, 2, 1024*1024)
+	if err != nil {
+		t.Fatalf("FlushToDir 1 failed: %v", err)
+	}
+	if doc1.PolicyEligibility || doc1.CoverageComplete || len(doc1.Containers) != 1 {
+		t.Fatalf("unexpected doc1 invariants: %+v", doc1)
+	}
+	c := doc1.Containers[0]
+	if len(c.TruncatedCategories) != 1 || c.TruncatedCategories[0] != "open" {
+		t.Fatalf("expected only open truncated, got %v", c.TruncatedCategories)
+	}
+	if c.QualityCounts.Dropped != 1 || len(c.Observations) != 4 {
+		t.Fatalf("expected 4 kept obs (2 open + 1 exec + 1 net) & 1 drop, got obs=%d dropped=%d", len(c.Observations), c.QualityCounts.Dropped)
+	}
+
+	// Non-overwriting consecutive flushes trigger retention GC when > maxFiles (2)
+	path2, _, err := agg.FlushToDir(outDir, 400, nil, 2, 1024*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path3, _, err := agg.FlushToDir(outDir, 500, nil, 2, 1024*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path1 == path2 || path2 == path3 {
+		t.Fatalf("flushes overwrote each other: %q %q %q", path1, path2, path3)
+	}
+	if _, err := os.Stat(path1); !os.IsNotExist(err) {
+		t.Fatalf("expected oldest delta %s to be GC evicted under maxFiles=2", path1)
+	}
+	if !strings.HasPrefix(filepath.Base(path3), "delta-node-a-000003-") {
+		t.Fatalf("unexpected seq naming on %q", path3)
+	}
+}

@@ -1,0 +1,11 @@
+# syntax=docker/dockerfile:1
+# Privileged zero-egress node collector image (`mw-jvm-enricher`).
+# Build static binary first: make -C profiler/jvm-enricher build
+
+FROM scratch
+
+COPY build/mw-jvm-enricher /mw-jvm-enricher
+COPY LICENSE /licenses/LICENSE
+COPY deploy/THIRD_PARTY_NOTICES.md /licenses/THIRD_PARTY_NOTICES.md
+
+ENTRYPOINT ["/mw-jvm-enricher"]

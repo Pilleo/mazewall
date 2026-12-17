@@ -1,0 +1,240 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+package hotspot
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"syscall"
+	"testing"
+
+	"go.opentelemetry.io/ebpf-profiler/libpf"
+)
+
+type lineTableReader struct {
+	base           io.ReaderAt
+	lineTableStart int64
+	reads          int
+	bytesRead      int
+	onLineTable    func(p []byte, off int64) (int, error)
+}
+
+func (r *lineTableReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.lineTableStart && r.onLineTable != nil {
+		r.reads++
+		n, err := r.onLineTable(p, off)
+		if n > 0 {
+			r.bytesRead += n
+		}
+		return n, err
+	}
+	return r.base.ReadAt(p, off)
+}
+
+func setupMethodWithLineTable(t *testing.T, onLineTable func(p []byte, off int64) (int, error)) (*hotspotInstance, *lineTableReader) {
+	t.Helper()
+	ii, _ := qualityInstance(t)
+	ii.addrToMethod.Purge()
+	v := &ii.d.Get().vmStructs
+	v.Method.ConstMethod = 0
+	v.ConstMethod.Sizeof = 16
+	v.ConstMethod.Constants = 0
+	v.ConstMethod.NameIndex = 8
+	v.ConstMethod.SignatureIndex = 10
+	v.ConstMethod.CodeSize = 12
+	v.ConstMethod.Flags = 14
+	v.ConstantPool.Sizeof = 24
+	v.ConstantPool.PoolHolder = 0
+	v.ConstantPool.SourceFileNameIndex = 8
+	v.InstanceKlass.Sizeof = 16
+	v.Klass.Name = 0
+	v.Symbol.Length = 0
+	v.Symbol.Body = 2
+
+	constMethodAddr := 0x1000
+	mem := make([]byte, constMethodAddr+32)
+	for a, p := range map[int]uint64{0x100: uint64(constMethodAddr), 0x300: 0x400, 0x320: 0x580, 0x328: 0x600, 0x330: 0x680, 0x400: 0x500} {
+		binary.LittleEndian.PutUint64(mem[a:], p)
+	}
+	for a, p := range map[int]uint16{0x308: 3} {
+		binary.LittleEndian.PutUint16(mem[a:], p)
+	}
+	for a, s := range map[int]string{0x500: "BoundsFixture", 0x580: "leaf", 0x600: "()V", 0x680: "BoundsFixture.java"} {
+		binary.LittleEndian.PutUint16(mem[a:], uint16(len(s)))
+		copy(mem[a+2:], s)
+	}
+	binary.LittleEndian.PutUint64(mem[constMethodAddr:], 0x300)        // ConstMethod.Constants
+	binary.LittleEndian.PutUint16(mem[constMethodAddr+8:], 1)          // NameIndex
+	binary.LittleEndian.PutUint16(mem[constMethodAddr+10:], 2)         // SignatureIndex
+	binary.LittleEndian.PutUint16(mem[constMethodAddr+12:], 1)         // CodeSize
+	binary.LittleEndian.PutUint16(mem[constMethodAddr+14:], ConstMethod_has_linenumber_table)
+
+	reader := &lineTableReader{
+		base:           bytes.NewReader(mem),
+		lineTableStart: int64(constMethodAddr) + int64(ii.d.Get().vmStructs.ConstMethod.Sizeof) + 1,
+		onLineTable:    onLineTable,
+	}
+	ii.rm.ReaderAt = reader
+	return ii, reader
+}
+
+func TestRecordingReaderLinearGrowthAndBudget(t *testing.T) {
+	var reads, bytesRead int
+	src := &lineTableReader{
+		lineTableStart: 0,
+		onLineTable: func(p []byte, _ int64) (int, error) {
+			reads++
+			for i := range p {
+				p[i] = 0x01
+			}
+			bytesRead += len(p)
+			return len(p), nil
+		},
+	}
+
+	rr := newRecordingReader(src, 0, 256)
+	var b byte
+	var err error
+	count := 0
+	for {
+		b, err = rr.ReadByte()
+		if err != nil {
+			break
+		}
+		if b != 0x01 {
+			t.Fatalf("unexpected byte %#x", b)
+		}
+		count++
+	}
+	if !errors.Is(err, errLineTableLimitExceeded) {
+		t.Fatalf("expected budget sentinel error, got: %v", err)
+	}
+	if count != maxLineTableBytes {
+		t.Fatalf("expected %d readable bytes before budget stop, got %d", maxLineTableBytes, count)
+	}
+	if reads != maxLineTableBytes/256 || bytesRead != maxLineTableBytes {
+		t.Fatalf("expected %d reads / %d bytes, got %d / %d", maxLineTableBytes/256, maxLineTableBytes, reads, bytesRead)
+	}
+
+	allocs := testing.AllocsPerRun(5, func() {
+		r := newRecordingReader(src, 0, 256)
+		for {
+			if _, e := r.ReadByte(); e != nil {
+				break
+			}
+		}
+	})
+	if allocs > 25 {
+		t.Fatalf("expected logarithmic slice growth (<=25 allocs), got %v", allocs)
+	}
+}
+
+func TestLineTableDecodeValidAtBoundary(t *testing.T) {
+	t.Run("exact_byte_budget_terminator", func(t *testing.T) {
+		raw := []byte{0x11, 0x11, 0x11, 0x00, 0x11}
+		rr := newBoundedRecordingReader(bytes.NewReader(raw), 0, 2, 4)
+		dec := unsigned5Decoder{r: rr}
+		var bci, line uint32
+		for range 3 {
+			if err := dec.decodeLineTableEntry(&bci, &line); err != nil {
+				t.Fatalf("unexpected decode error: %v", err)
+			}
+		}
+		if err := dec.decodeLineTableEntry(&bci, &line); err != io.EOF {
+			t.Fatalf("expected io.EOF at exact boundary, got: %v", err)
+		}
+		if bci != 6 || line != 3 {
+			t.Fatalf("unexpected decoded position bci=%d line=%d", bci, line)
+		}
+	})
+
+	t.Run("max_method_budget_terminator", func(t *testing.T) {
+		ii, reader := setupMethodWithLineTable(t, func(p []byte, off int64) (int, error) {
+			rel := int(off - 0x1011)
+			for i := range p {
+				if rel+i == maxLineTableBytes-1 {
+					p[i] = 0x00
+				} else {
+					p[i] = 0x09 // bci += 1, line += 1
+				}
+			}
+			return len(p), nil
+		})
+		m, err := ii.getMethod(0x100, 0)
+		if err != nil {
+			t.Fatalf("valid boundary line table failed: %v", err)
+		}
+		if m == nil || len(m.lineTable) != maxLineTableBytes {
+			t.Fatalf("unexpected method/lineTable length: %v / %d", m, len(m.lineTable))
+		}
+		if reader.bytesRead != maxLineTableBytes {
+			t.Fatalf("unexpected total read bytes: %d", reader.bytesRead)
+		}
+		if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); !cached {
+			t.Fatal("valid boundary method was not cached")
+		}
+	})
+}
+
+func TestLineTableDecodeBudgetExhaustionFailsClosedWithoutCaching(t *testing.T) {
+	ii, reader := setupMethodWithLineTable(t, func(p []byte, _ int64) (int, error) {
+		for i := range p {
+			p[i] = 0x01
+		}
+		return len(p), nil
+	})
+	m, err := ii.getMethod(0x100, 0)
+	if !errors.Is(err, errLineTableLimitExceeded) {
+		t.Fatalf("expected errLineTableLimitExceeded, got: %v", err)
+	}
+	if m != nil {
+		t.Fatalf("expected nil method on exhausted budget, got: %+v", m)
+	}
+	if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); cached {
+		t.Fatal("partial method was cached after line-table budget exhaustion")
+	}
+	if reader.bytesRead > maxLineTableBytes {
+		t.Fatalf("line-table reads exceeded cap: %d > %d", reader.bytesRead, maxLineTableBytes)
+	}
+}
+
+func TestLineTableDecodePreservesPermissionErrors(t *testing.T) {
+	for _, cause := range []error{syscall.EPERM, syscall.EACCES} {
+		t.Run("first_chunk_"+cause.Error(), func(t *testing.T) {
+			ii, _ := setupMethodWithLineTable(t, func(_ []byte, _ int64) (int, error) {
+				return 0, cause
+			})
+			m, err := ii.getMethod(0x100, 0)
+			if !errors.Is(err, cause) || m != nil {
+				t.Fatalf("permission error lost or method returned: m=%v err=%v", m, err)
+			}
+			if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); cached {
+				t.Fatal("method cached despite permission error")
+			}
+		})
+
+		t.Run("escape_delta_"+cause.Error(), func(t *testing.T) {
+			calls := 0
+			ii, _ := setupMethodWithLineTable(t, func(p []byte, _ int64) (int, error) {
+				calls++
+				if calls == 1 {
+					for i := range p {
+						p[i] = 0x01
+					}
+					p[len(p)-1] = 0xff
+					return len(p), nil
+				}
+				return 0, cause
+			})
+			m, err := ii.getMethod(0x100, 0)
+			if !errors.Is(err, cause) || m != nil {
+				t.Fatalf("escape permission error lost or method returned: m=%v err=%v", m, err)
+			}
+			if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); cached {
+				t.Fatal("method cached despite escape delta permission error")
+			}
+		})
+	}
+}

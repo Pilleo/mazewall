@@ -1,0 +1,214 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mazewall-profiler
+  labels:
+    app.kubernetes.io/part-of: mazewall-jvm-enricher
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mw-jvm-enricher
+  namespace: mazewall-profiler
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mw-kubescape-merge-reader
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mw-kubescape-merge-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mw-kubescape-merge-reader
+subjects:
+  - kind: ServiceAccount
+    name: mw-jvm-enricher
+    namespace: mazewall-profiler
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mw-jvm-enricher-egress
+  namespace: mazewall-profiler
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mw-jvm-enricher
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090
+  # Note: reader uses hostPID only (no hostNetwork); keep egress strictly restricted to kube-apiserver / DNS
+  # used by the unprivileged merger container. The reader opens zero sockets and bundles zero CA certs.
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mw-jvm-enricher
+  namespace: mazewall-profiler
+  labels:
+    app.kubernetes.io/name: mw-jvm-enricher
+    app.kubernetes.io/part-of: mazewall-jvm-enricher
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mw-jvm-enricher
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mw-jvm-enricher
+    spec:
+      serviceAccountName: mw-jvm-enricher
+      automountServiceAccountToken: false
+      hostPID: true
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: reader
+          image: ghcr.io/mazewall/mw-jvm-enricher:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --discover
+            - --duration=0
+            - --flush-interval=15s
+            - --output-dir=/var/run/mw-deltas
+            - --node-name=$(NODE_NAME)
+            - --max-delta-files=256
+            - --max-delta-bytes=134217728
+            - --listen-addr=0.0.0.0:9090
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          ports:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: sys-btf
+              mountPath: /sys/kernel/btf
+              readOnly: true
+            - name: sys-cgroup
+              mountPath: /sys/fs/cgroup
+              readOnly: true
+            - name: mw-deltas
+              mountPath: /var/run/mw-deltas
+        - name: merger
+          image: ghcr.io/mazewall/mw-kubescape-merge:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --deltas-dir=/var/run/mw-deltas
+            - --output-dir=/var/run/mw-output
+            - --k8s-resolve
+            - --emit-sbob
+            - --interval=30s
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: mw-deltas
+              mountPath: /var/run/mw-deltas
+              readOnly: true
+            - name: mw-output
+              mountPath: /var/run/mw-output
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: sys-btf
+          hostPath:
+            path: /sys/kernel/btf
+            type: Directory
+        - name: sys-cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        - name: mw-deltas
+          emptyDir:
+            sizeLimit: 192Mi
+        - name: mw-output
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: kube-api-access
+          projected:
+            defaultMode: 0420
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3607
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace

@@ -1,0 +1,391 @@
+package merge
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"io.mazewall/jvm-enricher/internal/schema"
+)
+
+// KubescapeProfile captures parsed ContainerProfile or ApplicationProfile behaviors.
+type KubescapeProfile struct {
+	APIVersion string                      `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string                      `yaml:"kind" json:"kind"`
+	Name       string                      `yaml:"name,omitempty" json:"name,omitempty"`
+	Metadata   kubescapeMeta               `yaml:"metadata" json:"metadata"`
+	Spec       kubescapeProfileSpec        `yaml:"spec" json:"spec"`
+	Containers map[string]kubescapeContainer // normalized lookup by container name
+}
+
+type kubescapeMeta struct {
+	Name        string            `yaml:"name" json:"name"`
+	Namespace   string            `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	Labels      map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Annotations map[string]string `yaml:"annotations,omitempty" json:"annotations,omitempty"`
+}
+
+type kubescapeProfileSpec struct {
+	Opens               []kubescapeOpen      `yaml:"opens,omitempty" json:"opens,omitempty"`
+	Execs               []kubescapeExec      `yaml:"execs,omitempty" json:"execs,omitempty"`
+	Syscalls            []string             `yaml:"syscalls,omitempty" json:"syscalls,omitempty"`
+	Containers          []kubescapeContainer `yaml:"containers,omitempty" json:"containers,omitempty"`
+	InitContainers      []kubescapeContainer `yaml:"initContainers,omitempty" json:"initContainers,omitempty"`
+	EphemeralContainers []kubescapeContainer `yaml:"ephemeralContainers,omitempty" json:"ephemeralContainers,omitempty"`
+}
+
+type kubescapeContainer struct {
+	Name     string          `yaml:"name" json:"name"`
+	Opens    []kubescapeOpen `yaml:"opens,omitempty" json:"opens,omitempty"`
+	Execs    []kubescapeExec `yaml:"execs,omitempty" json:"execs,omitempty"`
+	Syscalls []string        `yaml:"syscalls,omitempty" json:"syscalls,omitempty"`
+}
+
+type kubescapeOpen struct {
+	Path  string   `yaml:"path" json:"path"`
+	Flags []string `yaml:"flags,omitempty" json:"flags,omitempty"`
+}
+
+type kubescapeExec struct {
+	Path string   `yaml:"path" json:"path"`
+	Args []string `yaml:"args,omitempty" json:"args,omitempty"`
+}
+
+// KubescapeNetworkNeighborhood captures parsed NetworkNeighborhood egress/ingress rules.
+type KubescapeNetworkNeighborhood struct {
+	APIVersion string                     `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string                     `yaml:"kind" json:"kind"`
+	Metadata   kubescapeMeta              `yaml:"metadata" json:"metadata"`
+	Spec       kubescapeNetSpec           `yaml:"spec" json:"spec"`
+	Containers map[string]kubescapeNetCtr // normalized lookup by container name
+}
+
+type kubescapeNetSpec struct {
+	Egress              []kubescapeNetRule `yaml:"egress,omitempty" json:"egress,omitempty"`
+	Ingress             []kubescapeNetRule `yaml:"ingress,omitempty" json:"ingress,omitempty"`
+	Containers          []kubescapeNetCtr  `yaml:"containers,omitempty" json:"containers,omitempty"`
+	InitContainers      []kubescapeNetCtr  `yaml:"initContainers,omitempty" json:"initContainers,omitempty"`
+	EphemeralContainers []kubescapeNetCtr  `yaml:"ephemeralContainers,omitempty" json:"ephemeralContainers,omitempty"`
+}
+
+type kubescapeNetCtr struct {
+	Name    string             `yaml:"name" json:"name"`
+	Egress  []kubescapeNetRule `yaml:"egress,omitempty" json:"egress,omitempty"`
+	Ingress []kubescapeNetRule `yaml:"ingress,omitempty" json:"ingress,omitempty"`
+}
+
+type kubescapeNetRule struct {
+	Identifier string              `yaml:"identifier,omitempty" json:"identifier,omitempty"`
+	Type       string              `yaml:"type,omitempty" json:"type,omitempty"`
+	IPAddress  string              `yaml:"ipAddress,omitempty" json:"ipAddress,omitempty"`
+	DNSNames   []string            `yaml:"dnsNames,omitempty" json:"dnsNames,omitempty"`
+	Ports      []kubescapeNetPort  `yaml:"ports,omitempty" json:"ports,omitempty"`
+}
+
+type kubescapeNetPort struct {
+	Name     string `yaml:"name,omitempty" json:"name,omitempty"`
+	Protocol string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
+	Port     *int32 `yaml:"port,omitempty" json:"port,omitempty"`
+}
+
+// EnrichmentDocument is the idempotent joined output tying Java call stacks onto Kubescape targets.
+type EnrichmentDocument struct {
+	SchemaVersion           int                  `json:"schema_version" yaml:"schema_version"`
+	PolicyEligibility       bool                 `json:"policy_eligibility" yaml:"policy_eligibility"`
+	CoverageComplete        bool                 `json:"coverage_complete" yaml:"coverage_complete"`
+	ProfileRef              string               `json:"profile_ref,omitempty" yaml:"profile_ref,omitempty"`
+	NetworkNeighborhoodRef  string               `json:"network_neighborhood_ref,omitempty" yaml:"network_neighborhood_ref,omitempty"`
+	ProcessedDeltaFiles     []string             `json:"processed_delta_files" yaml:"processed_delta_files"`
+	Workloads               []WorkloadEnrichment `json:"workloads" yaml:"workloads"`
+}
+
+// WorkloadEnrichment captures matched and unmatched JVM call-stack observations for one container partition.
+type WorkloadEnrichment struct {
+	PartitionKey          string                     `json:"partition_key" yaml:"partition_key"`
+	Identity              WorkloadIdentity           `json:"identity" yaml:"identity"`
+	PodUID                string                     `json:"pod_uid,omitempty" yaml:"pod_uid,omitempty"`
+	ContainerID           string                     `json:"container_id,omitempty" yaml:"container_id,omitempty"`
+	CgroupID              uint64                     `json:"cgroup_id" yaml:"cgroup_id"`
+	JVMLabel              string                     `json:"jvm_label" yaml:"jvm_label"`
+	JVMBuildID            string                     `json:"jvm_build_id" yaml:"jvm_build_id"`
+	JVMSHA256             string                     `json:"jvm_sha256" yaml:"jvm_sha256"`
+	TruncatedCategories   []string                   `json:"truncated_categories,omitempty" yaml:"truncated_categories,omitempty"`
+	QualityCounts         schema.QualityCounts       `json:"quality_counts" yaml:"quality_counts"`
+	UnpinnedRejections    []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty" yaml:"unpinned_rejections,omitempty"`
+	MatchedObservations   []JoinedObservation        `json:"matched_observations" yaml:"matched_observations"`
+	UnmatchedObservations []schema.DeltaObservation  `json:"unmatched_observations,omitempty" yaml:"unmatched_observations,omitempty"`
+}
+
+// JoinedObservation connects a deduplicated JVM stack observation to the matching Kubescape rule key.
+type JoinedObservation struct {
+	KubescapeSection string                  `json:"kubescape_section" yaml:"kubescape_section"`
+	KubescapeTarget  string                  `json:"kubescape_target" yaml:"kubescape_target"`
+	Observation      schema.DeltaObservation `json:"observation" yaml:"observation"`
+}
+
+// LoadKubescapeProfile parses a Kubescape ContainerProfile or ApplicationProfile YAML/JSON file.
+func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("read kubescape profile %s: %w", path, err)
+	}
+	var prof KubescapeProfile
+	if err := yaml.Unmarshal(raw, &prof); err != nil {
+		return nil, fmt.Errorf("parse kubescape profile %s: %w", path, err)
+	}
+	if prof.Kind != "" && prof.Kind != "ContainerProfile" && prof.Kind != "ApplicationProfile" {
+		return nil, fmt.Errorf("unexpected Kubescape profile kind %q (expected ContainerProfile or ApplicationProfile)", prof.Kind)
+	}
+	prof.Containers = make(map[string]kubescapeContainer)
+	if len(prof.Spec.Opens) > 0 || len(prof.Spec.Execs) > 0 || len(prof.Spec.Syscalls) > 0 {
+		name := prof.Spec.ContainersNameOrDefault(prof.Metadata.Name)
+		prof.Containers[name] = kubescapeContainer{
+			Name:     name,
+			Opens:    prof.Spec.Opens,
+			Execs:    prof.Spec.Execs,
+			Syscalls: prof.Spec.Syscalls,
+		}
+	}
+	for _, list := range [][]kubescapeContainer{prof.Spec.Containers, prof.Spec.InitContainers, prof.Spec.EphemeralContainers} {
+		for _, c := range list {
+			prof.Containers[c.Name] = c
+		}
+	}
+	return &prof, nil
+}
+
+func (s kubescapeProfileSpec) ContainersNameOrDefault(fallback string) string {
+	if fallback != "" {
+		return fallback
+	}
+	return "default"
+}
+
+// LoadNetworkNeighborhood parses a Kubescape NetworkNeighborhood YAML/JSON file.
+func LoadNetworkNeighborhood(path string) (*KubescapeNetworkNeighborhood, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("read kubescape network neighborhood %s: %w", path, err)
+	}
+	var nn KubescapeNetworkNeighborhood
+	if err := yaml.Unmarshal(raw, &nn); err != nil {
+		return nil, fmt.Errorf("parse kubescape network neighborhood %s: %w", path, err)
+	}
+	if nn.Kind != "" && nn.Kind != "NetworkNeighborhood" {
+		return nil, fmt.Errorf("unexpected Kubescape kind %q (expected NetworkNeighborhood)", nn.Kind)
+	}
+	nn.Containers = make(map[string]kubescapeNetCtr)
+	if len(nn.Spec.Egress) > 0 || len(nn.Spec.Ingress) > 0 {
+		name := nn.Metadata.Name
+		if name == "" {
+			name = "default"
+		}
+		nn.Containers[name] = kubescapeNetCtr{
+			Name:    name,
+			Egress:  nn.Spec.Egress,
+			Ingress: nn.Spec.Ingress,
+		}
+	}
+	for _, list := range [][]kubescapeNetCtr{nn.Spec.Containers, nn.Spec.InitContainers, nn.Spec.EphemeralContainers} {
+		for _, c := range list {
+			nn.Containers[c.Name] = c
+		}
+	}
+	return &nn, nil
+}
+
+// JoinContainerObservations matches enricher delta observations against parsed Kubescape profiles,
+// preserving unmatched observations rather than dropping them.
+func JoinContainerObservations(
+	containerName string,
+	obs []schema.DeltaObservation,
+	prof *KubescapeProfile,
+	nn *KubescapeNetworkNeighborhood,
+) (matched []JoinedObservation, unmatched []schema.DeltaObservation) {
+	ctr := selectProfileContainer(prof, containerName)
+	netCtr := selectNetContainer(nn, containerName)
+
+	for _, o := range obs {
+		switch o.Class {
+		case "open":
+			if target, ok := matchKubescapeOpen(o, ctr); ok {
+				matched = append(matched, JoinedObservation{
+					KubescapeSection: "opens",
+					KubescapeTarget:  target,
+					Observation:      o,
+				})
+				continue
+			}
+		case "exec":
+			if target, ok := matchKubescapeExec(o, ctr); ok {
+				matched = append(matched, JoinedObservation{
+					KubescapeSection: "execs",
+					KubescapeTarget:  target,
+					Observation:      o,
+				})
+				continue
+			}
+		case "net":
+			if sec, target, ok := matchKubescapeNet(o, netCtr); ok {
+				matched = append(matched, JoinedObservation{
+					KubescapeSection: sec,
+					KubescapeTarget:  target,
+					Observation:      o,
+				})
+				continue
+			}
+		}
+		unmatched = append(unmatched, o)
+	}
+	return matched, unmatched
+}
+
+func selectProfileContainer(prof *KubescapeProfile, containerName string) *kubescapeContainer {
+	if prof == nil || len(prof.Containers) == 0 {
+		return nil
+	}
+	if c, ok := prof.Containers[containerName]; ok {
+		return &c
+	}
+	if len(prof.Containers) == 1 {
+		for _, c := range prof.Containers {
+			copyC := c
+			return &copyC
+		}
+	}
+	return nil
+}
+
+func selectNetContainer(nn *KubescapeNetworkNeighborhood, containerName string) *kubescapeNetCtr {
+	if nn == nil || len(nn.Containers) == 0 {
+		return nil
+	}
+	if c, ok := nn.Containers[containerName]; ok {
+		return &c
+	}
+	if len(nn.Containers) == 1 {
+		for _, c := range nn.Containers {
+			copyC := c
+			return &copyC
+		}
+	}
+	return nil
+}
+
+func matchKubescapeOpen(obs schema.DeltaObservation, ctr *kubescapeContainer) (string, bool) {
+	if ctr == nil || obs.Path == "" || strings.HasPrefix(obs.Path, "relative:") {
+		return "", false
+	}
+	for _, ko := range ctr.Opens {
+		if pathMatchesPattern(obs.Path, ko.Path) {
+			if len(ko.Flags) == 0 || flagsShareAny(obs.OpenFlags, ko.Flags) {
+				return ko.Path, true
+			}
+		}
+	}
+	return "", false
+}
+
+func pathMatchesPattern(obsPath, pattern string) bool {
+	obsClean := path.Clean(obsPath)
+	patClean := path.Clean(pattern)
+	if obsClean == patClean {
+		return true
+	}
+	if strings.HasSuffix(patClean, "/*") {
+		dir := strings.TrimSuffix(patClean, "/*")
+		return strings.HasPrefix(obsClean, dir+"/")
+	}
+	return false
+}
+
+func flagsShareAny(have, want []string) bool {
+	for _, h := range have {
+		if slices.Contains(want, h) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchKubescapeExec(obs schema.DeltaObservation, ctr *kubescapeContainer) (string, bool) {
+	if ctr == nil || obs.Path == "" || strings.HasPrefix(obs.Path, "relative:") {
+		return "", false
+	}
+	for _, ke := range ctr.Execs {
+		if path.Clean(ke.Path) == path.Clean(obs.Path) {
+			return ke.Path, true
+		}
+	}
+	return "", false
+}
+
+func matchKubescapeNet(obs schema.DeltaObservation, ctr *kubescapeNetCtr) (string, string, bool) {
+	if ctr == nil {
+		return "", "", false
+	}
+	isIngress := obs.Syscall == "bind"
+	section := "egress"
+	rules := ctr.Egress
+	if isIngress {
+		section = "ingress"
+		rules = ctr.Ingress
+	}
+
+	protoUpper := strings.ToUpper(obs.NetProto)
+	for _, rule := range rules {
+		if obs.NetAddr != "" && rule.IPAddress != "" && !netIPMatches(obs.NetAddr, rule.IPAddress, isIngress) {
+			continue
+		}
+		if obs.NetPort == nil {
+			if rule.IPAddress != "" && rule.IPAddress == obs.NetAddr {
+				return section, ruleKey(rule), true
+			}
+			continue
+		}
+		for _, p := range rule.Ports {
+			if p.Port == nil || uint16(*p.Port) != *obs.NetPort {
+				continue
+			}
+			if p.Protocol != "" && protoUpper != "UNKNOWN" && strings.ToUpper(p.Protocol) != protoUpper {
+				continue
+			}
+			return section, ruleKey(rule), true
+		}
+	}
+	return "", "", false
+}
+
+func netIPMatches(obsAddr, ruleAddr string, isIngress bool) bool {
+	if obsAddr == ruleAddr {
+		return true
+	}
+	if isIngress && (obsAddr == "0.0.0.0" || obsAddr == "::" || ruleAddr == "0.0.0.0" || ruleAddr == "::") {
+		return true
+	}
+	return false
+}
+
+func ruleKey(r kubescapeNetRule) string {
+	if r.Identifier != "" {
+		return r.Identifier
+	}
+	if r.IPAddress != "" {
+		return r.IPAddress
+	}
+	if len(r.DNSNames) > 0 {
+		return r.DNSNames[0]
+	}
+	return "rule"
+}

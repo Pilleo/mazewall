@@ -1,0 +1,324 @@
+--- a/libpf/trace.go
++++ b/libpf/trace.go
+@@ -69,6 +69,8 @@
+ 
+ // Frame represents one frame in a stack trace.
+ type Frame struct {
++	// HotSpotQuality records provider evidence; its zero value is unknown.
++	HotSpotQuality HotSpotQuality
+ 	// Type is the frame type.
+ 	Type FrameType
+ 	// FunctionOffset is the line offset from function start line for the frame.
+--- a/interpreter/hotspot/method.go
++++ b/interpreter/hotspot/method.go
+@@ -18,6 +18,7 @@
+ // information from Hotspot class Method, the connected class ConstMethod, and
+ // chasing the pointers in the ConstantPool and other dynamic parts.
+ type hotspotMethod struct {
++	constMethodAddr libpf.Address
+ 	sourceFileName libpf.String
+ 	objectID       libpf.FileID
+ 	methodName     libpf.String
+@@ -28,9 +29,15 @@
+ 
+ // Symbolize generates symbolization information for given hotspot method and
+ // a Byte Code Index (BCI)
+-func (m *hotspotMethod) symbolize(bci uint32, ii *hotspotInstance, frames *libpf.Frames) {
++func (m *hotspotMethod) symbolize(bci uint32, ii *hotspotInstance, frames *libpf.Frames, quality libpf.HotSpotQuality) {
++	if quality.BCIState == libpf.HotSpotBCIObservedInRange {
++		quality.RawBCI = bci
++	}
+ 	// Make sure the BCI is within the method range
+ 	if bci >= uint32(m.bytecodeSize) {
++		if quality.BCIState == libpf.HotSpotBCIObservedInRange {
++			quality.BCIState = libpf.HotSpotBCIOutOfRange
++		}
+ 		bci = 0
+ 	}
+ 
+@@ -42,6 +49,7 @@
+ 	}
+ 
+ 	frames.Append(&libpf.Frame{
++		HotSpotQuality: quality,
+ 		Type:            libpf.HotSpotFrame,
+ 		AddressOrLineno: libpf.AddressOrLineno(bci),
+ 		FunctionName:    m.methodName,
+@@ -70,7 +78,9 @@
+ // Symbolize parses JIT method inlining data and fills in symbolization information
+ // for each inlined method for given RIP.
+ func (ji *hotspotJITInfo) symbolize(ripDelta int32, ii *hotspotInstance,
+-	frames *libpf.Frames) error {
++	frames *libpf.Frames) (resultErr error) {
++	start := len(*frames)
++	defer func() { finishScopeQuality(frames, start, resultErr) }()
+ 	//nolint:lll
+ 	// Unfortunately the data structures read here are not well documented in the JVM
+ 	// source, but for reference implementation you can look:
+@@ -84,28 +94,17 @@
+ 	// Loop through the scopes_pcs table to map rip_delta to proper scope.
+ 	// It seems that the first entry is usually [-1, <entry_scope> ] pair,
+ 	// so the below loop needs to handle negative pc_deltas correctly.
+-	bestPCDelta := int32(-2)
+-	scopeOff := uint32(0)
+ 	vms := &ii.d.Get().vmStructs
+-	for i := uint(0); i < uint(len(ji.scopesPcs)); i += vms.PcDesc.Sizeof {
+-		pcDelta := int32(npsr.Uint32(ji.scopesPcs, i+vms.PcDesc.PcOffset))
+-		if pcDelta >= bestPCDelta && pcDelta <= ripDelta {
+-			bestPCDelta = pcDelta
+-			scopeOff = npsr.Uint32(ji.scopesPcs, i+vms.PcDesc.ScopeDecodeOffset)
+-			if pcDelta == ripDelta {
+-				// Exact match of RIP to PC. Stop search.
+-				// We could also record here that the symbolization
+-				// result is "accurate"
+-				break
+-			}
+-		}
++	scopeOff, lookup, lookupErr := selectScopePC(ji.scopesPcs, vms.PcDesc.Sizeof, vms.PcDesc.PcOffset, vms.PcDesc.ScopeDecodeOffset, ripDelta)
++	if lookupErr != nil {
++		return lookupErr
+ 	}
+ 
+ 	if scopeOff == 0 {
+ 		// It is possible that there is no debug info, or no scope information,
+ 		// for the given RIP. In this case we can provide the method name
+ 		// from the metadata.
+-		ji.method.symbolize(0, ii, frames)
++		ji.method.symbolize(0, ii, frames, libpf.HotSpotQuality{ScopeLookup: libpf.HotSpotScopeMethodOnly, BCIState: libpf.HotSpotBCIUnavailable})
+ 		return nil
+ 	}
+ 
+@@ -135,7 +134,9 @@
+ 			return fmt.Errorf("failed to read bytecode index: %v", err)
+ 		}
+ 
++		bciState := libpf.HotSpotBCIUnavailable
+ 		if byteCodeIndex > 0 {
++			bciState = libpf.HotSpotBCIObservedInRange
+ 			// Analysis shows that the BCI stored in the scopes data
+ 			// is one larger than the BCI used by Interpreter or by
+ 			// the lookup tables. This is probably a bug in the JVM.
+@@ -143,13 +144,22 @@
+ 		}
+ 
+ 		if methodIdx != 0 {
++			if uint64(methodIdx) > uint64(len(ji.metadata)/8) {
++				return fmt.Errorf("HotSpot scope method index out of range: %d", methodIdx)
++			}
+ 			methodPtr := npsr.Ptr(ji.metadata, 8*uint(methodIdx-1))
++			if methodPtr == 0 {
++				return fmt.Errorf("null HotSpot scope method pointer")
++			}
+ 			method, err := ii.getMethod(methodPtr, 0)
+ 			if err != nil {
+ 				return err
+ 			}
+-			method.symbolize(byteCodeIndex, ii, frames)
++			method.symbolize(byteCodeIndex, ii, frames, libpf.HotSpotQuality{ScopeLookup: lookup, BCIState: bciState})
+ 		}
+ 	}
++	if scopeOff != 0 {
++		return fmt.Errorf("nondecreasing or out-of-range HotSpot scope link: %d", scopeOff)
++	}
+ 	return nil
+ }
+--- a/interpreter/hotspot/recordingreader.go
++++ b/interpreter/hotspot/recordingreader.go
+@@ -4,9 +4,19 @@
+ package hotspot // import "go.opentelemetry.io/ebpf-profiler/interpreter/hotspot"
+ 
+ import (
++	"errors"
+ 	"io"
+ )
+ 
++const (
++	// maxLineTableBytes and maxLineTableEntries bound compressed HotSpot
++	// line-table refill against corrupted or unterminated target memory.
++	maxLineTableBytes   = 64 * 1024
++	maxLineTableEntries = 65536
++)
++
++var errLineTableLimitExceeded = errors.New("hotspot line table budget exceeded")
++
+ // RecordingReader allows reading data from the remote process using io.ReadByte interface.
+ // It provides basic buffering by reading memory in pieces of 'chunk' bytes and it also
+ // records all read memory in a backing buffer to be later stored as a whole.
+@@ -21,20 +31,59 @@
+ 	i int
+ 	// chunk is the number of bytes to read from target process when mora data is needed
+ 	chunk int
++	// maxBytes caps total buffered bytes across refills (defaults to maxLineTableBytes when 0).
++	maxBytes int
+ }
+ 
+ // ReadByte implements io.ByteReader interface to read memory single byte at a time.
+ func (rr *RecordingReader) ReadByte() (byte, error) {
+ 	// Readahead to buffer if needed
+ 	if rr.i >= len(rr.buf) {
+-		buf := make([]byte, len(rr.buf)+rr.chunk)
+-		copy(buf, rr.buf)
+-		_, err := rr.reader.ReadAt(buf[len(rr.buf):], rr.offs)
++		if rr.chunk <= 0 {
++			return 0, errors.New("invalid recording reader chunk size")
++		}
++		limit := rr.maxBytes
++		if limit == 0 {
++			limit = maxLineTableBytes
++		}
++		if limit > 0 && len(rr.buf) >= limit {
++			return 0, errLineTableLimitExceeded
++		}
++		readLen := rr.chunk
++		if limit > 0 && readLen > limit-len(rr.buf) {
++			readLen = limit - len(rr.buf)
++		}
++		oldLen := len(rr.buf)
++		needed := oldLen + readLen
++		if needed > cap(rr.buf) {
++			newCap := cap(rr.buf) * 2
++			if newCap < needed {
++				newCap = needed
++			}
++			if limit > 0 && newCap > limit {
++				newCap = limit
++			}
++			buf := make([]byte, oldLen, newCap)
++			copy(buf, rr.buf)
++			rr.buf = buf
++		}
++		n, err := rr.reader.ReadAt(rr.buf[oldLen:needed], rr.offs)
++		if n < 0 || n > readLen {
++			return 0, errors.New("invalid recording reader read count")
++		}
+ 		if err != nil {
+-			return 0, err
++			if n > 0 && errors.Is(err, io.EOF) {
++				rr.offs += int64(n)
++				rr.buf = rr.buf[:oldLen+n]
++			} else {
++				return 0, err
++			}
++		} else if n != readLen {
++			return 0, io.ErrUnexpectedEOF
++		} else {
++			rr.offs += int64(readLen)
++			rr.buf = rr.buf[:needed]
+ 		}
+-		rr.offs += int64(rr.chunk)
+-		rr.buf = buf
+ 	}
+ 	// Return byte from buffer
+ 	b := rr.buf[rr.i]
+@@ -50,8 +99,18 @@
+ // newRecordingReader returns a RecordingReader to read and record data from given start.
+ func newRecordingReader(reader io.ReaderAt, offs int64, chunkSize uint) *RecordingReader {
+ 	return &RecordingReader{
+-		reader: reader,
+-		offs:   offs,
+-		chunk:  int(chunkSize),
++		reader:   reader,
++		offs:     offs,
++		chunk:    int(chunkSize),
++		maxBytes: maxLineTableBytes,
++	}
++}
++
++func newBoundedRecordingReader(reader io.ReaderAt, offs int64, chunkSize uint, maxBytes int) *RecordingReader {
++	return &RecordingReader{
++		reader:   reader,
++		offs:     offs,
++		chunk:    int(chunkSize),
++		maxBytes: maxBytes,
+ 	}
+ }
+--- a/interpreter/hotspot/unsigned5.go
++++ b/interpreter/hotspot/unsigned5.go
+@@ -61,7 +61,7 @@
+ func (d *unsigned5Decoder) decodeLineTableEntry(bci, line *uint32) error {
+ 	b, err := d.r.ReadByte()
+ 	if err != nil {
+-		return fmt.Errorf("failed to read line table: %v", err)
++		return fmt.Errorf("failed to read line table: %w", err)
+ 	}
+ 	switch b {
+ 	case 0x00: // End-of-Stream
+@@ -69,12 +69,12 @@
+ 	case 0xff: // Escape for long deltas
+ 		val, err := d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read byte code index delta: %v", err)
++			return fmt.Errorf("failed to read byte code index delta: %w", err)
+ 		}
+ 		*bci += uint32(val)
+ 		val, err = d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read line number delta: %v", err)
++			return fmt.Errorf("failed to read line number delta: %w", err)
+ 		}
+ 		*line += uint32(val)
+ 	default: // Short encoded delta
+--- a/interpreter/hotspot/instance.go
++++ b/interpreter/hotspot/instance.go
+@@ -350,11 +350,17 @@
+ 		r := newRecordingReader(d.rm, int64(constMethodAddr)+int64(vms.ConstMethod.Sizeof)+
+ 			int64(bytecodeSize), 256)
+ 		dec := d.d.newUnsigned5Decoder(r)
++		entries := 0
+ 		for err == nil {
+ 			if curLine > 0 && curLine < startLine {
+ 				startLine = curLine
+ 			}
++			if entries >= maxLineTableEntries {
++				err = errLineTableLimitExceeded
++				break
++			}
+ 			err = dec.decodeLineTableEntry(&curBci, &curLine)
++			entries++
+ 
+ 			// The BCI and line numbers are read from the target memory in the custom
+ 			// format, but the .class file LineNumberTable is big-endian encoded
+@@ -372,9 +378,10 @@
+ 		}
+ 
+ 		// If EOF encountered, the table was processed successfully.
+-		if err == io.EOF {
+-			lineTable = r.GetBuffer()
++		if err != io.EOF {
++			return nil, fmt.Errorf("failed to decode line number table: %w", err)
+ 		}
++		lineTable = r.GetBuffer()
+ 	}
+ 	if startLine == ^uint32(0) {
+ 		startLine = 0
+@@ -387,7 +394,8 @@
+ 
+ 	demangledName := demangleJavaMethod(klassName, methodName.String(), signature.String())
+ 	sym := &hotspotMethod{
+-		sourceFileName: sourceFileName,
++		constMethodAddr: constMethodAddr,
++		sourceFileName:  sourceFileName,
+ 		objectID:       objectID,
+ 		methodName:     libpf.Intern(demangledName),
+ 		bytecodeSize:   bytecodeSize,
+@@ -896,15 +904,16 @@
+ 		// to be seen in the trace.
+ 		stubName := d.getStubName(ripOrBci, ptr)
+ 		frames.Append(&libpf.Frame{
+-			Type:         libpf.HotSpotFrame,
+-			FunctionName: stubName,
++			HotSpotQuality: libpf.HotSpotQuality{ScopeLookup: libpf.HotSpotScopeStub, BCIState: libpf.HotSpotBCIUnavailable},
++			Type:           libpf.HotSpotFrame,
++			FunctionName:   stubName,
+ 		})
+ 	case support.FrameHotspotInterpreter:
+-		method, err1 := d.getMethod(ptr, ptrCheck)
++		method, err1 := d.getInterpretedMethod(ptr, ptrCheck)
+ 		if err1 != nil {
+ 			return err1
+ 		}
+-		method.symbolize(ripOrBci, d, frames)
++		method.symbolize(ripOrBci, d, frames, libpf.HotSpotQuality{ScopeLookup: libpf.HotSpotScopeInterpreter, BCIState: libpf.HotSpotBCIObservedInRange})
+ 	case support.FrameHotspotNative:
+ 		jitinfo, err1 := d.getJITInfo(ptr, ptrCheck)
+ 		if err1 != nil {
