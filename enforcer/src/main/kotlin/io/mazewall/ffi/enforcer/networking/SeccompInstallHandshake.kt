@@ -174,16 +174,6 @@ internal class SeccompInstallHandshake(
     }
 
     private companion object {
-        fun configuredDeadline(): Deadline {
-            val raw = System.getProperty("mazewall.supervisor.installTimeoutMillis")
-            val duration = if (raw == null) {
-                30_000L
-            } else {
-                requireNotNull(raw.toLongOrNull()?.takeIf { it in 1..30_000 }) {
-                    "mazewall.supervisor.installTimeoutMillis must be in 1..30000"
-                }
-            }
-            return Deadline.afterMillis(duration)
-        }
+        fun configuredDeadline(): Deadline = Deadline.afterMillis(SupervisorInstallTimeout.configuredMillis())
     }
 }

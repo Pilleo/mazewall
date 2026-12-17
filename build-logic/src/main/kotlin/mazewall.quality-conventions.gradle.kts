@@ -42,10 +42,12 @@ configure<DetektExtension> {
     parallel = true
 }
 
+val detektTestTaskNames =
+    setOf("detektTest", "detektIntegrationTest", "detektFreshJvmTest", "detektConfinedIntegrationTest")
 val coreDetektTestModules =
-    setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:codegen", ":portals:worker")
-if (project != rootProject && !project.path.startsWith(":demos:")) {
-    if (rootProject.findProject(":detekt-rules") != null) {
+    setOf(":", ":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:codegen", ":portals:worker")
+if (!project.path.startsWith(":demos:")) {
+    if (project.path != ":detekt-rules" && rootProject.findProject(":detekt-rules") != null) {
         dependencies {
             "detektPlugins"(project(":detekt-rules")) {
                 isTransitive = false
@@ -54,7 +56,7 @@ if (project != rootProject && !project.path.startsWith(":demos:")) {
     }
     val testConfig = file("$rootDir/config/detekt/detekt-test.yml")
     if (project.path != ":detekt-rules" && testConfig.isFile) {
-        tasks.withType<Detekt>().matching { it.name == "detektTest" }.configureEach {
+        tasks.withType<Detekt>().matching { it.name in detektTestTaskNames }.configureEach {
             config.setFrom(files(testConfig))
             baseline.set(null as java.io.File?)
         }
@@ -63,7 +65,7 @@ if (project != rootProject && !project.path.startsWith(":demos:")) {
         buildSet {
             addAll(listOf("detektMain", "detektTooling", "detektTriage", "detektProfileDiagnostics"))
             if (project.path in coreDetektTestModules) {
-                add("detektTest")
+                addAll(detektTestTaskNames)
             }
         }
     tasks.named("check") {

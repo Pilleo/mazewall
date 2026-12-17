@@ -4,6 +4,7 @@ import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
+import io.mazewall.enforcer.internal.FallbackConfigParser
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
@@ -135,7 +136,7 @@ public object Platform {
     internal fun isSupported(selected: PlatformProvider): Boolean =
         selected.hasKernelSeccompSupport() &&
             isSeccompSanityCheckPassing(selected) &&
-            isArchitectureSupported()
+            isArchitectureSupported(selected.getOsArch())
 
     /**
      * Validates that the current platform supports seccomp filters.
@@ -173,9 +174,9 @@ public object Platform {
         return passed
     }
 
-    internal fun isArchitectureSupported(): Boolean =
+    internal fun isArchitectureSupported(osArch: String = provider.getOsArch()): Boolean =
         try {
-            Arch.current()
+            Arch.current(osArch)
             true
         } catch (e: UnsupportedOperationException) {
             logger.warning("Architecture not supported: ${e.message ?: e.javaClass.simpleName}")
@@ -187,18 +188,15 @@ public object Platform {
      */
     @JvmStatic
     public fun configuredFallback(): FallbackBehavior {
-        val prop =
-            System.getProperty("io.mazewall.fallback")
-                ?: System.getenv("IO_MAZEWALL_FALLBACK")
-
-        if (prop != null) {
-            try {
-                return FallbackBehavior.valueOf(prop.uppercase())
-            } catch (e: IllegalArgumentException) {
-                logger.warning("Invalid fallback behavior '$prop' (${e.message ?: e.javaClass.simpleName}), defaulting to FAIL")
-            }
+        val resolution =
+            FallbackConfigParser.resolve(
+                propertyValue = System.getProperty(FallbackConfigParser.PROPERTY),
+                envValue = System.getenv(FallbackConfigParser.ENV_VAR),
+            )
+        resolution.invalidRawValue?.let { invalid ->
+            logger.warning("Invalid fallback behavior '$invalid', defaulting to FAIL")
         }
-        return FallbackBehavior.FAIL
+        return resolution.behavior
     }
 
     /**
@@ -209,8 +207,7 @@ public object Platform {
         get() =
             isLinux &&
                 try {
-                    io.mazewall.platform.syscall.Arch
-                        .current() == io.mazewall.platform.syscall.Arch.AMD64
+                    Arch.current(provider.getOsArch()) == Arch.AMD64
                 } catch (e: UnsupportedOperationException) {
                     unsupportedCetPlatform(e)
                 }

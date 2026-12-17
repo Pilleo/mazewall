@@ -4,11 +4,11 @@ import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
+import io.mazewall.enforcer.internal.JvmClasspathPaths
 import io.mazewall.enforcer.state.*
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import java.io.File
 
 /**
  * A builder for creating immutable [PolicyDefinition] instances.
@@ -90,29 +90,13 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
     public fun allowFsRead(path: SandboxedPath): PolicyBuilder<PolicyScope.ThreadLocalOnly> = snapshotAsThreadLocal().apply { allowedFsReadPaths.add(path) }
 
     public fun allowJvmClasspath(): PolicyBuilder<PolicyScope.ThreadLocalOnly> {
-        val javaHome = System.getProperty("java.home")
-        val classPath = System.getProperty("java.class.path")
+        val resolved =
+            JvmClasspathPaths.resolve(
+                javaHome = System.getProperty("java.home"),
+                classPath = System.getProperty("java.class.path"),
+            )
         return snapshotAsThreadLocal().apply {
-            if (!javaHome.isNullOrEmpty()) {
-                allowedFsReadPaths.add(SandboxedPath.of(javaHome, allowNonExistent = true))
-            }
-            if (classPath != null) {
-                addClasspathEntries(classPath)
-            }
-        }
-    }
-
-    private fun addClasspathEntries(classPath: String) {
-        classPath.split(File.pathSeparator).forEach { entry ->
-            if (entry.isNotEmpty()) {
-                addClasspathFile(File(entry))
-            }
-        }
-    }
-
-    private fun addClasspathFile(file: File) {
-        if (file.exists()) {
-            allowedFsReadPaths.add(SandboxedPath.of(file.absolutePath, allowNonExistent = true))
+            allowedFsReadPaths.addAll(resolved)
         }
     }
 

@@ -31,7 +31,7 @@ class ThreadPoolWhitelistTest : BaseIntegrationTest() {
             .build()
 
         try {
-        for (i in 1..35) {
+        repeat(35) {
             assertEquals(
                 1,
                 executor

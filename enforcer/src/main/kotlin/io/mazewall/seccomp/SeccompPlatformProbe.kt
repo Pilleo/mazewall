@@ -14,17 +14,17 @@ import io.mazewall.platform.syscall.PrctlCommand
  * [io.mazewall.enforcer.api.Platform] and Landlock/CET capability snapshots.
  */
 internal object SeccompPlatformProbe {
-    internal fun isLinux(): Boolean = (System.getProperty("os.name") ?: "").equals("Linux", ignoreCase = true)
+    internal fun isLinux(osName: String = System.getProperty("os.name") ?: ""): Boolean = osName.equals("Linux", ignoreCase = true)
 
-    internal fun validateLinux() {
-        if (!isLinux()) {
+    internal fun validateLinux(osName: String = System.getProperty("os.name") ?: "") {
+        if (!isLinux(osName)) {
             throw UnsupportedOperationException("Mazewall requires Linux for kernel-level containment.")
         }
     }
 
-    internal fun isArchitectureSupported(): Boolean =
+    internal fun isArchitectureSupported(osArch: String = System.getProperty("os.arch") ?: ""): Boolean =
         try {
-            Arch.current()
+            Arch.current(osArch)
             true
         } catch (_: UnsupportedOperationException) {
             false
@@ -41,15 +41,23 @@ internal object SeccompPlatformProbe {
         return bogusCheck is LinuxNative.SyscallResult.Error && bogusCheck.errno == NativeConstants.EINVAL
     }
 
-    internal fun isSupported(native: NativeEngine = LinuxNative.snapshot()): Boolean =
-        isLinux() &&
+    internal fun isSupported(
+        native: NativeEngine = LinuxNative.snapshot(),
+        osName: String = System.getProperty("os.name") ?: "",
+        osArch: String = System.getProperty("os.arch") ?: "",
+    ): Boolean =
+        isLinux(osName) &&
             hasKernelSeccompSupport(native) &&
             isSeccompSanityCheckPassing(native) &&
-            isArchitectureSupported()
+            isArchitectureSupported(osArch)
 
-    internal fun isSeccompTsyncSupported(native: NativeEngine): Boolean {
-        if (!isSupported(native)) return false
-        val arch = Arch.current()
+    internal fun isSeccompTsyncSupported(
+        native: NativeEngine,
+        osName: String = System.getProperty("os.name") ?: "",
+        osArch: String = System.getProperty("os.arch") ?: "",
+    ): Boolean {
+        if (!isSupported(native, osName, osArch)) return false
+        val arch = Arch.current(osArch)
         val result =
             native.raw.syscall(
                 arch.seccompSyscallNumber.toLong(),

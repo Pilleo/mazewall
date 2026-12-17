@@ -8,7 +8,14 @@ internal class CapturedPlatform(
 ) {
     val isLinux: Boolean by lazy { provider.getOsName().equals("Linux", ignoreCase = true) }
     val capabilities: KernelFeatureSnapshot by lazy { KernelFeatureSnapshot.resolve(provider) }
-    val isCetEligible: Boolean get() = isLinux && Arch.current() == Arch.AMD64
+    val isCetEligible: Boolean
+        get() =
+            isLinux &&
+                try {
+                    Arch.current(provider.getOsArch()) == Arch.AMD64
+                } catch (_: UnsupportedOperationException) {
+                    false
+                }
 
     fun isSupported(): Boolean = isLinux && Platform.isSupported(provider)
 }

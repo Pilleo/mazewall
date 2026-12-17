@@ -20,8 +20,8 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.testing.ContainmentDenial
 import org.junit.jupiter.api.Test
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
@@ -33,7 +33,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LandlockTest : BaseIntegrationTest() {
@@ -195,7 +194,7 @@ class LandlockTest : BaseIntegrationTest() {
             .build()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            assertFutureDenied {
+            ContainmentDenial.requireFutureDenied {
                 executor
                     .submit {
                     ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
@@ -250,7 +249,7 @@ class LandlockTest : BaseIntegrationTest() {
             .build()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            assertFutureDenied {
+            ContainmentDenial.requireFutureDenied {
                 executor
                     .submit(
                     java.util.concurrent.Callable {
@@ -389,7 +388,7 @@ class LandlockTest : BaseIntegrationTest() {
             .build()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            assertFutureDenied {
+            ContainmentDenial.requireFutureDenied {
                 executor
                     .submit(
                     java.util.concurrent.Callable {
@@ -759,7 +758,7 @@ class LandlockTest : BaseIntegrationTest() {
 
             // Read forbiddenDir/secret.txt should fail
             val forbiddenTxt = forbiddenPath.resolve("secret.txt")
-            assertForbiddenReadDenied { Files.readString(forbiddenTxt) }
+            ContainmentDenial.requireDenied(ContainmentDenial.Scope.FILESYSTEM_ONLY) { Files.readString(forbiddenTxt) }
             }
         }.get(10, TimeUnit.SECONDS)
 
@@ -776,7 +775,7 @@ class LandlockTest : BaseIntegrationTest() {
             // Attempt to read the new files at the old path allowedDir/secret.txt (which points to the forbidden directory)
             // This MUST be blocked because the inode of the new allowedDir was never allowed.
             val newSecretInAllowedOldPath = allowedPath.resolve("secret.txt")
-            assertForbiddenReadDenied { Files.readString(newSecretInAllowedOldPath) }
+            ContainmentDenial.requireDenied(ContainmentDenial.Scope.FILESYSTEM_ONLY) { Files.readString(newSecretInAllowedOldPath) }
 
             // Attempt to read allowed.txt in the renamed allowed directory (allowed_renamed/allowed.txt)
             // This MUST succeed because Landlock follows the inode, even though its path name was renamed.
@@ -790,357 +789,6 @@ class LandlockTest : BaseIntegrationTest() {
             executor.shutdown()
             assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
         }
-    }
-
-    @Test
-    fun `Future denial boundary rejects successful completion`() {
-        assertFailsWith<AssertionError> { assertFutureDenied { "unrestricted" } }
-    }
-
-    @Test
-    fun `Future denial boundary preserves unrelated failure identity`() {
-        val original = ExecutionException(IllegalStateException("unrelated Future failure"))
-        assertSame(original, assertFailsWith<ExecutionException> { assertFutureDenied { throw original } })
-    }
-
-    @Test
-    fun `Future denial boundary promotes fatal cause`() {
-        val fatal = LinkageError("fatal Future failure")
-        assertSame(fatal, assertFailsWith<LinkageError> { assertFutureDenied { throw ExecutionException(fatal) } })
-    }
-
-    @Test
-    fun `Future denial boundary preserves interruption`() {
-        val interrupted = InterruptedException("interrupted Future failure")
-        try {
-            assertSame(interrupted, assertFailsWith<InterruptedException> { assertFutureDenied { throw ExecutionException(interrupted) } })
-            assertTrue(Thread.currentThread().isInterrupted)
-        } finally {
-            Thread.interrupted()
-        }
-    }
-
-    @Test
-    fun `Future denial boundary accepts typed containment denial`() {
-        assertFutureDenied { throw ExecutionException(AccessDeniedException("forbidden")) }
-    }
-
-    private fun assertFutureDenied(operation: () -> Any?) {
-        val result = try {
-            Result.success(operation())
-        } catch (failure: ExecutionException) {
-            Result.failure(failure)
-        } catch (failure: InterruptedException) {
-            Result.failure(failure)
-        }
-        val failure = result.exceptionOrNull()
-        assertNotNull(failure, "Should have failed")
-        promoteFatalOrInterruption(failure)
-        val cause = if (failure is ExecutionException) failure.cause else failure
-        if (!hasOperationPermissionEvidence(cause, allowLaunch = true)) {
-            throw failure
-        }
-    }
-
-    private fun hasOperationPermissionEvidence(
-        failure: Throwable?,
-        allowLaunch: Boolean,
-    ): Boolean {
-        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-        var primary = failure
-        // Only containment translation wrappers may expose their original operation failure.
-        // Suppressed failures and unrelated wrapper types never authorize a denial.
-        while (primary is ContainmentViolationException) {
-            if (!seen.add(primary)) return false
-            val errno = primary.errno
-            if (errno != null) return errno == 1 || errno == 13
-            primary = primary.cause
-        }
-        if (primary is AccessDeniedException) return true
-        if (primary is java.nio.file.FileSystemException) {
-            return primary.reason in listOf("Permission denied", "Operation not permitted")
-        }
-        if (!allowLaunch || primary !is java.io.IOException) return false
-        val receipt = primary.cause as? java.io.IOException ?: return false
-        val receiptText = receipt.message ?: return false
-        if (receipt.cause != null ||
-            !Regex("Exec failed, error: (1 \\(Operation not permitted\\)|13 \\(Permission denied\\))").matches(receiptText.trimEnd(' ', '\t'))
-        ) {
-            return false
-        }
-        val launchText = primary.message ?: return false
-        return Regex(
-            "Cannot run program \"[^\\r\\n]*\"(?: \\(in directory \"[^\\r\\n]*\"\\))?: " + Regex.escape(receiptText),
-        ).matches(launchText)
-    }
-
-    private fun promoteFatalOrInterruption(failure: Throwable) {
-        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-        val pending = java.util.ArrayDeque<Throwable>()
-        val failures = mutableListOf<Throwable>()
-        pending.add(failure)
-        while (pending.isNotEmpty()) {
-            val current = pending.removeFirst()
-            if (!seen.add(current)) continue
-            failures.add(current)
-            current.cause?.let { pending.add(it) }
-            current.suppressed.forEach { pending.add(it) }
-        }
-        failures.filterIsInstance<Error>().firstOrNull()?.let { throw it }
-        failures.filterIsInstance<InterruptedException>().firstOrNull()?.let {
-            Thread.currentThread().interrupt()
-            throw it
-        }
-    }
-
-    @Test
-    fun `F04 Future boundary accepts permission-specific structured denial`() {
-        for (errno in listOf(1, 13)) {
-            assertFutureDenied { throw ExecutionException(ContainmentViolationException("permission failure", errno = errno)) }
-        }
-    }
-
-    @Test
-    fun `F04 modeled classification accepts concrete translated operation denials`() {
-        for (operationFailure in listOf(
-            AccessDeniedException("modeled-path"),
-            java.nio.file.FileSystemException("modeled-path", null, "Permission denied"),
-        )) {
-            val translated = ContainmentViolationException("translated operation", operationFailure)
-            assertFutureDenied { throw ExecutionException(translated) }
-            assertForbiddenReadDenied { throw translated }
-        }
-        val receipt = java.io.IOException("Exec failed, error: 13 (Permission denied) ")
-        val launch = java.io.IOException("Cannot run program \"/bin/echo\": ${receipt.message}", receipt)
-        assertFutureDenied { throw ExecutionException(ContainmentViolationException("translated launch", launch)) }
-    }
-
-    @Test
-    fun `F04 modeled classification rejects filename programname and business-message spoofs`() {
-        val receipt = java.io.IOException("Exec failed, error: 22 (Invalid argument)")
-        val failures = listOf(
-            java.nio.file.FileSystemException("Permission denied", null, "Invalid argument"),
-            java.io.IOException("Permission denied"),
-            java.io.IOException("Cannot run program \"Permission denied\": ${receipt.message}", receipt),
-            java.io.IOException("Cannot run program \"Exec failed, error: 13 (Permission denied)\""),
-            IllegalStateException("unrelated primary", AccessDeniedException("modeled-path")),
-        )
-        for (operationFailure in failures) {
-            val translated = ContainmentViolationException("translated unknown failure", operationFailure)
-            val transport = ExecutionException(translated)
-            assertSame(transport, assertFailsWith<ExecutionException> { assertFutureDenied { throw transport } })
-            assertSame(translated, assertFailsWith<ContainmentViolationException> { assertForbiddenReadDenied { throw translated } })
-        }
-        val explicitInvalid = ContainmentViolationException("Permission denied", AccessDeniedException("modeled-path"), errno = 22)
-        val transport = ExecutionException(explicitInvalid)
-        assertSame(transport, assertFailsWith<ExecutionException> { assertFutureDenied { throw transport } })
-        assertSame(explicitInvalid, assertFailsWith<ContainmentViolationException> { assertForbiddenReadDenied { throw explicitInvalid } })
-    }
-
-    @Test
-    fun `F04 Future boundary rejects nonpermission and unknown structured failures`() {
-        for (errno in listOf(22, null)) {
-            val failure = ExecutionException(ContainmentViolationException("structured failure", errno = errno))
-            assertSame(failure, assertFailsWith<ExecutionException> { assertFutureDenied { throw failure } })
-        }
-    }
-
-    @Test
-    fun `F04 Future boundary rejects unrelated primary with suppressed denial`() {
-        val primary = ContainmentViolationException("unrelated primary", errno = 22)
-        primary.addSuppressed(AccessDeniedException("suppressed denial"))
-        val failure = ExecutionException(primary)
-        assertSame(failure, assertFailsWith<ExecutionException> { assertFutureDenied { throw failure } })
-    }
-
-    @Test
-    fun `F04 Future boundary preserves null cause and unrelated primary identity`() {
-        val unrelated = IllegalStateException("unrelated primary")
-        unrelated.addSuppressed(AccessDeniedException("suppressed denial"))
-        for (failure in listOf(ExecutionException(null as Throwable?), ExecutionException(unrelated))) {
-            assertSame(failure, assertFailsWith<ExecutionException> { assertFutureDenied { throw failure } })
-        }
-    }
-
-    @Test
-    fun `F04 Future boundary promotes fatal identity across denial causes and suppressed cycles`() {
-        for (suppressed in listOf(false, true)) {
-            val fatal = LinkageError("nested fatal")
-            val denial = AccessDeniedException("denial")
-            if (suppressed) denial.addSuppressed(fatal) else denial.initCause(fatal)
-            fatal.addSuppressed(denial)
-            assertSame(fatal, assertFailsWith<LinkageError> { assertFutureDenied { throw ExecutionException(denial) } })
-        }
-    }
-
-    @Test
-    fun `F04 Future boundary promotes interruption identity across denial causes and suppressed cycles`() {
-        for (suppressed in listOf(false, true)) {
-            val interrupted = InterruptedException("nested interruption")
-            val denial = AccessDeniedException("denial")
-            if (suppressed) denial.addSuppressed(interrupted) else denial.initCause(interrupted)
-            interrupted.addSuppressed(denial)
-            try {
-                assertSame(interrupted, assertFailsWith<InterruptedException> { assertFutureDenied { throw ExecutionException(denial) } })
-                assertTrue(Thread.currentThread().isInterrupted)
-            } finally {
-                Thread.interrupted()
-            }
-        }
-    }
-
-    @Test
-    fun `F04 Future boundary gives fatal precedence over interruption and denial`() {
-        val fatal = LinkageError("fatal alongside interruption")
-        val interrupted = InterruptedException("interruption alongside fatal")
-        val denial = AccessDeniedException("denial")
-        denial.initCause(interrupted)
-        denial.addSuppressed(fatal)
-        fatal.addSuppressed(denial)
-        assertSame(fatal, assertFailsWith<LinkageError> { assertFutureDenied { throw ExecutionException(denial) } })
-    }
-
-    @Test
-    fun `F04 read boundary promotes fatal identity across denial causes and suppressed cycles`() {
-        for (suppressed in listOf(false, true)) {
-            val fatal = LinkageError("read fatal")
-            val denial = AccessDeniedException("read denial")
-            if (suppressed) denial.addSuppressed(fatal) else denial.initCause(fatal)
-            fatal.addSuppressed(denial)
-            assertSame(fatal, assertFailsWith<LinkageError> { assertForbiddenReadDenied { throw denial } })
-        }
-    }
-
-    @Test
-    fun `F04 read boundary gives fatal precedence over interruption and denial`() {
-        val fatal = LinkageError("fatal read alongside interruption")
-        val interrupted = InterruptedException("read interruption")
-        val denial = AccessDeniedException("read denial")
-        denial.initCause(interrupted)
-        denial.addSuppressed(fatal)
-        fatal.addSuppressed(denial)
-        assertSame(fatal, assertFailsWith<LinkageError> { assertForbiddenReadDenied { throw denial } })
-    }
-
-    @Test
-    fun `F04 read boundary promotes interruption identity across denial causes and suppressed cycles`() {
-        for (suppressed in listOf(false, true)) {
-            val interrupted = InterruptedException("nested read interruption")
-            val denial = AccessDeniedException("read denial")
-            if (suppressed) denial.addSuppressed(interrupted) else denial.initCause(interrupted)
-            interrupted.addSuppressed(denial)
-            try {
-                assertSame(interrupted, assertFailsWith<InterruptedException> { assertForbiddenReadDenied { throw denial } })
-                assertTrue(Thread.currentThread().isInterrupted)
-            } finally {
-                Thread.interrupted()
-            }
-        }
-    }
-
-    @Test
-    fun `F04 read boundary restores cleared interruption on physical worker`() {
-        // Share the existing 120-second test budget; reserve its final 10 seconds for retirement.
-        val deadline = System.nanoTime() +
-            java.util.concurrent.TimeUnit.SECONDS
-            .toNanos(120)
-        val retirementReserve = java.util.concurrent.TimeUnit.SECONDS
-            .toNanos(10)
-        val task = java.util.concurrent.FutureTask {
-            val physicalWorker = Thread.currentThread()
-            assertTrue(!physicalWorker.isVirtual)
-            var original: InterruptedException? = null
-            val observed = assertFailsWith<InterruptedException> {
-                assertForbiddenReadDenied {
-                    physicalWorker.interrupt()
-                    try {
-                        java.util.concurrent
-                            .CountDownLatch(0)
-                            .await()
-                        error("Interrupted await unexpectedly returned")
-                    } catch (failure: InterruptedException) {
-                        original = failure
-                        assertTrue(!physicalWorker.isInterrupted, "Await must clear the worker flag before the boundary")
-                        throw failure
-                    }
-                }
-            }
-            assertSame(assertNotNull(original), observed)
-            assertTrue(physicalWorker.isInterrupted, "The read boundary must restore the physical worker flag")
-            physicalWorker
-        }
-        val worker = Thread.ofPlatform().unstarted(task)
-        worker.start()
-        try {
-            val outcomeWait = (deadline - System.nanoTime() - retirementReserve).coerceAtLeast(1L)
-            assertSame(worker, task.get(outcomeWait, java.util.concurrent.TimeUnit.NANOSECONDS))
-        } finally {
-            if (worker.isAlive) worker.interrupt()
-            var ownerInterrupted = Thread.interrupted()
-            try {
-                while (worker.isAlive) {
-                    val remaining = deadline - System.nanoTime()
-                    if (remaining <= 0L) break
-                    try {
-                        worker.join(java.time.Duration.ofNanos(remaining))
-                    } catch (_: InterruptedException) {
-                        ownerInterrupted = true
-                    }
-                }
-                assertTrue(!worker.isAlive, "Physical-worker retirement gap: acquired worker remains alive at the test deadline")
-            } finally {
-                if (ownerInterrupted) Thread.currentThread().interrupt()
-            }
-        }
-        assertTrue(!worker.isAlive, "The acquired physical worker must have retired")
-    }
-
-    private fun assertForbiddenReadDenied(read: () -> String) {
-        val result = runCatching { read() }
-        val failure = result.exceptionOrNull()
-        assertNotNull(failure, "Forbidden read unexpectedly succeeded")
-        promoteFatalOrInterruption(failure)
-        if (!hasOperationPermissionEvidence(failure, allowLaunch = false)) throw failure
-    }
-
-    @Test
-    fun `F04 read boundary rejects structured failure and unrelated primary with suppressed denial`() {
-        val unrelated = IllegalStateException("unrelated read primary")
-        unrelated.addSuppressed(AccessDeniedException("suppressed read denial"))
-        assertSame(unrelated, assertFailsWith<IllegalStateException> { assertForbiddenReadDenied { throw unrelated } })
-        for (errno in listOf(22, null)) {
-            val failure = ContainmentViolationException("structured read failure", errno = errno)
-            failure.addSuppressed(AccessDeniedException("suppressed read denial"))
-            assertSame(failure, assertFailsWith<ContainmentViolationException> { assertForbiddenReadDenied { throw failure } })
-        }
-    }
-
-    @Test
-    fun `forbidden read boundary rejects unrestricted success`() {
-        val file = Files.createTempFile("landlock-readable-control", ".txt")
-        try {
-            Files.writeString(file, "secret")
-            assertEquals("secret", Files.readString(file))
-            assertFailsWith<AssertionError> {
-                assertForbiddenReadDenied { Files.readString(file) }
-            }
-        } finally {
-            Files.delete(file)
-        }
-    }
-
-    @Test
-    fun `forbidden read boundary preserves unrelated failure`() {
-        val failure = IllegalStateException("unrelated read failure")
-        val observed = assertFailsWith<IllegalStateException> {
-            assertForbiddenReadDenied { throw failure }
-        }
-        assertSame(failure, observed)
-    }
-
-    @Test
-    fun `forbidden read boundary accepts filesystem denial`() {
-        assertForbiddenReadDenied { throw AccessDeniedException("forbidden-control") }
     }
 
     @Test

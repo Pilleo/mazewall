@@ -198,4 +198,20 @@ class ContainmentViolationDetectorTest {
 
         assertTrue(ContainmentViolationDetector.findViolationCause(outer) === structured)
     }
+
+    @Test
+    fun `diagnose handles nested exceptions with error code`() {
+        val root = IOException("something went wrong (error=1)")
+        val nested = RuntimeException("wrapper", root)
+        val deeplyNested = RuntimeException("outer", nested)
+        assertTrue(ContainmentViolationDetector.diagnose(deeplyNested) != null)
+    }
+
+    @Test
+    fun `diagnose handles suppressed exceptions with error code`() {
+        val root = IOException("failed (error: 13)")
+        val main = RuntimeException("main")
+        main.addSuppressed(root)
+        assertTrue(ContainmentViolationDetector.diagnose(main) != null)
+    }
 }

@@ -202,7 +202,6 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
             }
 
         assertTrue(result.value.isNotEmpty())
-        val bob = result.behavior
 
         // Let's compile!
         val compiledPolicy = result.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE)
@@ -211,7 +210,6 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
 
         // The compiled policy should have the open variant unblocked!
         val arch = Arch.current()
-        val restricted = compiledPolicy.syscallActionNumbers(Arch.current()).keys.toList()
 
         val openNr = Syscall.OPEN.numberFor(arch)
         val openatNr = Syscall.OPENAT.numberFor(arch)
@@ -405,7 +403,7 @@ LinuxNative.raw.syscall(
             wrapped.shutdown()
             assertTrue(wrapped.awaitTermination(5, TimeUnit.SECONDS), "profiled tasks terminated")
             Profiler.shutdown() // Session close drains the listener before inspecting deduplication.
-            val bob = wrapped.compileBillOfBehavior()
+            wrapped.compileBillOfBehavior()
             // The number of OPEN/OPENAT events in recentLogs for /etc/hostname should be low
             // due to deduplication, even if triggered from different threads.
             val openEvents = wrapped.recentLogs.filter { it.paths.contains("/etc/hostname") }

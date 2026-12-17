@@ -66,6 +66,7 @@ tasks.register("unitCheck") {
                             "test",
                             "ktlintCheck",
                             "detektMain",
+                            "detektTest",
                             "detektWarningRatchet",
                             "validateBacklog",
                             "validateDocRefs",
@@ -99,7 +100,13 @@ tasks.register("unitCheck") {
                                         "checkKotlinAbi",
                                     ) ||
                                     (
-                                        it == "detektTest" &&
+                                        it in
+                                            setOf(
+                                                "detektTest",
+                                                "detektIntegrationTest",
+                                                "detektFreshJvmTest",
+                                                "detektConfinedIntegrationTest",
+                                            ) &&
                                             child.path in
                                             setOf(
                                                 ":platform",
@@ -237,6 +244,10 @@ data class DetektInventoryTarget(
     val reportRelativePath: String,
 )
 
+fun DetektInventoryTarget.taskPath(): String = if (modulePath == ":") ":$detektTask" else "$modulePath:$detektTask"
+
+fun DetektInventoryTarget.targetProject(root: Project): Project = if (modulePath == ":") root else root.project(modulePath)
+
 val detektWarningTargets =
     listOf(
         DetektInventoryTarget("enforcer", ":enforcer", "detektMain", "reports/detekt/main.xml"),
@@ -253,18 +264,43 @@ val detektWarningTargets =
             "detektProfileDiagnostics",
             "reports/detekt/profileDiagnostics.xml",
         ),
+        DetektInventoryTarget("tests-root", ":", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-enforcer", ":enforcer", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget("tests-enforcer-integration", ":enforcer", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
+        DetektInventoryTarget("tests-enforcer-fresh-jvm", ":enforcer", "detektFreshJvmTest", "reports/detekt/freshJvmTest.xml"),
+        DetektInventoryTarget(
+            "tests-enforcer-confined-integration",
+            ":enforcer",
+            "detektConfinedIntegrationTest",
+            "reports/detekt/confinedIntegrationTest.xml",
+        ),
         DetektInventoryTarget("tests-platform", ":platform", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget("tests-platform-integration", ":platform", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
         DetektInventoryTarget("tests-portals-codegen", ":portals:codegen", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-portals-runtime", ":portals:runtime", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget(
+            "tests-portals-runtime-integration",
+            ":portals:runtime",
+            "detektIntegrationTest",
+            "reports/detekt/integrationTest.xml",
+        ),
         DetektInventoryTarget("tests-portals-worker", ":portals:worker", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget(
+            "tests-portals-worker-integration",
+            ":portals:worker",
+            "detektIntegrationTest",
+            "reports/detekt/integrationTest.xml",
+        ),
         DetektInventoryTarget("tests-profiler", ":profiler", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget("tests-profiler-integration", ":profiler", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
+        DetektInventoryTarget("tests-profiler-fresh-jvm", ":profiler", "detektFreshJvmTest", "reports/detekt/freshJvmTest.xml"),
     )
 
 val detektWarningReports =
     detektWarningTargets.associate { target ->
         target.inventoryName to
-            project(target.modulePath)
+            target
+                .targetProject(rootProject)
                 .layout.buildDirectory
                 .file(target.reportRelativePath)
                 .get()
@@ -279,7 +315,7 @@ val detektWarningRatchet =
     tasks.register("detektWarningRatchet") {
         group = "verification"
         description = "Fails when a module adds Detekt warnings or leaves stale inventory entries"
-        dependsOn(detektWarningTargets.map { target -> "${target.modulePath}:${target.detektTask}" })
+        dependsOn(detektWarningTargets.map(DetektInventoryTarget::taskPath))
         val stamp = layout.buildDirectory.file("verification-stamps/detekt-warning-ratchet.stamp")
         inputs.files(detektWarningReports.values).withPropertyName("detektReports").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.files(detektWarningInventories.values).withPropertyName("detektInventories").withPathSensitivity(PathSensitivity.RELATIVE)
@@ -292,7 +328,7 @@ val detektWarningRatchet =
 tasks.register("shrinkDetektWarningInventories") {
     group = "verification"
     description = "Removes stale entries from Detekt warning inventories without accepting new warnings"
-    dependsOn(detektWarningTargets.map { target -> "${target.modulePath}:${target.detektTask}" })
+    dependsOn(detektWarningTargets.map(DetektInventoryTarget::taskPath))
     doLast(ShrinkDetektWarningInventoriesAction(detektWarningReports, detektWarningInventories))
 }
 

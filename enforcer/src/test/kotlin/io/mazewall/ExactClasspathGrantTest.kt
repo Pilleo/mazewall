@@ -1,15 +1,14 @@
 package io.mazewall.enforcer.api
 
+import io.mazewall.enforcer.internal.JvmClasspathPaths
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.api.parallel.ResourceLock
-import org.junit.jupiter.api.parallel.Resources
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
-@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ExactClasspathGrantTest {
     @TempDir
     lateinit var directory: Path
@@ -18,17 +17,17 @@ class ExactClasspathGrantTest {
     fun `classpath files remain exact while resource directories retain directory scope`() {
         val artifact = Files.writeString(directory.resolve("parser.jar"), "artifact")
         val resources = Files.createDirectory(directory.resolve("resources"))
-        val previous = System.getProperty("java.class.path")
-        try {
-            System.setProperty("java.class.path", artifact.toString() + File.pathSeparator + resources)
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowJvmClasspath().build()
-            val local = policy.definition.allowedFsReadPaths
-                .map { it.value }
-                .filter { it.startsWith(directory.toString()) }
+        val missing = directory.resolve("missing.jar")
+        val resolved =
+            JvmClasspathPaths
+                .resolve(
+                    javaHome = null,
+                    classPath = listOf(artifact, resources, missing).joinToString(File.pathSeparator),
+                ).map { it.value }
                 .toSet()
-            assertEquals(setOf(artifact.toString(), resources.toString()), local)
-        } finally {
-            if (previous == null) System.clearProperty("java.class.path") else System.setProperty("java.class.path", previous)
-        }
+        assertEquals(setOf(artifact.toString(), resources.toString()), resolved)
+
+        val livePolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowJvmClasspath().build()
+        assertTrue(livePolicy.definition.allowedFsReadPaths.isNotEmpty())
     }
 }

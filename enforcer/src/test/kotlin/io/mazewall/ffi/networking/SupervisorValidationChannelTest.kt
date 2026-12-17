@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeMemory
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.networking.SupervisorInstallTimeout
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.readByte
@@ -22,7 +23,6 @@ import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -34,15 +34,11 @@ import java.nio.ByteBuffer
 
 @io.mazewall.platform.lifecycle.GuardProcessDescriptors
 class SupervisorValidationChannelTest {
-    @AfterEach
-    fun tearDown() {
-        System.clearProperty("mazewall.supervisor.installTimeoutMillis")
-    }
-
     private fun channel(
         native: NativeEngine,
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = TestFileDescriptors.replace(7),
-    ): SupervisorValidationChannel = SupervisorValidationChannel(socketFd, native)
+        timeoutMillis: Long = SupervisorInstallTimeout.DEFAULT_MILLIS,
+    ): SupervisorValidationChannel = SupervisorValidationChannel(socketFd, native, timeoutMillis)
 
     @Test
     fun `validation socket is configured nonblocking before use`() {
@@ -64,7 +60,6 @@ class SupervisorValidationChannelTest {
 
     @Test
     fun `stalled validation peer is bounded by the installation deadline`() {
-        System.setProperty("mazewall.supervisor.installTimeoutMillis", "7")
         val pollTimeouts = mutableListOf<Int>()
         val engine = MockNativeEngine().apply {
             onPoll = { _, _, timeout ->
@@ -76,7 +71,7 @@ class SupervisorValidationChannelTest {
                 }
             }
         }
-        val channel = channel(engine)
+        val channel = channel(engine, timeoutMillis = 7L)
 
         val failure = assertThrows<java.io.IOException> { channel.inputStream.read() }
 
@@ -88,7 +83,6 @@ class SupervisorValidationChannelTest {
 
     @Test
     fun `repeated EINTR reads retain one absolute deadline`() {
-        System.setProperty("mazewall.supervisor.installTimeoutMillis", "7")
         var reads = 0
         val memory = object : MockNativeMemory() {
             override fun read(
@@ -108,7 +102,7 @@ class SupervisorValidationChannelTest {
                 LinuxNative.SyscallResult.Success(1L)
             }
         }
-        val channel = channel(engine)
+        val channel = channel(engine, timeoutMillis = 7L)
 
         val failure = assertThrows<IOException> { channel.inputStream.read() }
 
@@ -119,13 +113,12 @@ class SupervisorValidationChannelTest {
 
     @Test
     fun `idle request waits survive poll expiry after handshake and between requests`() {
-        System.setProperty("mazewall.supervisor.installTimeoutMillis", "50")
         val chunks = ArrayDeque(listOf(byteArrayOf(0xAC.toByte()), requestId(41), requestId(42)))
         val polls = ArrayDeque(listOf(1L, 0L, 0L, 1L, 0L, 0L, 1L))
         val engine = MockNativeEngine(memory = scriptedMemory(chunks)).apply {
             onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(polls.removeFirst()) }
         }
-        channel(engine).use { channel ->
+        channel(engine, timeoutMillis = 50L).use { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
             assertEquals(0xAC, input.readUnsignedByte())
             assertEquals(41L, channel.readRequest(input, DataInputStream::readLong))
@@ -136,12 +129,11 @@ class SupervisorValidationChannelTest {
 
     @Test
     fun `partially received request is bounded and idle wait observes shutdown`() {
-        System.setProperty("mazewall.supervisor.installTimeoutMillis", "50")
         val engine = MockNativeEngine(memory = scriptedMemory(ArrayDeque(listOf(byteArrayOf(0))))).apply {
             val polls = ArrayDeque(listOf(1L, 0L))
             onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(polls.removeFirst()) }
         }
-        channel(engine).use { channel ->
+        channel(engine, timeoutMillis = 50L).use { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
             val incomplete = assertThrows<IOException> { channel.readRequest(input, DataInputStream::readLong) }
             assertTrue(incomplete.message.orEmpty().contains("timed out"))

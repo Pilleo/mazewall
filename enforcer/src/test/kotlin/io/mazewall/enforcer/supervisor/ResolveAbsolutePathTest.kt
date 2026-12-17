@@ -112,7 +112,7 @@ class ResolveAbsolutePathTest {
             Files.createSymbolicLink(linkA, linkB)
             Files.createSymbolicLink(linkB, linkA)
 
-            val exception = assertThrows<java.nio.file.FileSystemException> {
+            assertThrows<java.nio.file.FileSystemException> {
                 BypassPaths.toRealPathWithFallback(linkA)
             }
             // Some JDKs throw FileSystemLoopException, others throw FileSystemException
