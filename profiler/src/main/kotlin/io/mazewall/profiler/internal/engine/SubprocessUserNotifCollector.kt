@@ -29,6 +29,7 @@ import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
@@ -36,6 +37,7 @@ import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.SubprocessIoUringMode
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.internal.SockaddrDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -344,6 +346,7 @@ internal class SubprocessUserNotifCollector(
             Syscall.CONNECT -> extractConnect(notifFd, corr, tid, notif.id, args, nativeArena)
             Syscall.BIND -> extractBind(corr, tid, args, nativeArena)
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> extractOpen(corr, tid, syscall, args, nativeArena)
+            Syscall.EXECVE, Syscall.EXECVEAT -> extractExec(corr, tid, syscall, args, nativeArena)
             else -> extractPathBearing(corr, tid, syscall, args, nativeArena)
         }
     }
@@ -379,15 +382,15 @@ internal class SubprocessUserNotifCollector(
         return when (resolution) {
             is ConnectResolution.Resolved -> {
                 val baseEndpoint = resolution.endpoint
-                val tagged =
+                val (tagged, protocol) =
                     if (isLocalEndpoint(baseEndpoint)) {
-                        baseEndpoint
+                        baseEndpoint to null
                     } else {
                         val sockfd = args.getOrNull(0)?.toInt() ?: -1
                         val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
-                        SubprocessSocketInspector.tagEndpoint(baseEndpoint, kind)
+                        SubprocessSocketInspector.tagEndpoint(baseEndpoint, kind) to socketKindToProtocol(kind)
                     }
-                ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, tagged)
+                ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, tagged).withTransportProtocol(protocol)
             }
             ConnectResolution.NotApplicable ->
                 ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.SOCKET.name)
@@ -476,6 +479,7 @@ internal class SubprocessUserNotifCollector(
             return null
         }
         val evidence = OpenFlagsEvidence.Complete(flags)
+        val openerExe = with(nativeArena) { memoryReader.resolveExecutable(tid) }
         return ProfileObservation
             .Syscall(
                 correlation = corr,
@@ -485,6 +489,27 @@ internal class SubprocessUserNotifCollector(
                 openFlags = flags,
                 openFlagsEvidence = evidence,
             ).withPathResolution(pathResolution)
+            .withProcessContext(ExecArgvResolution.NotApplicable, openerExe)
+    }
+
+    context(arena: NativeArena)
+    private fun extractExec(
+        corr: ObservationCorrelation,
+        tid: Tid,
+        syscall: Syscall,
+        args: LongArray,
+        nativeArena: NativeArena,
+    ): ProfileObservation {
+        val pathResolution = with(nativeArena) { resolver.resolveEvidence(tid, syscall.name, args) }
+        val execArgv = with(nativeArena) { ExecArgvResolver(memoryReader).resolve(tid, syscall.name, args.toList()) }
+        return ProfileObservation
+            .Syscall(
+                correlation = corr,
+                source = ObservationSource.USER_NOTIF,
+                name = syscall.name,
+                paths = pathResolution.paths,
+            ).withPathResolution(pathResolution)
+            .withProcessContext(execArgv, null)
     }
 
     context(arena: NativeArena)
@@ -520,6 +545,7 @@ internal class SubprocessUserNotifCollector(
         nativeArena: NativeArena,
     ): ProfileObservation {
         val pathResolution = with(nativeArena) { resolver.resolveEvidence(tid, syscall.name, args) }
+        val openerExe = if (syscall == Syscall.CREAT) with(nativeArena) { memoryReader.resolveExecutable(tid) } else null
         return ProfileObservation
             .Syscall(
                 correlation = corr,
@@ -527,6 +553,7 @@ internal class SubprocessUserNotifCollector(
                 name = syscall.name,
                 paths = pathResolution.paths,
             ).withPathResolution(pathResolution)
+            .withProcessContext(ExecArgvResolution.NotApplicable, openerExe)
     }
 
     private fun sendContinue(
@@ -608,6 +635,14 @@ internal class SubprocessUserNotifCollector(
 
         private fun isIoUringSyscall(syscall: Syscall): Boolean = syscall in IO_URING_SYSCALLS
 
+        private fun socketKindToProtocol(kind: SocketKind): ObservedTransportProtocol? =
+            when (kind) {
+                SocketKind.Tcp -> ObservedTransportProtocol.TCP
+                SocketKind.Udp -> ObservedTransportProtocol.UDP
+                SocketKind.Sctp -> ObservedTransportProtocol.SCTP
+                SocketKind.Raw, SocketKind.LocalOrNetlink, SocketKind.Unknown -> null
+            }
+
         private fun isLocalEndpoint(endpoint: NetworkEndpoint): Boolean =
             endpoint.host.startsWith("unix:") ||
                 endpoint.host.startsWith("unix-abstract:") ||
@@ -653,4 +688,7 @@ private class EngineBackedMemoryReader(
         tid: Tid,
         link: String,
     ): TraceeMemoryReader.LinkTarget = with(delegate) { resolveLinkResult(tid, link) }
+
+    context(arena: NativeArena)
+    override fun resolveExecutable(tid: Tid): String? = normalizeExecutableTarget(resolveLinkResult(tid, "exe"))
 }

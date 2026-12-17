@@ -24,15 +24,31 @@ internal class SyscallPathResolver(
     private val ledger: SessionEventLedger,
 ) {
     context(arena: NativeArena)
-    fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> =
-        SyscallEvent.fromEvidence(
+    fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> {
+        val execArgv = ExecArgvResolver(memoryReader).resolve(event.tid, event.syscallName, event.args)
+        val openerExecutable =
+            if (isOpenAttributionSyscall(event.syscallName)) {
+                memoryReader.resolveExecutable(event.tid)
+            } else {
+                null
+            }
+        return SyscallEvent.fromEvidence(
             event.tid,
             event.syscallName,
             event.args,
             resolveEvidence(event.tid, event.syscallName, event.args.toLongArray()),
             ConnectAddressResolver(memoryReader).resolve(event.tid, event.syscallName, event.args),
             event.stackTrace,
+            execArgv,
+            openerExecutable,
         )
+    }
+
+    private fun isOpenAttributionSyscall(syscallName: String): Boolean =
+        when (syscallName.uppercase(java.util.Locale.ROOT)) {
+            "OPEN", "OPENAT", "OPENAT2", "CREAT" -> true
+            else -> false
+        }
 
     context(arena: NativeArena)
     fun resolveEvidence(

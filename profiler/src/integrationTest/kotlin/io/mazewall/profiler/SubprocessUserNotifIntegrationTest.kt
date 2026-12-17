@@ -5,8 +5,14 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MazewallProcess
+import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.SbobParser
+import io.mazewall.enforcer.api.TcpPortPolicy
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.sbob.schema.RuntimeProfileDocument
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -91,6 +97,46 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                 assertTrue("/proc/cpuinfo" in bob.opens, "Expected /proc/cpuinfo in opens: ${bob.opens}")
                 assertTrue(bob.execs.any { Path.of(it).toRealPath() == childBin.toRealPath() }, "Expected t11_child in execs: ${bob.execs}")
                 assertTrue(NetworkEndpoint("127.0.0.1", port) in bob.connects, "Expected loopback connect in connects: ${bob.connects}")
+
+                val sbobDoc = result.toRuntimeProfile("t11-workload")
+                val sbobYaml = result.toRuntimeProfileYaml("t11-workload")
+                assertEquals(RuntimeProfileDocument.API_VERSION_V1BETA1, sbobDoc.apiVersion)
+                assertEquals(RuntimeProfileDocument.KIND_RUNTIME_PROFILE, sbobDoc.kind)
+                assertEquals("host", sbobDoc.subject)
+                assertEquals("host", sbobDoc.metadata.labels[RuntimeProfileDocument.LABEL_SUBJECT_TYPE])
+                assertEquals("0.4.0", sbobDoc.metadata.annotations[RuntimeProfileDocument.ANNOTATION_SPEC_VERSION])
+                assertEquals("completed", sbobDoc.metadata.annotations[RuntimeProfileDocument.ANNOTATION_STATUS])
+                assertEquals("complete", sbobDoc.metadata.annotations[RuntimeProfileDocument.ANNOTATION_COMPLETION])
+                assertFalse(RuntimeProfileDocument.ANNOTATION_MANAGED_BY in sbobDoc.metadata.annotations)
+                assertFalse(sbobYaml.contains("architectures:"))
+                assertFalse(sbobYaml.contains("capabilities:"))
+                assertTrue(setOf("openat", "execve", "connect").all { it in sbobDoc.spec.syscalls })
+                val parentReal = parentBin.toRealPath().toString()
+                val childReal = childBin.toRealPath().toString()
+                assertTrue(
+                    sbobDoc.spec.execs.any { Path.of(it.path).toRealPath().toString() == childReal && it.args == listOf(childBin.toString(), port.toString()) },
+                    "Expected captured childBin argv in spec.execs: ${sbobDoc.spec.execs}",
+                )
+                assertTrue(
+                    sbobDoc.spec.execs.any { Path.of(it.path).toRealPath().toString() == parentReal && it.args == listOf(parentBin.toString(), childBin.toString(), port.toString()) },
+                    "Expected captured parentBin argv in spec.execs: ${sbobDoc.spec.execs}",
+                )
+                val input1Open = sbobDoc.spec.opens.first { Path.of(it.path).toRealPath() == input1.toRealPath() }
+                assertTrue("O_RDONLY" in input1Open.flags, "Expected O_RDONLY in ${input1Open.flags}")
+                assertEquals(listOf(parentReal), input1Open.processes)
+                val childOutOpen = sbobDoc.spec.opens.first { Path.of(it.path).normalize() == workDir.resolve("child_out.txt").toRealPath().normalize() }
+                assertEquals(listOf(childReal), childOutOpen.processes)
+                val egressPeer = sbobDoc.spec.egress.single { "127.0.0.1" in it.ipAddresses }
+                assertEquals("external", egressPeer.type)
+                assertTrue(RuntimeProfileDocument.Port("TCP-$port", "TCP", port) in egressPeer.ports)
+
+                val roundTripped = SbobParser.parseRuntimeProfile(sbobYaml)
+                val projected = SbobParser.project(roundTripped, Policy.PURE_COMPUTE_UNSAFE, RuntimeProfile.HOTSPOT_JIT)
+                assertTrue(projected.policy.isSyscallAllowed(Syscall.OPENAT))
+                assertTrue(projected.policy.allowedFsReadPaths.any { Path.of(it.value).toRealPath() == input1.toRealPath() })
+                assertTrue(projected.policy.allowedFsWritePaths.any { Path.of(it.value).normalize() == workDir.resolve("parent_out.txt").toRealPath().normalize() })
+                assertTrue(projected.policy.allowedFsExecutePaths.any { Path.of(it.value).toRealPath().toString() == childReal })
+                assertEquals(TcpPortPolicy.allow(port), projected.policy.tcpConnectPolicy)
 
                 val onlineCompiled = result.toProcessSandboxSpec(spec)
                 val offlineDoc = ProfileDocument.fromJson(result.toProfileDocumentJson())

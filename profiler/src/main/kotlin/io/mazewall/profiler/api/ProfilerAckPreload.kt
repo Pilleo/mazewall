@@ -6,6 +6,7 @@ import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.ConnectResolutionWire
 import io.mazewall.profiler.internal.PathResolutionWire
+import io.mazewall.profiler.internal.ProcessContextWire
 import io.mazewall.profiler.internal.ProfilerTraceListener
 import io.mazewall.profiler.internal.TraceEventDecodeResult
 import io.mazewall.profiler.internal.TraceEventDecoder
@@ -64,6 +65,7 @@ internal object ProfilerAckPreload {
             TraceEventDecodeResult.ProtocolViolation::class.java.name,
             PathResolutionWire::class.java.name,
             ConnectResolutionWire::class.java.name,
+            ProcessContextWire::class.java.name,
             TraceStreamEndWire::class.java.name,
             SeccompStreamEnd::class.java.name,
             SyscallEvent::class.java.name,
@@ -84,6 +86,16 @@ internal object ProfilerAckPreload {
             ConnectResolution.Resolved::class.java.name,
             ConnectResolution.Failed::class.java.name,
             ConnectResolution.Reason::class.java.name,
+            ExecArgvResolution::class.java.name,
+            ExecArgvResolution.NotApplicable::class.java.name,
+            ExecArgvResolution.Resolved::class.java.name,
+            ExecArgvResolution.Failed::class.java.name,
+            ExecArgvResolution.Reason::class.java.name,
+            "io.mazewall.profiler.api.ExecArgvResolutionKt",
+            io.mazewall.profiler.compiler.SbobObservationEvidence::class.java.name,
+            io.mazewall.profiler.compiler.ObservedOpenDetail::class.java.name,
+            io.mazewall.profiler.compiler.ObservedExecDetail::class.java.name,
+            io.mazewall.profiler.compiler.ObservedTransportProtocol::class.java.name,
             NetworkEndpoint::class.java.name,
             OpenFlagsEvidence::class.java.name,
             OpenFlagsEvidence.Complete::class.java.name,
@@ -103,6 +115,7 @@ internal object ProfilerAckPreload {
             "io.mazewall.profiler.api.ProfilerSessionKt",
             "io.mazewall.profiler.api.TraceEventKt",
             "io.mazewall.profiler.internal.TraceEventDecoderKt",
+            "io.mazewall.profiler.internal.TraceEventDeduplicatorKt",
             "io.mazewall.profiler.internal.DecodedTraceEvent",
             "io.mazewall.profiler.internal.ProfilerTraceListener\$CollectionOutcome",
             io.mazewall.profiler.internal.BenchmarkRawSyscallDiagnostics::class.java.name,

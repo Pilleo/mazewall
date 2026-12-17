@@ -50,7 +50,11 @@ public class SyscallEvent<out S : SyscallEventState>(
         if (paths is SyscallPaths && paths.syscallName == syscallName) paths.resolution else legacyPathResolution(syscallName, paths)
     internal val connectResolution: ConnectResolution =
         if (paths is SyscallPaths && paths.syscallName == syscallName && paths.connectArguments == this.args) paths.connect else legacyConnectResolution(syscallName)
-    public val paths: List<String> = SyscallPaths(syscallName, pathResolution, connectResolution, this.args)
+    internal val execArgvResolution: ExecArgvResolution =
+        if (paths is SyscallPaths && paths.syscallName == syscallName) paths.execArgv else legacyExecArgvResolution(syscallName)
+    internal val openerExecutable: String? =
+        if (paths is SyscallPaths && paths.syscallName == syscallName) paths.openerExecutable else null
+    public val paths: List<String> = SyscallPaths(syscallName, pathResolution, connectResolution, this.args, execArgvResolution, openerExecutable)
     public val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
     override fun equals(other: Any?): Boolean {
@@ -61,6 +65,8 @@ public class SyscallEvent<out S : SyscallEventState>(
         if (args != other.args) return false
         if (pathResolution != other.pathResolution) return false
         if (connectResolution != other.connectResolution) return false
+        if (execArgvResolution != other.execArgvResolution) return false
+        if (openerExecutable != other.openerExecutable) return false
         if (stackTrace != other.stackTrace) return false
         return true
     }
@@ -71,6 +77,8 @@ public class SyscallEvent<out S : SyscallEventState>(
         result = 31 * result + args.hashCode()
         result = 31 * result + pathResolution.hashCode()
         result = 31 * result + connectResolution.hashCode()
+        result = 31 * result + execArgvResolution.hashCode()
+        result = 31 * result + (openerExecutable?.hashCode() ?: 0)
         result = 31 * result + (stackTrace?.hashCode() ?: 0)
         return result
     }
@@ -87,9 +95,24 @@ public class SyscallEvent<out S : SyscallEventState>(
             pathResolution: PathResolution,
             connectResolution: ConnectResolution,
             stackTrace: List<String>? = null,
+            execArgvResolution: ExecArgvResolution = legacyExecArgvResolution(syscallName),
+            openerExecutable: String? = null,
         ): SyscallEvent<S> {
             require(syscallName.equals("CONNECT", ignoreCase = true) == (connectResolution != ConnectResolution.NotApplicable)) { "CONNECT evidence operation mismatch" }
-            return SyscallEvent(tid, syscallName, args, SyscallPaths(syscallName, pathResolution, connectResolution, java.util.List.copyOf(args)), stackTrace)
+            return SyscallEvent(
+                tid,
+                syscallName,
+                args,
+                SyscallPaths(
+                    syscallName,
+                    pathResolution,
+                    connectResolution,
+                    java.util.List.copyOf(args),
+                    execArgvResolution,
+                    openerExecutable,
+                ),
+                stackTrace,
+            )
         }
 
         public fun <S : SyscallEventState> fromResolution(
@@ -108,6 +131,8 @@ private class SyscallPaths(
     val resolution: PathResolution,
     val connect: ConnectResolution = legacyConnectResolution(syscallName),
     val connectArguments: List<Long>? = null,
+    val execArgv: ExecArgvResolution = legacyExecArgvResolution(syscallName),
+    val openerExecutable: String? = null,
 ) : java.util.AbstractList<String>() {
     override val size: Int get() = resolution.paths.size
 

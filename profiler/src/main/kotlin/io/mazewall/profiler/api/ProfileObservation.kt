@@ -5,6 +5,7 @@ import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 
 /** Which collector produced an observation. Strategies are not interchangeable. */
 public enum class ObservationSource {
@@ -81,6 +82,10 @@ public sealed interface ProfileObservation {
          */
         public val openFlags: Long? = (openFlagsEvidence as? OpenFlagsEvidence.Complete)?.value ?: openFlags?.takeIf { openFlagsEvidence == null }
         override val pathResolution: PathResolution = paths.resolutionFor("syscall:$name") ?: legacyPathResolution(name, paths)
+        internal val execArgvResolution: ExecArgvResolution =
+            (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.execArgv ?: legacyExecArgvResolution(name)
+        internal val openerExecutable: String? =
+            (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.openerExecutable
         override val paths: List<String> = java.util.List.copyOf(pathResolution.paths)
 
         init {
@@ -90,7 +95,31 @@ public sealed interface ProfileObservation {
         }
 
         internal fun withPathResolution(resolution: PathResolution): Syscall =
-            Syscall(correlation, source, name, args, ObservationPaths("syscall:$name", resolution), openFlags, contextId, openFlagsEvidence)
+            Syscall(
+                correlation,
+                source,
+                name,
+                args,
+                ObservationPaths("syscall:$name", resolution, execArgvResolution, openerExecutable),
+                openFlags,
+                contextId,
+                openFlagsEvidence,
+            )
+
+        internal fun withProcessContext(
+            execArgv: ExecArgvResolution,
+            openerExecutable: String?,
+        ): Syscall =
+            Syscall(
+                correlation,
+                source,
+                name,
+                args,
+                ObservationPaths("syscall:$name", pathResolution, execArgv, openerExecutable),
+                openFlags,
+                contextId,
+                openFlagsEvidence,
+            )
 
         public fun copy(
             correlation: ObservationCorrelation = this.correlation,
@@ -103,7 +132,11 @@ public sealed interface ProfileObservation {
             openFlagsEvidence: OpenFlagsEvidence? = if (openFlags == this.openFlags) this.openFlagsEvidence else openFlags?.let(OpenFlagsEvidence::Complete),
         ): Syscall {
             val copied = Syscall(correlation, source, name, args, paths, openFlags, contextId, openFlagsEvidence)
-            return if (name == this.name && paths === this.paths) copied.withPathResolution(pathResolution) else copied
+            return if (name == this.name && paths === this.paths) {
+                copied.withPathResolution(pathResolution).withProcessContext(execArgvResolution, openerExecutable)
+            } else {
+                copied
+            }
         }
 
         public operator fun component1(): ObservationCorrelation = correlation
@@ -127,6 +160,8 @@ public sealed interface ProfileObservation {
                 name == other.name &&
                 args == other.args &&
                 pathResolution == other.pathResolution &&
+                execArgvResolution == other.execArgvResolution &&
+                openerExecutable == other.openerExecutable &&
                 openFlags == other.openFlags &&
                 contextId == other.contextId &&
                 openFlagsEvidence == other.openFlagsEvidence
@@ -137,6 +172,8 @@ public sealed interface ProfileObservation {
             result = 31 * result + name.hashCode()
             result = 31 * result + args.hashCode()
             result = 31 * result + pathResolution.hashCode()
+            result = 31 * result + execArgvResolution.hashCode()
+            result = 31 * result + (openerExecutable?.hashCode() ?: 0)
             result = 31 * result + (openFlags?.hashCode() ?: 0)
             result = 31 * result + (contextId?.hashCode() ?: 0)
             result = 31 * result + (openFlagsEvidence?.hashCode() ?: 0)
@@ -196,9 +233,14 @@ public sealed interface ProfileObservation {
         paths: List<String> = emptyList(),
     ) : ProfileObservation {
         override val pathResolution: PathResolution = paths.resolutionFor("connect") ?: legacyPathResolution("CONNECT", paths, 0)
+        internal val transportProtocol: ObservedTransportProtocol? =
+            (paths as? ObservationPaths)?.takeIf { it.operation == "connect" }?.transportProtocol
         override val paths: List<String> = java.util.List.copyOf(pathResolution.paths)
 
-        internal fun withPathResolution(resolution: PathResolution): Connect = Connect(correlation, source, endpoint, ObservationPaths("connect", resolution))
+        internal fun withPathResolution(resolution: PathResolution): Connect = Connect(correlation, source, endpoint, ObservationPaths("connect", resolution, transportProtocol = transportProtocol))
+
+        internal fun withTransportProtocol(protocol: ObservedTransportProtocol?): Connect =
+            Connect(correlation, source, endpoint, ObservationPaths("connect", pathResolution, transportProtocol = protocol))
 
         public fun copy(
             correlation: ObservationCorrelation = this.correlation,
@@ -207,7 +249,7 @@ public sealed interface ProfileObservation {
             paths: List<String> = this.paths,
         ): Connect {
             val copied = Connect(correlation, source, endpoint, paths)
-            return if (paths === this.paths) copied.withPathResolution(pathResolution) else copied
+            return if (paths === this.paths) copied.withPathResolution(pathResolution).withTransportProtocol(transportProtocol) else copied
         }
 
         public operator fun component1(): ObservationCorrelation = correlation
@@ -219,12 +261,18 @@ public sealed interface ProfileObservation {
         public operator fun component4(): List<String> = paths
 
         override fun equals(other: Any?): Boolean =
-            other is Connect && correlation == other.correlation && source == other.source && endpoint == other.endpoint && pathResolution == other.pathResolution
+            other is Connect &&
+                correlation == other.correlation &&
+                source == other.source &&
+                endpoint == other.endpoint &&
+                transportProtocol == other.transportProtocol &&
+                pathResolution == other.pathResolution
 
         override fun hashCode(): Int {
             var result = correlation.hashCode()
             result = 31 * result + source.hashCode()
             result = 31 * result + endpoint.hashCode()
+            result = 31 * result + (transportProtocol?.hashCode() ?: 0)
             result = 31 * result + pathResolution.hashCode()
             return result
         }
@@ -264,7 +312,10 @@ public sealed interface ProfileObservation {
                     }
             }
             return when (observation) {
-                is Syscall -> observation.withPathResolution(event.pathResolution)
+                is Syscall ->
+                    observation
+                        .withPathResolution(event.pathResolution)
+                        .withProcessContext(event.execArgvResolution, event.openerExecutableInternal)
                 is Connect -> observation.withPathResolution(event.pathResolution)
                 is IoUring -> observation.withPathResolution(event.pathResolution)
             }
@@ -291,6 +342,9 @@ public sealed interface ProfileObservation {
 private class ObservationPaths(
     val operation: String,
     val resolution: PathResolution,
+    val execArgv: ExecArgvResolution = ExecArgvResolution.NotApplicable,
+    val openerExecutable: String? = null,
+    val transportProtocol: ObservedTransportProtocol? = null,
 ) : List<String> by java.util.List.copyOf(resolution.paths)
 
 private fun List<String>.resolutionFor(operation: String): PathResolution? = (this as? ObservationPaths)?.takeIf { it.operation == operation }?.resolution

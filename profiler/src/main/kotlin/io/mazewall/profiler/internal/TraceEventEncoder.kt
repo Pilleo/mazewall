@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal
 
 import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import java.io.ByteArrayOutputStream
@@ -18,7 +19,16 @@ internal object TraceEventEncoder {
         DataOutputStream(bytes).use { output ->
             output.writeInt(event.tid.value)
             val network = event.connectResolution != ConnectResolution.NotApplicable
-            output.writeInt(if (network) ConnectResolutionWire.VERSION else PathResolutionWire.VERSION)
+            val processContext =
+                !network &&
+                    (event.execArgvResolution != ExecArgvResolution.NotApplicable || event.openerExecutable != null)
+            val version =
+                when {
+                    network -> ConnectResolutionWire.VERSION
+                    processContext -> ProcessContextWire.VERSION
+                    else -> PathResolutionWire.VERSION
+                }
+            output.writeInt(version)
             writeString(output, event.syscallName, MAX_SYSCALL_NAME_BYTES)
             require(event.args.size <= MAX_ARGUMENTS) { "too many syscall arguments" }
             output.writeInt(event.args.size)
@@ -27,7 +37,11 @@ internal object TraceEventEncoder {
             output.writeInt(event.paths.size)
             event.paths.forEach { writeString(output, it, MAX_PATH_BYTES) }
             PathResolutionWire.write(output, event.pathResolution)
-            if (network) ConnectResolutionWire.write(output, event.syscallName, event.connectResolution)
+            if (network) {
+                ConnectResolutionWire.write(output, event.syscallName, event.connectResolution)
+            } else if (processContext) {
+                ProcessContextWire.write(output, event.syscallName, event.execArgvResolution, event.openerExecutable)
+            }
         }
         return bytes.toByteArray()
     }

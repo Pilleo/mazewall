@@ -76,6 +76,14 @@ public final class io/mazewall/profiler/api/BillOfBehavior {
 	public final fun toPolicy (Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
 	public final fun toPolicy (Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;Lio/mazewall/profiler/api/ProfilingCoverage;)Lio/mazewall/enforcer/api/Policy;
 	public static synthetic fun toPolicy$default (Lio/mazewall/profiler/api/BillOfBehavior;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;Lio/mazewall/profiler/api/ProfilingCoverage;ILjava/lang/Object;)Lio/mazewall/enforcer/api/Policy;
+	public final fun toRuntimeProfile (Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfile (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfile (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/profiler/api/ProfilingCoverage;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public static synthetic fun toRuntimeProfile$default (Lio/mazewall/profiler/api/BillOfBehavior;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/profiler/api/ProfilingCoverage;ILjava/lang/Object;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;)Ljava/lang/String;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/profiler/api/ProfilingCoverage;)Ljava/lang/String;
+	public static synthetic fun toRuntimeProfileYaml$default (Lio/mazewall/profiler/api/BillOfBehavior;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/profiler/api/ProfilingCoverage;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun toStackTracesJson ()Ljava/lang/String;
 }
 
@@ -547,6 +555,12 @@ public final class io/mazewall/profiler/api/ProfileDocument {
 	public final fun toProcessSandboxSpec (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public final fun toProcessSandboxSpec (Lio/mazewall/enforcer/api/ProcessSandboxSpec;Z)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public static synthetic fun toProcessSandboxSpec$default (Lio/mazewall/profiler/api/ProfileDocument;Lio/mazewall/enforcer/api/ProcessSandboxSpec;ZILjava/lang/Object;)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
+	public final fun toRuntimeProfile (Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfile (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public static synthetic fun toRuntimeProfile$default (Lio/mazewall/profiler/api/ProfileDocument;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;)Ljava/lang/String;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun toRuntimeProfileYaml$default (Lio/mazewall/profiler/api/ProfileDocument;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class io/mazewall/profiler/api/ProfileDocument$Companion {
@@ -800,6 +814,12 @@ public final class io/mazewall/profiler/api/ProfilingResult {
 	public final fun toProcessSandboxSpec (Lio/mazewall/enforcer/api/ProcessSandboxSpec;Z)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public static synthetic fun toProcessSandboxSpec$default (Lio/mazewall/profiler/api/ProfilingResult;Lio/mazewall/enforcer/api/ProcessSandboxSpec;ZILjava/lang/Object;)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public final fun toProfileDocumentJson ()Ljava/lang/String;
+	public final fun toRuntimeProfile (Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfile (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public static synthetic fun toRuntimeProfile$default (Lio/mazewall/profiler/api/ProfilingResult;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;)Ljava/lang/String;
+	public final fun toRuntimeProfileYaml (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun toRuntimeProfileYaml$default (Lio/mazewall/profiler/api/ProfilingResult;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class io/mazewall/profiler/api/ProfilingResult$Companion {
@@ -1024,6 +1044,7 @@ public final class io/mazewall/profiler/api/TraceEvent$Companion {
 
 public final class io/mazewall/profiler/api/TraceEvent$Exec : io/mazewall/profiler/api/TraceEvent {
 	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-svFTz9k ()I
 	public final fun component2 ()Ljava/lang/String;
@@ -1032,6 +1053,7 @@ public final class io/mazewall/profiler/api/TraceEvent$Exec : io/mazewall/profil
 	public final fun copy-PjKDULY (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;)Lio/mazewall/profiler/api/TraceEvent$Exec;
 	public static synthetic fun copy-PjKDULY$default (Lio/mazewall/profiler/api/TraceEvent$Exec;ILjava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lio/mazewall/profiler/api/TraceEvent$Exec;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgv ()Ljava/util/List;
 	public final fun getPath ()Ljava/lang/String;
 	public fun getPaths ()Ljava/util/List;
 	public fun getStackTrace ()Ljava/util/List;
@@ -1118,6 +1140,7 @@ public final class io/mazewall/profiler/api/TraceEvent$Open : io/mazewall/profil
 	public final fun getFlags ()J
 	public final fun getMode ()I
 	public final fun getOpenFlagsEvidence ()Lio/mazewall/profiler/api/OpenFlagsEvidence;
+	public final fun getOpenerExecutable ()Ljava/lang/String;
 	public final fun getPath ()Ljava/lang/String;
 	public fun getPaths ()Ljava/util/List;
 	public fun getStackTrace ()Ljava/util/List;

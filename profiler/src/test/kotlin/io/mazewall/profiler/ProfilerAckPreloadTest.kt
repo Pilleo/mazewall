@@ -18,6 +18,7 @@ class ProfilerAckPreloadTest {
             PathResolution::class,
             PathResolutionFailure.Reason::class,
             ConnectResolution::class,
+            ExecArgvResolution::class,
             OpenFlagsEvidence::class,
             AddressFamily::class,
         )

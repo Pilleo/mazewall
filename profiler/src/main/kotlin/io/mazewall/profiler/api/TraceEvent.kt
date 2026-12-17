@@ -122,14 +122,24 @@ public sealed class TraceEvent {
 
     private var resolutionEvidence: PathResolution? = null
     private var connectEvidence: ConnectResolution? = null
+    private var execArgvEvidence: ExecArgvResolution? = null
+    private var openerExeEvidence: String? = null
     internal val connectResolution: ConnectResolution get() = connectEvidence ?: legacyConnectResolution(syscallName)
+    internal val execArgvResolution: ExecArgvResolution get() = execArgvEvidence ?: legacyExecArgvResolution(syscallName)
+    internal val openerExecutableInternal: String? get() = openerExeEvidence
 
     /** Typed collector evidence, or the explicitly lossy legacy-constructor projection. */
     public val pathResolution: PathResolution get() = resolutionEvidence ?: legacyPathResolution(syscallName, paths)
 
     /** Copies attach immutable evidence before publishing the newly constructed event. */
     protected fun <E : TraceEvent> copyEvidenceTo(copy: E): E {
-        if (copy.syscallName == syscallName && copy.paths == paths) (copy as TraceEvent).resolutionEvidence = resolutionEvidence
+        if (copy.syscallName == syscallName && copy.paths == paths) {
+            (copy as TraceEvent).resolutionEvidence = resolutionEvidence
+            copy.openerExeEvidence = openerExeEvidence
+        }
+        if (this is Exec && copy is Exec && copy.syscallName == syscallName && copy.path == path) {
+            (copy as TraceEvent).execArgvEvidence = execArgvEvidence
+        }
         if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) (copy as TraceEvent).connectEvidence = connectEvidence
         return copy
     }
@@ -219,6 +229,8 @@ public sealed class TraceEvent {
             }
         }
 
+        public val openerExecutable: String? get() = openerExecutableInternal
+
         public fun copy(
             tid: Tid = this.tid,
             syscallName: String = this.syscallName,
@@ -257,6 +269,7 @@ public sealed class TraceEvent {
             if (flags != other.flags) return false
             if (mode != other.mode) return false
             if (openFlagsEvidence != other.openFlagsEvidence) return false
+            if (openerExecutable != other.openerExecutable) return false
             if (stackTrace != other.stackTrace) return false
             return pathResolution == other.pathResolution
         }
@@ -267,6 +280,7 @@ public sealed class TraceEvent {
             result = 31 * result + flags.hashCode()
             result = 31 * result + mode
             result = 31 * result + openFlagsEvidence.hashCode()
+            result = 31 * result + (openerExecutable?.hashCode() ?: 0)
             result = 31 * result + (stackTrace?.hashCode() ?: 0)
             result = 31 * result + pathResolution.hashCode()
             return result
@@ -282,6 +296,27 @@ public sealed class TraceEvent {
         public val path: String,
         stackTrace: List<String>? = null,
     ) : TraceEvent() {
+        private var argvStorage: List<String>? = null
+
+        public constructor(
+            tid: Tid,
+            syscallName: String,
+            path: String,
+            argv: List<String>?,
+            stackTrace: List<String>?,
+        ) : this(tid, syscallName, path, stackTrace) {
+            if (argv != null) {
+                val snapshot = java.util.List.copyOf(argv)
+                argvStorage = snapshot
+                attachExecArgvEvidence(ExecArgvResolution.Resolved(snapshot))
+            } else {
+                attachExecArgvEvidence(legacyExecArgvResolution(syscallName))
+            }
+        }
+
+        public val argv: List<String>?
+            get() = argvStorage ?: (execArgvResolution as? ExecArgvResolution.Resolved)?.argv
+
         override val paths: List<String> = listOf(path)
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
@@ -290,7 +325,11 @@ public sealed class TraceEvent {
             syscallName: String = this.syscallName,
             path: String = this.path,
             stackTrace: List<String>? = this.stackTrace,
-        ): Exec = copyEvidenceTo(Exec(tid, syscallName, path, stackTrace))
+        ): Exec =
+            copyEvidenceTo(Exec(tid, syscallName, path, stackTrace)).also { copied ->
+                copied.argvStorage = argvStorage
+                copied.attachExecArgvEvidence(execArgvResolution)
+            }
 
         public operator fun component1(): Tid = tid
 
@@ -305,6 +344,7 @@ public sealed class TraceEvent {
             if (other !is Exec) return false
             if (syscallName != other.syscallName) return false
             if (path != other.path) return false
+            if (argv != other.argv) return false
             if (stackTrace != other.stackTrace) return false
             return pathResolution == other.pathResolution
         }
@@ -312,6 +352,7 @@ public sealed class TraceEvent {
         override fun hashCode(): Int {
             var result = syscallName.hashCode()
             result = 31 * result + path.hashCode()
+            result = 31 * result + (argv?.hashCode() ?: 0)
             result = 31 * result + (stackTrace?.hashCode() ?: 0)
             result = 31 * result + pathResolution.hashCode()
             return result
@@ -493,11 +534,17 @@ public sealed class TraceEvent {
         }
     }
 
+    internal fun attachExecArgvEvidence(evidence: ExecArgvResolution) {
+        execArgvEvidence = evidence
+    }
+
     public companion object {
         public fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent =
             invoke(event.tid.value, event.syscallName, event.args.toLongArray(), event.paths, event.stackTrace).also {
                 it.resolutionEvidence = event.pathResolution
                 it.connectEvidence = event.connectResolution
+                it.execArgvEvidence = event.execArgvResolution
+                it.openerExeEvidence = event.openerExecutable
             }
 
         private const val INDEX_ADDR = 0
