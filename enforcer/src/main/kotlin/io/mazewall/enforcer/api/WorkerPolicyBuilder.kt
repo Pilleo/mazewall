@@ -10,7 +10,7 @@ import java.util.regex.Pattern
 
 /** Mutable, fixed worker-scope construction. Every mutator retains this builder; build freezes its definition. */
 public class WorkerPolicyBuilder private constructor(
-    private var configuration: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+    internal var configuration: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
 ) {
     public fun defaultAction(action: SeccompAction): WorkerPolicyBuilder = apply { configuration.defaultAction(action) }
 

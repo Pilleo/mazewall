@@ -372,6 +372,10 @@ class SealedSecurityOutcomesArchitectureTest {
                 "io.mazewall.enforcer.api.ProcessNetworkPolicy\$AllowTcpConnect",
                 "io.mazewall.enforcer.api.ProcessNetworkPolicy\$Unrestricted",
             ),
+            "io.mazewall.enforcer.api.TcpPortPolicy" to setOf(
+                "io.mazewall.enforcer.api.TcpPortPolicy\$Unrestricted",
+                "io.mazewall.enforcer.api.TcpPortPolicy\$AllowPorts",
+            ),
             "io.mazewall.ffi.networking.SeccompConnection" to setOf(
                 "io.mazewall.ffi.networking.SeccompConnection\$Accepted",
                 "io.mazewall.ffi.networking.SeccompConnection\$FdAttached",

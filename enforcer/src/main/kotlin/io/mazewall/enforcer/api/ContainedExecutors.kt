@@ -86,6 +86,10 @@ public object ContainedExecutors {
             // Self-verification result emission touches the diagnostics SPI post-install.
             io.mazewall.enforcer.diagnostics.MazewallEvents::class.java,
             io.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult::class.java,
+            TcpPortPolicy::class.java,
+            TcpPortPolicy.Unrestricted::class.java,
+            TcpPortPolicy.AllowPorts::class.java,
+            UnsupportedKernelFeatureException::class.java,
         )
         for (c in classes) {
             try {
@@ -581,21 +585,11 @@ public object ContainedExecutors {
             val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
             val landlockPolicy = state.landlockPolicy
 
-            if (landlockPolicy != null) {
-                // Assert that we are not trying to expand Landlock filesystem permissions on nested containment.
-                // Comparison is realpath-resolved on both sides: Landlock rules bind to dentries, so
-                // syntactically-distinct-but-physically-equal paths must compare equal, and any
-                // unresolvable operand fails the subset check conservatively (fail closed).
-                val readsSubset = isPathSubset(landlockPolicy.allowedFsReadPaths, policy.allowedFsReadPaths)
-                val writesSubset = isPathSubset(landlockPolicy.allowedFsWritePaths, policy.allowedFsWritePaths)
-                if (!readsSubset || !writesSubset) {
-                    throw IllegalStateException("Cannot expand Landlock filesystem permissions on an already restricted thread.")
-                }
+            if (landlockPolicy != null && !isLandlockPolicySubset(landlockPolicy, policy, ::isPathSubset)) {
+                throw IllegalStateException("Cannot expand Landlock filesystem permissions on an already restricted thread.")
             }
 
-            val isDifferent = landlockPolicy == null ||
-                landlockPolicy.allowedFsReadPaths != policy.allowedFsReadPaths ||
-                landlockPolicy.allowedFsWritePaths != policy.allowedFsWritePaths
+            val isDifferent = isLandlockPolicyDifferent(landlockPolicy, policy)
 
             if (isDifferent) {
                 val publish = ContainmentRegistryEffectInterpreter.prepare(

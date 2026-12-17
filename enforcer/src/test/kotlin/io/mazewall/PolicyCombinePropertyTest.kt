@@ -3,6 +3,7 @@ package io.mazewall.enforcer.api
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.arbitrary
 import io.kotest.property.arbitrary.boolean
+import io.kotest.property.arbitrary.int
 import io.kotest.property.arbitrary.list
 import io.kotest.property.arbitrary.stringPattern
 import io.kotest.property.checkAll
@@ -25,13 +26,18 @@ class PolicyCombinePropertyTest {
     private val policyArb = arbitrary {
         val reads = Arb.list(pathArb, 0..3).bind()
         val writes = Arb.list(pathArb, 0..3).bind()
+        val execs = Arb.list(pathArb, 0..2).bind()
         val enforce = Arb.boolean().bind()
+        val restrictTcp = Arb.boolean().bind()
+        val tcpPorts = Arb.list(Arb.int(0..65_535), 0..3).bind()
 
         val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         reads.forEach { builder.allowFsRead(it) }
         writes.forEach { builder.allowFsWrite(it) }
+        execs.forEach { builder.allowFsExecute(it) }
+        if (restrictTcp) builder.tcpConnectPolicy(TcpPortPolicy.AllowPorts(tcpPorts.toSet()))
         // If we force enforce, we need at least one path to avoid the "collapse to empty" warning turning into a hard block
-        if (enforce && reads.isEmpty() && writes.isEmpty()) {
+        if (enforce && reads.isEmpty() && writes.isEmpty() && execs.isEmpty()) {
             builder.allowFsRead("/default")
         }
         builder.build()
@@ -47,6 +53,12 @@ class PolicyCombinePropertyTest {
             // If none of the policies enforce landlock, the combined shouldn't (unless one has paths)
             val expectedEnforce = p1.enforceLandlock || p2.enforceLandlock || p3.enforceLandlock
             assertEquals(expectedEnforce, combined.enforceLandlock)
+
+            // TCP connect intersection must never widen beyond any Restricted input
+            listOf(p1, p2, p3).map { it.tcpConnectPolicy }.filterIsInstance<TcpPortPolicy.AllowPorts>().forEach { restricted ->
+                val result = combined.tcpConnectPolicy as TcpPortPolicy.AllowPorts
+                assertTrue(restricted.ports.containsAll(result.ports))
+            }
 
             // For paths, if ANY policy has paths, the result must be an intersection.
             // If the intersection is empty but Landlock is enforced, it means they contradicted.

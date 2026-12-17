@@ -9,13 +9,17 @@ public sealed interface FileSystemPolicy {
     /** Install filesystem restriction even though no resource is granted. */
     public data object DenyAll : FileSystemPolicy
 
-    public class AllowResources(
-        readPaths: Set<SandboxedPath>,
-        writePaths: Set<SandboxedPath>,
-    ) : FileSystemPolicy {
-        public val readPaths: Set<SandboxedPath> = java.util.Set.copyOf(readPaths)
-        public val writePaths: Set<SandboxedPath> = java.util.Set.copyOf(writePaths)
-    }
+    public class AllowResources
+        @JvmOverloads
+        constructor(
+            readPaths: Set<SandboxedPath>,
+            writePaths: Set<SandboxedPath>,
+            executePaths: Set<SandboxedPath> = emptySet(),
+        ) : FileSystemPolicy {
+            public val readPaths: Set<SandboxedPath> = java.util.Set.copyOf(readPaths)
+            public val writePaths: Set<SandboxedPath> = java.util.Set.copyOf(writePaths)
+            public val executePaths: Set<SandboxedPath> = java.util.Set.copyOf(executePaths)
+        }
 }
 
 internal fun <S : PolicyScope> PolicyBuilder<S>.setFilesystem(policy: FileSystemPolicy): PolicyBuilder<S> =
@@ -27,5 +31,6 @@ internal fun <S : PolicyScope> PolicyBuilder<S>.setFilesystem(policy: FileSystem
                 restricted = true,
                 readPaths = policy.readPaths,
                 writePaths = policy.writePaths,
+                executePaths = policy.executePaths,
             )
     }

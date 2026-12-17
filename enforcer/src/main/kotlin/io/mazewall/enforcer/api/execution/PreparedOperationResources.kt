@@ -150,6 +150,7 @@ public class PreparedOperationResources private constructor(
             binding.implementationSha256 == implementationSha256 && binding.resourceGeneration == resourceGeneration,
         ) { "Reviewed implementation/resource generation does not match actual acquisitions" }
         if (strictRecipe || definition.allowedFsWritePaths.isNotEmpty()) require(abi >= TRUNCATE_ABI) { "Read-only/read-write recipes require Landlock ABI 3+ for truncate coverage" }
+        if (definition.requiresLandlockNet) require(abi >= io.mazewall.landlock.LandlockRules.ABI_NET) { "TCP port policies require Landlock ABI 4+ (Linux 6.7+)" }
         validateMember(binding)
         validate()
         phase = Phase.Transferred
@@ -177,6 +178,7 @@ public class PreparedOperationResources private constructor(
             binding.implementationSha256 == implementationSha256 && binding.resourceGeneration == resourceGeneration,
         ) { "Reviewed implementation/resource generation does not match actual acquisitions" }
         if (strictRecipe || definition.allowedFsWritePaths.isNotEmpty()) require(abi >= TRUNCATE_ABI) { "Read-only/read-write recipes require Landlock ABI 3+ for truncate coverage" }
+        if (definition.requiresLandlockNet) require(abi >= io.mazewall.landlock.LandlockRules.ABI_NET) { "TCP port policies require Landlock ABI 4+ (Linux 6.7+)" }
     }
 
     private fun validateMember(binding: OperationBinding) {

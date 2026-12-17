@@ -100,4 +100,32 @@ class CanonicalPolicyArtifactTest {
         assertEquals(listOf("custom marker"), decoded.customViolationPhrases)
         assertEquals(setOf(RegexOption.IGNORE_CASE), decoded.customViolationRegexes.single().options)
     }
+
+    @Test
+    fun `execute paths and tcp port policies round trip and are rejected on process artifacts`() {
+        val policy = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .allowFsExecute("/usr/bin/env")
+            .allowTcpConnectPorts(443, 80)
+            .tcpBindPolicy(TcpPortPolicy.DENY_ALL)
+            .build()
+        val artifact = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy)
+        val decoded = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(artifact.toJson())).policy
+        assertEquals(setOf("/usr/bin/env"), decoded.allowedFsExecutePaths.map { it.value }.toSet())
+        assertEquals(TcpPortPolicy.allow(80, 443), decoded.tcpConnectPolicy)
+        assertEquals(TcpPortPolicy.DENY_ALL, decoded.tcpBindPolicy)
+        assertTrue(decoded.definition.enforceFilesystemLandlock)
+
+        val tcpOnly = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443).build()
+        val decodedTcpOnly = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, tcpOnly).toJson())).policy
+        assertFalse(decodedTcpOnly.definition.enforceFilesystemLandlock)
+        assertEquals(TcpPortPolicy.allow(443), decodedTcpOnly.tcpConnectPolicy)
+
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(artifact.toJson().replace("\"scope\":\"WORKER\"", "\"scope\":\"PROCESS\""))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(denyAll.replace("\"write\":[]", "\"write\":[],\"execute\":[]"))
+        }
+    }
 }

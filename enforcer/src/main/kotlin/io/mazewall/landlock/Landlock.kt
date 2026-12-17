@@ -124,17 +124,6 @@ internal object Landlock {
         ) : AddRuleResult
     }
 
-    private sealed interface OpenResult {
-        data class Success(
-            val fd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
-            val isFallback: Boolean,
-        ) : OpenResult
-
-        data class Error(
-            val errno: Int,
-        ) : OpenResult
-    }
-
     /** Apply ruleset to all threads of the process. ABI v8+ (Linux 7.0). */
     private const val LANDLOCK_RESTRICT_SELF_TSYNC = (1L shl 3)
 
@@ -343,9 +332,11 @@ internal object Landlock {
         }
     }
 
-    internal fun handleUnsupportedLandlockOutcome(fallback: Platform.FallbackBehavior = Platform.configuredFallback()): LandlockApplyResult {
-        val msg = "Landlock is not supported on this kernel (requires Linux kernel 5.13+ with Landlock LSM enabled) but FS rules were requested."
-        return when (fallback) {
+    internal fun handleUnsupportedLandlockOutcome(
+        fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
+        msg: String = "Landlock is not supported on this kernel (requires Linux kernel 5.13+ with Landlock LSM enabled) but FS rules were requested.",
+    ): LandlockApplyResult =
+        when (fallback) {
             Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(msg)
             Platform.FallbackBehavior.WARN_AND_BYPASS -> {
                 logger.warning(msg)
@@ -353,14 +344,30 @@ internal object Landlock {
             }
             Platform.FallbackBehavior.SILENT_BYPASS -> LandlockApplyResult.Bypassed(msg)
         }
-    }
 
-    private fun createRulesetOrThrow(
-        arena: NativeArena,
-        mask: Long,
+    internal fun validateFilesystemAbiSupport(
         abi: Int,
-    ): FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned> {
-        return with(arena) { createRuleset(mask, abi) }
+        policy: PolicyDefinition<*>,
+        fallback: Platform.FallbackBehavior,
+    ) {
+        val unsupportedErrors = mutableListOf<String>()
+        if (abi < LandlockRules.ABI_REFER && (policy.isSyscallAllowed(Syscall.RENAME) || policy.isSyscallAllowed(Syscall.LINK))) {
+            unsupportedErrors.add("Policy allows rename/link syscalls, but this kernel is too old (ABI v$abi)")
+        }
+        if (abi < LandlockRules.ABI_TRUNCATE && (policy.isSyscallAllowed(Syscall.TRUNCATE) || policy.isSyscallAllowed(Syscall.FTRUNCATE))) {
+            unsupportedErrors.add("Policy allows truncate syscalls, but this kernel is too old (ABI v$abi)")
+        }
+        if (abi < LandlockRules.ABI_IOCTL_DEV && policy.isSyscallAllowed(Syscall.IOCTL)) {
+            unsupportedErrors.add("Policy allows ioctl, but this kernel is too old (ABI v$abi)")
+        }
+        if (unsupportedErrors.isNotEmpty()) {
+            val msg = "Fatal Security Error: ${unsupportedErrors.joinToString("; ")}"
+            if (fallback == Platform.FallbackBehavior.FAIL) {
+                throw UnsupportedOperationException(msg)
+            } else if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
+                logger.warning(msg)
+            }
+        }
     }
 
     context(arena: NativeArena)
@@ -412,90 +419,6 @@ internal object Landlock {
         }
     }
 
-    /**
-     * Adds a filesystem path rule to the ruleset.
-     *
-     * ### Fallback behavior and capability leak mitigation
-     * If a path does not exist (resulting in `ENOENT`), Landlock cannot add a rule directly
-     * for its inode. If the path is intended to be created (i.e., has write/creation rights),
-     * we fall back to opening its parent directory so that future files can be created.
-     * However, to prevent a critical read capability leak—where allowing read-only access to a
-     * non-existent file would inadvertently grant read access to the entire parent directory—this
-     * fallback is strictly restricted to cases where the allowed access includes creation/write
-     * rights (such as `LANDLOCK_ACCESS_FS_MAKE_REG` or `LANDLOCK_ACCESS_FS_MAKE_DIR`). Read-only
-     * non-existent paths skip this fallback completely.
-     */
-    context(arena: NativeArena)
-    private fun addRule(
-        ruleset: LandlockRuleset<RulesetState.Building>,
-        path: SandboxedPath,
-        allowedAccess: Long,
-    ) {
-        val resolvedPath = path.value
-        val openFlags = io.mazewall.platform.lifecycle
-            .OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
-        val initialResult = openPath(resolvedPath, openFlags, ruleset.native)
-
-        val openRes = handleInitialOpenFailure(initialResult, resolvedPath, openFlags, allowedAccess, ruleset.native)
-        val (pathFd, isFallback) = when (openRes) {
-            is OpenResult.Success -> openRes.fd to openRes.isFallback
-            is OpenResult.Error -> {
-                if (openRes.errno != NativeConstants.ENOENT) {
-                    error("Could not open path $resolvedPath for landlock rule: errno ${openRes.errno}")
-                }
-                logger.warning("Could not open path $resolvedPath for landlock rule: errno ${openRes.errno}")
-                return
-            }
-        }
-
-        pathFd.use(ruleset.native.fileSystem) {
-            val finalAccess = calculateFinalAccess(allowedAccess, isFallback, resolvedPath)
-            addRuleToRulesetAndVerify(ruleset, pathFd, finalAccess, resolvedPath)
-        }
-    }
-
-    context(arena: NativeArena)
-    private fun handleInitialOpenFailure(
-        res: LinuxNative.SyscallResult<Long, *>,
-        resolvedPath: String,
-        flags: io.mazewall.platform.lifecycle.OpenFlags,
-        allowedAccess: Long,
-        native: NativeEngine,
-    ): OpenResult {
-        if (res is LinuxNative.SyscallResult.Error && res.errno == 2) { // ENOENT
-            if (resolvedPath.endsWith(" (deleted)")) {
-                return OpenResult.Error(res.errno)
-            }
-            val hasCreationRights = (
-                allowedAccess and (
-                LANDLOCK_ACCESS_FS_MAKE_REG or
-                LANDLOCK_ACCESS_FS_MAKE_DIR or
-                LANDLOCK_ACCESS_FS_MAKE_CHAR or
-                LANDLOCK_ACCESS_FS_MAKE_SOCK or
-                LANDLOCK_ACCESS_FS_MAKE_FIFO or
-                LANDLOCK_ACCESS_FS_MAKE_BLOCK or
-                LANDLOCK_ACCESS_FS_MAKE_SYM
-            )
-            ) != 0L
-            if (!hasCreationRights) {
-                return OpenResult.Error(res.errno)
-            }
-            val parentPath = File(resolvedPath).parent ?: "/"
-            logger.info("Path $resolvedPath does not exist, falling back to parent directory: $parentPath")
-            val fallbackFlags = io.mazewall.platform.lifecycle
-                .OpenFlags((flags.value or NativeConstants.O_PATH or NativeConstants.O_CLOEXEC) and NativeConstants.O_NOFOLLOW.inv())
-            val openResult = openPath(parentPath, fallbackFlags, native)
-            return when (openResult) {
-                is LinuxNative.SyscallResult.Success -> OpenResult.Success(openResult.getFdOrThrow("open path", FileDescriptorRole.OPath), true)
-                is LinuxNative.SyscallResult.Error -> OpenResult.Error(openResult.errno)
-            }
-        }
-        return when (res) {
-            is LinuxNative.SyscallResult.Success -> OpenResult.Success(res.getFdOrThrow("open path", FileDescriptorRole.OPath), false)
-            is LinuxNative.SyscallResult.Error -> OpenResult.Error(res.errno)
-        }
-    }
-
     internal fun calculateFinalAccess(
         allowedAccess: Long,
         isFallback: Boolean,
@@ -521,19 +444,6 @@ internal object Landlock {
             return allowedAccess and FILE_RULE_ACCESS
         }
         return allowedAccess
-    }
-
-    context(arena: NativeArena)
-    private fun addRuleToRulesetAndVerify(
-        ruleset: LandlockRuleset<RulesetState.Building>,
-        pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
-        access: Long,
-        path: String,
-    ) {
-        when (val res = addRuleToRuleset(ruleset, pathFd, access)) {
-            is AddRuleResult.Success -> {}
-            is AddRuleResult.Error -> error("landlock_add_rule failed for $path with errno ${res.errno}")
-        }
     }
 
     internal fun enforceRuleset(
@@ -606,67 +516,18 @@ internal object Landlock {
         policy: PolicyDefinition<*>,
         abi: Int,
         allFsRead: Long,
-    ) {
-        policy.allowedFsReadPaths.forEach { addRule(ruleset, it, allFsRead) }
-        val writeFlags = LANDLOCK_ACCESS_FS_WRITE_FILE or LANDLOCK_ACCESS_FS_MAKE_REG or
-            LANDLOCK_ACCESS_FS_MAKE_DIR or LANDLOCK_ACCESS_FS_REMOVE_FILE or
-            LANDLOCK_ACCESS_FS_REMOVE_DIR or (if (abi >= ABI_V3) LANDLOCK_ACCESS_FS_TRUNCATE else 0)
-        policy.allowedFsWritePaths.forEach { addRule(ruleset, it, writeFlags) }
-    }
+    ) = LandlockRules.applyUserRules(ruleset, policy, abi, allFsRead)
 
     internal fun getAccessMask(
         abi: Int,
         policy: PolicyDefinition<*>,
         fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
-    ): Long {
-        var accessMaskFs = getFullAccessMask(1) // Base mask
-        if (abi >= 2) accessMaskFs = accessMaskFs or LANDLOCK_ACCESS_FS_REFER
-        if (abi >= ABI_V3) accessMaskFs = accessMaskFs or LANDLOCK_ACCESS_FS_TRUNCATE
-        if (abi >= ABI_V5) accessMaskFs = accessMaskFs or LANDLOCK_ACCESS_FS_IOCTL_DEV
-
-        validateAbiSupport(abi, policy, fallback)
-        return accessMaskFs
-    }
+    ): Long = LandlockRules.getFilesystemAccessMask(abi, policy, fallback)
 
     internal fun getNetAccessMask(
         abi: Int,
         policy: PolicyDefinition<*>,
-    ): Long {
-        if (abi < 4) return 0L
-        var mask = 0L
-        if (!policy.isSyscallAllowed(Syscall.BIND)) {
-            mask = mask or LANDLOCK_ACCESS_NET_BIND_TCP
-        }
-        if (!policy.isSyscallAllowed(Syscall.CONNECT)) {
-            mask = mask or LANDLOCK_ACCESS_NET_CONNECT_TCP
-        }
-        return mask
-    }
-
-    private fun validateAbiSupport(
-        abi: Int,
-        policy: PolicyDefinition<*>,
-        fallback: Platform.FallbackBehavior,
-    ) {
-        val unsupportedErrors = mutableListOf<String>()
-        if (abi < 2 && (policy.isSyscallAllowed(Syscall.RENAME) || policy.isSyscallAllowed(Syscall.LINK))) {
-            unsupportedErrors.add("Policy allows rename/link syscalls, but this kernel is too old (ABI v$abi)")
-        }
-        if (abi < ABI_V3 && (policy.isSyscallAllowed(Syscall.TRUNCATE) || policy.isSyscallAllowed(Syscall.FTRUNCATE))) {
-            unsupportedErrors.add("Policy allows truncate syscalls, but this kernel is too old (ABI v$abi)")
-        }
-        if (abi < ABI_V5 && policy.isSyscallAllowed(Syscall.IOCTL)) {
-            unsupportedErrors.add("Policy allows ioctl, but this kernel is too old (ABI v$abi)")
-        }
-        if (unsupportedErrors.isNotEmpty()) {
-            val msg = "Fatal Security Error: ${unsupportedErrors.joinToString("; ")}"
-            if (fallback == Platform.FallbackBehavior.FAIL) {
-                throw UnsupportedOperationException(msg)
-            } else if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
-                logger.warning(msg)
-            }
-        }
-    }
+    ): Long = LandlockRules.getNetAccessMask(abi, policy)
 
     context(arena: NativeArena)
     internal fun createRuleset(

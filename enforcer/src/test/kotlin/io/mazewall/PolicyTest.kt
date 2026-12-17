@@ -722,4 +722,135 @@ class PolicyTest {
         assertEquals(SeccompAction.ACT_TRACE(7), Policy.combine(traceExplicit, logExplicit).syscallActions[Syscall.GETPPID])
         assertEquals(SeccompAction.ACT_TRACE(7), Policy.combine(logExplicit, traceExplicit).syscallActions[Syscall.GETPPID])
     }
+
+    @Test
+    fun `TcpPortPolicy validates bounds and intersects monotonically without failing open`() {
+        assertFailsWith<IllegalArgumentException> { TcpPortPolicy.allow(-1) }
+        assertFailsWith<IllegalArgumentException> { TcpPortPolicy.allow(65_536) }
+
+        val zeroAndMax = TcpPortPolicy.allow(0, 65_535)
+        assertEquals(TcpPortPolicy.AllowPorts(setOf(0, 65_535)), zeroAndMax)
+        assertEquals(zeroAndMax.hashCode(), TcpPortPolicy.AllowPorts(setOf(65_535, 0)).hashCode())
+        assertTrue(zeroAndMax.toString().contains("65535"))
+
+        val web = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443, 80).build()
+        val api = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443, 8443).build()
+        val alt = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(8080).build()
+        val unrestrained = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+
+        val met = Policy.combine(web, api)
+        assertEquals(TcpPortPolicy.allow(443), met.tcpConnectPolicy)
+        assertEquals(TcpPortPolicy.allow(80, 443), Policy.combine(web, unrestrained).tcpConnectPolicy)
+        assertEquals(TcpPortPolicy.DENY_ALL, Policy.combine(web, alt).tcpConnectPolicy)
+
+        val chained = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .allowTcpConnectPorts(80)
+            .allowTcpConnectPorts(443)
+            .build()
+        assertEquals(TcpPortPolicy.allow(80, 443), chained.tcpConnectPolicy)
+
+        val bound = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpBindPorts(0, 8080).build()
+        assertEquals(TcpPortPolicy.allow(0, 8080), bound.tcpBindPolicy)
+    }
+
+    @Test
+    fun `TCP-only and execute path policies decouple FS Landlock from Net Landlock and preserve scope bounds`() {
+        val tcpOnly =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .base(Policy.PURE_COMPUTE_UNSAFE)
+                .allowTcpConnectPorts(443)
+                .build()
+        assertFalse(tcpOnly.definition.enforceFilesystemLandlock)
+        assertTrue(tcpOnly.definition.enforceLandlock)
+        assertFalse(tcpOnly.isSyscallAllowed(Syscall.OPENAT))
+
+        val fsOnly = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/etc").build()
+        val combined = Policy.combine(fsOnly, tcpOnly)
+        assertTrue(combined.definition.enforceFilesystemLandlock)
+        assertEquals(setOf("/etc"), combined.allowedFsReadPaths.map { it.value }.toSet())
+        assertEquals(TcpPortPolicy.allow(443), combined.tcpConnectPolicy)
+
+        val execPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsExecute("/usr/bin/env").build()
+        assertTrue(execPolicy.definition.enforceFilesystemLandlock)
+        assertEquals(setOf("/usr/bin/env"), execPolicy.allowedFsExecutePaths.map { it.value }.toSet())
+
+        val fsResources = FileSystemPolicy.AllowResources(setOf(SandboxedPath.of("/r", true)), setOf(SandboxedPath.of("/w", true)), setOf(SandboxedPath.of("/x", true)))
+        val withResources = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(fsResources).build()
+        assertEquals(setOf("/x"), withResources.allowedFsExecutePaths.map { it.value }.toSet())
+
+        val forgedExec =
+            PolicyDefinition<PolicyScope.ProcessWideSafe>().copyExtended(
+                allowedFsExecutePaths = setOf(SandboxedPath.of("/bin/sh", true)),
+                enforceFilesystemLandlock = true,
+            )
+        val forgedTcp = PolicyDefinition<PolicyScope.ProcessWideSafe>().copyExtended(tcpConnectPolicy = TcpPortPolicy.allow(443))
+        val forgedBind = PolicyDefinition<PolicyScope.ProcessWideSafe>().copyExtended(tcpBindPolicy = TcpPortPolicy.DENY_ALL)
+        for (forged in listOf(forgedExec, forgedTcp, forgedBind)) {
+            assertFailsWith<IllegalArgumentException> {
+                ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).base(forged)
+            }
+        }
+    }
+
+    @Test
+    fun `PolicyDefinition equality hashing destructuring copy and process claims work cleanly`() {
+        val phrase = "denied"
+        val regex = Regex("foo")
+        val base =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .allowFsRead("/r")
+                .allowFsWrite("/w")
+                .allowFsExecute("/x")
+                .allowTcpConnectPorts(443)
+                .allowTcpBindPorts(8080)
+                .customViolationPhrase(phrase)
+                .customViolationRegex(regex)
+                .build()
+        val def = base.definition
+        val (d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11) = def
+        assertEquals(def.defaultAction, d1)
+        assertEquals(def.syscallActions, d2)
+        assertEquals(def.allowMmapExec, d3)
+        assertEquals(def.allowNonThreadClone, d4)
+        assertEquals(def.allowUnsafePrctl, d5)
+        assertEquals(def.lockIntelCet, d6)
+        assertEquals(def.allowedFsReadPaths, d7)
+        assertEquals(def.allowedFsWritePaths, d8)
+        assertEquals(def.enforceFilesystemLandlock, d9)
+        assertEquals(def.customViolationPhrases, d10)
+        assertEquals(def.customViolationRegexes, d11)
+
+        val copiedExtended = def.copyExtended()
+        assertEquals(def, copiedExtended)
+        assertEquals(def.hashCode(), copiedExtended.hashCode())
+        assertTrue(def.toString().contains("tcpConnectPolicy"))
+        assertFalse(def.equals("not-a-policy"))
+
+        val variants =
+            listOf(
+                def.copy(defaultAction = SeccompAction.ACT_ERRNO()),
+                def.copy(syscallActions = mapOf(Syscall.SOCKET to SeccompAction.ACT_ERRNO())),
+                def.copy(allowMmapExec = !def.allowMmapExec),
+                def.copy(allowNonThreadClone = !def.allowNonThreadClone),
+                def.copy(allowUnsafePrctl = !def.allowUnsafePrctl),
+                def.copy(lockIntelCet = !def.lockIntelCet),
+                def.copy(allowedFsReadPaths = emptySet()),
+                def.copy(allowedFsWritePaths = emptySet()),
+                def.copy(enforceLandlock = false),
+                def.copy(customViolationPhrases = emptyList()),
+                def.copy(customViolationRegexes = emptyList()),
+                def.copyExtended(allowedFsExecutePaths = emptySet()),
+                def.copyExtended(tcpConnectPolicy = TcpPortPolicy.Unrestricted),
+                def.copyExtended(tcpBindPolicy = TcpPortPolicy.Unrestricted),
+            )
+        variants.forEach { variant -> assertTrue(def != variant) }
+
+        val processDef = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        assertTrue(processDef.copy().isProcessClaimed())
+        assertEquals(setOf("/x"), base.allowedFsExecutePaths.map { it.value }.toSet())
+        assertEquals(TcpPortPolicy.allow(8080), base.tcpBindPolicy)
+    }
 }

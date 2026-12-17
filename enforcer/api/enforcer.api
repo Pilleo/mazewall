@@ -129,6 +129,9 @@ public abstract interface class io/mazewall/enforcer/api/FileSystemPolicy {
 
 public final class io/mazewall/enforcer/api/FileSystemPolicy$AllowResources : io/mazewall/enforcer/api/FileSystemPolicy {
 	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getExecutePaths ()Ljava/util/Set;
 	public final fun getReadPaths ()Ljava/util/Set;
 	public final fun getWritePaths ()Ljava/util/Set;
 }
@@ -466,6 +469,7 @@ public final class io/mazewall/enforcer/api/Policy {
 	public final fun getAllowMmapExec ()Z
 	public final fun getAllowNonThreadClone ()Z
 	public final fun getAllowUnsafePrctl ()Z
+	public final fun getAllowedFsExecutePaths ()Ljava/util/Set;
 	public final fun getAllowedFsReadPaths ()Ljava/util/Set;
 	public final fun getAllowedFsWritePaths ()Ljava/util/Set;
 	public final fun getArgumentRules ()Lio/mazewall/enforcer/api/PolicyArgumentRules;
@@ -475,6 +479,8 @@ public final class io/mazewall/enforcer/api/Policy {
 	public final fun getDefinition ()Lio/mazewall/enforcer/api/PolicyDefinition;
 	public final fun getMode ()Lio/mazewall/enforcer/api/PolicyMode;
 	public final fun getSyscallActions ()Ljava/util/Map;
+	public final fun getTcpBindPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
+	public final fun getTcpConnectPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
 	public final fun isSyscallAllowed (Lio/mazewall/platform/syscall/Syscall;)Z
 	public static final fun restrictFurtherWith ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public final fun syscallActionNumbers (Lio/mazewall/platform/syscall/Arch;)Ljava/util/Map;
@@ -527,6 +533,7 @@ public final class io/mazewall/enforcer/api/PolicyDefinition {
 	public final fun getAllowMmapExec ()Z
 	public final fun getAllowNonThreadClone ()Z
 	public final fun getAllowUnsafePrctl ()Z
+	public final fun getAllowedFsExecutePaths ()Ljava/util/Set;
 	public final fun getAllowedFsReadPaths ()Ljava/util/Set;
 	public final fun getAllowedFsWritePaths ()Ljava/util/Set;
 	public final fun getArgumentRules ()Lio/mazewall/enforcer/api/PolicyArgumentRules;
@@ -536,6 +543,8 @@ public final class io/mazewall/enforcer/api/PolicyDefinition {
 	public final fun getHasSupervisedSyscalls ()Z
 	public final fun getLockIntelCet ()Z
 	public final fun getSyscallActions ()Ljava/util/Map;
+	public final fun getTcpBindPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
+	public final fun getTcpConnectPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
 	public fun hashCode ()I
 	public final fun isSyscallAllowed (Lio/mazewall/platform/syscall/Syscall;)Z
 	public final fun syscallActionNumbers (Lio/mazewall/platform/syscall/Arch;)Ljava/util/Map;
@@ -887,6 +896,31 @@ public final class io/mazewall/enforcer/api/Supervision {
 	public static final fun prepareSupervisor ()V
 }
 
+public abstract interface class io/mazewall/enforcer/api/TcpPortPolicy {
+	public static final field Companion Lio/mazewall/enforcer/api/TcpPortPolicy$Companion;
+	public static final field DENY_ALL Lio/mazewall/enforcer/api/TcpPortPolicy;
+	public static fun allow ([I)Lio/mazewall/enforcer/api/TcpPortPolicy;
+}
+
+public final class io/mazewall/enforcer/api/TcpPortPolicy$AllowPorts : io/mazewall/enforcer/api/TcpPortPolicy {
+	public fun <init> (Ljava/util/Set;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPorts ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/TcpPortPolicy$Companion {
+	public final fun allow ([I)Lio/mazewall/enforcer/api/TcpPortPolicy;
+}
+
+public final class io/mazewall/enforcer/api/TcpPortPolicy$Unrestricted : io/mazewall/enforcer/api/TcpPortPolicy {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/TcpPortPolicy$Unrestricted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/enforcer/api/TrustedPolicyReview {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;)V
 	public final fun getAcceptedExceptions ()Ljava/util/Set;
@@ -947,6 +981,16 @@ public final class io/mazewall/enforcer/api/WorkerPolicyBuilder {
 public final class io/mazewall/enforcer/api/WorkerPolicyBuilder$Companion {
 	public final fun allowList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun denyList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+}
+
+public final class io/mazewall/enforcer/api/WorkerPolicyExtensions {
+	public static final fun allowFsExecute (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun allowFsExecute (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun allowFsExecute-7_HZDeg (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun allowTcpBindPorts (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[I)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun allowTcpConnectPorts (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[I)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun tcpBindPolicy (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Lio/mazewall/enforcer/api/TcpPortPolicy;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public static final fun tcpConnectPolicy (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Lio/mazewall/enforcer/api/TcpPortPolicy;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 }
 
 public abstract interface class io/mazewall/enforcer/api/YamaPtraceScope {

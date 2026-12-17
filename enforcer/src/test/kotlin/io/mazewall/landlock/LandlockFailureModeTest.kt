@@ -704,9 +704,138 @@ class LandlockFailureModeTest {
         val policyBlockConnect = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(io.mazewall.platform.syscall.Syscall.CONNECT).build()
         assertEquals(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, Landlock.getNetAccessMask(4, policyBlockConnect.definition))
 
-        // Scenario D: blocks neither
+        // Scenario D: blocks neither and TcpPortPolicy is Unrestricted
         val policyBlockNone = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
         assertEquals(0L, Landlock.getNetAccessMask(4, policyBlockNone.definition))
+
+        // Scenario E: allows CONNECT/BIND syscalls with explicit TcpPortPolicy restrictions
+        val policyConnectPorts = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowTcpConnectPorts(443).build()
+        assertEquals(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, Landlock.getNetAccessMask(4, policyConnectPorts.definition))
+        assertEquals(0L, Landlock.getNetAccessMask(3, policyConnectPorts.definition))
+
+        val policyBindDenyAll = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).tcpBindPolicy(TcpPortPolicy.DENY_ALL).build()
+        assertEquals(Landlock.LANDLOCK_ACCESS_NET_BIND_TCP, Landlock.getNetAccessMask(4, policyBindDenyAll.definition))
+    }
+
+    @Test
+    fun `test TCP-only policy ABI below 4 handling and ABI 4 net port rule installation`() {
+        val policy = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .allowTcpConnectPorts(0, 443)
+            .allowTcpBindPorts(8080)
+            .build()
+        var rulesetCreatedCount = 0
+        val createdMasks = mutableListOf<Pair<Long, Long>>()
+        val pathRulePaths = mutableListOf<String>()
+        val netPortRules = mutableListOf<Pair<Long, Long>>()
+
+        val mock = object : SupportedLandlockMock(
+            fileSystem = object : MockNativeFileSystem() {
+                override fun open(
+                    path: ManagedSegment,
+                    flags: OpenFlags,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    pathRulePaths.add(path.readString(0L))
+                    return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(101L).testAcquisition()
+                }
+            },
+        ) {
+            override fun syscall(
+                nr: Long,
+                a1: NativeArg,
+                a2: NativeArg,
+                a3: NativeArg,
+                a4: NativeArg,
+                a5: NativeArg,
+                a6: NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR && a1 is NativeArg.MemoryArg && a1.value != ManagedSegment.NULL) {
+                    rulesetCreatedCount++
+                    val attr = LandlockRulesetAttrSegment(a1.value.unwrap)
+                    createdMasks.add(attr.getHandledAccessFs() to attr.getHandledAccessNet())
+                    return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(42L).testAcquisition()
+                }
+                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_ADD_RULE_NR &&
+                    a2 is NativeArg.LongArg &&
+                    a2.value == io.mazewall.ffi.NativeConstants.LANDLOCK_RULE_NET_PORT
+                        .toLong() &&
+                    a3 is NativeArg.MemoryArg &&
+                    a3.value != ManagedSegment.NULL
+                ) {
+                    val netAttr = LandlockNetPortAttrSegment(a3.value.unwrap)
+                    netPortRules.add(netAttr.getPort() to netAttr.getAllowedAccess())
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
+            }
+        }
+        val abi3Snapshot = KernelFeatureSnapshot(
+            matrix = KernelFeatureMatrix(true, true, false, 3, false),
+            landlockCapability = KernelCapability.Available(3),
+        )
+        assertIs<LandlockApplyResult.Rejected>(
+            Landlock.tryApplyRuleset(policy.definition, false, Platform.FallbackBehavior.FAIL, mock, abi3Snapshot),
+        )
+        assertEquals(0, rulesetCreatedCount)
+
+        val abi4Snapshot = KernelFeatureSnapshot(
+            matrix = KernelFeatureMatrix(true, true, false, 4, false),
+            landlockCapability = KernelCapability.Available(4),
+        )
+        val applied = Landlock.tryApplyRuleset(policy.definition, false, Platform.FallbackBehavior.FAIL, mock, abi4Snapshot)
+        assertIs<LandlockApplyResult.Applied>(applied)
+        assertEquals(listOf(0L to (Landlock.LANDLOCK_ACCESS_NET_BIND_TCP or Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP)), createdMasks)
+        assertEquals(emptyList<String>(), pathRulePaths)
+        assertEquals(
+            listOf(
+                0L to Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP,
+                443L to Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP,
+                8080L to Landlock.LANDLOCK_ACCESS_NET_BIND_TCP,
+            ),
+            netPortRules,
+        )
+    }
+
+    @ParameterizedTest(name = "TCP port policy on Landlock ABI below 4 honors fallback {0}")
+    @EnumSource(Platform.FallbackBehavior::class)
+    fun `TCP port policy on Landlock ABI below 4 honors fallback mode`(behavior: Platform.FallbackBehavior) {
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowTcpConnectPorts(443).build()
+        val abi3Snapshot =
+            KernelFeatureSnapshot(
+                matrix = KernelFeatureMatrix(true, true, false, 3, false),
+                landlockCapability = KernelCapability.Available(3),
+            )
+        val outcome = Landlock.tryApplyRuleset(policy.definition, false, behavior, SupportedLandlockMock(), abi3Snapshot)
+        if (behavior == Platform.FallbackBehavior.FAIL) {
+            assertIs<LandlockApplyResult.Rejected>(outcome)
+        } else {
+            assertIs<LandlockApplyResult.Bypassed>(outcome)
+        }
+    }
+
+    @Test
+    fun `root-level nonexistent write path never promotes parent fallback to slash`() {
+        val openedPaths = mutableListOf<String>()
+        val mock = SupportedLandlockMock(
+            fileSystem = object : MockNativeFileSystem() {
+                override fun open(
+                    path: ManagedSegment,
+                    flags: OpenFlags,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    val p = path.readString(0L)
+                    openedPaths.add(p)
+                    return if (p == "/root-level-nonexistent.pid") {
+                        LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(io.mazewall.ffi.NativeConstants.ENOENT, -1)
+                    } else {
+                        LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
+                    }
+                }
+            },
+        )
+        LinuxNative.setEngine(mock)
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsWrite("/root-level-nonexistent.pid").build()
+        LandlockSession(policy.definition).applyRuleset()
+        assertTrue("/" !in openedPaths, "Must never fall back to opening '/': $openedPaths")
     }
 
     @Test

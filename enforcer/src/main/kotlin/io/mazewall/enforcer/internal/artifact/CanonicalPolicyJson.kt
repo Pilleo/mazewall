@@ -4,6 +4,8 @@ import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.TcpPortPolicy
+import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -17,18 +19,28 @@ import kotlinx.serialization.json.put
 internal object CanonicalPolicyJson {
     private const val VERSION = 1
     private const val MAX_ACTION_DATA = 65_535
+    private const val MAX_PORT = 65_535
+    private val ROOT_REQUIRED = setOf("formatVersion", "scope", "runtime", "defaultAction", "syscalls", "arguments", "filesystem", "diagnostics")
+    private val ROOT_OPTIONAL = setOf("network")
+    private val FS_REQUIRED = setOf("kind", "read", "write")
+    private val FS_OPTIONAL = setOf("execute")
 
     fun encode(artifact: CanonicalPolicyArtifact): String {
         val policy = artifact.definition
-        require(policy.enforceLandlock || (policy.allowedFsReadPaths.isEmpty() && policy.allowedFsWritePaths.isEmpty())) { "Disabled filesystem enforcement cannot carry grants" }
+        require(
+            policy.enforceFilesystemLandlock ||
+                (policy.allowedFsReadPaths.isEmpty() && policy.allowedFsWritePaths.isEmpty() && policy.allowedFsExecutePaths.isEmpty()),
+        ) {
+            "Disabled filesystem enforcement cannot carry grants"
+        }
         return buildJsonObject {
             put("formatVersion", VERSION)
             put(
                 "scope",
                 when (artifact) {
-                is CanonicalPolicyArtifact.Worker -> "WORKER"
-                is CanonicalPolicyArtifact.Process -> "PROCESS"
-            },
+                    is CanonicalPolicyArtifact.Worker -> "WORKER"
+                    is CanonicalPolicyArtifact.Process -> "PROCESS"
+                },
             )
             put("runtime", artifact.runtime.name)
             put("defaultAction", encodeAction(policy.defaultAction))
@@ -36,88 +48,114 @@ internal object CanonicalPolicyJson {
                 "syscalls",
                 JsonArray(
                     policy.syscallActions.entries.sortedBy { it.key.name }.map { (syscall, action) ->
-                buildJsonObject {
-                    put("name", syscall.name)
-                    put("action", encodeAction(action))
-                }
-            },
+                        buildJsonObject {
+                            put("name", syscall.name)
+                            put("action", encodeAction(action))
+                        }
+                    },
                 ),
             )
             put(
                 "arguments",
                 buildJsonObject {
-                put("executableMappings", policy.allowMmapExec)
-                put("nonThreadClone", policy.allowNonThreadClone)
-                put("unsafePrctl", policy.allowUnsafePrctl)
-                put("cetLock", policy.lockIntelCet)
-            },
+                    put("executableMappings", policy.allowMmapExec)
+                    put("nonThreadClone", policy.allowNonThreadClone)
+                    put("unsafePrctl", policy.allowUnsafePrctl)
+                    put("cetLock", policy.lockIntelCet)
+                },
             )
             put(
                 "filesystem",
                 buildJsonObject {
-                put(
-                    "kind",
-                    when {
-                    !policy.enforceLandlock -> "UNRESTRICTED"
-                    policy.allowedFsReadPaths.isEmpty() && policy.allowedFsWritePaths.isEmpty() -> "DENY_ALL"
-                    else -> "ALLOW_RESOURCES"
+                    put(
+                        "kind",
+                        when {
+                            !policy.enforceFilesystemLandlock -> "UNRESTRICTED"
+                            policy.allowedFsReadPaths.isEmpty() && policy.allowedFsWritePaths.isEmpty() && policy.allowedFsExecutePaths.isEmpty() -> "DENY_ALL"
+                            else -> "ALLOW_RESOURCES"
+                        },
+                    )
+                    put("read", strings(policy.allowedFsReadPaths.map { it.value }.sorted()))
+                    put("write", strings(policy.allowedFsWritePaths.map { it.value }.sorted()))
+                    if (policy.allowedFsExecutePaths.isNotEmpty()) {
+                        put("execute", strings(policy.allowedFsExecutePaths.map { it.value }.sorted()))
+                    }
                 },
-                )
-                put("read", strings(policy.allowedFsReadPaths.map { it.value }.sorted()))
-                put("write", strings(policy.allowedFsWritePaths.map { it.value }.sorted()))
-            },
             )
+            if (policy.requiresLandlockNet) {
+                put(
+                    "network",
+                    buildJsonObject {
+                        put("tcpConnect", encodeTcpPortPolicy(policy.tcpConnectPolicy))
+                        put("tcpBind", encodeTcpPortPolicy(policy.tcpBindPolicy))
+                    },
+                )
+            }
             put(
                 "diagnostics",
                 buildJsonObject {
-                put("phrases", strings(policy.customViolationPhrases))
-                put(
-                    "regexes",
-                    JsonArray(
-                        policy.customViolationRegexes.map { expression ->
-                    buildJsonObject {
-                    put("pattern", expression.pattern)
-                    put("options", strings(expression.options.map { it.name }.sorted()))
-                }
+                    put("phrases", strings(policy.customViolationPhrases))
+                    put(
+                        "regexes",
+                        JsonArray(
+                            policy.customViolationRegexes.map { expression ->
+                                buildJsonObject {
+                                    put("pattern", expression.pattern)
+                                    put("options", strings(expression.options.map { it.name }.sorted()))
+                                }
+                            },
+                        ),
+                    )
                 },
-                    ),
-                )
-            },
             )
         }.toString()
     }
 
     fun decode(document: String): CanonicalPolicyArtifact {
-        val root = StrictArtifactJson.parse(document).fields("formatVersion", "scope", "runtime", "defaultAction", "syscalls", "arguments", "filesystem", "diagnostics")
+        val root = StrictArtifactJson.parse(document).fields(ROOT_REQUIRED, ROOT_OPTIONAL)
         require(root.getValue("formatVersion").intValue() == VERSION) { "Unsupported policy artifact version" }
         val runtime = RuntimeProfile.valueOf(root.getValue("runtime").stringValue())
         return when (val scope = root.getValue("scope").stringValue()) {
             "WORKER" -> CanonicalPolicyArtifact.Worker(runtime, definition<PolicyScope.ThreadLocalOnly>(root))
-            "PROCESS" -> CanonicalPolicyArtifact.Process(runtime, definition<PolicyScope.ProcessWideSafe>(root))
+            "PROCESS" -> {
+                val parsed = definition<PolicyScope.ProcessWideSafe>(root)
+                require(!parsed.hasWorkerFilesystemIntent()) { "Process artifacts cannot contain worker filesystem or TCP intent" }
+                CanonicalPolicyArtifact.Process(runtime, parsed)
+            }
             else -> throw IllegalArgumentException("Unknown artifact scope: $scope")
         }
     }
 
     private fun <S : PolicyScope> definition(root: JsonObject): PolicyDefinition<S> {
         val args = root.getValue("arguments").objectValue().fields("executableMappings", "nonThreadClone", "unsafePrctl", "cetLock")
-        val filesystem = root.getValue("filesystem").objectValue().fields("kind", "read", "write")
+        val filesystem = root.getValue("filesystem").objectValue().fields(FS_REQUIRED, FS_OPTIONAL)
         val reads = paths(filesystem, "read")
         val writes = paths(filesystem, "write")
-        val enforced = when (filesystem.getValue("kind").stringValue()) {
-            "UNRESTRICTED" -> {
-                require(reads.isEmpty() && writes.isEmpty()) { "Unrestricted filesystem intent cannot contain grants" }
-                false
+        val executes =
+            if ("execute" in filesystem) {
+                paths(filesystem, "execute").also { parsedExecutes ->
+                    require(parsedExecutes.isNotEmpty()) { "Empty execute grants must be omitted" }
+                }
+            } else {
+                emptySet()
             }
-            "DENY_ALL" -> {
-                require(reads.isEmpty() && writes.isEmpty()) { "Deny-all filesystem intent cannot contain grants" }
-                true
+        val enforcedFs =
+            when (filesystem.getValue("kind").stringValue()) {
+                "UNRESTRICTED" -> {
+                    require(reads.isEmpty() && writes.isEmpty() && executes.isEmpty()) { "Unrestricted filesystem intent cannot contain grants" }
+                    false
+                }
+                "DENY_ALL" -> {
+                    require(reads.isEmpty() && writes.isEmpty() && executes.isEmpty()) { "Deny-all filesystem intent cannot contain grants" }
+                    true
+                }
+                "ALLOW_RESOURCES" -> {
+                    require(reads.isNotEmpty() || writes.isNotEmpty() || executes.isNotEmpty()) { "Empty resource grants must use DENY_ALL" }
+                    true
+                }
+                else -> throw IllegalArgumentException("Unknown filesystem intent")
             }
-            "ALLOW_RESOURCES" -> {
-                require(reads.isNotEmpty() || writes.isNotEmpty()) { "Empty resource grants must use DENY_ALL" }
-                true
-            }
-            else -> throw IllegalArgumentException("Unknown filesystem intent")
-        }
+        val (tcpConnect, tcpBind) = decodeNetwork(root)
         val syscalls = LinkedHashMap<Syscall, SeccompAction>()
         root.getValue("syscalls").arrayValue().forEach { entry ->
             val rule = entry.objectValue().fields("name", "action")
@@ -126,17 +164,18 @@ internal object CanonicalPolicyJson {
             syscalls[syscall] = decodeAction(rule.getValue("action").objectValue())
         }
         val diagnostics = root.getValue("diagnostics").objectValue().fields("phrases", "regexes")
-        val expressions = diagnostics.getValue("regexes").arrayValue().map { entry ->
-            val rule = entry.objectValue().fields("pattern", "options")
-            Regex(
-                rule.getValue("pattern").stringValue(),
-                rule
-                .getValue("options")
-                .arrayValue()
-                .map { RegexOption.valueOf(it.stringValue()) }
-                .toSet(),
-            )
-        }
+        val expressions =
+            diagnostics.getValue("regexes").arrayValue().map { entry ->
+                val rule = entry.objectValue().fields("pattern", "options")
+                Regex(
+                    rule.getValue("pattern").stringValue(),
+                    rule
+                        .getValue("options")
+                        .arrayValue()
+                        .map { RegexOption.valueOf(it.stringValue()) }
+                        .toSet(),
+                )
+            }
         return PolicyDefinition(
             defaultAction = decodeAction(root.getValue("defaultAction").objectValue()),
             syscallActions = syscalls,
@@ -146,11 +185,54 @@ internal object CanonicalPolicyJson {
             lockIntelCet = args.getValue("cetLock").booleanValue(),
             allowedFsReadPaths = reads,
             allowedFsWritePaths = writes,
-            enforceLandlock = enforced,
+            enforceFilesystemLandlock = enforcedFs,
             customViolationPhrases = diagnostics.getValue("phrases").arrayValue().map { it.stringValue() },
             customViolationRegexes = expressions,
+            allowedFsExecutePaths = executes,
+            tcpConnectPolicy = tcpConnect,
+            tcpBindPolicy = tcpBind,
         )
     }
+
+    private fun encodeTcpPortPolicy(policy: TcpPortPolicy): JsonObject =
+        buildJsonObject {
+            when (policy) {
+                TcpPortPolicy.Unrestricted -> put("kind", "UNRESTRICTED")
+                is TcpPortPolicy.AllowPorts -> {
+                    put("kind", "ALLOW_PORTS")
+                    put("ports", JsonArray(policy.ports.sorted().map { JsonPrimitive(it) }))
+                }
+            }
+        }
+
+    private fun decodeNetwork(root: JsonObject): Pair<TcpPortPolicy, TcpPortPolicy> {
+        val network = root["network"] ?: return TcpPortPolicy.Unrestricted to TcpPortPolicy.Unrestricted
+        val obj = network.objectValue().fields("tcpConnect", "tcpBind")
+        val connect = decodeTcpPortPolicy(obj.getValue("tcpConnect").objectValue())
+        val bind = decodeTcpPortPolicy(obj.getValue("tcpBind").objectValue())
+        require(connect !is TcpPortPolicy.Unrestricted || bind !is TcpPortPolicy.Unrestricted) {
+            "Unrestricted network section must be omitted"
+        }
+        return connect to bind
+    }
+
+    private fun decodeTcpPortPolicy(value: JsonObject): TcpPortPolicy =
+        when (val kind = value.getValue("kind").stringValue()) {
+            "UNRESTRICTED" -> {
+                value.fields("kind")
+                TcpPortPolicy.Unrestricted
+            }
+            "ALLOW_PORTS" -> {
+                value.fields("kind", "ports")
+                val ports = value.getValue("ports").arrayValue().map { it.intValue() }
+                require(ports.distinct().size == ports.size && ports == ports.sorted()) {
+                    "Canonical TCP ports must be strictly sorted and distinct"
+                }
+                require(ports.all { it in 0..MAX_PORT }) { "Canonical TCP port out of range" }
+                TcpPortPolicy.AllowPorts(ports.toSet())
+            }
+            else -> throw IllegalArgumentException("Unknown TCP port policy kind: $kind")
+        }
 
     private fun paths(
         root: JsonObject,

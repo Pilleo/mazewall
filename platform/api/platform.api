@@ -922,13 +922,16 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field UTIMES Lio/mazewall/platform/syscall/Syscall;
 	public static final field VFORK Lio/mazewall/platform/syscall/Syscall;
 	public static final field WRITE Lio/mazewall/platform/syscall/Syscall;
+	public static final fun fromLinuxName (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getLinuxName ()Ljava/lang/String;
 	public final fun numberFor (Lio/mazewall/platform/syscall/Arch;)I
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 	public static fun values ()[Lio/mazewall/platform/syscall/Syscall;
 }
 
 public final class io/mazewall/platform/syscall/Syscall$Companion {
+	public final fun fromLinuxName (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 	public final fun tryParse (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 }
 

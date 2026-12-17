@@ -26,22 +26,25 @@ import io.mazewall.platform.syscall.Syscall
  *
  * @param S The [PolicyScope] (ProcessWideSafe or ThreadLocalOnly).
  */
-internal class PolicyBuilder<S : PolicyScope> internal constructor(
-    private var defaultAction: SeccompAction = SeccompAction.ACT_ALLOW,
-    private val syscallActions: MutableMap<Syscall, SeccompAction> = mutableMapOf(),
-    private var allowMmapExec: Boolean = false,
-    private var allowNonThreadClone: Boolean = false,
+internal class PolicyBuilder<S : PolicyScope> internal constructor() {
+    private var defaultAction: SeccompAction = SeccompAction.ACT_ALLOW
+    private val syscallActions: MutableMap<Syscall, SeccompAction> = mutableMapOf()
+    private var allowMmapExec: Boolean = false
+    private var allowNonThreadClone: Boolean = false
+
     /**
      * WARNING: Extremely dangerous and inherently vulnerable to concurrent memory mutation attacks (TOCTOU)
      * by sibling threads. See [allowUnsafePrctl] for details.
      */
-    private var allowUnsafePrctl: Boolean = false,
-    private var lockIntelCet: Boolean = false,
-    private val allowedFsReadPaths: MutableSet<SandboxedPath> = mutableSetOf(),
-    private val allowedFsWritePaths: MutableSet<SandboxedPath> = mutableSetOf(),
-    private val customViolationPhrases: MutableList<String> = mutableListOf(),
-    private val customViolationRegexes: MutableList<Regex> = mutableListOf(),
-) {
+    private var allowUnsafePrctl: Boolean = false
+    private var lockIntelCet: Boolean = false
+    private val allowedFsReadPaths: MutableSet<SandboxedPath> = mutableSetOf()
+    private val allowedFsWritePaths: MutableSet<SandboxedPath> = mutableSetOf()
+    internal val allowedFsExecutePaths: MutableSet<SandboxedPath> = mutableSetOf()
+    internal var tcpConnectPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted
+    internal var tcpBindPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted
+    private val customViolationPhrases: MutableList<String> = mutableListOf()
+    private val customViolationRegexes: MutableList<Regex> = mutableListOf()
     private var filesystemRestricted: Boolean = false
     private var claimsProcessScope: Boolean = false
 
@@ -79,7 +82,10 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
         if (policy.lockIntelCet) lockIntelCet = true
         allowedFsReadPaths.addAll(policy.allowedFsReadPaths)
         allowedFsWritePaths.addAll(policy.allowedFsWritePaths)
-        filesystemRestricted = filesystemRestricted || policy.enforceLandlock
+        allowedFsExecutePaths.addAll(policy.allowedFsExecutePaths)
+        filesystemRestricted = filesystemRestricted || policy.enforceFilesystemLandlock
+        tcpConnectPolicy = tcpConnectPolicy.intersect(policy.tcpConnectPolicy)
+        tcpBindPolicy = tcpBindPolicy.intersect(policy.tcpBindPolicy)
         customViolationPhrases.addAll(policy.customViolationPhrases)
         customViolationRegexes.addAll(policy.customViolationRegexes)
         return this
@@ -113,19 +119,23 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
      * `PolicyBuilder<ProcessWideSafe>` reference keeps building process-wide definitions whose
      * content always matches their static type.
      */
-    private fun snapshotAsThreadLocal(): PolicyBuilder<PolicyScope.ThreadLocalOnly> =
-        PolicyBuilder<PolicyScope.ThreadLocalOnly>(
-            defaultAction = defaultAction,
-            syscallActions = syscallActions.toMutableMap(),
-            allowMmapExec = allowMmapExec,
-            allowNonThreadClone = allowNonThreadClone,
-            allowUnsafePrctl = allowUnsafePrctl,
-            lockIntelCet = lockIntelCet,
-            allowedFsReadPaths = allowedFsReadPaths.toMutableSet(),
-            allowedFsWritePaths = allowedFsWritePaths.toMutableSet(),
-            customViolationPhrases = customViolationPhrases.toMutableList(),
-            customViolationRegexes = customViolationRegexes.toMutableList(),
-        ).also { snapshot -> snapshot.filesystemRestricted = filesystemRestricted }
+    internal fun snapshotAsThreadLocal(): PolicyBuilder<PolicyScope.ThreadLocalOnly> =
+        PolicyBuilder<PolicyScope.ThreadLocalOnly>().also { snapshot ->
+            snapshot.defaultAction = defaultAction
+            snapshot.syscallActions.putAll(syscallActions)
+            snapshot.allowMmapExec = allowMmapExec
+            snapshot.allowNonThreadClone = allowNonThreadClone
+            snapshot.allowUnsafePrctl = allowUnsafePrctl
+            snapshot.lockIntelCet = lockIntelCet
+            snapshot.allowedFsReadPaths.addAll(allowedFsReadPaths)
+            snapshot.allowedFsWritePaths.addAll(allowedFsWritePaths)
+            snapshot.allowedFsExecutePaths.addAll(allowedFsExecutePaths)
+            snapshot.tcpConnectPolicy = tcpConnectPolicy
+            snapshot.tcpBindPolicy = tcpBindPolicy
+            snapshot.customViolationPhrases.addAll(customViolationPhrases)
+            snapshot.customViolationRegexes.addAll(customViolationRegexes)
+            snapshot.filesystemRestricted = filesystemRestricted
+        }
 
     /**
      * Advanced compatibility switch. Prefer [forRuntime] so the JIT vs W^X
@@ -154,12 +164,15 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
         restricted: Boolean,
         readPaths: Collection<SandboxedPath> = emptyList(),
         writePaths: Collection<SandboxedPath> = emptyList(),
+        executePaths: Collection<SandboxedPath> = emptyList(),
     ): PolicyBuilder<S> {
         allowedFsReadPaths.clear()
         allowedFsWritePaths.clear()
+        allowedFsExecutePaths.clear()
         filesystemRestricted = restricted
         allowedFsReadPaths.addAll(readPaths)
         allowedFsWritePaths.addAll(writePaths)
+        allowedFsExecutePaths.addAll(executePaths)
         return this
     }
 
@@ -195,9 +208,13 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
     }
 
     public fun build(): PolicyDefinition<S> {
-        val enforceLandlock = filesystemRestricted || allowedFsReadPaths.isNotEmpty() || allowedFsWritePaths.isNotEmpty()
+        val enforceFilesystemLandlock =
+            filesystemRestricted ||
+                allowedFsReadPaths.isNotEmpty() ||
+                allowedFsWritePaths.isNotEmpty() ||
+                allowedFsExecutePaths.isNotEmpty()
         val finalSyscalls = syscallActions.toMutableMap()
-        if (enforceLandlock) {
+        if (enforceFilesystemLandlock) {
             finalSyscalls[Syscall.OPEN] = SeccompAction.ACT_ALLOW
             finalSyscalls[Syscall.OPENAT] = SeccompAction.ACT_ALLOW
             finalSyscalls[Syscall.OPENAT2] = SeccompAction.ACT_ALLOW
@@ -223,9 +240,12 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor(
             lockIntelCet = lockIntelCet,
             allowedFsReadPaths = allowedFsReadPaths.toSet(),
             allowedFsWritePaths = allowedFsWritePaths.toSet(),
-            enforceLandlock = enforceLandlock,
+            enforceFilesystemLandlock = enforceFilesystemLandlock,
             customViolationPhrases = customViolationPhrases.toList(),
             customViolationRegexes = customViolationRegexes.toList(),
+            allowedFsExecutePaths = allowedFsExecutePaths.toSet(),
+            tcpConnectPolicy = tcpConnectPolicy,
+            tcpBindPolicy = tcpBindPolicy,
         ).frozenCopy().also { if (claimsProcessScope) it.claimProcessScope() }
     }
 

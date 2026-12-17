@@ -72,34 +72,40 @@ class PolicyCombineMatrixTest {
             }
 
         val p1 =
-            PolicyDefinition<PolicyScope.ThreadLocalOnly>(
+            PolicyDefinition<PolicyScope.ThreadLocalOnly>().copyExtended(
                 defaultAction = SeccompAction.ACT_ALLOW,
                 syscallActions = firstSyscalls,
                 allowedFsReadPaths = firstReads,
-                enforceLandlock = case.firstLandlock,
+                enforceFilesystemLandlock = case.firstLandlock,
+                allowedFsExecutePaths = if (case.firstLandlock) setOf(pathShared) else emptySet(),
+                tcpConnectPolicy = if (case.firstBlocksOpen) TcpPortPolicy.allow(443) else TcpPortPolicy.Unrestricted,
             )
         val p2 =
-            PolicyDefinition<PolicyScope.ThreadLocalOnly>(
+            PolicyDefinition<PolicyScope.ThreadLocalOnly>().copyExtended(
                 defaultAction = SeccompAction.ACT_ALLOW,
                 syscallActions = secondSyscalls,
                 allowedFsReadPaths = secondReads,
-                enforceLandlock = case.secondLandlock,
+                enforceFilesystemLandlock = case.secondLandlock,
+                allowedFsExecutePaths = if (case.secondLandlock) setOf(pathB) else emptySet(),
+                tcpConnectPolicy = if (case.secondAllowUring) TcpPortPolicy.allow(80) else TcpPortPolicy.Unrestricted,
             )
 
         val combined = PolicyDefinition.combine(p1, p2)
-        val anyLandlock = case.firstLandlock || case.secondLandlock
-        assertEquals(anyLandlock, combined.enforceLandlock)
+        val anyFsLandlock = case.firstLandlock || case.secondLandlock
+        assertEquals(anyFsLandlock, combined.enforceFilesystemLandlock)
+        assertEquals(anyFsLandlock || case.firstBlocksOpen || case.secondAllowUring, combined.enforceLandlock)
 
-        val expectedReads =
-            when {
-                case.firstLandlock && case.secondLandlock -> setOf(pathShared)
-                case.firstLandlock -> firstReads
-                case.secondLandlock -> secondReads
-                else -> emptySet()
-            }
-        assertEquals(expectedReads, combined.allowedFsReadPaths)
+        assertEquals(
+            expectedCombinedPaths(case.firstLandlock, case.secondLandlock, firstReads, secondReads, setOf(pathShared)),
+            combined.allowedFsReadPaths,
+        )
+        assertEquals(
+            expectedCombinedPaths(case.firstLandlock, case.secondLandlock, setOf(pathShared), setOf(pathB), emptySet()),
+            combined.allowedFsExecutePaths,
+        )
+        assertEquals(expectedTcpConnect(case), combined.tcpConnectPolicy)
 
-        if (anyLandlock && !case.firstBlocksOpen) {
+        if (anyFsLandlock && !case.firstBlocksOpen) {
             assertEquals(SeccompAction.ACT_ALLOW, combined.syscallActions[Syscall.OPENAT])
         }
         if (case.firstBlocksOpen) {
@@ -107,6 +113,28 @@ class PolicyCombineMatrixTest {
             assertEquals(SeccompAction.ACT_ERRNO(), combined.syscallActions[Syscall.IO_URING_SETUP])
         }
     }
+
+    private fun expectedCombinedPaths(
+        firstEnabled: Boolean,
+        secondEnabled: Boolean,
+        first: Set<SandboxedPath>,
+        second: Set<SandboxedPath>,
+        intersection: Set<SandboxedPath>,
+    ): Set<SandboxedPath> =
+        when {
+            firstEnabled && secondEnabled -> intersection
+            firstEnabled -> first
+            secondEnabled -> second
+            else -> emptySet()
+        }
+
+    private fun expectedTcpConnect(case: LandlockIoUringCase): TcpPortPolicy =
+        when {
+            case.firstBlocksOpen && case.secondAllowUring -> TcpPortPolicy.DENY_ALL
+            case.firstBlocksOpen -> TcpPortPolicy.allow(443)
+            case.secondAllowUring -> TcpPortPolicy.allow(80)
+            else -> TcpPortPolicy.Unrestricted
+        }
 
     companion object {
         @JvmStatic
