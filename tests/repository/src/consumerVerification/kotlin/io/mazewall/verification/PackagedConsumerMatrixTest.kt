@@ -37,9 +37,9 @@ class PackagedConsumerMatrixTest {
             Files.createDirectory(evidence.also { Files.createDirectories(it.parent) })
             val expectedModules =
                 if (includeProfilerApi) {
-                    listOf("platform", "enforcer", "profiler")
+                    listOf("platform", "schema", "enforcer", "profiler")
                 } else {
-                    listOf("platform", "enforcer")
+                    listOf("platform", "schema", "enforcer")
                 }
             val hashes = buildList {
                 for (module in expectedModules) {

@@ -52,7 +52,7 @@ if (providers.gradleProperty('snippetSnapshot').isPresent()) {
 tasks.register('verifyDocArtifacts') {
     doLast {
         ['compileClasspath', 'runtimeClasspath'].each { name ->
-            rootProject.verifyPackagedArtifacts(configurations.getByName(name), ['enforcer', 'platform', 'profiler'])
+            rootProject.verifyPackagedArtifacts(configurations.getByName(name), ['enforcer', 'platform', 'profiler', 'schema'])
         }
     }
 }

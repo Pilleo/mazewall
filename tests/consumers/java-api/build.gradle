@@ -16,7 +16,7 @@ if (providers.gradleProperty('includeProfilerApi').getOrElse('false').toBoolean(
                 rootProject.verifyPackagedArtifacts(configurations.getByName(name))
             }
             ['testCompileClasspath', 'testRuntimeClasspath'].each { name ->
-                rootProject.verifyPackagedArtifacts(configurations.getByName(name), ['enforcer', 'platform', 'profiler'])
+                rootProject.verifyPackagedArtifacts(configurations.getByName(name), ['enforcer', 'platform', 'profiler', 'schema'])
             }
         }
     }

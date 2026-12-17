@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ARTIFACTS = ("platform", "enforcer", "profiler")
+ARTIFACTS = ("platform", "schema", "enforcer", "profiler")
 CHECKSUM_ALGORITHMS = {
     ".sha256": "sha256",
     ".sha512": "sha512",
