@@ -9,7 +9,7 @@ import org.gradle.api.Project
 
 /**
  * Gradle plugin (`io.mazewall.sbob`) registering the `sbob` extension and offline SBoB tasks
- * (`generateSbob`, `sealSbob`, `generateGraalvmSbob`, `printJlinkCommand`).
+ * (`generateSbob`, `sealSbob`, `generateGraalvmSbob`, `sealNativeSbob`, `printJlinkCommand`).
  */
 public class SbobGradlePlugin : Plugin<Project> {
     /** Configures `sbob` extension conventions and wires tasks onto [target]. */
@@ -23,6 +23,10 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.embedSpringAotProperty.convention(true)
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
+        ext.sealedNativeBinary.convention(target.layout.buildDirectory.file("native/nativeCompile/app-sbob-sealed"))
+        ext.detachedNativeSeal.convention(target.layout.buildDirectory.file("native/nativeCompile/app.sbob-seal"))
+        ext.nativeSealDetached.convention(false)
+        ext.objcopyExecutable.convention("objcopy")
 
         target.tasks.register("generateSbob", GenerateSbobTask::class.java) { task ->
             task.group = TASK_GROUP
@@ -64,6 +68,17 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.assertVendor.set(ext.assertVendor)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.outputDir)
+        }
+
+        target.tasks.register("sealNativeSbob", SealNativeSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Seals a GraalVM native ELF64 binary with embedded .note.sbob or a detached .sbob-seal sidecar."
+            task.inputBinary.set(ext.inputNativeBinary)
+            task.sbobDir.set(ext.outputDir)
+            task.detached.set(ext.nativeSealDetached)
+            task.objcopyExecutable.set(ext.objcopyExecutable)
+            task.outputBinary.set(ext.sealedNativeBinary)
+            task.detachedSealFile.set(ext.detachedNativeSeal)
         }
 
         target.tasks.register("printJlinkCommand", PrintJlinkCommandTask::class.java) { task ->

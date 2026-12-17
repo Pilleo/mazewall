@@ -46,7 +46,13 @@ internal object ZipHygieneScanner {
         if (!Files.isRegularFile(jarPath)) {
             throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $jarPath")
         }
-        val bytes = Files.readAllBytes(jarPath)
+        return scanBytes(Files.readAllBytes(jarPath), jarPath.toString())
+    }
+
+    fun scanBytes(
+        bytes: ByteArray,
+        sourceLabel: String,
+    ): CentralDirectoryScan {
         val eocdOffset = findEocdOffset(bytes)
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val totalEntries = buf.getShort(eocdOffset + EOCD_OFFSET_ENTRIES).toInt() and UINT16_MASK
@@ -60,7 +66,7 @@ internal object ZipHygieneScanner {
         var hasSignature = false
 
         for (index in 0 until totalEntries) {
-            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, index, jarPath, seen)
+            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, index, sourceLabel, seen)
             names.add(name)
             if (isSignatureEntry(name)) {
                 hasSignature = true
@@ -116,13 +122,13 @@ internal object ZipHygieneScanner {
         buf: ByteBuffer,
         cursor: Int,
         index: Int,
-        jarPath: Path,
+        sourceLabel: String,
         seen: MutableSet<String>,
     ): Pair<String, Int> {
         if (cursor + CD_FIXED_HEADER_BYTES > bytes.size || buf.getInt(cursor) != CD_FILE_HEADER_SIG) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Corrupt ZIP Central Directory header at entry #$index in $jarPath",
+                "Corrupt ZIP Central Directory header at entry #$index in $sourceLabel",
             )
         }
         val flags = buf.getShort(cursor + CD_OFFSET_FLAGS).toInt() and UINT16_MASK
@@ -133,7 +139,7 @@ internal object ZipHygieneScanner {
         if (nameStart + nameLen > bytes.size) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Truncated ZIP Central Directory entry name in $jarPath",
+                "Truncated ZIP Central Directory entry name in $sourceLabel",
             )
         }
         val charset = if ((flags and UTF8_EFS_FLAG) != 0) StandardCharsets.UTF_8 else StandardCharsets.ISO_8859_1

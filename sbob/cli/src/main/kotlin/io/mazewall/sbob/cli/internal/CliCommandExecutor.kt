@@ -5,6 +5,8 @@ import io.mazewall.sbob.core.ExplodedAotUniverse
 import io.mazewall.sbob.core.FatJarUniverse
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.NativeBinarySealer
+import io.mazewall.sbob.core.NativeSealMode
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.graalvm.PointsToUniverseData
@@ -34,6 +36,7 @@ internal object CliCommandExecutor {
         when (parsed.subcommand) {
             "generate" -> executeGenerate(parsed, out)
             "seal-jar" -> executeSealJar(parsed, out)
+            "seal-native" -> executeSealNative(parsed, out)
             "attach-signature" -> executeAttachSignature(parsed, out)
             "verify-digest" -> executeVerifyDigest(parsed, out)
             "benchmark-graalvm" -> executeBenchmarkGraalvm(parsed, out)
@@ -66,6 +69,59 @@ internal object CliCommandExecutor {
         out.println("Sealed $outputJar (canonical=${result.canonicalContentSha256})")
     }
 
+    private fun executeSealNative(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val inputBinary = Path.of(parsed.requiredSingle("input-binary"))
+        val sbobDir = parsed.optionalSingle("sbob-dir")
+        val classDirs = parsed.multi("classes-dir")
+        require((sbobDir != null) xor classDirs.isNotEmpty()) {
+            "seal-native requires exactly one of --sbob-dir or --classes-dir + --start-class"
+        }
+        val outputBinary = parsed.optionalSingle("output-binary")
+        val detachedSeal = parsed.optionalSingle("detached-seal")
+        require((outputBinary != null) xor (detachedSeal != null)) {
+            "seal-native requires exactly one of --output-binary or --detached-seal"
+        }
+        val (mode, outPath) =
+            if (outputBinary != null) {
+                NativeSealMode.EMBEDDED_ELF_SECTION to Path.of(outputBinary)
+            } else {
+                NativeSealMode.DETACHED_SIDECAR to Path.of(requireNotNull(detachedSeal))
+            }
+        val objcopy = parsed.optionalSingle("objcopy") ?: "objcopy"
+        val sealed =
+            if (sbobDir != null) {
+                NativeBinarySealer.sealFromArtifactsDir(
+                    inputBinary = inputBinary,
+                    sbobArtifactsDir = Path.of(sbobDir),
+                    outputPath = outPath,
+                    mode = mode,
+                    objcopyExecutable = objcopy,
+                )
+            } else {
+                val startClass = parsed.requiredSingle("start-class")
+                val depJars = parsed.multi("dependency-jar").map { Path.of(it) }
+                val universe =
+                    ExplodedAotUniverse.openPreNativeClasspath(
+                        classesDirs = classDirs.map { Path.of(it) },
+                        dependencyJars = depJars,
+                        startClass = startClass,
+                    )
+                val options = parseGeneratorOptions(parsed, PackagingLayout.NATIVE_BINARY)
+                val analysis = SbobGenerator.analyze(universe, options)
+                NativeBinarySealer.sealFromGeneratorResult(
+                    inputBinary = inputBinary,
+                    result = analysis,
+                    outputPath = outPath,
+                    mode = mode,
+                    objcopyExecutable = objcopy,
+                )
+            }
+        out.println("Sealed native binary ${sealed.outputPath} (mode=${sealed.mode}, canonical=${sealed.canonicalBinarySha256})")
+    }
+
     private fun executeAttachSignature(
         parsed: ParsedCliArgs,
         out: PrintWriter,
@@ -83,6 +139,10 @@ internal object CliCommandExecutor {
     ) {
         val jar = parsed.optionalSingle("jar")
         val extractedRoot = parsed.optionalSingle("extracted-root")
+        val nativeBinary = parsed.optionalSingle("native-binary")
+        require(listOfNotNull(jar, extractedRoot, nativeBinary).size == 1) {
+            "verify-digest requires exactly one of --jar, --extracted-root, or --native-binary"
+        }
         val seal =
             when {
                 jar != null -> SealVerifier.verifyFatJar(Path.of(jar))
@@ -91,7 +151,11 @@ internal object CliCommandExecutor {
                         Path.of(extractedRoot),
                         requireReadOnlyMount = parsed.hasFlag("require-readonly-mount"),
                     )
-                else -> throw IllegalArgumentException("verify-digest requires --jar or --extracted-root")
+                else ->
+                    SealVerifier.verifyNativeBinary(
+                        binaryPath = Path.of(requireNotNull(nativeBinary)),
+                        detachedSealPath = parsed.optionalSingle("detached-seal")?.let { Path.of(it) },
+                    )
             }
         out.println("VERIFIED ${seal.subject.jarName} canonical=${seal.subject.canonicalContentSha256}")
     }

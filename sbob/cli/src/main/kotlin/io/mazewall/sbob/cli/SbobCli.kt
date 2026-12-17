@@ -60,8 +60,9 @@ public object SbobCli {
             Commands:
               generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> --output-dir <dir>
               seal-jar           --input-jar <path> --output-jar <path> [--container-jar-path <path>] [--assert-vendor]
+              seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> --start-class <cls>) (--output-binary <elf> | --detached-seal <file>) [--objcopy <path>]
               attach-signature   --input-jar <path> --sigstore-bundle <file> --output-jar <path>
-              verify-digest      --jar <path> | --extracted-root <dir> [--require-readonly-mount]
+              verify-digest      --jar <path> | --extracted-root <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>]
               benchmark-graalvm  --jar <path> | --classes-dir <dir> --start-class <cls> [--output-json <file>]
               print-jlink        --jar <path> | --sbob-jvm <file> [--jlink-output <dir>]
             """.trimIndent(),

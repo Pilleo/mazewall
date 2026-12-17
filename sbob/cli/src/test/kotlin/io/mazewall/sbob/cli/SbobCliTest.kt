@@ -201,9 +201,153 @@ class SbobCliTest {
         assertEquals(ExitCode.ERR_INVALID_INPUT.code, missingBundleCode)
     }
 
+    @Test
+    fun `seals native ELF64 binaries embedded and detached and verifies digest including text tamper`(
+        @TempDir tmp: Path,
+    ) {
+        val rawBin = tmp.resolve("orders-native")
+        Files.copy(Path.of("/usr/bin/true"), rawBin)
+        rawBin.toFile().setExecutable(true)
+
+        val classesDir = tmp.resolve("pre-native")
+        writeExplodedPreNativeClasses(classesDir)
+        val sbobDir = tmp.resolve("sbob-dir")
+        assertCliSuccess(
+            listOf(
+                "generate",
+                "--classes-dir",
+                classesDir.toString(),
+                "--start-class",
+                "com.acme.orders.OrderApp",
+                "--packaging-layout",
+                "native-binary",
+                "--output-dir",
+                sbobDir.toString(),
+            ),
+        )
+
+        val embeddedBin = tmp.resolve("orders-native-sealed")
+        val sealOut = assertCliSuccess(
+            listOf(
+                "seal-native",
+                "--input-binary",
+                rawBin.toString(),
+                "--sbob-dir",
+                sbobDir.toString(),
+                "--output-binary",
+                embeddedBin.toString(),
+            ),
+        )
+        assertTrue(sealOut.contains("EMBEDDED_ELF_SECTION"))
+        val verifyOut = assertCliSuccess(listOf("verify-digest", "--native-binary", embeddedBin.toString()))
+        assertTrue(verifyOut.contains("VERIFIED orders-native"))
+
+        val embeddedFromClasses = tmp.resolve("orders-native-classes-sealed")
+        assertCliSuccess(
+            listOf(
+                "seal-native",
+                "--input-binary",
+                rawBin.toString(),
+                "--classes-dir",
+                classesDir.toString(),
+                "--start-class",
+                "com.acme.orders.OrderApp",
+                "--output-binary",
+                embeddedFromClasses.toString(),
+            ),
+        )
+        assertCliSuccess(listOf("verify-digest", "--native-binary", embeddedFromClasses.toString()))
+
+        val autoSidecar = io.mazewall.sbob.core.NativeBinarySealer
+            .defaultDetachedSealPath(rawBin)
+        val detachedOut = assertCliSuccess(
+            listOf(
+                "seal-native",
+                "--input-binary",
+                rawBin.toString(),
+                "--sbob-dir",
+                sbobDir.toString(),
+                "--detached-seal",
+                autoSidecar.toString(),
+            ),
+        )
+        assertTrue(detachedOut.contains("DETACHED_SIDECAR"))
+        assertCliSuccess(listOf("verify-digest", "--native-binary", rawBin.toString()))
+        assertCliSuccess(listOf("verify-digest", "--native-binary", rawBin.toString(), "--detached-seal", autoSidecar.toString()))
+
+        val textOff = findTextSectionOffset(embeddedBin)
+        val tampered = tmp.resolve("orders-tampered")
+        val bytes = Files.readAllBytes(embeddedBin)
+        bytes[textOff] = (bytes[textOff].toInt() xor 0x01).toByte()
+        Files.write(tampered, bytes)
+        val (tamperCode, _, _) = runCli(listOf("verify-digest", "--native-binary", tampered.toString()))
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, tamperCode)
+
+        assertCliInvalidConfig(
+            listOf(
+                "seal-native",
+                "--input-binary",
+                rawBin.toString(),
+                "--sbob-dir",
+                sbobDir.toString(),
+                "--output-binary",
+                tmp.resolve("missing-objcopy-out").toString(),
+                "--objcopy",
+                tmp.resolve("no-objcopy").toString(),
+            ),
+        )
+        assertCliInvalidConfig(listOf("seal-native", "--input-binary", rawBin.toString(), "--sbob-dir", sbobDir.toString()))
+        assertCliInvalidConfig(
+            listOf(
+                "seal-native",
+                "--input-binary",
+                rawBin.toString(),
+                "--output-binary",
+                tmp.resolve("x").toString(),
+            ),
+        )
+        assertCliInvalidConfig(
+            listOf(
+                "verify-digest",
+                "--jar",
+                tmp.resolve("a.jar").toString(),
+                "--native-binary",
+                embeddedBin.toString(),
+            ),
+        )
+        assertTrue(assertCliSuccess(listOf("seal-native", "--help")).contains("seal-native"))
+    }
+
     private fun assertCliInvalidConfig(args: List<String>) {
         val (code, _, _) = runCli(args)
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, code, "Expected ERR_INVALID_CONFIGURATION for $args")
+    }
+
+    private fun findTextSectionOffset(elfPath: Path): Int {
+        val raw = Files.readAllBytes(elfPath)
+        val buf = java.nio.ByteBuffer
+            .wrap(raw)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val shoff = buf.getLong(40).toInt()
+        val shentsize = buf.getShort(58).toInt() and 0xFFFF
+        val shnum = buf.getShort(60).toInt() and 0xFFFF
+        val shstrndx = buf.getShort(62).toInt() and 0xFFFF
+        val shstrBase = shoff + shstrndx * shentsize
+        val shstrOff = buf.getLong(shstrBase + 24).toInt()
+        val shstrSize = buf.getLong(shstrBase + 32).toInt()
+        val shstr = raw.copyOfRange(shstrOff, shstrOff + shstrSize)
+        for (i in 0 until shnum) {
+            val base = shoff + i * shentsize
+            val nameOff = buf.getInt(base)
+            var end = nameOff
+            while (end < shstr.size && shstr[end] != 0.toByte()) {
+                end++
+            }
+            if (String(shstr, nameOff, end - nameOff, StandardCharsets.UTF_8) == ".text") {
+                return buf.getLong(base + 24).toInt()
+            }
+        }
+        error("No .text section found in $elfPath")
     }
 
     private fun writeExplodedPreNativeClasses(classesDir: Path) {
