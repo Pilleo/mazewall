@@ -226,7 +226,7 @@ class ProfilerDaemonBenchmarkTest {
                 notif.writeLong(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ARGS_OFFSET, 0x1000L)
 
                 val iterations = 100000
-                for (i in 0 until iterations) {
+                repeat(iterations) {
                     NativeArena.ofConfined().use { iterationArena ->
                         with(iterationArena) {
                             handler.processNotification(notif, resp, listenerFd, socketFd)

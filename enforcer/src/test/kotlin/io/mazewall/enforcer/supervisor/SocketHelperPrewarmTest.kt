@@ -97,14 +97,11 @@ class SocketHelperPrewarmTest {
 
     @Test
     fun `prewarm timeout reports prewarm message rather than cleanup timeout and closes started helpers`() {
-        val property = SupervisorPrewarmBudget.PROPERTY
-        val previous = System.getProperty(property)
         val created = AtomicInteger()
         val release = CountDownLatch(1)
         val closed = AtomicInteger()
         try {
-            System.setProperty(property, "250")
-            val pool = SocketHelperPool(2, 1) {
+            val pool = SocketHelperPool(2, 1, prewarmTimeoutMillis = 250L) {
                 val index = created.incrementAndGet()
                 if (index == 2) {
                     release.await(600, TimeUnit.MILLISECONDS)
@@ -128,7 +125,6 @@ class SocketHelperPrewarmTest {
             assertEquals(created.get(), closed.get())
         } finally {
             release.countDown()
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
         }
     }
 }

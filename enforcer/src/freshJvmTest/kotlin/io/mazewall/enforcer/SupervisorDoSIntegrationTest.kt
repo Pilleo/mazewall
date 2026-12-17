@@ -37,7 +37,7 @@ class SupervisorDoSIntegrationTest {
         val connections = mutableListOf<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
         val numConnections = 250 // More than MAX_CONNECTIONS (200)
         try {
-            for (i in 1..numConnections) {
+            repeat(numConnections) {
                 val fd = SupervisorSocketUtils.connectDescriptorWithRetry(socketPath)
                 connections.add(fd)
             }

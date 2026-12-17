@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
+import io.mazewall.ffi.enforcer.networking.SupervisorInstallTimeout
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
@@ -18,8 +19,7 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.parallel.ResourceLock
-import org.junit.jupiter.api.parallel.Resources
+import org.junit.jupiter.api.util.SetSystemProperty
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 
-@ResourceLock(Resources.SYSTEM_PROPERTIES)
+@SetSystemProperty(key = SupervisorInstallTimeout.PROPERTY, value = "200")
 class SupervisorInstallationDeadlineTest {
     @Test fun `missing readiness fails within the installation budget and preserves applied stage`() {
         scenario(stallConnect = false)
@@ -45,9 +45,6 @@ class SupervisorInstallationDeadlineTest {
         stallConnect: Boolean,
         stallSend: Boolean = false,
     ) {
-        val property = "mazewall.supervisor.installTimeoutMillis"
-        val previous = System.getProperty(property)
-        System.setProperty(property, "200")
         val ready = AtomicReference<CountDownLatch>()
         val releaseConnect = CountDownLatch(1)
         val releaseSend = CountDownLatch(1)
@@ -122,7 +119,6 @@ class SupervisorInstallationDeadlineTest {
             ready.get()?.countDown()
             installer.join(5000)
             if (socket.isValid) native.fileSystem.close(socket)
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
         }
     }
 }

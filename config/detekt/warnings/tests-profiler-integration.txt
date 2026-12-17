@@ -1,0 +1,1 @@
+profiler/src/integrationTest/kotlin/io/mazewall/profiler/hotspot/HotSpotPublicIntegrationTest.kt|<error severity="warning" message="The function currentJvmMeasurement appears to be too complex based on Cognitive Complexity (complexity: 32). Defined maximum allowed complexity for methods is set to &apos;25&apos;" source="detekt.CognitiveComplexMethod" />

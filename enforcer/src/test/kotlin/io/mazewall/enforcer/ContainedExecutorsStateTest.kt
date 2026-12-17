@@ -440,6 +440,24 @@ class ContainedExecutorsStateTest {
         assertEquals(SeccompAction.ACT_NOTIFY, prepared.syscallActions[Syscall.EXECVE])
     }
 
+    @Test
+    fun `installOnCurrentThread accepts both process-wide and thread-local policies`() {
+        val threadLocalPolicy: Policy<PolicyScope.ThreadLocalOnly, Compiled> =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .allowFsRead("/tmp")
+                .build()
+                .compile(Arch.current())
+        val processWidePolicy: Policy<PolicyScope.ProcessWideSafe, Compiled> =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .build()
+                .compile(Arch.current())
+
+        val list = listOf<Policy<*, Compiled>>(threadLocalPolicy, processWidePolicy)
+        assertEquals(2, list.size)
+    }
+
     companion object {
         @JvmStatic
         fun unsupportedPlatformFallbacks(): Stream<Arguments> =

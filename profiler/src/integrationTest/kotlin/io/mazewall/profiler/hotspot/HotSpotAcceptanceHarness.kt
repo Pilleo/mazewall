@@ -10,7 +10,6 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-private const val CLEANUP_WAIT_SECONDS = 5L
 private const val OUTPUT_JOIN_SECONDS = 5L
 private const val PROCESS_REAP_SECONDS = 5L
 private const val ACCEPTANCE_DEADLINE_SECONDS = 30L

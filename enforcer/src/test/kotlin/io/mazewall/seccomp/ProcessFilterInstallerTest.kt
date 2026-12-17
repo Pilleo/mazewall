@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.Isolated
+import org.junit.jupiter.api.util.SetSystemProperty
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,14 +31,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Isolated
+@SetSystemProperty(key = "os.name", value = "Linux")
 class ProcessFilterInstallerTest {
     private lateinit var mockEngine: MockNativeEngine
-    private var savedOsName: String? = null
 
     @BeforeEach
     fun setUp() {
-        savedOsName = System.getProperty("os.name")
-        System.setProperty("os.name", "Linux")
         mockEngine =
             MockNativeEngine().apply {
                 process.onPrctl = { command ->
@@ -76,11 +75,6 @@ class ProcessFilterInstallerTest {
 
     @AfterEach
     fun tearDown() {
-        if (savedOsName != null) {
-            System.setProperty("os.name", savedOsName)
-        } else {
-            System.clearProperty("os.name")
-        }
         LinuxNative.resetToDefault()
         ContainmentStateRegistry.processState = ContainerState()
         ContainmentStateRegistry.threadState = ContainerState()

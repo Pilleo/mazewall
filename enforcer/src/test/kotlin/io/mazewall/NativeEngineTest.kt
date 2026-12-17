@@ -122,7 +122,6 @@ class NativeEngineTest {
 
     @Test
     fun `poll delegates to engine with a borrowed descriptor`() {
-        val fd = FileDescriptor.generic(97)
         val mock = MockNativeEngine()
         var polled = false
         mock.onPoll = { _: io.mazewall.ffi.memory.ManagedSegment, _: Long, _: Int ->

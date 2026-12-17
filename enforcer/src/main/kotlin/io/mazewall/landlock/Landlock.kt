@@ -225,8 +225,8 @@ internal object Landlock {
     /**
      * Returns `true` if the running kernel supports Landlock (ABI v1+) and the OS is Linux.
      */
-    fun isSupported(): Boolean {
-        if (!System.getProperty("os.name").equals("Linux", ignoreCase = true)) return false
+    fun isSupported(osName: String = System.getProperty("os.name") ?: ""): Boolean {
+        if (!osName.equals("Linux", ignoreCase = true)) return false
         return getAbiVersion() >= 1
     }
 

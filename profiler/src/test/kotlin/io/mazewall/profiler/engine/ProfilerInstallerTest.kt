@@ -43,7 +43,6 @@ class ProfilerInstallerTest {
         // Run on a dedicated thread to avoid contaminating the main JUnit thread
         val thread = Thread {
             try {
-                val currentThread = Thread.currentThread()
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",
@@ -79,7 +78,6 @@ class ProfilerInstallerTest {
         // Run on a dedicated thread to avoid contaminating the main JUnit thread
         val thread = Thread {
             try {
-                val currentThread = Thread.currentThread()
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",
@@ -126,7 +124,6 @@ class ProfilerInstallerTest {
         // Run on a dedicated thread to avoid contaminating the main JUnit thread
         val thread = Thread {
             try {
-                val currentThread = Thread.currentThread()
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",

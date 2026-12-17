@@ -38,18 +38,49 @@ internal sealed interface ConfinedSessionState {
 }
 
 /** A daemon owns the capacity; sessions own only their queued/active request leases. */
-internal class SocketHelperPool(
-    active: Int = setting("mazewall.supervisor.socketHelpers", DEFAULT_ACTIVE, 1..MAX_ACTIVE),
-    queued: Int = setting("mazewall.supervisor.socketQueue", DEFAULT_QUEUED, 1..MAX_QUEUED),
+internal class SocketHelperPool private constructor(
+    active: Int,
+    queued: Int,
+    private val prewarmTimeoutMillis: Long,
     private val factory: () -> SocketHelper,
+    private var provisioning: PoolProvisioning,
 ) : AutoCloseable {
-    private val prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY))
+    constructor(
+        active: Int = setting("mazewall.supervisor.socketHelpers", DEFAULT_ACTIVE, 1..MAX_ACTIVE),
+        queued: Int = setting("mazewall.supervisor.socketQueue", DEFAULT_QUEUED, 1..MAX_QUEUED),
+        factory: () -> SocketHelper,
+    ) : this(
+        active = active,
+        queued = queued,
+        prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+        factory = factory,
+        provisioning = PoolProvisioning.Legacy,
+    )
 
-    constructor(provisioning: PoolProvisioning, factory: () -> SocketHelper) : this(1, 1, factory) {
-        this.provisioning = provisioning
-    }
+    constructor(
+        active: Int,
+        queued: Int,
+        prewarmTimeoutMillis: Long,
+        factory: () -> SocketHelper,
+    ) : this(
+        active = active,
+        queued = queued,
+        prewarmTimeoutMillis = prewarmTimeoutMillis,
+        factory = factory,
+        provisioning = PoolProvisioning.Legacy,
+    )
 
-    private var provisioning = PoolProvisioning.Legacy
+    constructor(
+        provisioning: PoolProvisioning,
+        factory: () -> SocketHelper,
+    ) : this(
+        active = 1,
+        queued = 1,
+        prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+        factory = factory,
+        provisioning = provisioning,
+    )
+
     private var prewarmed = false
     private var spent = false
 

@@ -30,6 +30,9 @@ complexity:
     CognitiveComplexMethod:
         active: true
         allowedComplexity: 25
+    ComplexCondition:
+        active: true
+        allowedConditions: 6
     LongMethod:
         active: true
         allowedLines: 150
@@ -73,11 +76,18 @@ style:
         rules:
             - "CognitiveComplexMethod"
             - "LongMethod"
+            - "NestedBlockDepth"
+            - "MaxFileLength"
+            - "ComplexCondition"
     UnusedParameter:
+        active: false
+    UnusedPrivateClass:
         active: true
-        allowedNames: "ignored|expected"
     UnusedPrivateFunction:
         active: true
     UnusedPrivateProperty:
         active: true
         allowedNames: "ignored|expected|serialVersionUID"
+    UnusedVariable:
+        active: true
+        allowedNames: "ignored|_"

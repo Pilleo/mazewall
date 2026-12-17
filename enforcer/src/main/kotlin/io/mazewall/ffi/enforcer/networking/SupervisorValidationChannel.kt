@@ -34,6 +34,7 @@ import java.io.InterruptedIOException
 internal class SupervisorValidationChannel(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val native: NativeEngine,
+    private val timeoutMillis: Long = SupervisorInstallTimeout.configuredMillis(),
 ) : AutoCloseable {
     private val arena = NativeArena.ofShared()
     private val stopping = java.util.concurrent.atomic
@@ -94,7 +95,7 @@ internal class SupervisorValidationChannel(
         requestRead = RequestRead.Idle
         try {
             if (input.read() < 0) return null
-            requestRead = RequestRead.Receiving(Deadline.afterMillis(configuredTimeoutMillis()))
+            requestRead = RequestRead.Receiving(Deadline.afterMillis(timeoutMillis))
             input.reset()
             return decode(input)
         } finally {
@@ -110,7 +111,7 @@ internal class SupervisorValidationChannel(
         val deadline = when (val phase = requestRead) {
             RequestRead.Idle -> null
             is RequestRead.Receiving -> phase.deadline
-            null -> Deadline.afterMillis(configuredTimeoutMillis())
+            null -> Deadline.afterMillis(timeoutMillis)
         }
         while (true) {
             awaitReady(NativeConstants.POLLIN, deadline)
@@ -172,7 +173,7 @@ internal class SupervisorValidationChannel(
         buf: io.mazewall.ffi.memory.ManagedSegment,
         total: Long,
     ) {
-        val deadline = Deadline.afterMillis(configuredTimeoutMillis())
+        val deadline = Deadline.afterMillis(timeoutMillis)
         var written = 0L
         while (written < total) {
             awaitReady(NativeConstants.POLLOUT, deadline)
@@ -252,12 +253,5 @@ internal class SupervisorValidationChannel(
     private companion object {
         const val STOP_CHECK_INTERVAL_MILLIS = 100
         const val INPUT_BUFFER_SIZE = 8192
-
-        fun configuredTimeoutMillis(): Long {
-            val raw = System.getProperty("mazewall.supervisor.installTimeoutMillis") ?: return 30_000L
-            return requireNotNull(raw.toLongOrNull()?.takeIf { it in 1..30_000 }) {
-                "mazewall.supervisor.installTimeoutMillis must be in 1..30000"
-            }
-        }
     }
 }

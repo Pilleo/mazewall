@@ -150,7 +150,7 @@ private class NativePlatformProvider(
                 platformEligible =
                 getOsName().equals("Linux", ignoreCase = true) &&
                     io.mazewall.platform.syscall.Arch
-                    .current() == io.mazewall.platform.syscall.Arch.AMD64,
+                    .current(getOsArch()) == io.mazewall.platform.syscall.Arch.AMD64,
             )
         ) ||
                (Platform.isCpuCetSupportedOverride ?: false)
@@ -165,7 +165,7 @@ private class NativePlatformProvider(
         if (!getOsName().equals("Linux", ignoreCase = true)) return false
         val arch = try {
             io.mazewall.platform.syscall.Arch
-                .current()
+                .current(getOsArch())
         } catch (_: UnsupportedOperationException) {
             return false
         }

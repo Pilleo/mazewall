@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.util.ClearSystemProperty
+import org.junit.jupiter.api.util.SetSystemProperty
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -39,81 +41,59 @@ class SupervisorPrewarmBudgetTest {
     }
 
     @Test
+    @SetSystemProperty(key = SupervisorPrewarmBudget.PROPERTY, value = "015000")
     fun `manager forwards only canonical explicit policy to supervisor child`() {
         val property = SupervisorPrewarmBudget.PROPERTY
-        val previous = System.getProperty(property)
+        val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
+        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
         try {
-            System.setProperty(property, "015000")
-            val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
-            val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
-            try {
-                manager.getOrSpawnSharedDaemon()
-                val args = requireNotNull(launcher.lastArgs)
-                assertEquals(1, args.count { it.startsWith("-D$property=") })
-                assertTrue(args.contains("-D$property=15000"))
-            } finally {
-                manager.stop()
-            }
+            manager.getOrSpawnSharedDaemon()
+            val args = requireNotNull(launcher.lastArgs)
+            assertEquals(1, args.count { it.startsWith("-D$property=") })
+            assertTrue(args.contains("-D$property=15000"))
         } finally {
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+            manager.stop()
         }
     }
 
     @Test
+    @SetSystemProperty(key = SupervisorPrewarmBudget.PROPERTY, value = "15001")
     fun `invalid policy prevents supervisor process launch`() {
-        val property = SupervisorPrewarmBudget.PROPERTY
-        val previous = System.getProperty(property)
+        val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
+        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
         try {
-            System.setProperty(property, "15001")
-            val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
-            val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
-            try {
-                assertThrows(IllegalArgumentException::class.java) { manager.getOrSpawnSharedDaemon() }
-                assertEquals(null, launcher.lastArgs)
-            } finally {
-                manager.stop()
-            }
+            assertThrows(IllegalArgumentException::class.java) { manager.getOrSpawnSharedDaemon() }
+            assertEquals(null, launcher.lastArgs)
         } finally {
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+            manager.stop()
         }
     }
 
     @Test
+    @ClearSystemProperty(key = SupervisorPrewarmBudget.PROPERTY)
     fun `absent policy adds no supervisor argument`() {
         val property = SupervisorPrewarmBudget.PROPERTY
-        val previous = System.getProperty(property)
+        val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
+        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
         try {
-            System.clearProperty(property)
-            val launcher = MockProcessLauncher(MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n"))
-            val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
-            try {
-                manager.getOrSpawnSharedDaemon()
-                assertFalse(requireNotNull(launcher.lastArgs).any { it.startsWith("-D$property=") })
-            } finally {
-                manager.stop()
-            }
+            manager.getOrSpawnSharedDaemon()
+            assertFalse(requireNotNull(launcher.lastArgs).any { it.startsWith("-D$property=") })
         } finally {
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+            manager.stop()
         }
     }
 
     @Test
+    @SetSystemProperty(key = SupervisorPrewarmBudget.PROPERTY, value = "invalid")
     fun `invalid direct pool policy fails before factory invocation`() {
-        val property = SupervisorPrewarmBudget.PROPERTY
-        val previous = System.getProperty(property)
         var calls = 0
-        try {
-            System.setProperty(property, "invalid")
-            assertThrows(IllegalArgumentException::class.java) {
-                SocketHelperPool(1, 1) {
-                    calls++
-                    error("invalid policy must not invoke factory")
-                }
+        assertThrows(IllegalArgumentException::class.java) {
+            SocketHelperPool(1, 1) {
+                calls++
+                error("invalid policy must not invoke factory")
             }
-            assertEquals(0, calls)
-        } finally {
-            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
         }
+        assertEquals(0, calls)
     }
 
     @Test

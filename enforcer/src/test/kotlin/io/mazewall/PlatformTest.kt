@@ -36,17 +36,12 @@ class PlatformTest {
 
     @Test
     fun `isArchitectureSupported returns false for unsupported architecture`() {
-        val originalArch = System.getProperty("os.arch")
-        try {
-            System.setProperty("os.arch", "mips")
-            assertFalse(Platform.isArchitectureSupported())
-        } finally {
-            if (originalArch != null) {
-                System.setProperty("os.arch", originalArch)
-            } else {
-                System.clearProperty("os.arch")
-            }
+        assertFalse(Platform.isArchitectureSupported("mips"))
+        val mipsProvider = MockPlatformProvider().apply {
+            mockOsName = "Linux"
+            mockOsArch = "mips"
         }
+        assertFalse(Platform.isSupported(mipsProvider))
     }
 
     @Test

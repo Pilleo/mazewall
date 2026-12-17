@@ -6,8 +6,9 @@ reports. The original reports were verified against all six SHA-256 fingerprints
 
 `detektWarningRatchet` ignores source line/column movement and XML whitespace, retains complete
 multiline messages and duplicate findings, and fails on any **added** or **removed** (stale)
-finding across all 15 monitored inventories (`detektMain` x6, secondary `profiler:tooling` /
-`profiler:triage` / `portals:worker:profileDiagnostics`, and core `detektTest` x6). Additions fail
+finding across all 24 monitored inventories (`detektMain` x6, secondary `profiler:tooling` /
+`profiler:triage` / `portals:worker:profileDiagnostics`, root `tests-root`, `detektTest` x6,
+`detektIntegrationTest` x5, `detektFreshJvmTest` x2, and `detektConfinedIntegrationTest` x1). Additions fail
 verification immediately; once you eliminate existing warnings cleanly without adding new ones, run
 `./gradlew shrinkDetektWarningInventories` to prune stale entries atomically so cleaned debt cannot
 leak back in.
@@ -50,3 +51,13 @@ During Phase 2C production cleanliness hardening:
   (`SyscallPathResolver.normalizePath` 87, `SeccompDaemonEngine.processConnectionStep` 44, and
   `ProfilerSessionHandler.beginNotification` 40) plus `MaxFileLength` on `ContainedExecutors.kt` and
   `SeccompDaemonEngine.kt`, shrinking the monitored inventories from `316` to `307` total warnings.
+
+During Phase 4B test-suite lint expansion:
+- Tightened `config/detekt/detekt-test.yml` with `ComplexCondition` (`allowedConditions: 6`),
+  `UnusedVariable`, `UnusedPrivateClass`, and expanded `ForbiddenSuppress.rules`
+  (`NestedBlockDepth`, `MaxFileLength`, `ComplexCondition`), while disabling noisy
+  `UnusedParameter` warnings on test doubles/fixtures.
+- Extended `detekt-test.yml`, `:detekt-rules`, and `detektWarningRatchet` coverage from 15 to 24
+  monitored inventories by adding root `tests-root`, `detektIntegrationTest` across all 5 modules,
+  `detektFreshJvmTest` (`:enforcer`, `:profiler`), and `:enforcer:detektConfinedIntegrationTest`,
+  bringing the total tracked warning floor to `295` normalized warnings across all 24 suites.

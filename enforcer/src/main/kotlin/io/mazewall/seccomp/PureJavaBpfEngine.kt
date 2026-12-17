@@ -76,6 +76,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         useTsync: Boolean,
         native: NativeEngine = LinuxNative.snapshot(),
         isLinux: Boolean = SeccompPlatformProbe.isLinux(),
+        arch: Arch = Arch.current(),
         onApplied: () -> Unit = {},
     ) {
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
@@ -97,7 +98,6 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
 
         updateState(SeccompInstallationState.Uninitialized, useTsync)
         try {
-            val arch = Arch.current()
             ScopedBpfProgram.withProgram(policy.program, native) { program ->
                 val built = SeccompInstallationState.FilterBuilt(program)
                 updateState(built, useTsync)
@@ -134,12 +134,13 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         native: NativeEngine = LinuxNative.snapshot(),
         isLinux: Boolean = SeccompPlatformProbe.isLinux(),
         tsyncSupported: Boolean = if (processWide) SeccompPlatformProbe.isSeccompTsyncSupported(native) else false,
+        arch: Arch = Arch.current(),
         onApplied: () -> Unit,
     ) {
         if (processWide && !tsyncSupported) {
             throw UnsupportedKernelFeatureException("Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+.")
         }
-        installInternal(policy, processWide, native, isLinux, onApplied)
+        installInternal(policy, processWide, native, isLinux, arch, onApplied)
     }
 
     private fun getStepName(): String {

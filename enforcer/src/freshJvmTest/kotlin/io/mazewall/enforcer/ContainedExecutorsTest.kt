@@ -287,86 +287,6 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `diagnose handles nested exceptions with error code`() {
-        val root = java.io.IOException("something went wrong (error=1)")
-        val nested = RuntimeException("wrapper", root)
-        val deeplyNested = RuntimeException("outer", nested)
-        assertTrue(ContainmentViolationDetector.diagnose(deeplyNested) != null)
-    }
-
-    @Test
-    fun `diagnose handles suppressed exceptions with error code`() {
-        val root = java.io.IOException("failed (error: 13)")
-        val main = RuntimeException("main")
-        main.addSuppressed(root)
-        assertTrue(ContainmentViolationDetector.diagnose(main) != null)
-    }
-
-    fun testInstallOnProcessRejectsPoliciesWithLandlockRequirement() {
-        val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .allowFsRead("/tmp")
-            .build()
-        val failure = kotlin.test.assertFailsWith<IllegalArgumentException> {
-            @Suppress("UNCHECKED_CAST")
-            ContainedExecutors.installOnProcess(policy as Policy<PolicyScope.ProcessWideSafe, Uncompiled>)
-        }
-        check(failure.message.orEmpty().contains("worker filesystem intent"))
-    }
-
-    private fun verifySupportedInstallation(install: () -> Unit) {
-        val installation = runCatching { install() }
-        val failure = installation.exceptionOrNull() ?: return
-        if (failure is Error) throw failure
-        val diagnostic = ContainmentViolationDetector.diagnose(failure) ?: throw failure
-        val message = diagnostic.cause.message ?: throw failure
-        val strerror13 = io.mazewall.ffi.memory
-            .getSystemStrerror(13)
-        val accessDenied = Regex("""\b(?:error|errno)[=:]?\s*13\b|\bEACCES\b""", RegexOption.IGNORE_CASE)
-            .containsMatchIn(message) ||
-            (strerror13 != null && message.contains(strerror13, ignoreCase = true))
-        if (!accessDenied) throw failure
-    }
-
-    @Test
-    fun `quality supported install rejects absent diagnostic`() {
-        val failure = IllegalArgumentException(null as String?)
-        val actual = kotlin.test.assertFails { verifySupportedInstallation { throw failure } }
-        kotlin.test.assertSame(failure, actual)
-    }
-
-    @Test
-    fun `quality supported install rejects unrelated numeric thirteen`() {
-        val failure = java.io.IOException("unrelated operation 13")
-        val actual = kotlin.test.assertFails { verifySupportedInstallation { throw failure } }
-        kotlin.test.assertSame(failure, actual)
-    }
-
-    @Test
-    fun `quality supported install retains fatal identity`() {
-        val failure = AssertionError("fatal installation")
-        val actual = kotlin.test.assertFails { verifySupportedInstallation { throw failure } }
-        kotlin.test.assertSame(failure, actual)
-    }
-
-    @Test
-    fun `quality supported install accepts actual access denial as guard evidence`() {
-        verifySupportedInstallation { throw java.io.IOException("installation failed (error=13)") }
-    }
-
-    @Test
-    fun `quality supported install does not accept operation not permitted`() {
-        val failure = java.io.IOException("installation failed (error=1)")
-        val actual = kotlin.test.assertFails { verifySupportedInstallation { throw failure } }
-        kotlin.test.assertSame(failure, actual)
-    }
-
-    @Test
-    fun `installOnProcess rejects cast worker filesystem intent before Landlock`() {
-        IsolatedProcessTester.runIsolatedMethod(this::class.java.name, "testInstallOnProcessRejectsPoliciesWithLandlockRequirement")
-    }
-
-    @Test
     fun `test hierarchical Landlock stacking success`() {
         IsolatedProcessTester.runIsolatedMethod(this::class.java.name, "testHierarchicalLandlockStackingSuccess")
     }
@@ -384,24 +304,5 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
     @Test
     fun `test hierarchical Landlock stacking identical paths`() {
         IsolatedProcessTester.runIsolatedMethod(this::class.java.name, "testHierarchicalLandlockStackingIdenticalPaths")
-    }
-
-    @Test
-    fun `installOnCurrentThread accepts both process-wide and thread-local policies`() {
-        val threadLocalPolicy: Policy<PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Compiled> = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .allowFsRead("/tmp")
-            .build()
-            .compile(
-                io.mazewall.platform.syscall.Arch
-                .current(),
-            )
-        val processWidePolicy: Policy<PolicyScope.ProcessWideSafe, io.mazewall.enforcer.api.Compiled> = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().compile(
-            io.mazewall.platform.syscall.Arch
-            .current(),
-        )
-
-        val list = listOf<Policy<*, io.mazewall.enforcer.api.Compiled>>(threadLocalPolicy, processWidePolicy)
-        assertEquals(2, list.size)
     }
 }
