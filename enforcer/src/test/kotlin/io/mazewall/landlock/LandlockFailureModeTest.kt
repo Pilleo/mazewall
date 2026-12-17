@@ -27,6 +27,10 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.*
 
 @io.mazewall.platform.lifecycle.GuardProcessDescriptors
@@ -444,38 +448,21 @@ class LandlockFailureModeTest {
         assertEquals(1, deletedPathAttempts.get(), "Should only attempt to open the deleted file path once, with no fallback to parent directory")
     }
 
-    @Test
-    fun `test restrictive barrier on unsupported landlock under fallback FAIL`() {
+    @ParameterizedTest(name = "test restrictive barrier on unsupported landlock under fallback {0}")
+    @EnumSource(Platform.FallbackBehavior::class)
+    fun `test restrictive barrier on unsupported landlock across fallback modes`(behavior: Platform.FallbackBehavior) {
         val mockPlatform = MockPlatformProvider()
         mockPlatform.mockLandlockAbiVersion = 0
         Platform.setProvider(mockPlatform)
 
-        System.setProperty("io.mazewall.fallback", "FAIL")
-        assertFailsWith<UnsupportedOperationException> {
+        System.setProperty("io.mazewall.fallback", behavior.name)
+        if (behavior == Platform.FallbackBehavior.FAIL) {
+            assertFailsWith<UnsupportedOperationException> {
+                Landlock.applyRestrictiveBarrier()
+            }
+        } else {
             Landlock.applyRestrictiveBarrier()
         }
-    }
-
-    @Test
-    fun `test restrictive barrier on unsupported landlock under fallback WARN_AND_BYPASS`() {
-        val mockPlatform = MockPlatformProvider()
-        mockPlatform.mockLandlockAbiVersion = 0
-        Platform.setProvider(mockPlatform)
-
-        System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
-        // Should succeed by bypassing
-        Landlock.applyRestrictiveBarrier()
-    }
-
-    @Test
-    fun `test restrictive barrier on unsupported landlock under fallback SILENT_BYPASS`() {
-        val mockPlatform = MockPlatformProvider()
-        mockPlatform.mockLandlockAbiVersion = 0
-        Platform.setProvider(mockPlatform)
-
-        System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
-        // Should succeed silently
-        Landlock.applyRestrictiveBarrier()
     }
 
     @Test
@@ -521,76 +508,27 @@ class LandlockFailureModeTest {
         assertTrue(ex.message!!.contains("Linux kernel 5.13+"))
     }
 
-    @Test
-    fun `test createRuleset throws UnsupportedKernelFeatureException on ENOSYS`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR &&
-                    a1 is io.mazewall.platform.syscall.NativeArg.MemoryArg &&
-                    a1.value != ManagedSegment.NULL
-                ) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.createRuleset(15L, 1)
-                }
-            }
-            assertTrue(ex.message!!.contains("landlock_create_ruleset failed with ENOSYS"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-        }
+    enum class LandlockSyscallOp(
+        val label: String,
+        val syscallNr: Long,
+        val expectedPrefix: String,
+    ) {
+        CREATE_RULESET("createRuleset", io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR, "landlock_create_ruleset"),
+        ADD_RULE("addRuleToRuleset", io.mazewall.ffi.NativeConstants.LANDLOCK_ADD_RULE_NR, "landlock_add_rule"),
+        ENFORCE_RULESET("enforceRuleset", io.mazewall.ffi.NativeConstants.LANDLOCK_RESTRICT_SELF_NR, "landlock_restrict_self"),
     }
 
-    @Test
-    fun `test createRuleset throws UnsupportedKernelFeatureException on EOPNOTSUPP`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR &&
-                    a1 is io.mazewall.platform.syscall.NativeArg.MemoryArg &&
-                    a1.value != ManagedSegment.NULL
-                ) {
-                    return LinuxNative.SyscallResult.Error(95, -1) // EOPNOTSUPP
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.createRuleset(15L, 1)
-                }
-            }
-            assertTrue(ex.message!!.contains("landlock_create_ruleset failed with EOPNOTSUPP"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-        }
+    data class UnsupportedErrnoCase(
+        val op: LandlockSyscallOp,
+        val errno: Int,
+        val errnoName: String,
+    ) {
+        override fun toString(): String = "${op.label} on $errnoName"
     }
 
-    @Test
-    fun `test enforceRuleset throws UnsupportedKernelFeatureException on ENOSYS`() {
+    @ParameterizedTest(name = "test {0} throws UnsupportedKernelFeatureException")
+    @MethodSource("unsupportedErrnoCases")
+    fun `test landlock syscalls throw UnsupportedKernelFeatureException on unsupported errnos`(case: UnsupportedErrnoCase) {
         val mock = object : SupportedLandlockMock() {
             override fun syscall(
                 nr: Long,
@@ -601,226 +539,56 @@ class LandlockFailureModeTest {
                 a5: io.mazewall.platform.syscall.NativeArg,
                 a6: io.mazewall.platform.syscall.NativeArg,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_RESTRICT_SELF_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1)
+                val matchesCreate = case.op == LandlockSyscallOp.CREATE_RULESET &&
+                    nr == case.op.syscallNr &&
+                    a1 is io.mazewall.platform.syscall.NativeArg.MemoryArg &&
+                    a1.value != ManagedSegment.NULL
+                val matchesOther = case.op != LandlockSyscallOp.CREATE_RULESET && nr == case.op.syscallNr
+                if (matchesCreate || matchesOther) {
+                    return LinuxNative.SyscallResult.Error(case.errno, -1)
                 }
                 return super.syscall(nr, a1, a2, a3, a4, a5, a6)
             }
         }
+        if (case.op == LandlockSyscallOp.ADD_RULE) {
+            mock.fileSystem.openResult = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
+        }
         LinuxNative.setEngine(mock)
 
-        val ruleset = LandlockRuleset<RulesetState.Building>(
-            TestFileDescriptors
-            .replace(42),
-        )
         val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-            Landlock.enforceRuleset(ruleset, false)
+            when (case.op) {
+                LandlockSyscallOp.CREATE_RULESET -> NativeArena.ofConfined().use { arena ->
+                    with(arena) {
+                        Landlock.createRuleset(15L, 1)
+                    }
+                }
+                LandlockSyscallOp.ENFORCE_RULESET -> {
+                    val ruleset = LandlockRuleset<RulesetState.Building>(TestFileDescriptors.replace(42))
+                    Landlock.enforceRuleset(ruleset, false)
+                }
+                LandlockSyscallOp.ADD_RULE -> NativeArena.ofConfined().use { arena ->
+                    val ruleset = LandlockRuleset<RulesetState.Building>(TestFileDescriptors.replace(42))
+                    with(arena) {
+                        Landlock.addJvmClasspathRules(ruleset, 0L)
+                    }
+                }
+            }
         }
-        assertTrue(ex.message!!.contains("landlock_restrict_self failed with ENOSYS"))
+        assertTrue(ex.message!!.contains("${case.op.expectedPrefix} failed with ${case.errnoName}"))
         assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
     }
 
-    @Test
-    fun `test addRuleToRuleset throws UnsupportedKernelFeatureException on ENOSYS`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_ADD_RULE_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        mock.fileSystem.openResult = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ruleset = LandlockRuleset<RulesetState.Building>(
-                TestFileDescriptors
-                .replace(42),
+    companion object {
+        @JvmStatic
+        fun unsupportedErrnoCases(): Stream<UnsupportedErrnoCase> {
+            val errnos = listOf(
+                io.mazewall.ffi.NativeConstants.ENOSYS to "ENOSYS",
+                io.mazewall.ffi.NativeConstants.EOPNOTSUPP to "EOPNOTSUPP",
+                io.mazewall.ffi.NativeConstants.ENOPKG to "ENOPKG",
             )
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.addJvmClasspathRules(ruleset, 0L)
-                }
+            return LandlockSyscallOp.entries.stream().flatMap { op ->
+                errnos.stream().map { (errno, name) -> UnsupportedErrnoCase(op, errno, name) }
             }
-            assertTrue(ex.message!!.contains("landlock_add_rule failed with ENOSYS"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-        }
-    }
-
-    @Test
-    fun `test createRuleset throws UnsupportedKernelFeatureException on ENOPKG`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR &&
-                    a1 is io.mazewall.platform.syscall.NativeArg.MemoryArg &&
-                    a1.value != ManagedSegment.NULL
-                ) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOPKG, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.createRuleset(15L, 1)
-                }
-            }
-            assertTrue(ex.message!!.contains("landlock_create_ruleset failed with ENOPKG"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-        }
-    }
-
-    @Test
-    fun `test enforceRuleset throws UnsupportedKernelFeatureException on EOPNOTSUPP`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_RESTRICT_SELF_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EOPNOTSUPP, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        LinuxNative.setEngine(mock)
-
-        val ruleset = LandlockRuleset<RulesetState.Building>(
-            TestFileDescriptors
-            .replace(42),
-        )
-        val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-            Landlock.enforceRuleset(ruleset, false)
-        }
-        assertTrue(ex.message!!.contains("landlock_restrict_self failed with EOPNOTSUPP"))
-        assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-    }
-
-    @Test
-    fun `test enforceRuleset throws UnsupportedKernelFeatureException on ENOPKG`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_RESTRICT_SELF_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOPKG, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        LinuxNative.setEngine(mock)
-
-        val ruleset = LandlockRuleset<RulesetState.Building>(
-            TestFileDescriptors
-            .replace(42),
-        )
-        val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-            Landlock.enforceRuleset(ruleset, false)
-        }
-        assertTrue(ex.message!!.contains("landlock_restrict_self failed with ENOPKG"))
-        assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-    }
-
-    @Test
-    fun `test addRuleToRuleset throws UnsupportedKernelFeatureException on EOPNOTSUPP`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_ADD_RULE_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EOPNOTSUPP, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        mock.fileSystem.openResult = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ruleset = LandlockRuleset<RulesetState.Building>(
-                TestFileDescriptors
-                .replace(42),
-            )
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.addJvmClasspathRules(ruleset, 0L)
-                }
-            }
-            assertTrue(ex.message!!.contains("landlock_add_rule failed with EOPNOTSUPP"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
-        }
-    }
-
-    @Test
-    fun `test addRuleToRuleset throws UnsupportedKernelFeatureException on ENOPKG`() {
-        val mock = object : SupportedLandlockMock() {
-            override fun syscall(
-                nr: Long,
-                a1: io.mazewall.platform.syscall.NativeArg,
-                a2: io.mazewall.platform.syscall.NativeArg,
-                a3: io.mazewall.platform.syscall.NativeArg,
-                a4: io.mazewall.platform.syscall.NativeArg,
-                a5: io.mazewall.platform.syscall.NativeArg,
-                a6: io.mazewall.platform.syscall.NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_ADD_RULE_NR) {
-                    return LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOPKG, -1)
-                }
-                return super.syscall(nr, a1, a2, a3, a4, a5, a6)
-            }
-        }
-        mock.fileSystem.openResult = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
-        LinuxNative.setEngine(mock)
-
-        NativeArena.ofConfined().use { arena ->
-            val ruleset = LandlockRuleset<RulesetState.Building>(
-                TestFileDescriptors
-                .replace(42),
-            )
-            val ex = assertFailsWith<UnsupportedKernelFeatureException> {
-                with(arena) {
-                    Landlock.addJvmClasspathRules(ruleset, 0L)
-                }
-            }
-            assertTrue(ex.message!!.contains("landlock_add_rule failed with ENOPKG"))
-            assertTrue(ex.message!!.contains("requires Linux kernel 5.13+"))
         }
     }
 

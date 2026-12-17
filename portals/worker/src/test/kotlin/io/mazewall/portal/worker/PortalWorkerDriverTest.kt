@@ -28,7 +28,9 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
@@ -136,60 +138,54 @@ class PortalWorkerDriverTest {
         assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
-    @Test
-    fun `fatal reply failure remains primary and suppresses transport cleanup`() {
-        val fatal = AssertionError("fatal reply write")
-        val cleanup = IOException("transport cleanup")
-        val transport = FakeTransport(
-            listOf(PortalWorkerReceive.Frame(request())),
-            sendFailure = fatal,
-            closeFailure = cleanup,
-        )
-        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
+    private data class FatalEscalationCase(
+        val label: String,
+        val sendFailure: Throwable,
+        val closeFailure: Throwable,
+        val expectSendPrimary: Boolean,
+    )
 
-        assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
+    @TestFactory
+    fun `fatal transport errors prioritize first fatal throwable and suppress secondary`(): List<DynamicTest> =
+        listOf(
+            FatalEscalationCase(
+                label = "fatal reply failure remains primary and suppresses transport cleanup",
+                sendFailure = AssertionError("fatal reply write"),
+                closeFailure = IOException("transport cleanup"),
+                expectSendPrimary = true,
+            ),
+            FatalEscalationCase(
+                label = "fatal transport close outranks ordinary reply failure",
+                sendFailure = IOException("partial reply write"),
+                closeFailure = AssertionError("transport close invariant failed"),
+                expectSendPrimary = false,
+            ),
+            FatalEscalationCase(
+                label = "first fatal transport failure outranks a distinct fatal close failure",
+                sendFailure = AssertionError("reply write invariant failed"),
+                closeFailure = AssertionError("transport close invariant failed"),
+                expectSendPrimary = true,
+            ),
+        ).map { case ->
+            DynamicTest.dynamicTest(case.label) {
+                val transport = FakeTransport(
+                    listOf(PortalWorkerReceive.Frame(request())),
+                    sendFailure = case.sendFailure,
+                    closeFailure = case.closeFailure,
+                )
+                val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
 
-        assertEquals(1, transport.sendAttempts)
-        assertEquals(1, transport.closeAttempts)
-        assertEquals(PortalWorkerState.Stopped, driver.state)
-        assertEquals(listOf(cleanup), fatal.suppressed.toList())
-    }
+                val thrown = assertThrows(AssertionError::class.java) { driver.run() }
+                val expectedPrimary = if (case.expectSendPrimary) case.sendFailure else case.closeFailure
+                val expectedSuppressed = if (case.expectSendPrimary) case.closeFailure else case.sendFailure
 
-    @Test
-    fun `fatal transport close outranks ordinary reply failure`() {
-        val writeFailure = IOException("partial reply write")
-        val fatal = AssertionError("transport close invariant failed")
-        val transport = FakeTransport(
-            listOf(PortalWorkerReceive.Frame(request())),
-            sendFailure = writeFailure,
-            closeFailure = fatal,
-        )
-        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
-
-        assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
-        assertEquals(listOf(writeFailure), fatal.suppressed.toList())
-        assertEquals(1, transport.sendAttempts)
-        assertEquals(1, transport.closeAttempts)
-        assertEquals(PortalWorkerState.Stopped, driver.state)
-    }
-
-    @Test
-    fun `first fatal transport failure outranks a distinct fatal close failure`() {
-        val fatal = AssertionError("reply write invariant failed")
-        val cleanup = AssertionError("transport close invariant failed")
-        val transport = FakeTransport(
-            listOf(PortalWorkerReceive.Frame(request())),
-            sendFailure = fatal,
-            closeFailure = cleanup,
-        )
-        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
-
-        assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
-        assertEquals(listOf(cleanup), fatal.suppressed.toList())
-        assertEquals(1, transport.sendAttempts)
-        assertEquals(1, transport.closeAttempts)
-        assertEquals(PortalWorkerState.Stopped, driver.state)
-    }
+                assertSame(expectedPrimary, thrown)
+                assertEquals(listOf(expectedSuppressed), thrown.suppressed.toList())
+                assertEquals(1, transport.sendAttempts)
+                assertEquals(1, transport.closeAttempts)
+                assertEquals(PortalWorkerState.Stopped, driver.state)
+            }
+        }
 
     @Test
     fun `idle timeout continues but partial frame timeout terminates`() {

@@ -22,6 +22,8 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -89,64 +91,57 @@ class PureJavaBpfEngineReproductionTest {
         assertTrue(currentState.error is AssertionError, "Wrapped error must be the AssertionError")
     }
 
-    @Test
-    fun `test seccomp installation retries on EINTR`() {
-        val mockProcess = MockNativeProcess()
-        mockProcess.onPrctl = { command ->
-            if (command is PrctlCommand.GetSeccomp) {
-                LinuxNative.SyscallResult.Success(2L)
-            } else {
-                LinuxNative.SyscallResult.Success(0L)
-            }
-        }
-
-        var syscallCalls = 0
-        val mockEngine = MockNativeEngine(process = mockProcess)
-        mockEngine.onSyscall = { nr, _, _, _, _, _, _ ->
-            syscallCalls++
-            if (syscallCalls == 1) {
-                LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
-            } else {
-                LinuxNative.SyscallResult.Success(0L)
-            }
-        }
-        LinuxNative.setEngine(mockEngine)
-
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-        val compiled = policy.definition.compile(Arch.current())
-
-        PureJavaBpfEngine.install(compiled)
-
-        // If the retry isn't implemented, this test will fail because PureJavaBpfEngine will try to fall back to prctl,
-        // which eventually succeeds but doesn't retry the first syscall, or it throws an exception.
-        // Once the fix is applied, it should retry the first syscall on EINTR.
-        kotlin.test.assertEquals(2, syscallCalls, "Should retry seccomp syscall on EINTR")
+    enum class EintrStage(
+        val description: String,
+    ) {
+        SECCOMP_SYSCALL("seccomp syscall"),
+        FALLBACK_PRCTL("prctl seccomp"),
+        SET_NO_NEW_PRIVS("setNoNewPrivs"),
+        VERIFY_INSTALLATION("GetSeccomp"),
     }
 
-    @Test
-    fun `test fallback prctl retries on EINTR`() {
+    @ParameterizedTest(name = "test {0} retries on EINTR")
+    @EnumSource(EintrStage::class)
+    fun `test install stages retry on EINTR`(stage: EintrStage) {
         val mockProcess = MockNativeProcess()
-
-        var prctlCalls = 0
+        var stageCalls = 0
         mockProcess.onPrctl = { command ->
-            if (command is PrctlCommand.SetSeccomp) {
-                prctlCalls++
-                if (prctlCalls == 1) {
-                    LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
-                } else {
-                    LinuxNative.SyscallResult.Success(0L)
+            val matched = when (stage) {
+                EintrStage.FALLBACK_PRCTL -> command is PrctlCommand.SetSeccomp
+                EintrStage.SET_NO_NEW_PRIVS -> command is PrctlCommand.SetNoNewPrivs
+                EintrStage.VERIFY_INSTALLATION -> command is PrctlCommand.GetSeccomp
+                EintrStage.SECCOMP_SYSCALL -> false
+            }
+            when {
+                matched -> {
+                    stageCalls++
+                    if (stageCalls == 1) {
+                        LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
+                    } else if (command is PrctlCommand.GetSeccomp) {
+                        LinuxNative.SyscallResult.Success(2L)
+                    } else {
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
                 }
-            } else if (command is PrctlCommand.GetSeccomp) {
-                LinuxNative.SyscallResult.Success(2L)
-            } else {
-                LinuxNative.SyscallResult.Success(0L)
+                command is PrctlCommand.GetSeccomp -> LinuxNative.SyscallResult.Success(2L)
+                else -> LinuxNative.SyscallResult.Success(0L)
             }
         }
 
         val mockEngine = MockNativeEngine(process = mockProcess)
-        // Make the main seccomp syscall return ENOSYS so it triggers the prctl fallback
-        mockEngine.onSyscall = { _, _, _, _, _, _, _ ->
-            LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+        if (stage == EintrStage.SECCOMP_SYSCALL || stage == EintrStage.FALLBACK_PRCTL) {
+            mockEngine.onSyscall = { _, _, _, _, _, _, _ ->
+                if (stage == EintrStage.SECCOMP_SYSCALL) {
+                    stageCalls++
+                    if (stageCalls == 1) {
+                        LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
+                    } else {
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                } else {
+                    LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+                }
+            }
         }
         LinuxNative.setEngine(mockEngine)
 
@@ -155,67 +150,7 @@ class PureJavaBpfEngineReproductionTest {
 
         PureJavaBpfEngine.install(compiled)
 
-        kotlin.test.assertEquals(2, prctlCalls, "Should retry prctl seccomp on EINTR")
-    }
-
-    @Test
-    fun `test setNoNewPrivs retries on EINTR`() {
-        val mockProcess = MockNativeProcess()
-
-        var prctlCalls = 0
-        mockProcess.onPrctl = { command ->
-            if (command is PrctlCommand.SetNoNewPrivs) {
-                prctlCalls++
-                if (prctlCalls == 1) {
-                    LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
-                } else {
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-            } else if (command is PrctlCommand.GetSeccomp) {
-                LinuxNative.SyscallResult.Success(2L)
-            } else {
-                LinuxNative.SyscallResult.Success(0L)
-            }
-        }
-
-        val mockEngine = MockNativeEngine(process = mockProcess)
-        LinuxNative.setEngine(mockEngine)
-
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-        val compiled = policy.definition.compile(Arch.current())
-
-        PureJavaBpfEngine.install(compiled)
-
-        kotlin.test.assertEquals(2, prctlCalls, "Should retry setNoNewPrivs on EINTR")
-    }
-
-    @Test
-    fun `test verifyInstallation retries on EINTR`() {
-        val mockProcess = MockNativeProcess()
-
-        var prctlCalls = 0
-        mockProcess.onPrctl = { command ->
-            if (command is PrctlCommand.GetSeccomp) {
-                prctlCalls++
-                if (prctlCalls == 1) {
-                    LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EINTR, -1L)
-                } else {
-                    LinuxNative.SyscallResult.Success(2L)
-                }
-            } else {
-                LinuxNative.SyscallResult.Success(0L)
-            }
-        }
-
-        val mockEngine = MockNativeEngine(process = mockProcess)
-        LinuxNative.setEngine(mockEngine)
-
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-        val compiled = policy.definition.compile(Arch.current())
-
-        PureJavaBpfEngine.install(compiled)
-
-        kotlin.test.assertEquals(2, prctlCalls, "Should retry GetSeccomp on EINTR")
+        kotlin.test.assertEquals(2, stageCalls, "Should retry ${stage.description} on EINTR")
     }
 
     @Test

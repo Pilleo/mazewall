@@ -266,15 +266,6 @@ class HotSpotEvidenceAssemblerTest {
             )
         }
 
-        fun field(
-            acc: Any,
-            name: String,
-        ): Long =
-            acc.javaClass.getDeclaredField(name).let {
-            it.isAccessible = true
-            it.getLong(acc)
-        }
-
         fun checkLedger(
             limits: HotSpotReplayLimits,
             retained: Long,
@@ -284,12 +275,11 @@ class HotSpotEvidenceAssemblerTest {
             val acc = HotSpotEvidenceAssembler(limits).begin()
             rows(*lines, summary(1)).forEach(acc::accept)
             val final = acc.finish()
-            val admitted = field(acc, "admittedPayloadBytes")
-            val dropped = field(acc, "discardedPayloadBytes")
-            assertEquals(lines.sumOf(::size), admitted)
-            assertEquals(discarded, dropped)
+            val receiptCounts = checkNotNull(final.collectionReceipt).counts
+            assertEquals(lines.sumOf(::size), receiptCounts.admittedPayloadBytes)
+            assertEquals(discarded, receiptCounts.discardedPayloadBytes)
             assertEquals(retained, final.retainedBytes.toLong())
-            assertEquals(admitted, final.retainedBytes.toLong() + dropped)
+            assertEquals(receiptCounts.admittedPayloadBytes, final.retainedBytes.toLong() + receiptCounts.discardedPayloadBytes)
         }
         val all = size(ev) + size(tr) + size(recovery) + size(repeated)
         checkLedger(HotSpotReplayLimits(maxRetainedBytes = 0), 0, all, ev, recovery, repeated, tr)
@@ -315,12 +305,18 @@ class HotSpotEvidenceAssemblerTest {
             ByteArrayInputStream((event(1) + "\n").toByteArray(Charsets.UTF_8)),
             row::add,
         )
-        for (name in listOf("admittedPayloadBytes", "discardedPayloadBytes")) {
-            val acc = HotSpotEvidenceAssembler(HotSpotReplayLimits(maxRetainedBytes = 0)).begin()
-            val field = acc.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            field.setLong(acc, Long.MAX_VALUE)
+        for (admittedStart in listOf(true, false)) {
+            val acc =
+                if (admittedStart) {
+                    HotSpotEvidenceAssembler(HotSpotReplayLimits(maxRetainedBytes = 0)).begin(initialAdmittedPayloadBytes = Long.MAX_VALUE)
+                } else {
+                    HotSpotEvidenceAssembler(HotSpotReplayLimits(maxRetainedBytes = 0)).begin(initialDiscardedPayloadBytes = Long.MAX_VALUE)
+                }
             assertFailsWith<HotSpotProtocolException> { acc.accept(row.single()) }
-            assertEquals(Long.MAX_VALUE, field.getLong(acc))
+            assertEquals(
+                Long.MAX_VALUE,
+                if (admittedStart) acc.admittedPayloadBytes else acc.discardedPayloadBytes,
+            )
             assertFalse(acc.hasSession)
             assertFailsWith<HotSpotProtocolException> { acc.accept(row.single()) }
             assertFailsWith<HotSpotProtocolException> { acc.snapshot() }

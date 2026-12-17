@@ -8,7 +8,6 @@ import io.mazewall.platform.fd.recordDescriptorAcquisition
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
-import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,15 +41,21 @@ class NativeBpfTest {
         val result = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(70_638L)
         result.recordDescriptorAcquisition()
         val originalReceipt = result.descriptorReceipts.single()
-        val raw = Proxy.newProxyInstance(
-            javaClass.classLoader,
-            arrayOf(RawSyscallOperations::class.java),
-        ) { _, method, args ->
-            check(method.name == "syscall")
-            observedNr = args[0] as Long
-            observedCmd = (args[1] as NativeArg.LongArg).value
-            result
-        } as RawSyscallOperations
+        val raw = object : MockNativeEngine() {
+            override fun syscall(
+                nr: Long,
+                a1: NativeArg,
+                a2: NativeArg,
+                a3: NativeArg,
+                a4: NativeArg,
+                a5: NativeArg,
+                a6: NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                observedNr = nr
+                observedCmd = (a1 as NativeArg.LongArg).value
+                return result
+            }
+        }
         NativeArena.ofConfined().use { arena ->
             val attr = arena.allocate(8)
             val fd = raw.asBpf().openDescriptor(BpfDescriptorCommand.MAP_CREATE, attr, 8, "bpf(MAP_CREATE)")

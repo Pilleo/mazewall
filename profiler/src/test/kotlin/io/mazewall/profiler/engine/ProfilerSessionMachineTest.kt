@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.util.stream.Stream
-import kotlin.reflect.KClass
 
 internal class ProfilerSessionMachineTest {
     @org.junit.jupiter.api.Test
@@ -44,7 +43,7 @@ internal class ProfilerSessionMachineTest {
             val name: String,
             val initialState: ProfilerState,
             val event: ProfilerSessionEvent,
-            val expectedStateType: KClass<out ProfilerState>,
+            val expectedStateType: Class<out ProfilerState>,
             val expectedTerminate: Boolean = false,
             val expectedPassThrough: Boolean = false,
         ) {
@@ -65,73 +64,73 @@ internal class ProfilerSessionMachineTest {
                 name = "active notification becomes notified",
                 initialState = active,
                 event = ProfilerSessionEvent.NotificationReceived(9L, event),
-                expectedStateType = ProfilerState.Notified::class,
+                expectedStateType = ProfilerState.Notified::class.java,
             ),
             SessionTestCase(
                 name = "active noise notification is explicitly passed through",
                 initialState = active,
                 event = ProfilerSessionEvent.NoisePathBypassed,
-                expectedStateType = ProfilerState.ActiveSession::class,
+                expectedStateType = ProfilerState.ActiveSession::class.java,
                 expectedPassThrough = true,
             ),
             SessionTestCase(
                 name = "notified event delivered becomes waiting for ack",
                 initialState = notified,
                 event = ProfilerSessionEvent.EventDelivered,
-                expectedStateType = ProfilerState.WaitingForAck::class,
+                expectedStateType = ProfilerState.WaitingForAck::class.java,
             ),
             SessionTestCase(
                 name = "ack from waiting returns to active session",
                 initialState = waiting,
                 event = ProfilerSessionEvent.AckSucceeded(),
-                expectedStateType = ProfilerState.ActiveSession::class,
+                expectedStateType = ProfilerState.ActiveSession::class.java,
             ),
             SessionTestCase(
                 name = "handshake failure from waiting terminates session",
                 initialState = waiting,
                 event = ProfilerSessionEvent.HandshakeFailed,
-                expectedStateType = ProfilerState.Terminated::class,
+                expectedStateType = ProfilerState.Terminated::class.java,
                 expectedTerminate = true,
             ),
             SessionTestCase(
                 name = "handshake failure from notified terminates session",
                 initialState = notified,
                 event = ProfilerSessionEvent.HandshakeFailed,
-                expectedStateType = ProfilerState.Terminated::class,
+                expectedStateType = ProfilerState.Terminated::class.java,
                 expectedTerminate = true,
             ),
             SessionTestCase(
                 name = "transport failure terminates an active session",
                 initialState = active,
                 event = ProfilerSessionEvent.TransportFailed,
-                expectedStateType = ProfilerState.Terminated::class,
+                expectedStateType = ProfilerState.Terminated::class.java,
                 expectedTerminate = true,
             ),
             SessionTestCase(
                 name = "pass-through request keeps the notification waiting",
                 initialState = waiting,
                 event = ProfilerSessionEvent.PassThroughRequested,
-                expectedStateType = ProfilerState.WaitingForAck::class,
+                expectedStateType = ProfilerState.WaitingForAck::class.java,
             ),
             SessionTestCase(
                 name = "ACK commits pending pass-through",
                 initialState = waiting.copy(passThroughRequested = true),
                 event = ProfilerSessionEvent.AckSucceeded(),
-                expectedStateType = ProfilerState.PassThrough::class,
+                expectedStateType = ProfilerState.PassThrough::class.java,
                 expectedPassThrough = true,
             ),
             SessionTestCase(
                 name = "handshake failure terminates pending pass-through",
                 initialState = waiting.copy(passThroughRequested = true),
                 event = ProfilerSessionEvent.HandshakeFailed,
-                expectedStateType = ProfilerState.Terminated::class,
+                expectedStateType = ProfilerState.Terminated::class.java,
                 expectedTerminate = true,
             ),
             SessionTestCase(
                 name = "ACK with shutdown takes precedence over pending pass-through",
                 initialState = waiting.copy(passThroughRequested = true),
                 event = ProfilerSessionEvent.AckSucceeded(ProfilerAckOutcome.Action.Shutdown),
-                expectedStateType = ProfilerState.ActiveSession::class,
+                expectedStateType = ProfilerState.ActiveSession::class.java,
             ),
         )
 
@@ -181,7 +180,7 @@ internal class ProfilerSessionMachineTest {
         val transition = ProfilerSessionMachine.evaluate(testCase.initialState, testCase.event)
         assertTrue(
             testCase.expectedStateType.isInstance(transition.state),
-            "Expected ${testCase.expectedStateType.simpleName} but got ${transition.state::class.simpleName}",
+            "Expected ${testCase.expectedStateType.simpleName} but got ${transition.state.javaClass.simpleName}",
         )
         assertEquals(testCase.expectedTerminate, transition.terminate)
         assertEquals(testCase.expectedPassThrough, transition.passThrough)

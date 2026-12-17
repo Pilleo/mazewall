@@ -44,6 +44,11 @@ internal class ProfilerSession(
 
     private val pathCache = ConcurrentHashMap<String, Long>()
     private val listeners = CopyOnWriteArrayList<ProfilerTraceListener>()
+
+    internal fun attachListenerForTest(listener: ProfilerTraceListener) {
+        listeners += listener
+    }
+
     private val appliedThreads = ConcurrentHashMap.newKeySet<Thread>()
     private val lifecycleLock = Any()
     private val cleanupLock = Any()

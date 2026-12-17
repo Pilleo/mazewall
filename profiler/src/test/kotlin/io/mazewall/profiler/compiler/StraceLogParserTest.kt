@@ -11,6 +11,9 @@ import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -140,147 +143,23 @@ class StraceLogParserTest {
         }
     }
 
-    @Test
-    fun `execve only extracts first path`() {
-        val line = "12345 execve(\"/usr/bin/bash\", [\"bash\", \"-c\", \"echo hello\"], 0x7ffd42a3b4d0 /* 84 vars */) = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("EXECVE", syscall.name)
-        assertEquals(listOf("/usr/bin/bash"), syscall.paths)
+    data class PathExtractionCase(
+        val label: String,
+        val line: String,
+        val expectedName: String,
+        val expectedPaths: List<String>,
+    ) {
+        override fun toString(): String = label
     }
 
-    @Test
-    fun `readlink buffer is ignored`() {
-        val line = "12345 readlink(\"/proc/self/exe\", \"buffer\", 1024) = 15"
-        val result = StraceLogParser.parseLine(line)
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pathExtractionCases")
+    fun `extracts expected paths from syscall trace lines`(case: PathExtractionCase) {
+        val result = StraceLogParser.parseLine(case.line)
 
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("READLINK", syscall.name)
-        assertEquals(listOf("/proc/self/exe"), syscall.paths)
-    }
-
-    @Test
-    fun `symlinkat extracts both operands`() {
-        val line = "12345 symlinkat(\"/source\", AT_FDCWD, \"/target\") = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("SYMLINKAT", syscall.name)
-        assertEquals(listOf("/source", "/target"), syscall.paths)
-    }
-
-    @Test
-    fun `linkat extracts both operands`() {
-        val line = "12345 linkat(AT_FDCWD, \"/source\", AT_FDCWD, \"/target\", 0) = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("LINKAT", syscall.name)
-        assertEquals(listOf("/source", "/target"), syscall.paths)
-    }
-
-    @Test
-    fun `renameat extracts both operands`() {
-        val line = "12345 renameat(AT_FDCWD, \"/old\", AT_FDCWD, \"/new\") = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("RENAMEAT", syscall.name)
-        assertEquals(listOf("/old", "/new"), syscall.paths)
-    }
-
-    @Test
-    fun `renameat2 extracts both operands`() {
-        val line = "12345 renameat2(AT_FDCWD, \"/old\", AT_FDCWD, \"/new\", 0) = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("RENAMEAT2", syscall.name)
-        assertEquals(listOf("/old", "/new"), syscall.paths)
-    }
-
-    @Test
-    fun `link extracts both operands`() {
-        val line = "12345 link(\"/source\", \"/target\") = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("LINK", syscall.name)
-        assertEquals(listOf("/source", "/target"), syscall.paths)
-    }
-
-    @Test
-    fun `symlink extracts both operands`() {
-        val line = "12345 symlink(\"/source\", \"/target\") = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("SYMLINK", syscall.name)
-        assertEquals(listOf("/source", "/target"), syscall.paths)
-    }
-
-    @Test
-    fun `rename extracts both operands`() {
-        val line = "12345 rename(\"/old\", \"/new\") = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("RENAME", syscall.name)
-        assertEquals(listOf("/old", "/new"), syscall.paths)
-    }
-
-    @Test
-    fun `open extracts first path`() {
-        val line = "12345 open(\"/etc/passwd\", O_RDONLY) = 3"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("OPEN", syscall.name)
-        assertEquals(listOf("/etc/passwd"), syscall.paths)
-    }
-
-    @Test
-    fun `openat extracts first path`() {
-        val line = "12345 openat(AT_FDCWD, \"/etc/passwd\", O_RDONLY) = 3"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("OPENAT", syscall.name)
-        assertEquals(listOf("/etc/passwd"), syscall.paths)
-    }
-
-    @Test
-    fun `rename with single quoted string extracts first path`() {
-        val line = "12345 rename(\"/old\", 0x7ffd42a3b4d0) = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("RENAME", syscall.name)
-        assertEquals(listOf("/old"), syscall.paths)
-    }
-
-    @Test
-    fun `linkat with single quoted string extracts first path`() {
-        val line = "12345 linkat(AT_FDCWD, \"/source\", AT_FDCWD, 0x7ffd42a3b4d0) = 0"
-        val result = StraceLogParser.parseLine(line)
-
-        assert(result is ProfileObservation.Syscall)
-        val syscall = result as ProfileObservation.Syscall
-        assertEquals("LINKAT", syscall.name)
-        assertEquals(listOf("/source"), syscall.paths)
+        val syscall = assertIs<ProfileObservation.Syscall>(result)
+        assertEquals(case.expectedName, syscall.name)
+        assertEquals(case.expectedPaths, syscall.paths)
     }
 
     @Test
@@ -298,5 +177,90 @@ class StraceLogParserTest {
         assertEquals(1, result.observations.size)
         assertEquals(listOf("/tmp/a"), result.observations[0].paths)
         assertEquals(2, result.droppedRecords)
+    }
+
+    companion object {
+        @JvmStatic
+        fun pathExtractionCases(): Stream<PathExtractionCase> =
+            Stream.of(
+            PathExtractionCase(
+                label = "execve only extracts first path",
+                line = "12345 execve(\"/usr/bin/bash\", [\"bash\", \"-c\", \"echo hello\"], 0x7ffd42a3b4d0 /* 84 vars */) = 0",
+                expectedName = "EXECVE",
+                expectedPaths = listOf("/usr/bin/bash"),
+            ),
+            PathExtractionCase(
+                label = "readlink buffer is ignored",
+                line = "12345 readlink(\"/proc/self/exe\", \"buffer\", 1024) = 15",
+                expectedName = "READLINK",
+                expectedPaths = listOf("/proc/self/exe"),
+            ),
+            PathExtractionCase(
+                label = "symlinkat extracts both operands",
+                line = "12345 symlinkat(\"/source\", AT_FDCWD, \"/target\") = 0",
+                expectedName = "SYMLINKAT",
+                expectedPaths = listOf("/source", "/target"),
+            ),
+            PathExtractionCase(
+                label = "linkat extracts both operands",
+                line = "12345 linkat(AT_FDCWD, \"/source\", AT_FDCWD, \"/target\", 0) = 0",
+                expectedName = "LINKAT",
+                expectedPaths = listOf("/source", "/target"),
+            ),
+            PathExtractionCase(
+                label = "renameat extracts both operands",
+                line = "12345 renameat(AT_FDCWD, \"/old\", AT_FDCWD, \"/new\") = 0",
+                expectedName = "RENAMEAT",
+                expectedPaths = listOf("/old", "/new"),
+            ),
+            PathExtractionCase(
+                label = "renameat2 extracts both operands",
+                line = "12345 renameat2(AT_FDCWD, \"/old\", AT_FDCWD, \"/new\", 0) = 0",
+                expectedName = "RENAMEAT2",
+                expectedPaths = listOf("/old", "/new"),
+            ),
+            PathExtractionCase(
+                label = "link extracts both operands",
+                line = "12345 link(\"/source\", \"/target\") = 0",
+                expectedName = "LINK",
+                expectedPaths = listOf("/source", "/target"),
+            ),
+            PathExtractionCase(
+                label = "symlink extracts both operands",
+                line = "12345 symlink(\"/source\", \"/target\") = 0",
+                expectedName = "SYMLINK",
+                expectedPaths = listOf("/source", "/target"),
+            ),
+            PathExtractionCase(
+                label = "rename extracts both operands",
+                line = "12345 rename(\"/old\", \"/new\") = 0",
+                expectedName = "RENAME",
+                expectedPaths = listOf("/old", "/new"),
+            ),
+            PathExtractionCase(
+                label = "open extracts first path",
+                line = "12345 open(\"/etc/passwd\", O_RDONLY) = 3",
+                expectedName = "OPEN",
+                expectedPaths = listOf("/etc/passwd"),
+            ),
+            PathExtractionCase(
+                label = "openat extracts first path",
+                line = "12345 openat(AT_FDCWD, \"/etc/passwd\", O_RDONLY) = 3",
+                expectedName = "OPENAT",
+                expectedPaths = listOf("/etc/passwd"),
+            ),
+            PathExtractionCase(
+                label = "rename with single quoted string extracts first path",
+                line = "12345 rename(\"/old\", 0x7ffd42a3b4d0) = 0",
+                expectedName = "RENAME",
+                expectedPaths = listOf("/old"),
+            ),
+            PathExtractionCase(
+                label = "linkat with single quoted string extracts first path",
+                line = "12345 linkat(AT_FDCWD, \"/source\", AT_FDCWD, 0x7ffd42a3b4d0) = 0",
+                expectedName = "LINKAT",
+                expectedPaths = listOf("/source"),
+            ),
+        )
     }
 }

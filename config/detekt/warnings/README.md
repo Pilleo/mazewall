@@ -61,3 +61,7 @@ During Phase 4B test-suite lint expansion:
   monitored inventories by adding root `tests-root`, `detektIntegrationTest` across all 5 modules,
   `detektFreshJvmTest` (`:enforcer`, `:profiler`), and `:enforcer:detektConfinedIntegrationTest`,
   bringing the total tracked warning floor to `295` normalized warnings across all 24 suites.
+
+During Phase 4C test clarity, parameterization, and split hardening:
+- Burned down `config/detekt/test-reflection-allowlist.txt` from `64` to `47` allowlisted files via typed test helpers and non-exported `internal` seams, with zero public `api/*.api` changes.
+- Split top oversized test files (`ArchitectureTest.kt`, `ConfinedHelperRelayTest.kt`, `HotSpotStreamingEvidenceTest.kt`), parameterized duplicated test clusters, and added combinatorial state-matrix coverage, eliminating 10 more tracked warnings (`profiler` -1 -> `32`, `tests-enforcer` -5 -> `52`, `tests-platform` -2 -> `4`, `tests-profiler` -2 -> `2`), bringing the total tracked warning floor from `295` to `285` across all 24 monitored inventories.

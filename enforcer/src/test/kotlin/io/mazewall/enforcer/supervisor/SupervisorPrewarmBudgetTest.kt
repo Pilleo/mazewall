@@ -176,16 +176,7 @@ class SupervisorPrewarmBudgetTest {
             try {
                 worker.start()
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
-                val gateField = SocketHelperPool::class.java.getDeclaredField("gate")
-                val sessionsField = SocketHelperPool::class.java.getDeclaredField("sessions")
-                check(gateField.trySetAccessible() && sessionsField.trySetAccessible())
-                val result = synchronized(gateField.get(pool)) {
-                    val session = (sessionsField.get(pool) as Set<*>).single()
-                    val jobsField = requireNotNull(session).javaClass.getDeclaredField("jobs")
-                    check(jobsField.trySetAccessible())
-                    val job = (jobsField.get(session) as Set<*>).single() as SocketHelperPool.Job
-                    job.result
-                }
+                val result = pool.activePrewarmFutures().single()
                 val completed = CountDownLatch(1)
                 result.whenComplete { _, _ -> completed.countDown() }
                 assertTrue(completed.await(3, TimeUnit.SECONDS), "explicit budget should cancel the blocked job")

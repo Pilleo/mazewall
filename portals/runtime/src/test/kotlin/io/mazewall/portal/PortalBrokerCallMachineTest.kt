@@ -10,8 +10,11 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 
-class PortalBrokerCallMachineTest {
+internal class PortalBrokerCallMachineTest {
     @Test
     fun `accepts a response for the active request and releases only after reply validation`() {
         val request = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(1), 0)
@@ -158,5 +161,152 @@ class PortalBrokerCallMachineTest {
             PortalBrokerCallEffect.PostTerminalObservation(PortalBrokerCallState.Completed, PortalBrokerCallEvent.TransportFailed),
             observed.effect,
         )
+    }
+
+    data class MatrixCell(
+        val label: String,
+        val state: PortalBrokerCallState,
+        val event: PortalBrokerCallEvent,
+        val expectedState: PortalBrokerCallState,
+        val expectedEffect: PortalBrokerCallEffect,
+    ) {
+        override fun toString(): String = label
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fullStateEventMatrix")
+    fun `full 5x9 cartesian matrix verifies every state and event pair`(cell: MatrixCell) {
+        val transition = PortalBrokerCallMachine.evaluate(cell.state, cell.event)
+        assertEquals(cell.expectedState, transition.state)
+        assertEquals(cell.expectedEffect, transition.effect)
+    }
+
+    companion object {
+        @JvmStatic
+        fun fullStateEventMatrix(): Stream<MatrixCell> {
+            val request = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(1), 0)
+            val responseFrame = PortalFrame(PortalKind.Response, 7, PortalMethod.Echo, byteArrayOf(2), 0)
+            val errorFrame = PortalFrame(PortalKind.Error, 7, PortalMethod.Echo, byteArrayOf(3), 0)
+            val requestReplyFrame = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(4), 0)
+            val wrongIdFrame = PortalFrame(PortalKind.Response, 8, PortalMethod.Echo, byteArrayOf(5), 0)
+            val wrongMethodFrame = PortalFrame(PortalKind.Response, 7, PortalMethod.Checksum, byteArrayOf(6), 0)
+
+            val states =
+                listOf(
+                    "Idle" to PortalBrokerCallState.Idle,
+                    "AwaitingReply" to PortalBrokerCallState.AwaitingReply(request),
+                    "ValidatingReply" to PortalBrokerCallState.ValidatingReply(request),
+                    "Completed" to PortalBrokerCallState.Completed,
+                    "Failed" to PortalBrokerCallState.Failed,
+                )
+            val events =
+                listOf(
+                    "RequestSent" to PortalBrokerCallEvent.RequestSent(request),
+                    "ReplyReceived(Response)" to PortalBrokerCallEvent.ReplyReceived(responseFrame),
+                    "ReplyReceived(Error)" to PortalBrokerCallEvent.ReplyReceived(errorFrame),
+                    "ReplyReceived(Request)" to PortalBrokerCallEvent.ReplyReceived(requestReplyFrame),
+                    "ReplyReceived(WrongId)" to PortalBrokerCallEvent.ReplyReceived(wrongIdFrame),
+                    "ReplyReceived(WrongMethod)" to PortalBrokerCallEvent.ReplyReceived(wrongMethodFrame),
+                    "ReplyValidated" to PortalBrokerCallEvent.ReplyValidated,
+                    "ReplyValidationFailed" to PortalBrokerCallEvent.ReplyValidationFailed("bad payload"),
+                    "TransportFailed" to PortalBrokerCallEvent.TransportFailed,
+                )
+
+            return states.stream().flatMap { (stateLabel, state) ->
+                events.stream().map { (eventLabel, event) ->
+                    val (expectedState, expectedEffect) =
+                        expectedOutcome(
+                            state = state,
+                            event = event,
+                            request = request,
+                            responsePayload = responseFrame.payload,
+                            errorPayload = errorFrame.payload,
+                        )
+                    MatrixCell("$stateLabel x $eventLabel", state, event, expectedState, expectedEffect)
+                }
+            }
+        }
+
+        private fun expectedOutcome(
+            state: PortalBrokerCallState,
+            event: PortalBrokerCallEvent,
+            request: PortalFrame,
+            responsePayload: PortalPayload,
+            errorPayload: PortalPayload,
+        ): Pair<PortalBrokerCallState, PortalBrokerCallEffect> =
+            when (state) {
+                PortalBrokerCallState.Completed,
+                PortalBrokerCallState.Failed,
+                -> state to PortalBrokerCallEffect.PostTerminalObservation(state, event)
+                PortalBrokerCallState.Idle -> expectedIdleOutcome(event)
+                is PortalBrokerCallState.AwaitingReply -> expectedAwaitingOutcome(event, request, responsePayload, errorPayload)
+                is PortalBrokerCallState.ValidatingReply -> expectedValidatingOutcome(event)
+            }
+
+        private fun expectedIdleOutcome(event: PortalBrokerCallEvent): Pair<PortalBrokerCallState, PortalBrokerCallEffect> =
+            when (event) {
+                is PortalBrokerCallEvent.RequestSent ->
+                    PortalBrokerCallState.AwaitingReply(event.request) to PortalBrokerCallEffect.AwaitReply
+                is PortalBrokerCallEvent.ReplyReceived ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("reply received before request")
+                PortalBrokerCallEvent.ReplyValidated ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("reply validated before request")
+                is PortalBrokerCallEvent.ReplyValidationFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation(event.reason)
+                PortalBrokerCallEvent.TransportFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.RecycleWorker("portal RPC failed")
+            }
+
+        private fun expectedAwaitingOutcome(
+            event: PortalBrokerCallEvent,
+            request: PortalFrame,
+            responsePayload: PortalPayload,
+            errorPayload: PortalPayload,
+        ): Pair<PortalBrokerCallState, PortalBrokerCallEffect> =
+            when (event) {
+                is PortalBrokerCallEvent.RequestSent ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("request sent while awaiting reply")
+                PortalBrokerCallEvent.ReplyValidated ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("reply validated before reply received")
+                is PortalBrokerCallEvent.ReplyValidationFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation(event.reason)
+                PortalBrokerCallEvent.TransportFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.RecycleWorker("portal RPC failed")
+                is PortalBrokerCallEvent.ReplyReceived ->
+                    expectedReplyOutcome(request, event.reply, responsePayload, errorPayload)
+            }
+
+        private fun expectedValidatingOutcome(event: PortalBrokerCallEvent): Pair<PortalBrokerCallState, PortalBrokerCallEffect> =
+            when (event) {
+                PortalBrokerCallEvent.ReplyValidated ->
+                    PortalBrokerCallState.Completed to PortalBrokerCallEffect.ReleaseWorker
+                is PortalBrokerCallEvent.ReplyValidationFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation(event.reason)
+                PortalBrokerCallEvent.TransportFailed ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.RecycleWorker("portal RPC failed")
+                is PortalBrokerCallEvent.RequestSent ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("request sent while validating reply")
+                is PortalBrokerCallEvent.ReplyReceived ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("duplicate reply while validating reply")
+            }
+
+        private fun expectedReplyOutcome(
+            request: PortalFrame,
+            reply: PortalFrame,
+            responsePayload: PortalPayload,
+            errorPayload: PortalPayload,
+        ): Pair<PortalBrokerCallState, PortalBrokerCallEffect> =
+            when {
+                reply.requestId != request.requestId ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("request id mismatch")
+                reply.method != request.method ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("method mismatch")
+                reply.kind == PortalKind.Response ->
+                    PortalBrokerCallState.ValidatingReply(request) to PortalBrokerCallEffect.ValidatePayload(responsePayload)
+                reply.kind == PortalKind.Error ->
+                    PortalBrokerCallState.Completed to PortalBrokerCallEffect.RemoteError(errorPayload)
+                else ->
+                    PortalBrokerCallState.Failed to PortalBrokerCallEffect.ProtocolViolation("unexpected request frame")
+            }
     }
 }

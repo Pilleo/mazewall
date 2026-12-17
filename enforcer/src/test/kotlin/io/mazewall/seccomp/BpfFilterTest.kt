@@ -18,6 +18,9 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -848,92 +851,93 @@ class BpfFilterTest {
         }
     }
 
-    @Test
-    fun `ThreadCloneInspector skips dead clone inspection on default-ALLOW when clone is allowed`() {
-        for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-            val filter = BpfFilter.build(targetArch, policy.definition).instructions
-            val cloneNr = targetArch.clone
-            assertFalse(
-                filter.any { it.code == 0x15.toShort() && it.k == cloneNr },
-                "Default-ALLOW policy with unblocked CLONE must not emit dead JEQ clone on ${targetArch.name}",
-            )
-            assertEquals(
-                NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
-            )
-            assertEquals(
-                NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-            )
-        }
+    @ParameterizedTest(name = "ThreadCloneInspector skips dead clone inspection on default-ALLOW when clone is allowed ({0})")
+    @MethodSource("targetArchitectures")
+    fun `ThreadCloneInspector skips dead clone inspection on default-ALLOW when clone is allowed`(targetArch: Arch) {
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val filter = BpfFilter.build(targetArch, policy.definition).instructions
+        val cloneNr = targetArch.clone
+        assertFalse(
+            filter.any { it.code == 0x15.toShort() && it.k == cloneNr },
+            "Default-ALLOW policy with unblocked CLONE must not emit dead JEQ clone on ${targetArch.name}",
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
+        )
     }
 
-    @Test
-    fun `ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked`() {
+    @ParameterizedTest(name = "ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked ({0})")
+    @MethodSource("targetArchitectures")
+    fun `ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked`(targetArch: Arch) {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
-        for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
-            val filter = BpfFilter.build(targetArch, policy.definition).instructions
-            val cloneNr = targetArch.clone
-            assertEquals(
-                NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
-            )
-            assertEquals(
-                eperm,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-            )
-        }
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
+        val filter = BpfFilter.build(targetArch, policy.definition).instructions
+        val cloneNr = targetArch.clone
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        )
+        assertEquals(
+            eperm,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
+        )
     }
 
-    @Test
-    fun `ThreadCloneInspector preserves CLONE_THREAD allow on default-DENY even when allowNonThreadClone is true`() {
+    @ParameterizedTest(name = "ThreadCloneInspector preserves CLONE_THREAD allow on default-DENY even when allowNonThreadClone is true ({0})")
+    @MethodSource("targetArchitectures")
+    fun `ThreadCloneInspector preserves CLONE_THREAD allow on default-DENY even when allowNonThreadClone is true`(targetArch: Arch) {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val pipeline = BpfFilter.getSyscallInspectionPipeline()
-        for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
-            val compiled =
-                BpfFilter.buildFromActions(
-                    arch = targetArch,
-                    syscallActions = emptyMap(),
-                    defaultAction = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
-                    pipeline = pipeline,
-                    allowNonThreadClone = true,
-                )
-            val filter = compiled.instructions
-            val cloneNr = targetArch.clone
-            assertEquals(
-                NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        val compiled =
+            BpfFilter.buildFromActions(
+                arch = targetArch,
+                syscallActions = emptyMap(),
+                defaultAction = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                pipeline = pipeline,
+                allowNonThreadClone = true,
             )
-            assertEquals(
-                eperm,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-            )
-        }
+        val filter = compiled.instructions
+        val cloneNr = targetArch.clone
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        )
+        assertEquals(
+            eperm,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
+        )
     }
 
-    @Test
-    fun `ThreadCloneInspector preserves CLONE_THREAD bypass when EXECVE is supervised`() {
+    @ParameterizedTest(name = "ThreadCloneInspector preserves CLONE_THREAD bypass when EXECVE is supervised ({0})")
+    @MethodSource("targetArchitectures")
+    fun `ThreadCloneInspector preserves CLONE_THREAD bypass when EXECVE is supervised`(targetArch: Arch) {
         val pipeline = BpfFilter.getSyscallInspectionPipeline()
-        for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
-            val compiled =
-                BpfFilter.buildFromActions(
-                    arch = targetArch,
-                    syscallActions = mapOf(targetArch.execve to SeccompAction.ACT_NOTIFY),
-                    defaultAction = SeccompAction.ACT_ALLOW,
-                    pipeline = pipeline,
-                )
-            val filter = compiled.instructions
-            val cloneNr = targetArch.clone
-            assertEquals(
-                NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        val compiled =
+            BpfFilter.buildFromActions(
+                arch = targetArch,
+                syscallActions = mapOf(targetArch.execve to SeccompAction.ACT_NOTIFY),
+                defaultAction = SeccompAction.ACT_ALLOW,
+                pipeline = pipeline,
             )
-            assertEquals(
-                NativeConstants.SECCOMP_RET_USER_NOTIF,
-                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-            )
-        }
+        val filter = compiled.instructions
+        val cloneNr = targetArch.clone
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_USER_NOTIF,
+            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
+        )
+    }
+
+    companion object {
+        @JvmStatic
+        fun targetArchitectures(): Stream<Arch> = Stream.of(Arch.AMD64, Arch.AARCH64)
     }
 }

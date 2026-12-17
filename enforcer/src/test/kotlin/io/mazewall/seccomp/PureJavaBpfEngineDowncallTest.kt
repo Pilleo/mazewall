@@ -1,100 +1,150 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.MockNativeMemory
 import io.mazewall.enforcer.api.MockNativeProcess
-import io.mazewall.platform.engine.*
+import io.mazewall.enforcer.api.PolicyCompilationCache
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.compile
+import io.mazewall.enforcer.state.ContainerState
+import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.process.*
-import io.mazewall.platform.socket.*
-import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
-import org.junit.jupiter.api.parallel.Isolated
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.params.ParameterizedClass
+import org.junit.jupiter.params.provider.EnumSource
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * E2E Test: Support X86 and ARM64 BPF Downcall Compilation
- */
-@Isolated
-class PureJavaBpfEngineDowncallTest {
+@ParameterizedClass(name = "{0}")
+@EnumSource(PureJavaBpfEngineDowncallTest.TargetArch::class)
+class PureJavaBpfEngineDowncallTest(
+    private val target: TargetArch,
+) {
+    enum class TargetArch(
+        val arch: Arch,
+        val expectedSeccompNr: Int,
+        val expectedPrctlNr: Int,
+        val expectedAudit: Int,
+    ) {
+        AMD64(Arch.AMD64, 317, 157, Arch.AUDIT_ARCH_X86_64),
+        AARCH64(Arch.AARCH64, 277, 167, Arch.AUDIT_ARCH_AARCH64),
+    }
+
+    private lateinit var savedThreadState: ContainerState
+
+    @BeforeEach
+    fun captureThreadState() {
+        savedThreadState = ContainmentStateRegistry.threadState
+    }
+
     @AfterEach
-    fun tearDown() {
-        LinuxNative.resetToDefault()
+    fun restoreThreadState() {
+        ContainmentStateRegistry.threadState = savedThreadState
+        PolicyCompilationCache.clear()
     }
 
     @Test
-    @EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
-    fun setNoNewPrivsDowncallCompilesOnX86_64() {
-        val savedOsArch = System.getProperty("os.arch")
-        try {
-            System.setProperty("os.arch", "x86_64")
-            val currentArch = Arch.current()
-            assertEquals(Arch.AUDIT_ARCH_X86_64, currentArch.audit)
+    fun `architecture constants match expected UAPI numbers`() {
+        assertEquals(target.expectedSeccompNr, target.arch.seccompSyscallNumber)
+        assertEquals(target.expectedPrctlNr, target.arch.prctl)
+        assertEquals(target.expectedAudit, target.arch.audit)
+        assertTrue(target.arch.prctl > 0)
+    }
 
-            val mockProcess = MockNativeProcess()
-            var prctlCalled = false
-            var prctlCommand: PrctlCommand? = null
-
-            mockProcess.onPrctl = { command ->
-                prctlCalled = true
-                prctlCommand = command
+    @Test
+    fun `BPF downcall compilation invokes architecture seccomp syscall`() {
+        var seccompCalled = false
+        val mockProcess = MockNativeProcess().apply {
+            onPrctl = { cmd ->
+                if (cmd is PrctlCommand.GetSeccomp) LinuxNative.SyscallResult.Success(2L) else LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val mockEngine = MockNativeEngine(process = mockProcess, memory = MockNativeMemory()).apply {
+            onSyscall = { nr, _, _, _, _, _, _ ->
+                seccompCalled = true
+                assertEquals(target.expectedSeccompNr.toLong(), nr)
                 LinuxNative.SyscallResult.Success(0L)
             }
+        }
 
-            val mockEngine = MockNativeEngine(process = mockProcess)
-            LinuxNative.setEngine(mockEngine)
+        val compiled = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .build()
+            .definition
+            .compile(target.arch)
+        PureJavaBpfEngine.installWithPublication(
+            policy = compiled,
+            processWide = false,
+            native = mockEngine,
+            isLinux = true,
+            arch = target.arch,
+        ) {}
 
-            PureJavaBpfEngine.lockNoNewPrivileges()
+        assertTrue(seccompCalled, "Expected seccomp syscall ${target.expectedSeccompNr} for ${target.arch.name}")
+    }
 
-            assertTrue(prctlCalled)
-            assertTrue(prctlCommand is PrctlCommand.SetNoNewPrivs)
-            val setNoNewPrivsCmd = prctlCommand as PrctlCommand.SetNoNewPrivs
-            assertTrue(setNoNewPrivsCmd.enabled)
-        } finally {
-            if (savedOsArch != null) {
-                System.setProperty("os.arch", savedOsArch)
-            } else {
-                System.clearProperty("os.arch")
+    @Test
+    fun `BPF downcall falls back to prctl when seccomp returns ENOSYS`() {
+        var prctlSetSeccompCalled = false
+        val mockProcess = MockNativeProcess().apply {
+            onPrctl = { cmd ->
+                when (cmd) {
+                    is PrctlCommand.SetSeccomp -> {
+                        prctlSetSeccompCalled = true
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    PrctlCommand.GetSeccomp -> LinuxNative.SyscallResult.Success(2L)
+                    else -> LinuxNative.SyscallResult.Success(0L)
+                }
             }
         }
+        val mockEngine = MockNativeEngine(process = mockProcess, memory = MockNativeMemory()).apply {
+            onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L) }
+        }
+
+        val compiled = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .build()
+            .definition
+            .compile(target.arch)
+        PureJavaBpfEngine.installWithPublication(
+            policy = compiled,
+            processWide = false,
+            native = mockEngine,
+            isLinux = true,
+            arch = target.arch,
+        ) {}
+
+        assertTrue(prctlSetSeccompCalled, "prctl SetSeccomp should be called as fallback on ${target.arch.name}")
     }
 
     @Test
-    fun prctlDowncallDescriptorConfiguredForX86_64() {
-        val savedOsArch = System.getProperty("os.arch")
-        try {
-            System.setProperty("os.arch", "x86_64")
-            val currentArch = Arch.current()
-            assertTrue(currentArch.prctl > 0)
-        } finally {
-            if (savedOsArch != null) {
-                System.setProperty("os.arch", savedOsArch)
-            } else {
-                System.clearProperty("os.arch")
+    @EnabledOnOs(OS.LINUX)
+    fun `lockNoNewPrivileges invokes SetNoNewPrivs prctl`() {
+        var prctlCommand: PrctlCommand? = null
+        val mockProcess = MockNativeProcess().apply {
+            onPrctl = { cmd ->
+                prctlCommand = cmd
+                LinuxNative.SyscallResult.Success(0L)
             }
         }
+
+        PureJavaBpfEngine.lockNoNewPrivileges(MockNativeEngine(process = mockProcess))
+
+        val setNoNewPrivs = assertTrueAndReturnSetNoNewPrivs(prctlCommand)
+        assertTrue(setNoNewPrivs.enabled)
     }
 
-    @Test
-    fun seccompDowncallDescriptorConfiguredForARM64() {
-        val aarch64Arch = Arch.AARCH64
-        assertEquals(277, aarch64Arch.seccompSyscallNumber)
-        assertEquals(167, aarch64Arch.prctl)
-        assertEquals(Arch.AUDIT_ARCH_AARCH64, aarch64Arch.audit)
-    }
-
-    @Test
-    fun aarch64DowncallCompilationVerified() {
-        val aarch64 = Arch.AARCH64
-        assertEquals(Arch.AUDIT_ARCH_AARCH64, aarch64.audit)
-        assertEquals(277, aarch64.seccompSyscallNumber)
-        assertEquals(167, aarch64.prctl)
+    private fun assertTrueAndReturnSetNoNewPrivs(cmd: PrctlCommand?): PrctlCommand.SetNoNewPrivs {
+        assertTrue(cmd is PrctlCommand.SetNoNewPrivs, "Expected SetNoNewPrivs command, got $cmd")
+        return cmd
     }
 }

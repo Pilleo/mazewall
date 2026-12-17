@@ -4,6 +4,9 @@ import io.mazewall.profiler.internal.engine.SessionEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import java.util.stream.Stream
 import kotlin.test.assertIs
 
 class TraceEventAndSessionEventTest {
@@ -23,157 +26,100 @@ class TraceEventAndSessionEventTest {
         assertEquals(104, errorReplied.errno)
     }
 
-    @Test
-    fun `test trace event open instantiation`() {
+    data class TraceEventCase(
+        val syscallName: String,
+        val args: LongArray,
+        val paths: List<String>,
+        val verify: (TraceEvent) -> Unit,
+    ) {
+        override fun toString(): String = syscallName
+    }
+
+    @ParameterizedTest(name = "TraceEvent instantiation for {0}")
+    @MethodSource("traceEventCases")
+    fun `trace event factory instantiates expected subtype with equal invoke copy`(case: TraceEventCase) {
         val event = TraceEvent(
             tidValue = 1234,
-            syscallName = "OPENAT",
-            args = longArrayOf(1, 2, 3),
-            paths = listOf("/tmp/test"),
+            syscallName = case.syscallName,
+            args = case.args,
+            paths = case.paths,
             stackTrace = null,
         )
-        assertTrue(event is TraceEvent.Open)
-        val openEvent = event as TraceEvent.Open
-        assertEquals(1234, openEvent.tid.value)
-        assertEquals("OPENAT", openEvent.syscallName)
-        assertEquals("/tmp/test", openEvent.path)
-        assertTrue(openEvent.paths.contains("/tmp/test"))
+        case.verify(event)
 
         val event2 = TraceEvent.invoke(
             tidValue = 1234,
-            syscallName = "OPENAT",
-            args = longArrayOf(1, 2, 3),
-            paths = listOf("/tmp/test"),
+            syscallName = case.syscallName,
+            args = case.args,
+            paths = case.paths,
             stackTrace = null,
         )
         assertEquals(event, event2)
         assertEquals(event.hashCode(), event2.hashCode())
     }
 
-    @Test
-    fun `test trace event exec instantiation`() {
-        val event = TraceEvent(
-            tidValue = 1234,
-            syscallName = "EXECVE",
-            args = longArrayOf(1, 2, 3),
-            paths = listOf("/bin/sh"),
-            stackTrace = null,
+    companion object {
+        @JvmStatic
+        fun traceEventCases(): Stream<TraceEventCase> =
+            Stream.of(
+            TraceEventCase(
+                syscallName = "OPENAT",
+                args = longArrayOf(1, 2, 3),
+                paths = listOf("/tmp/test"),
+            ) { event ->
+                val openEvent = assertIs<TraceEvent.Open>(event)
+                assertEquals(1234, openEvent.tid.value)
+                assertEquals("OPENAT", openEvent.syscallName)
+                assertEquals("/tmp/test", openEvent.path)
+                assertTrue(openEvent.paths.contains("/tmp/test"))
+            },
+            TraceEventCase(
+                syscallName = "EXECVE",
+                args = longArrayOf(1, 2, 3),
+                paths = listOf("/bin/sh"),
+            ) { event ->
+                val execEvent = assertIs<TraceEvent.Exec>(event)
+                assertEquals("EXECVE", execEvent.syscallName)
+                assertEquals("/bin/sh", execEvent.path)
+            },
+            TraceEventCase(
+                syscallName = "MMAP",
+                args = longArrayOf(0, 4096, 7, 34, -1, 0),
+                paths = emptyList(),
+            ) { event ->
+                val mmapEvent = assertIs<TraceEvent.Mmap>(event)
+                assertTrue(mmapEvent.isExecutable)
+                assertEquals(4096L, mmapEvent.len)
+                assertEquals(MmapProtection(7), mmapEvent.protection)
+                assertEquals(MmapFlags(34), mmapEvent.mappingFlags)
+                assertEquals(MmapFileDescriptor(-1), mmapEvent.fileDescriptor)
+            },
+            TraceEventCase(
+                syscallName = "SOCKET",
+                args = longArrayOf(2, 1, 0),
+                paths = emptyList(),
+            ) { event ->
+                val socketEvent = assertIs<TraceEvent.Socket>(event)
+                assertTrue(socketEvent.isIpSocket)
+                assertEquals(2, socketEvent.domain)
+            },
+            TraceEventCase(
+                syscallName = "MKDIR",
+                args = longArrayOf(),
+                paths = listOf("/tmp/newdir"),
+            ) { event ->
+                val fsEvent = assertIs<TraceEvent.FsMutation>(event)
+                assertEquals("MKDIR", fsEvent.syscallName)
+                assertTrue(fsEvent.paths.contains("/tmp/newdir"))
+            },
+            TraceEventCase(
+                syscallName = "UNKNOWN",
+                args = longArrayOf(),
+                paths = emptyList(),
+            ) { event ->
+                val genericEvent = assertIs<TraceEvent.Generic>(event)
+                assertEquals("UNKNOWN", genericEvent.syscallName)
+            },
         )
-        assertTrue(event is TraceEvent.Exec)
-        val execEvent = event as TraceEvent.Exec
-        assertEquals("EXECVE", execEvent.syscallName)
-        assertEquals("/bin/sh", execEvent.path)
-
-        val event2 = TraceEvent.invoke(
-            tidValue = 1234,
-            syscallName = "EXECVE",
-            args = longArrayOf(1, 2, 3),
-            paths = listOf("/bin/sh"),
-            stackTrace = null,
-        )
-        assertEquals(event, event2)
-        assertEquals(event.hashCode(), event2.hashCode())
-    }
-
-    @Test
-    fun `test trace event mmap instantiation`() {
-        val event = TraceEvent(
-            tidValue = 1234,
-            syscallName = "MMAP",
-            args = longArrayOf(0, 4096, 7, 34, -1, 0),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertTrue(event is TraceEvent.Mmap)
-        val mmapEvent = event as TraceEvent.Mmap
-        assertTrue(mmapEvent.isExecutable)
-        assertEquals(4096L, mmapEvent.len)
-        assertEquals(MmapProtection(7), mmapEvent.protection)
-        assertEquals(MmapFlags(34), mmapEvent.mappingFlags)
-        assertEquals(MmapFileDescriptor(-1), mmapEvent.fileDescriptor)
-
-        val event2 = TraceEvent.invoke(
-            tidValue = 1234,
-            syscallName = "MMAP",
-            args = longArrayOf(0, 4096, 7, 34, -1, 0),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertEquals(event, event2)
-        assertEquals(event.hashCode(), event2.hashCode())
-    }
-
-    @Test
-    fun `test trace event socket instantiation`() {
-        val event = TraceEvent(
-            tidValue = 1234,
-            syscallName = "SOCKET",
-            args = longArrayOf(2, 1, 0),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertTrue(event is TraceEvent.Socket)
-        val socketEvent = event as TraceEvent.Socket
-        assertTrue(socketEvent.isIpSocket)
-        assertEquals(2, socketEvent.domain)
-
-        val event2 = TraceEvent.invoke(
-            tidValue = 1234,
-            syscallName = "SOCKET",
-            args = longArrayOf(2, 1, 0),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertEquals(event, event2)
-        assertEquals(event.hashCode(), event2.hashCode())
-    }
-
-    @Test
-    fun `test trace event fsmutation instantiation`() {
-        val event = TraceEvent(
-            tidValue = 1234,
-            syscallName = "MKDIR",
-            args = longArrayOf(),
-            paths = listOf("/tmp/newdir"),
-            stackTrace = null,
-        )
-        assertTrue(event is TraceEvent.FsMutation)
-        val fsEvent = event as TraceEvent.FsMutation
-        assertEquals("MKDIR", fsEvent.syscallName)
-        assertTrue(fsEvent.paths.contains("/tmp/newdir"))
-
-        val event2 = TraceEvent.invoke(
-            tidValue = 1234,
-            syscallName = "MKDIR",
-            args = longArrayOf(),
-            paths = listOf("/tmp/newdir"),
-            stackTrace = null,
-        )
-        assertEquals(event, event2)
-        assertEquals(event.hashCode(), event2.hashCode())
-    }
-
-    @Test
-    fun `test generic trace event instantiation`() {
-        val event = TraceEvent(
-            tidValue = 1234,
-            syscallName = "UNKNOWN",
-            args = longArrayOf(),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertTrue(event is TraceEvent.Generic)
-        val genericEvent = event as TraceEvent.Generic
-        assertEquals("UNKNOWN", genericEvent.syscallName)
-
-        val event2 = TraceEvent.invoke(
-            tidValue = 1234,
-            syscallName = "UNKNOWN",
-            args = longArrayOf(),
-            paths = emptyList(),
-            stackTrace = null,
-        )
-        assertEquals(event, event2)
-        assertEquals(event.hashCode(), event2.hashCode())
     }
 }

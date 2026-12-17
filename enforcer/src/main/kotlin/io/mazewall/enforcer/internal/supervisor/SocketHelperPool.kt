@@ -141,6 +141,12 @@ internal class SocketHelperPool private constructor(
     private val gate = Any()
     private var closed = false
     private val sessions = mutableSetOf<Session>()
+
+    internal fun activePrewarmFutures(): List<CompletableFuture<SocketHelperResult>> =
+        synchronized(gate) {
+            sessions.flatMap { it.activeJobResults() }
+        }
+
     private val helpers = ConcurrentHashMap<Thread, SocketHelper>()
     private val cleanupFailure = AtomicReference<Throwable?>()
 
@@ -324,6 +330,8 @@ internal class SocketHelperPool private constructor(
 
         private var retired = false
         private val jobs = mutableSetOf<Job>()
+
+        internal fun activeJobResults(): List<CompletableFuture<SocketHelperResult>> = jobs.map { it.result }
 
         fun submit(
             operation: SocketOperation,

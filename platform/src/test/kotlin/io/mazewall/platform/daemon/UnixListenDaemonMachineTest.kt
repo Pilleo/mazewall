@@ -19,7 +19,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Stream
-import kotlin.reflect.KClass
 
 internal class UnixListenDaemonMachineTest {
     companion object {
@@ -33,35 +32,37 @@ internal class UnixListenDaemonMachineTest {
             val initialState: UnixListenDaemonState,
             val event: UnixListenDaemonEvent,
             val expectedState: UnixListenDaemonState,
-            val expectedEffectTypes: List<KClass<out UnixListenDaemonEffect>> = emptyList(),
+            val expectedEffectTypes: List<Class<out UnixListenDaemonEffect>> = emptyList(),
             val effectValidator: (List<UnixListenDaemonEffect>) -> Unit = {},
         ) {
             override fun toString(): String = name
         }
 
         @JvmStatic
-        fun daemonTransitions(): Stream<TransitionTestCase> =
-            Stream.of(
+        fun daemonTransitions(): Stream<TransitionTestCase> = (lifecycleTransitions() + violationAndLateTransitions()).stream()
+
+        private fun lifecycleTransitions(): List<TransitionTestCase> =
+            listOf(
             TransitionTestCase(
                 name = "uninitialized binds to listening",
                 initialState = UnixListenDaemonState.Uninitialized,
                 event = UnixListenDaemonEvent.Bound(server, "/tmp/mw.sock"),
                 expectedState = listening,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogListening::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogListening::class.java),
             ),
             TransitionTestCase(
                 name = "listening announces ready to become active",
                 initialState = listening,
                 event = UnixListenDaemonEvent.ReadyAnnounced,
                 expectedState = active,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.PublishReady::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.PublishReady::class.java),
             ),
             TransitionTestCase(
                 name = "active shutdown request becomes shutting down",
                 initialState = active,
                 event = UnixListenDaemonEvent.ShutdownRequested("test"),
                 expectedState = UnixListenDaemonState.ShuttingDown,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class.java),
                 effectValidator = { effects ->
                     assertEquals("test", effects.filterIsInstance<UnixListenDaemonEffect.LogShutdown>().single().source)
                 },
@@ -78,7 +79,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = UnixListenDaemonState.ShuttingDown,
                 event = UnixListenDaemonEvent.AcceptLoopFinished(server),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
                 effectValidator = { effects ->
                     assertTrue(effects.any { it is UnixListenDaemonEffect.CloseServer && it.serverFd == server })
                 },
@@ -89,11 +90,11 @@ internal class UnixListenDaemonMachineTest {
                 event = UnixListenDaemonEvent.AcceptLoopFinished(server),
                 expectedState = UnixListenDaemonState.Terminated,
                 expectedEffectTypes = listOf(
-                    UnixListenDaemonEffect.CloseServer::class,
-                    UnixListenDaemonEffect.StopConnectionWorkers::class,
-                    UnixListenDaemonEffect.AwaitConnectionWorkers::class,
-                    UnixListenDaemonEffect.CloseTrackedConnections::class,
-                    UnixListenDaemonEffect.ClearConnectionTables::class,
+                    UnixListenDaemonEffect.CloseServer::class.java,
+                    UnixListenDaemonEffect.StopConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.AwaitConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.CloseTrackedConnections::class.java,
+                    UnixListenDaemonEffect.ClearConnectionTables::class.java,
                 ),
             ),
             TransitionTestCase(
@@ -101,7 +102,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = listening,
                 event = UnixListenDaemonEvent.AcceptLoopFinished(),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
                 effectValidator = { effects ->
                     assertEquals(server, effects.filterIsInstance<UnixListenDaemonEffect.CloseServer>().single().serverFd)
                 },
@@ -111,7 +112,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = active,
                 event = UnixListenDaemonEvent.AcceptLoopFinished(),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
                 effectValidator = { effects ->
                     assertEquals(server, effects.filterIsInstance<UnixListenDaemonEffect.CloseServer>().single().serverFd)
                 },
@@ -121,7 +122,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = UnixListenDaemonState.Terminated,
                 event = UnixListenDaemonEvent.Bound(server, "/tmp/mw.sock"),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
             ),
             TransitionTestCase(
                 name = "terminated ignores ready",
@@ -130,16 +131,20 @@ internal class UnixListenDaemonMachineTest {
                 expectedState = UnixListenDaemonState.Terminated,
                 expectedEffectTypes = emptyList(),
             ),
+        )
+
+        private fun violationAndLateTransitions(): List<TransitionTestCase> =
+            listOf(
             TransitionTestCase(
                 name = "uninitialized readiness is a protocol violation that terminates",
                 initialState = UnixListenDaemonState.Uninitialized,
                 event = UnixListenDaemonEvent.ReadyAnnounced,
                 expectedState = UnixListenDaemonState.Terminated,
                 expectedEffectTypes = listOf(
-                    UnixListenDaemonEffect.StopConnectionWorkers::class,
-                    UnixListenDaemonEffect.AwaitConnectionWorkers::class,
-                    UnixListenDaemonEffect.CloseTrackedConnections::class,
-                    UnixListenDaemonEffect.ClearConnectionTables::class,
+                    UnixListenDaemonEffect.StopConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.AwaitConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.CloseTrackedConnections::class.java,
+                    UnixListenDaemonEffect.ClearConnectionTables::class.java,
                 ),
             ),
             TransitionTestCase(
@@ -147,7 +152,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = UnixListenDaemonState.Uninitialized,
                 event = UnixListenDaemonEvent.ShutdownRequested("early"),
                 expectedState = UnixListenDaemonState.ShuttingDown,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class.java),
             ),
             TransitionTestCase(
                 name = "uninitialized accept loop completion terminates without a closeable fd",
@@ -155,10 +160,10 @@ internal class UnixListenDaemonMachineTest {
                 event = UnixListenDaemonEvent.AcceptLoopFinished(),
                 expectedState = UnixListenDaemonState.Terminated,
                 expectedEffectTypes = listOf(
-                    UnixListenDaemonEffect.StopConnectionWorkers::class,
-                    UnixListenDaemonEffect.AwaitConnectionWorkers::class,
-                    UnixListenDaemonEffect.CloseTrackedConnections::class,
-                    UnixListenDaemonEffect.ClearConnectionTables::class,
+                    UnixListenDaemonEffect.StopConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.AwaitConnectionWorkers::class.java,
+                    UnixListenDaemonEffect.CloseTrackedConnections::class.java,
+                    UnixListenDaemonEffect.ClearConnectionTables::class.java,
                 ),
             ),
             TransitionTestCase(
@@ -166,14 +171,14 @@ internal class UnixListenDaemonMachineTest {
                 initialState = listening,
                 event = UnixListenDaemonEvent.ShutdownRequested("before-ready"),
                 expectedState = UnixListenDaemonState.ShuttingDown,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.LogShutdown::class.java),
             ),
             TransitionTestCase(
                 name = "listening duplicate bind terminates and closes the server",
                 initialState = listening,
                 event = UnixListenDaemonEvent.Bound(server, "/tmp/mw.sock"),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
             ),
             TransitionTestCase(
                 name = "active ignores a duplicate ready announcement",
@@ -186,7 +191,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = active,
                 event = UnixListenDaemonEvent.Bound(server, "/tmp/mw.sock"),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
             ),
             TransitionTestCase(
                 name = "shutting down ignores a ready announcement",
@@ -199,7 +204,7 @@ internal class UnixListenDaemonMachineTest {
                 initialState = UnixListenDaemonState.ShuttingDown,
                 event = UnixListenDaemonEvent.Bound(server, "/tmp/mw.sock"),
                 expectedState = UnixListenDaemonState.Terminated,
-                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class),
+                expectedEffectTypes = listOf(UnixListenDaemonEffect.CloseServer::class.java),
             ),
             TransitionTestCase(
                 name = "terminated ignores shutdown requests",

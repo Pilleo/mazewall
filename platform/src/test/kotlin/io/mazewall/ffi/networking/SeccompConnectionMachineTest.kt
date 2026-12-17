@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.util.stream.Stream
-import kotlin.reflect.KClass
 
 internal class SeccompConnectionMachineTest {
     companion object {
@@ -34,23 +33,25 @@ internal class SeccompConnectionMachineTest {
             val initialConnection: SeccompConnection,
             val event: SeccompConnectionEvent,
             val expectedConnection: SeccompConnection?,
-            val expectedEffectTypes: List<KClass<out SeccompConnectionEffect>> = emptyList(),
-            val expectedOutcome: KClass<out SeccompConnectionOutcome> = SeccompConnectionOutcome.ProtocolViolation::class,
+            val expectedEffectTypes: List<Class<out SeccompConnectionEffect>> = emptyList(),
+            val expectedOutcome: Class<out SeccompConnectionOutcome> = SeccompConnectionOutcome.ProtocolViolation::class.java,
             val connectionValidator: (SeccompConnection?) -> Unit = {},
         ) {
             override fun toString(): String = name
         }
 
         @JvmStatic
-        fun connectionTransitions(): Stream<ConnectionTestCase> =
-            Stream.of(
+        fun connectionTransitions(): Stream<ConnectionTestCase> = (validAndTerminalCases() + protocolViolationCases()).stream()
+
+        private fun validAndTerminalCases(): List<ConnectionTestCase> =
+            listOf(
             ConnectionTestCase(
                 name = "accepted plus listener becomes fd-attached",
                 initialConnection = accepted,
                 event = SeccompConnectionEvent.ListenerReceived(listener),
                 expectedConnection = attached,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.RegisterListener::class),
-                expectedOutcome = SeccompConnectionOutcome.Advanced::class,
+                expectedEffectTypes = listOf(SeccompConnectionEffect.RegisterListener::class.java),
+                expectedOutcome = SeccompConnectionOutcome.Advanced::class.java,
                 connectionValidator = { conn ->
                     assertTrue(conn is SeccompConnection.FdAttached)
                     assertEquals(listener, (conn as SeccompConnection.FdAttached).listenerFd)
@@ -62,7 +63,7 @@ internal class SeccompConnectionMachineTest {
                 event = SeccompConnectionEvent.PollIdle,
                 expectedConnection = accepted,
                 expectedEffectTypes = emptyList(),
-                expectedOutcome = SeccompConnectionOutcome.IdlePoll::class,
+                expectedOutcome = SeccompConnectionOutcome.IdlePoll::class.java,
             ),
             ConnectionTestCase(
                 name = "accepted poll failed ends the connection",
@@ -70,7 +71,7 @@ internal class SeccompConnectionMachineTest {
                 event = SeccompConnectionEvent.PollFailed,
                 expectedConnection = null,
                 expectedEffectTypes = emptyList(),
-                expectedOutcome = SeccompConnectionOutcome.Terminated::class,
+                expectedOutcome = SeccompConnectionOutcome.Terminated::class.java,
             ),
             ConnectionTestCase(
                 name = "accepted recv failure ends the connection",
@@ -78,15 +79,15 @@ internal class SeccompConnectionMachineTest {
                 event = SeccompConnectionEvent.RecvFailed,
                 expectedConnection = null,
                 expectedEffectTypes = emptyList(),
-                expectedOutcome = SeccompConnectionOutcome.Terminated::class,
+                expectedOutcome = SeccompConnectionOutcome.Terminated::class.java,
             ),
             ConnectionTestCase(
                 name = "fd-attached ack success becomes active",
                 initialConnection = attached,
                 event = SeccompConnectionEvent.AckSucceeded,
                 expectedConnection = active,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.LogAck::class),
-                expectedOutcome = SeccompConnectionOutcome.Advanced::class,
+                expectedEffectTypes = listOf(SeccompConnectionEffect.LogAck::class.java),
+                expectedOutcome = SeccompConnectionOutcome.Advanced::class.java,
                 connectionValidator = { conn ->
                     assertTrue(conn is SeccompConnection.Active)
                 },
@@ -97,16 +98,20 @@ internal class SeccompConnectionMachineTest {
                 event = SeccompConnectionEvent.AckFailed,
                 expectedConnection = null,
                 expectedEffectTypes = emptyList(),
-                expectedOutcome = SeccompConnectionOutcome.Terminated::class,
+                expectedOutcome = SeccompConnectionOutcome.Terminated::class.java,
             ),
             ConnectionTestCase(
                 name = "active session finished ends the connection",
                 initialConnection = active,
                 event = SeccompConnectionEvent.SessionFinished,
                 expectedConnection = null,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.RunSession::class),
-                expectedOutcome = SeccompConnectionOutcome.Terminated::class,
+                expectedEffectTypes = listOf(SeccompConnectionEffect.RunSession::class.java),
+                expectedOutcome = SeccompConnectionOutcome.Terminated::class.java,
             ),
+        )
+
+        private fun protocolViolationCases(): List<ConnectionTestCase> =
+            listOf(
             ConnectionTestCase(
                 name = "ack on accepted is a protocol violation",
                 initialConnection = accepted,
@@ -119,7 +124,7 @@ internal class SeccompConnectionMachineTest {
                 initialConnection = active,
                 event = SeccompConnectionEvent.ListenerReceived(listener),
                 expectedConnection = null,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.CloseRejectedListener::class),
+                expectedEffectTypes = listOf(SeccompConnectionEffect.CloseRejectedListener::class.java),
             ),
             ConnectionTestCase(
                 name = "ack failure before listener attachment is a protocol violation",
@@ -138,7 +143,7 @@ internal class SeccompConnectionMachineTest {
                 initialConnection = attached,
                 event = SeccompConnectionEvent.ListenerReceived(listener),
                 expectedConnection = null,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.CloseRejectedListener::class),
+                expectedEffectTypes = listOf(SeccompConnectionEffect.CloseRejectedListener::class.java),
             ),
             ConnectionTestCase(
                 name = "receive failure after attachment is a protocol violation",

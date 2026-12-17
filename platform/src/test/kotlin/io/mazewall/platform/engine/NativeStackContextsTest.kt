@@ -87,7 +87,7 @@ class NativeStackContextsTest {
     @Test
     fun `enrollment owns collection copies and actual identities not projection text`() {
         val staging = stagingOwner()
-        val executable = String::class.java.getDeclaredMethod("length")
+        val executable = String::class.java.getMethod("length")
         val classes = mutableListOf(EnrolledClass(ClassToken(6), String::class.java))
         val methods = mutableListOf(EnrolledMethod(MethodToken(7), executable, "display only", "()I", executable.modifiers))
         val enrollment = Enrollment(staging, CodeGeneration(3), classes, methods)
@@ -116,7 +116,7 @@ class NativeStackContextsTest {
     fun `enrollment refuses duplicate and mismatched actual method authority`() {
         val staging = stagingOwner()
         val string = EnrolledClass(ClassToken(6), String::class.java)
-        val length = String::class.java.getDeclaredMethod("length")
+        val length = String::class.java.getMethod("length")
         val method = EnrolledMethod(MethodToken(7), length, "length", "()I", length.modifiers)
         assertThrows<IllegalArgumentException> { Enrollment(staging, CodeGeneration(3), listOf(string, string), listOf(method)) }
         assertThrows<IllegalArgumentException> { Enrollment(staging, CodeGeneration(3), listOf(string), listOf(method, method)) }
@@ -222,7 +222,7 @@ class NativeStackContextsTest {
 
     private fun sealedOwner(): InstallationOwner {
         val staging = stagingOwner()
-        val method = String::class.java.getDeclaredMethod("length")
+        val method = String::class.java.getMethod("length")
         return staging.sealed(
             Enrollment(
                 staging,
