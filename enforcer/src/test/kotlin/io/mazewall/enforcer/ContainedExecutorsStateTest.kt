@@ -458,6 +458,75 @@ class ContainedExecutorsStateTest {
         assertEquals(2, list.size)
     }
 
+    @Test
+    fun `nested Landlock subset checks enforce TCP ports and execute path narrowing`() {
+        val tcp443And80 =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .allowFsRead("/tmp")
+                .allowTcpConnectPorts(80, 443)
+                .build()
+        val tcp443 = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .allowFsRead("/tmp")
+            .allowTcpConnectPorts(443)
+            .build()
+        val tcp8080 = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .allowFsRead("/tmp")
+            .allowTcpConnectPorts(8080)
+            .build()
+        val tcpUnrestricted = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val execSh =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .allowFsRead("/tmp")
+                .allowFsExecute("/bin/sh")
+                .build()
+
+        assertTrue(isLandlockPolicySubset(tcpUnrestricted.definition, tcp443.definition) { _, _ -> true })
+        assertTrue(isLandlockPolicySubset(tcp443And80.definition, tcp443.definition) { _, _ -> true })
+        assertTrue(!isLandlockPolicySubset(tcp443.definition, tcp443And80.definition) { _, _ -> true })
+        assertTrue(!isLandlockPolicySubset(tcp443.definition, tcp8080.definition) { _, _ -> true })
+        assertTrue(!isLandlockPolicySubset(tcp443.definition, tcpUnrestricted.definition) { _, _ -> true })
+        assertTrue(!isLandlockPolicySubset(tcpUnrestricted.definition, execSh.definition) { parent, child -> parent.containsAll(child) })
+        assertTrue(
+            isLandlockPolicyDifferent(
+                tcpUnrestricted.definition,
+                WorkerPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .allowFsRead("/tmp")
+            .allowTcpConnectPorts(443)
+            .build()
+            .definition,
+            ),
+        )
+        assertTrue(
+            isLandlockPolicyDifferent(
+                WorkerPolicyBuilder
+                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .allowFsRead("/tmp")
+                    .build()
+                    .definition,
+                WorkerPolicyBuilder
+                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .allowFsRead("/tmp")
+                    .allowFsExecute("/bin/sh")
+                    .build()
+                    .definition,
+            ),
+        )
+        val blockedConnect =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .allowFsRead("/tmp")
+                .block(Syscall.CONNECT)
+                .build()
+                .definition
+        assertTrue(isLandlockPolicySubset(tcp443.definition, blockedConnect) { _, _ -> true })
+        assertTrue(!isLandlockPolicySubset(blockedConnect, tcp443.definition) { _, _ -> true })
+    }
+
     companion object {
         @JvmStatic
         fun unsupportedPlatformFallbacks(): Stream<Arguments> =

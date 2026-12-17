@@ -154,11 +154,21 @@ public enum class Syscall {
     SETPGID,
     ;
 
+    /** Canonical Linux UAPI syscall name (lower-case, byte-for-byte). */
+    public val linuxName: String
+        get() = if (this == FSTATAT) "newfstatat" else name.lowercase(Locale.ROOT)
+
     /** Returns the syscall number for the given [arch], or -1 if not available. */
     public fun numberFor(arch: Arch): Int = SyscallNumberResolver.numberFor(this, arch)
 
     public companion object {
+        private val byLinuxName: Map<String, Syscall> = entries.associateBy(Syscall::linuxName)
+
         /** Null if [name] is not a [Syscall] enum constant (e.g. recvmsg). */
         public fun tryParse(name: String): Syscall? = entries.find { it.name == name.uppercase(Locale.US) }
+
+        /** Exact byte-for-byte lowercase Linux syscall lookup (SBOB 2.8.1). */
+        @JvmStatic
+        public fun fromLinuxName(name: String): Syscall? = byLinuxName[name]
     }
 }

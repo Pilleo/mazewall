@@ -114,6 +114,7 @@ internal class PreparedLandlock private constructor(
         resources.validate()
         val abi = environment.platform.capabilities.matrix.landlockAbiVersion
         check(abi >= 1)
+        if (policy.requiresLandlockNet) check(abi >= LandlockRules.ABI_NET) { "Prepared TCP port containment requires Landlock ABI 4+" }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val attr = LandlockRulesetAttrSegment.allocate()
@@ -167,6 +168,7 @@ internal class PreparedLandlock private constructor(
                 is Landlock.AddRuleResult.Error -> error("Add prepared Landlock resource ${grant.path.requested} failed with errno=${added.errno}")
             }
         }
+        LandlockRules.applyNetPortRules(building, operation.definition, abi)
     }
 
     fun validate() {
@@ -316,6 +318,7 @@ internal class PreparedLandlock private constructor(
             retained.resources.validate()
             val abi = environment.platform.capabilities.matrix.landlockAbiVersion
             check(abi >= 1) { "Prepared filesystem containment requires Landlock" }
+            if (policy.requiresLandlockNet) check(abi >= LandlockRules.ABI_NET) { "Prepared TCP port containment requires Landlock ABI 4+" }
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val outcome = Landlock.tryCreateRulesetRetainedWithPostStore(
@@ -331,7 +334,7 @@ internal class PreparedLandlock private constructor(
                     }
                     val building = LandlockRuleset<RulesetState.Building>(fd, environment.native)
                     retained.ruleset = building
-                    addGrants(building, retained.resources, abi)
+                    addGrants(building, retained.resources, policy, abi)
                 }
             }
             retained.validate()
@@ -342,6 +345,7 @@ internal class PreparedLandlock private constructor(
         private fun addGrants(
             ruleset: LandlockRuleset<RulesetState.Building>,
             resources: PreparedResourceSet,
+            policy: PolicyDefinition<*>,
             abi: Int,
         ) {
             resources.grants.forEach { grant ->
@@ -350,6 +354,7 @@ internal class PreparedLandlock private constructor(
                     is Landlock.AddRuleResult.Error -> error("Add prepared Landlock resource ${grant.path.requested} failed with errno=${added.errno}")
                 }
             }
+            LandlockRules.applyNetPortRules(ruleset, policy, abi)
         }
 
         private fun grantAccess(

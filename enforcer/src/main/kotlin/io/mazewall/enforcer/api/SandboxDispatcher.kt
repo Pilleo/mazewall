@@ -48,7 +48,10 @@ public object SandboxDispatcher : AutoCloseable {
         val lockIntelCet: Boolean,
         val allowedFsReadPaths: Set<io.mazewall.platform.lifecycle.SandboxedPath>,
         val allowedFsWritePaths: Set<io.mazewall.platform.lifecycle.SandboxedPath>,
-        val enforceLandlock: Boolean,
+        val allowedFsExecutePaths: Set<io.mazewall.platform.lifecycle.SandboxedPath>,
+        val enforceFilesystemLandlock: Boolean,
+        val tcpConnectPolicy: TcpPortPolicy,
+        val tcpBindPolicy: TcpPortPolicy,
         val arch: io.mazewall.platform.syscall.Arch,
     ) {
         constructor(definition: PolicyDefinition<*>, arch: io.mazewall.platform.syscall.Arch) : this(
@@ -60,7 +63,10 @@ public object SandboxDispatcher : AutoCloseable {
             definition.lockIntelCet,
             definition.allowedFsReadPaths,
             definition.allowedFsWritePaths,
-            definition.enforceLandlock,
+            definition.allowedFsExecutePaths,
+            definition.enforceFilesystemLandlock,
+            definition.tcpConnectPolicy,
+            definition.tcpBindPolicy,
             arch,
         )
     }

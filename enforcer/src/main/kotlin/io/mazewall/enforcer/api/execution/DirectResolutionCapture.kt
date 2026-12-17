@@ -467,23 +467,35 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): Captured {
             val frozen = policy.frozenCopy()
             require(frozen.enforceLandlock)
+            if (implementation != null) require(frozen.enforceFilesystemLandlock)
             val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
             val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+            val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
             val strictCopy = java.util.Set
                 .copyOf(strict)
                 .toList()
-            val explicit = (reads + writes).map { path ->
-                PreparedResourceSet.Grant(open(path), path in reads, path in writes, false, PreparedResourceSet.GrantPurpose.Explicit)
-            }
+            val explicit =
+                if (frozen.enforceFilesystemLandlock) {
+                    (reads + writes + executes).map { path ->
+                        PreparedResourceSet.Grant(open(path), path in reads, path in writes, path in executes, PreparedResourceSet.GrantPurpose.Explicit)
+                    }
+                } else {
+                    emptyList()
+                }
             val strictPaths = strictCopy.map { open(it) }
             PreparedResourceSet.validateDirect(frozen, explicit, strictPaths)
-            val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
-            System
-                .getProperty("java.class.path", "")
-                .split(File.pathSeparator)
-                .filter { it.isNotEmpty() }
-                .forEach { runtime.add(Path.of(it)) }
-            val automatic = runtime.map { PreparedResourceSet.Grant(open(it), true, false, true, PreparedResourceSet.GrantPurpose.AutomaticRuntime) }
+            val automatic =
+                if (frozen.enforceFilesystemLandlock) {
+                    val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
+                    System
+                        .getProperty("java.class.path", "")
+                        .split(File.pathSeparator)
+                        .filter { it.isNotEmpty() }
+                        .forEach { runtime.add(Path.of(it)) }
+                    runtime.map { PreparedResourceSet.Grant(open(it), true, false, true, PreparedResourceSet.GrantPurpose.AutomaticRuntime) }
+                } else {
+                    emptyList()
+                }
             val resources = PreparedResourceSet.buildDirect(frozen, native, explicit, strictPaths, automatic)
             var root: PreparedPath? = null
             var entries: Map<String, PreparedPath>? = null

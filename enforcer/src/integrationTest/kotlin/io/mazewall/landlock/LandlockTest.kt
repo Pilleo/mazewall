@@ -814,4 +814,58 @@ class LandlockTest : BaseIntegrationTest() {
             baseDir.toFile().deleteRecursively()
         }
     }
+
+    @Suppress("unused")
+    fun testTcpConnectPortScoping(
+        allowedPortStr: String,
+        deniedPortStr: String,
+    ) {
+        val allowedPort = allowedPortStr.toInt()
+        val deniedPort = deniedPortStr.toInt()
+        val loopback = java.net.InetAddress.getLoopbackAddress()
+        val policy =
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .base(Policy.NO_EXEC_HOTSPOT)
+                .allowTcpConnectPorts(allowedPort)
+                .build()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            executor
+                .submit {
+                    ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
+                        receipt.requireInstalled()
+                        java.net.Socket(loopback, allowedPort).use { }
+                        ContainmentDenial.requireDenied(ContainmentDenial.Scope.PRIMARY_SYSCALL) {
+                            runCatching { java.net.Socket(loopback, deniedPort).use { } }
+                                .getOrElse { throw containmentFailureForCaller(it) }
+                        }
+                        if (Files.readString(Path.of("/etc/hostname")).isEmpty()) {
+                            throw IllegalStateException("Expected unrestricted filesystem reads on TCP-only policy")
+                        }
+                    }
+                }.get(10, TimeUnit.SECONDS)
+        } finally {
+            executor.shutdown()
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    @EnabledIfLinuxAndSupported
+    fun `testLandlockTcpConnectPortScoping`() {
+        org.junit.jupiter.api.Assumptions
+            .assumeTrue(Landlock.getAbiVersion() >= LandlockRules.ABI_NET)
+        val loopback = java.net.InetAddress.getLoopbackAddress()
+        java.net.ServerSocket(0, 1, loopback).use { allowedServer ->
+            java.net.ServerSocket(0, 1, loopback).use { deniedServer ->
+                IsolatedProcessTester.runIsolatedMethod(
+                    this::class.java.name,
+                    "testTcpConnectPortScoping",
+                    allowedServer.localPort.toString(),
+                    deniedServer.localPort.toString(),
+                )
+            }
+        }
+    }
 }

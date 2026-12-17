@@ -105,6 +105,13 @@ public object InstallationAssessor {
             InstallationBlocker(InstallationStage.USER_NOTIF, userNotifRequired && !matrix.seccompUserNotifSupported, "policy uses USER_NOTIF but the kernel probe failed"),
             InstallationBlocker(InstallationStage.USER_NOTIF, processWide && userNotifRequired, "process-wide USER_NOTIF is unsupported (NEW_LISTENER cannot combine with TSYNC)"),
             landlockCapabilityBlocker(landlockRequired, snapshot.landlockCapability),
+            InstallationBlocker(
+                InstallationStage.LANDLOCK,
+                policy.requiresLandlockNet &&
+                    snapshot.landlockCapability is KernelCapability.Available &&
+                    matrix.landlockAbiVersion < io.mazewall.landlock.LandlockRules.ABI_NET,
+                "Landlock TCP port rules require Landlock ABI 4+ (Linux 6.7+); kernel supports ABI v${matrix.landlockAbiVersion}",
+            ),
             InstallationBlocker(InstallationStage.LANDLOCK, processWide && landlockRequired && !matrix.landlockTsyncSupported, "process-wide Landlock needs TSYNC (Landlock ABI 8+)"),
             InstallationBlocker(InstallationStage.INTEL_CET, policy.lockIntelCet && !matrix.cetSupported, "lockIntelCet is true but Intel CET is not supported on this platform"),
         ).filter(InstallationBlocker::applies)

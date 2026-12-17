@@ -191,6 +191,23 @@ internal class InstallationAssessmentTest {
                     )
                 },
             ),
+            BlockedAssessmentCase(
+                label = "TCP port policy is blocked when Landlock ABI is below 4",
+                processWide = false,
+                configureProvider = { mockLandlockAbiVersion = 3 },
+                policy = {
+                    WorkerPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .allowTcpConnectPorts(443)
+                        .build()
+                        .definition
+                },
+                expectedStage = InstallationStage.LANDLOCK,
+                verifyAssessment = {
+                    assertTrue(it.landlockRequired)
+                    assertTrue(it.blockingReasons.any { reason -> reason.contains("ABI 4+") })
+                },
+            ),
         )
     }
 }

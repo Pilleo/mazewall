@@ -77,6 +77,9 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
     public val allowUnsafePrctl: Boolean get() = definition.allowUnsafePrctl
     public val allowedFsReadPaths: Set<SandboxedPath> get() = definition.allowedFsReadPaths
     public val allowedFsWritePaths: Set<SandboxedPath> get() = definition.allowedFsWritePaths
+    public val allowedFsExecutePaths: Set<SandboxedPath> get() = definition.allowedFsExecutePaths
+    public val tcpConnectPolicy: TcpPortPolicy get() = definition.tcpConnectPolicy
+    public val tcpBindPolicy: TcpPortPolicy get() = definition.tcpBindPolicy
     internal val enforceLandlock: Boolean get() = definition.enforceLandlock
     public val customViolationPhrases: List<String> get() = definition.customViolationPhrases
     public val customViolationRegexes: List<Regex> get() = definition.customViolationRegexes

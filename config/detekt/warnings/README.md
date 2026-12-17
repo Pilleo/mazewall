@@ -79,3 +79,6 @@ During Zone 0 portal runtime decomposition (`issue-20261217-043236-596`):
 - Replaced nullable-payload enum states across `AcceptedSocketHandoff`, `PortalBrokerOwnership`, `PortalServiceHealth`, and `PortalWorkerLifecycle` with sealed state representations (`HandoffState`, `OwnershipState`, `HealthSnapshot`, `LifecycleData`) while preserving `runtime.api` binary compatibility.
 - Decomposed `ProcessBroker.kt` (`1680 -> 584` lines) across `ProcessBrokerCallSupport`, `ProcessBrokerSlotLifecycle`, and `ProcessBrokerLaunch`, extracted `PortalIo.transferStep`, and removed magic-number warnings while preserving broker startup/close stack-frame contracts.
 - Eliminated 21 tracked warnings (`portals-runtime` `23 -> 2`), bringing the total tracked warning floor from `258` to `237` across all 24 monitored inventories.
+
+During PR 4A-1 (`feat/landlock-exec-tcp-port-policy`):
+- Extracted `LandlockRules.kt` and `LandlockPolicyComparison.kt`, extracted `openWriteFallbackParent` in rule path resolution, and removed dead `Landlock.createRulesetOrThrow`, eliminating 5 tracked warnings (`enforcer` `63 -> 58`) and bringing the total tracked warning floor from `237` to `232` across all 24 monitored inventories.

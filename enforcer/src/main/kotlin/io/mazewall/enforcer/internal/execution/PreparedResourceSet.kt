@@ -44,7 +44,16 @@ internal class PreparedResourceSet private constructor(
     val generation: String = sha256(
         (
             grants.map { "${it.path.identity}\u0000${it.read}\u0000${it.write}\u0000${it.execute}" } +
-        strict.map { "strict\u0000${it.identity}\u0000${digests[it]}" }
+                strict.map { "strict\u0000${it.identity}\u0000${digests[it]}" } +
+                if (definition.requiresLandlockNet) {
+                    listOf(
+                        "fsEnforced\u0000${definition.enforceFilesystemLandlock}",
+                        "tcpConnect\u0000${definition.tcpConnectPolicy}",
+                        "tcpBind\u0000${definition.tcpBindPolicy}",
+                    )
+                } else {
+                    emptyList()
+                }
         ).sorted().joinToString("\n").toByteArray(),
     )
 
@@ -115,20 +124,26 @@ internal class PreparedResourceSet private constructor(
             require(frozen.enforceLandlock) { "Prepared resource contracts require filesystem containment" }
             val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
             val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-            val explicitPaths = (reads + writes).toList()
-            val runtimePaths = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
-                .apply {
-                System
-                    .getProperty("java.class.path", "")
-                    .split(File.pathSeparator)
-                    .filter { it.isNotEmpty() }
-                    .forEach { add(Path.of(it)) }
-            }.toList()
+            val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+            val explicitPaths = if (frozen.enforceFilesystemLandlock) (reads + writes + executes).toList() else emptyList()
+            val runtimePaths =
+                if (frozen.enforceFilesystemLandlock) {
+                    linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
+                        .apply {
+                            System
+                                .getProperty("java.class.path", "")
+                                .split(File.pathSeparator)
+                                .filter { it.isNotEmpty() }
+                                .forEach { add(Path.of(it)) }
+                        }.toList()
+                } else {
+                    emptyList()
+                }
             slots = (explicitPaths + runtimePaths).map {
                 PreparedPath.ManagedSlot(runtime, key, record, this, native, it, afterStore)
             }
             val explicit = explicitPaths.mapIndexed { index, path ->
-                Grant(slots[index].open(), path in reads, path in writes, false, GrantPurpose.Explicit)
+                Grant(slots[index].open(), path in reads, path in writes, path in executes, GrantPurpose.Explicit)
             }
             val automatic = runtimePaths.mapIndexed { index, _ ->
                 Grant(slots[explicitPaths.size + index].open(), true, false, true, GrantPurpose.AutomaticRuntime)
@@ -183,10 +198,16 @@ internal class PreparedResourceSet private constructor(
             try {
                 val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
                 val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-                val explicit = (reads + writes).map { path ->
-                    val pinned = PreparedPath.open(path, native).also { owned.add(it) }
-                    Grant(pinned, path in reads, path in writes, false, GrantPurpose.Explicit)
-                }
+                val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+                val explicit =
+                    if (frozen.enforceFilesystemLandlock) {
+                        (reads + writes + executes).map { path ->
+                            val pinned = PreparedPath.open(path, native).also { owned.add(it) }
+                            Grant(pinned, path in reads, path in writes, path in executes, GrantPurpose.Explicit)
+                        }
+                    } else {
+                        emptyList()
+                    }
                 val strict = readOnlyPaths.map { path -> PreparedPath.open(path, native).also { owned.add(it) } }
                 strict.forEach { path ->
                     require(explicit.any { it.read && contains(it.path, path) }) { "Read-only recipe lacks an explicit read allowance: ${path.requested}" }
@@ -195,13 +216,18 @@ internal class PreparedResourceSet private constructor(
                     }
                     if (writes.isNotEmpty()) requireNoWritableAliases(path)
                 }
-                val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
-                System
-                    .getProperty("java.class.path", "")
-                    .split(File.pathSeparator)
-                    .filter { it.isNotEmpty() }
-                    .forEach { runtime.add(Path.of(it)) }
-                val automatic = runtime.map { path -> Grant(PreparedPath.open(path, native).also { owned.add(it) }, true, false, true, GrantPurpose.AutomaticRuntime) }
+                val automatic =
+                    if (frozen.enforceFilesystemLandlock) {
+                        val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
+                        System
+                            .getProperty("java.class.path", "")
+                            .split(File.pathSeparator)
+                            .filter { it.isNotEmpty() }
+                            .forEach { runtime.add(Path.of(it)) }
+                        runtime.map { path -> Grant(PreparedPath.open(path, native).also { owned.add(it) }, true, false, true, GrantPurpose.AutomaticRuntime) }
+                    } else {
+                        emptyList()
+                    }
                 val digests = strict.filter { !it.directory }.associateWith { contentDigest(it) }
                 return PreparedResourceSet(java.util.List.copyOf(explicit + automatic), strict, digests, frozen, native).also { it.validate() }
             } catch (failure: Throwable) {

@@ -238,7 +238,9 @@ internal sealed interface LandlockLifecycle {
             val allFsRead = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
             val classpathFlags = allFsRead or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
             with(arena) {
-                Landlock.addJvmClasspathRules(ruleset, classpathFlags)
+                if (policy == null || LandlockRules.handlesFilesystemWhenApplied(policy)) {
+                    Landlock.addJvmClasspathRules(ruleset, classpathFlags)
+                }
                 if (policy != null) {
                     Landlock.applyUserRules(ruleset, policy, abi, allFsRead)
                 }
@@ -345,9 +347,21 @@ internal class LandlockSession(
         }
     }
 
+    private fun handleNetAbiUnsupported(abi: Int): LandlockApplyResult {
+        val msg = "Landlock TCP port rules require Landlock ABI 4+ (Linux 6.7+); kernel supports ABI v$abi."
+        val outcome = Landlock.handleUnsupportedLandlockOutcome(fallback, msg)
+        when (outcome) {
+            is LandlockApplyResult.Rejected -> throw UnsupportedKernelFeatureException(outcome.reason)
+            is LandlockApplyResult.Bypassed, is LandlockApplyResult.Applied -> transition(LandlockInstallEvent.Bypassed)
+        }
+        return outcome
+    }
+
     private fun applyAvailableAbi(abi: Int): LandlockApplyResult {
         if (processWide && !capabilities.matrix.landlockTsyncSupported) handleProcessWideUnsupported()
-        return if (abi < 1) applyUnsupportedAbi() else applySupportedRuleset(abi)
+        if (abi < 1) return applyUnsupportedAbi()
+        if (policy?.requiresLandlockNet == true && abi < LandlockRules.ABI_NET) return handleNetAbiUnsupported(abi)
+        return applySupportedRuleset(abi)
     }
 
     private fun rejectCapability(errno: Int): LandlockApplyResult {

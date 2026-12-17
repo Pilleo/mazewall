@@ -35,6 +35,16 @@ internal object StrictArtifactJson {
 
 internal fun JsonObject.fields(vararg names: String): JsonObject = also { require(keys == names.toSet()) { "Artifact fields differ from required schema: $keys" } }
 
+internal fun JsonObject.fields(
+    required: Set<String>,
+    optional: Set<String> = emptySet(),
+): JsonObject =
+    also { obj ->
+        require(obj.keys.containsAll(required) && (obj.keys - required).all { key -> key in optional }) {
+            "Artifact fields differ from allowed schema: ${obj.keys}"
+        }
+    }
+
 internal fun JsonElement.objectValue(): JsonObject = this as? JsonObject ?: throw IllegalArgumentException("Expected artifact object")
 
 internal fun JsonElement.arrayValue(): JsonArray = this as? JsonArray ?: throw IllegalArgumentException("Expected artifact array")

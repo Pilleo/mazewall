@@ -9,7 +9,6 @@ import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.LandlockNetPortAttrSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
 import io.mazewall.platform.engine.LinuxNative
@@ -21,7 +20,6 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.subprocess.ElfLinkage
-import io.mazewall.platform.syscall.NativeArg
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -365,19 +363,10 @@ internal object SubprocessLandlockComposer {
     ) {
         if (netPorts == null) return
         netPorts.sorted().forEach { port ->
-            val portAttr = LandlockNetPortAttrSegment.allocate()
-            portAttr.setAllowedAccess(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP)
-            portAttr.setPort(port.toLong())
-            val res =
-                ruleset.native.raw.syscall(
-                    NativeConstants.LANDLOCK_ADD_RULE_NR,
-                    NativeArg.FdArg(ruleset.fd),
-                    NativeArg.LongArg(NativeConstants.LANDLOCK_RULE_NET_PORT.toLong()),
-                    NativeArg.MemoryArg(portAttr.managed),
-                    NativeArg.IntArg(0),
-                )
-            if (res is LinuxNative.SyscallResult.Error) {
-                error("landlock_add_rule(NET_PORT=$port) failed with errno=${res.errno}")
+            when (val res = LandlockRules.addNetPortRule(ruleset, port, Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP)) {
+                is Landlock.AddRuleResult.Success -> Unit
+                is Landlock.AddRuleResult.Error ->
+                    error("landlock_add_rule(NET_PORT=$port) failed with errno=${res.errno}")
             }
         }
     }
