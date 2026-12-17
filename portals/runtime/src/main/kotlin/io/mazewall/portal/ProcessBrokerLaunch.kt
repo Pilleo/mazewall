@@ -1,0 +1,639 @@
+package io.mazewall.portal
+
+import io.mazewall.enforcer.api.ContainmentChildLaunch
+import io.mazewall.enforcer.api.execution.ExecutionGeneration
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.process.JavaAgentSelection
+import io.mazewall.platform.process.JvmChildProcess
+import io.mazewall.platform.process.JvmChildSpec
+import io.mazewall.platform.process.JvmLaunchPreparation
+import io.mazewall.platform.process.ProcessLauncher
+import io.mazewall.platform.socket.PrivateUnixEndpoint
+import io.mazewall.platform.socket.SocketManager
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import java.util.logging.Level
+import java.util.logging.Logger
+import kotlin.concurrent.withLock
+
+internal data class AcquiredWorker(
+    val slot: WorkerSlot,
+    val startedLifecycle: PortalWorkerLifecycle,
+)
+
+internal class WorkerSlot(
+    val process: PortalWorkerLaunchHandle,
+    val channel: PortalChannel,
+    val endpoint: PrivateUnixEndpoint?,
+    val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+    val pump: PortalWorkerOutput,
+    val cgroup: PortalCgroupHandle?,
+    val audit: PortalAuditSession?,
+) {
+    val retirementLock = ReentrantLock()
+    val retired = java.util.concurrent.CompletableFuture<Unit>()
+
+    // Guarded by retirementLock. A completed retry still owes the original failure to the call.
+    var retirementFailure: Throwable? = null
+    var channelRetired: Boolean = false
+    var serverRetired: Boolean = false
+    var processDestroyed: Boolean = false
+    var processReaped: Boolean = false
+    var pumpRetired: Boolean = false
+    var endpointRetired: Boolean = false
+    var cgroupRetired: Boolean = false
+    val fullyRetired: Boolean
+        get() = channelRetired && serverRetired && processDestroyed && processReaped && pumpRetired && endpointRetired && cgroupRetired
+}
+
+internal class BrokerSpawnContext(
+    val limits: PortalRuntimeLimits,
+    val sockets: SocketManager,
+    val policy: PortalBrokerPolicy,
+    val launchProfile: PortalLaunchProfile,
+    val workerProfile: PortalWorkerProfile,
+    val cgroupRoot: Path?,
+    val cgroupController: PortalCgroupController,
+    val preparer: WorkerLaunchPreparer,
+    val handshake: StartupHandshake,
+    val retirement: StartupRetirement,
+)
+
+internal class BrokerSpawnState(
+    val registries: BrokerRegistries,
+    val spawned: AtomicInteger,
+    val logger: Logger,
+    val onGeneration: (ExecutionGeneration) -> Unit,
+    val onFailedLifecycle: (PortalWorkerLifecycle) -> Unit,
+)
+
+@Suppress("TooGenericExceptionCaught") // Provisional ownership must roll back on every startup failure.
+internal fun spawnWorkerFlow(
+    context: BrokerSpawnContext,
+    state: BrokerSpawnState,
+    deadline: Deadline,
+    active: () -> Boolean,
+): AcquiredWorker {
+    ContainmentChildLaunch.requireUnfiltered("Portal worker")
+    val ep = if (context.launchProfile.isolatedEndpoint == null) {
+        PrivateUnixEndpoint.create(context.preparer.launcher, "mazewall-portal-", "portal.sock")
+    } else {
+        null
+    }
+    val attempt = StartupAttempt(ep)
+    state.registries.provisionalAttempts.add(attempt)
+    return try {
+        acquireWorkerResources(context, state, attempt, ep, deadline, active)
+    } catch (failure: Throwable) {
+        handleSpawnFailure(context, state, attempt, failure)
+    }
+}
+
+private fun acquireWorkerResources(
+    context: BrokerSpawnContext,
+    state: BrokerSpawnState,
+    attempt: StartupAttempt,
+    ep: PrivateUnixEndpoint?,
+    deadline: Deadline,
+    active: () -> Boolean,
+): AcquiredWorker {
+    check(active()) { "portal worker acquisition cancelled" }
+    val server = ep?.let { context.sockets.createUnixServer(it.path) }
+    attempt.retirementLock.withLock { attempt.server = server }
+    check(active()) { "portal worker acquisition cancelled" }
+    val instanceId = UUID.randomUUID()
+    val parentSession = instanceId.toString().replace("-", "")
+    val canary = attempt.createAuditCanary(context.policy.audit, instanceId)
+    val prepared = context.preparer.prepare(ep, instanceId, parentSession, canary, deadline, active)
+    val process = prepared.process
+    attempt.retirementLock.withLock { attempt.process = process }
+    val cgroup = if (prepared.isolated == null) {
+        attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
+    } else {
+        null
+    }
+    check(active()) { "portal worker acquisition cancelled" }
+    val pump = PortalWorkerOutput(process.output)
+    attempt.retirementLock.withLock { attempt.pump = pump }
+    val peer = prepared.isolated?.workerSocket
+        ?: context.handshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
+    attempt.retirementLock.withLock { attempt.peer = peer }
+    check(process.isAlive) { "portal worker exited during handshake" }
+    check(active()) { "portal worker acquisition cancelled" }
+    val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
+    attempt.retirementLock.withLock {
+        attempt.channel = channel
+        attempt.peer = null
+    }
+    if (prepared.canary != null) {
+        attempt.audit = checkNotNull(context.policy.audit).watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
+        attempt.audit?.awaitWatch(deadline)
+    }
+    context.handshake.authorizeAndAwaitReady(process, channel, prepared.parentSession, prepared.expectedGeneration, deadline, active)
+    attempt.audit?.awaitIdentification(deadline)
+    prepared.canary?.let(Files::deleteIfExists)
+    val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, attempt.audit)
+    attempt.retirementLock.withLock {
+        check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
+        attempt.acquisitionFinished = true
+        state.registries.provisionalSlots.add(slot)
+        attempt.transferred = true
+    }
+    state.spawned.incrementAndGet()
+    val gen = prepared.expectedGeneration
+    state.onGeneration(ExecutionGeneration.PortalInputs(gen.inputs, gen.manifests, gen.runtime))
+    state.registries.provisionalAttempts.remove(attempt)
+    return AcquiredWorker(slot, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid))
+}
+
+private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
+
+private fun handleSpawnFailure(
+    context: BrokerSpawnContext,
+    state: BrokerSpawnState,
+    attempt: StartupAttempt,
+    failure: Throwable,
+): Nothing {
+    val failedLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS))
+    synchronized(state.registries.lifecycleGate) { state.onFailedLifecycle(failedLifecycle) }
+    attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
+    val cleanupFailure = runCatching { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }.exceptionOrNull()
+    attempt.pump?.snapshot()?.let { diagnostics ->
+        failure.addSuppressed(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
+    }
+    throwWithCleanupFailure(failure, cleanupFailure)
+}
+
+internal data class PreparedWorkerLaunch(
+    val instanceId: UUID,
+    val parentSession: String,
+    val group: String?,
+    val canary: Path?,
+    val isolated: PortalIsolatedLaunchClaim?,
+    val process: PortalWorkerLaunchHandle,
+    val expectedGeneration: PortalWorkerGeneration,
+)
+
+internal class WorkerLaunchPreparer(
+    private val workerClasspath: String,
+    private val workerLaunch: PortalWorkerLaunch?,
+    private val workerProfile: PortalWorkerProfile,
+    private val launchProfile: PortalLaunchProfile,
+    private val launchContract: PortalLaunchContract,
+    private val limits: PortalRuntimeLimits,
+    private val generationCaptures: PortalGenerationCaptures,
+    val launcher: ProcessLauncher,
+) {
+    fun prepare(
+        endpoint: PrivateUnixEndpoint?,
+        instanceId: UUID,
+        parentSession: String,
+        canary: Path?,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): PreparedWorkerLaunch {
+        val classpath = requireWorkerClasspath(workerClasspath)
+        val generation = generationCaptures.measure(deadline, active) { budget ->
+            (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+        }
+        val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
+        val isolated = launchProfile.isolatedEndpoint?.let {
+            acquireIsolatedLaunch(it, generation, parentSession, deadline, active)
+        }
+        val process = isolated?.handle ?: startDirectWorker(
+            checkNotNull(endpoint),
+            classpath,
+            generation,
+            group,
+            canary,
+            parentSession,
+            deadline,
+            active,
+        )
+        return PreparedWorkerLaunch(
+            instanceId,
+            parentSession,
+            group,
+            canary,
+            isolated,
+            process,
+            isolated?.handle?.receipt?.generation ?: generation,
+        )
+    }
+
+    private fun acquireIsolatedLaunch(
+        endpoint: PortalIsolatedLauncherEndpoint,
+        generation: PortalWorkerGeneration,
+        parentSession: String,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): PortalIsolatedLaunchClaim {
+        val actualLaunch = requireNotNull(workerLaunch) { "isolated worker requires a verified artifact launch" }
+        val manifest = requireNotNull(actualLaunch.manifests.firstOrNull()) { "isolated worker requires a manifest" }
+        require(actualLaunch.manifests.all { it.policyProfile == manifest.policyProfile && it.isolationGroup == manifest.isolationGroup }) {
+            "isolated worker launch contains mixed policy profiles or groups"
+        }
+        val request = PortalIsolatedLaunchRequest(
+            profile = manifest.policyProfile,
+            workerArtifact = actualLaunch.artifact.sha256.lowercase(java.util.Locale.ROOT),
+            isolationGroup = manifest.isolationGroup,
+            session = parentSession,
+            startupTimeoutMs = deadline.remainingMillis().coerceAtLeast(1).toLong(),
+            launchContract = launchContract.identity,
+            resourceContract = PortalIsolatedResourceContract.from(workerProfile).identity,
+            generation = generation,
+        )
+        PortalMeasurementBudget(deadline, active).check()
+        return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).use { it.claimLaunch() }
+    }
+
+    private fun startDirectWorker(
+        endpoint: PrivateUnixEndpoint,
+        classpath: String,
+        generation: PortalWorkerGeneration,
+        group: String?,
+        canary: Path?,
+        parentSession: String,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): PortalWorkerLaunchHandle {
+        val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
+            group?.let { listOf("--worker-group", it) }.orEmpty() +
+            workerLaunch
+                ?.artifact
+                ?.path
+                ?.let { listOf("--worker-bundle", it.toString()) }
+                .orEmpty()
+        val spec = JvmChildSpec(
+            mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
+            mainArgs = listOf(endpoint.path) +
+                workerProfile.resourceArguments() +
+                listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                generationArgs +
+                canary?.let { listOf("--audit-canary", it.toString()) }.orEmpty(),
+            maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
+            javaAgents = JavaAgentSelection.None,
+            classpath = classpath,
+            extraJvmArgs = launchProfile.jvmArgs,
+        )
+        return DirectPortalWorkerLaunch(
+            ContainmentChildLaunch.startUnfiltered("Portal worker") {
+                PortalMeasurementBudget(deadline, active).check()
+                JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+            },
+        )
+    }
+}
+
+internal class StartupHandshake(
+    private val workerProfile: PortalWorkerProfile,
+    private val launchContract: PortalLaunchContract,
+    private val sockets: SocketManager,
+    private val acceptedHandoffs: MutableSet<AcceptedSocketHandoff>,
+    private val retireHandoff: (AcceptedSocketHandoff) -> Unit,
+) {
+    fun authorizeAndAwaitReady(
+        process: PortalWorkerLaunchHandle,
+        channel: PortalChannel,
+        parentSession: String,
+        generation: PortalWorkerGeneration,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ) {
+        check(active()) { "portal worker acquisition cancelled before parent authorization" }
+        if (process.isolatedIdentity == null) {
+            launchContract.checkDescriptors(process.brokerPid)
+            launchContract.checkStdio(process.brokerPid)
+        }
+        val resources = PortalParentResources.measure(
+            process.brokerPid,
+            workerProfile.requiresCgroup || process.isolatedIdentity != null,
+            workerProfile.resources.maxOpenFiles,
+        )
+        PortalMeasurementBudget(deadline, active).check()
+        channel.sendControl(PortalParentAuthorization(parentSession, process.workerPid, launchContract.identity, resources, process.isolatedIdentity).frame(), deadline)
+        PortalParentAuthorization.acceptAcknowledgement(
+            channel.receiveControl(deadline),
+            parentSession,
+            process.workerPid,
+            launchContract.identity,
+            resources,
+            process.isolatedIdentity,
+        )
+        PortalWorkerReady.accept(
+            channel.receiveControl(deadline),
+            PortalWorkerReady(parentSession, process.workerPid, generation, launchContract.identity, resources, process.isolatedIdentity),
+        )
+        check(PortalReadyGate.evaluate(PortalReadyPhase.WAITING, true, active(), deadline.remainingMillis() > 0) == PortalReadyPhase.READY) {
+            "portal worker ready after startup cancellation or deadline"
+        }
+        check(process.isAlive) { "portal worker exited during readiness handshake" }
+        check(active()) { "portal worker acquisition cancelled" }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Every failure must retire the unclaimed socket and child process.
+    fun acceptWithin(
+        listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        process: PortalWorkerLaunchHandle,
+        socketPath: String,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val handoff = AcceptedSocketHandoff(sockets::close)
+        acceptedHandoffs.add(handoff)
+        return try {
+            executor.use {
+                val accepted = executor.submit { publishAcceptedSocket(listener, handoff) }
+                try {
+                    awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) }
+                } catch (failure: Throwable) {
+                    abandon(handoff, accepted, process, socketPath, failure)
+                    throw failure
+                }
+            }
+        } finally {
+            // A task cancelled before dispatch never runs the producer's finally.
+            if (executor.isTerminated) {
+                handoff.completeProducer()
+                if (handoff.fullyRetired) acceptedHandoffs.remove(handoff)
+            }
+        }
+    }
+
+    private fun publishAcceptedSocket(
+        listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        handoff: AcceptedSocketHandoff,
+    ) {
+        try {
+            handoff.publish(sockets.accept(listener))
+        } finally {
+            handoff.completeProducer()
+        }
+    }
+
+    private fun awaitClaim(
+        handoff: AcceptedSocketHandoff,
+        accepted: Future<*>,
+        process: PortalWorkerLaunchHandle,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+        while (true) {
+            check(active()) { "portal worker connection cancelled" }
+            handoff.claim()?.let { return it }
+            check(process.isAlive) { "portal worker exited before connecting" }
+            val remaining = deadline.remainingMillis()
+            check(remaining > 0) { "portal worker connection timed out" }
+            awaitAcceptance(accepted, remaining)
+        }
+    }
+
+    private fun awaitAcceptance(
+        accepted: Future<*>,
+        remaining: Int,
+    ) {
+        try {
+            accepted.get(minOf(remaining, BROKER_POLL_SLICE_MS).toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            return
+        } catch (failed: ExecutionException) {
+            throw (failed.cause ?: failed)
+        }
+    }
+
+    private fun abandon(
+        handoff: AcceptedSocketHandoff,
+        accepted: Future<*>,
+        process: PortalWorkerLaunchHandle,
+        socketPath: String,
+        failure: Throwable,
+    ) {
+        runCatching { handoff.cancel() }.exceptionOrNull()?.let(failure::addSuppressed)
+        process.terminate()
+        try {
+            java.nio.channels.SocketChannel
+                .open(java.net.UnixDomainSocketAddress.of(socketPath))
+                .use { }
+        } catch (pokeFailure: java.io.IOException) {
+            failure.addSuppressed(pokeFailure)
+        }
+        accepted.cancel(true)
+        retireHandoff(handoff)
+    }
+}
+
+internal class StartupRetirement(
+    private val sockets: SocketManager,
+    private val cgroups: PortalCgroupController,
+    private val logger: Logger,
+) {
+    fun retireStartupAttempt(
+        attempt: StartupAttempt,
+        provisionalAttempts: MutableSet<StartupAttempt>,
+        deadline: Deadline? = null,
+    ): Boolean =
+        attempt.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+            if (attempt.transferred) return@withRetirementDeadlineOrInterrupted true
+            attempt.retirementRequested = true
+            val cleanup = CleanupCollector()
+            retireChannel(attempt, cleanup, deadline)
+            retireProcess(attempt, cleanup, deadline)
+            retireCgroup(attempt, cleanup)
+            retirePump(attempt, cleanup, deadline)
+            retireServer(attempt, cleanup)
+            retireEndpoint(attempt, cleanup)
+            val outcome = cleanup.outcome()
+            outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
+            if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
+            outcome.failureOrNull()?.let { throw it }
+            attempt.fullyRetired
+        } ?: false
+
+    private fun retireChannel(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+        deadline: Deadline?,
+    ) {
+        if (attempt.channelRetired) return
+        val action: (() -> Unit)? = when {
+            attempt.channel != null -> ({ attempt.channel?.retire(deadline) })
+            attempt.peer != null -> ({ attempt.peer?.let(sockets::close) })
+            else -> null
+        }
+        if (action == null && attempt.acquisitionFinished) {
+            attempt.channelRetired = true
+            return
+        }
+        if (action == null) return
+        attemptInterruptibleRetirement(cleanup, "provisional worker channel") { terminalClose({ action() }) { attempt.channelRetired = true } }
+    }
+
+    private fun retireProcess(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+        deadline: Deadline?,
+    ) {
+        val process = attempt.process
+        if (!attempt.processDestroyed) {
+            if (process == null && attempt.acquisitionFinished) {
+                attempt.processDestroyed = true
+                attempt.processReaped = true
+            } else if (process != null) {
+                attemptInterruptibleRetirement(cleanup, "provisional worker process") {
+                    process.terminate(deadline)
+                    attempt.processDestroyed = true
+                }
+            }
+        }
+        if (!attempt.processReaped && process != null) {
+            attemptInterruptibleRetirement(cleanup, "provisional worker process reap") {
+                val exited = process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+                attempt.processReaped = checkRetiredOrInterrupted(exited) { "provisional portal worker did not exit" }
+            }
+        }
+    }
+
+    private fun retireCgroup(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+    ) {
+        if (attempt.cgroupRetired) return
+        val cgroup = attempt.cgroup
+        if (cgroup == null && attempt.acquisitionFinished) {
+            attempt.cgroupRetired = true
+            return
+        }
+        if (cgroup == null) return
+        cleanup.attempt("provisional worker cgroup") {
+            cgroups.release(cgroup)
+            attempt.cgroupRetired = true
+        }
+    }
+
+    private fun retirePump(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+        deadline: Deadline?,
+    ) {
+        if (attempt.pumpRetired) return
+        val pump = attempt.pump
+        if (pump == null && attempt.acquisitionFinished) {
+            attempt.pumpRetired = true
+            return
+        }
+        if (pump == null) return
+        attempt.process?.let { process -> cleanup.attempt("provisional worker output stream") { process.output.close() } }
+        attemptInterruptibleRetirement(cleanup, "provisional worker output pump") {
+            val stopped = awaitOutputPump(pump.thread, deadline)
+            attempt.pumpRetired = checkRetiredOrInterrupted(stopped) { "provisional portal worker output pump did not exit" }
+        }
+    }
+
+    private fun retireServer(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+    ) {
+        if (attempt.serverRetired) return
+        val server = attempt.server
+        if (server == null && attempt.acquisitionFinished) {
+            attempt.serverRetired = true
+            return
+        }
+        if (server == null) return
+        cleanup.attempt("provisional worker listener") { terminalClose({ sockets.close(server) }) { attempt.serverRetired = true } }
+    }
+
+    private fun retireEndpoint(
+        attempt: StartupAttempt,
+        cleanup: CleanupCollector,
+    ) {
+        if (attempt.endpointRetired) return
+        cleanup.attempt("provisional worker endpoint") {
+            attempt.audit?.close()
+            attempt.auditCanary?.let(Files::deleteIfExists)
+            attempt.endpoint?.close()
+            attempt.endpointRetired = true
+        }
+    }
+}
+
+internal class StartupAttempt(
+    val endpoint: PrivateUnixEndpoint?,
+) {
+    val retirementLock = ReentrantLock()
+    var audit: PortalAuditSession? = null
+    var auditCanary: Path? = null
+    var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+    var process: PortalWorkerLaunchHandle? = null
+
+    fun createAuditCanary(
+        monitor: PortalAuditMonitor?,
+        instanceId: UUID,
+    ): Path? =
+        monitor?.let {
+            val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
+            Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path -> auditCanary = path }
+        }
+
+    var cgroup: PortalCgroupHandle? = null
+        private set
+    var pump: PortalWorkerOutput? = null
+    var peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+    var channel: PortalChannel? = null
+    var acquisitionFinished = false
+    var retirementRequested = false
+    var transferred = false
+    var channelRetired = false
+    var serverRetired = false
+    var processDestroyed = false
+    var processReaped = false
+    var cgroupRetired = false
+    var pumpRetired = false
+    var endpointRetired = false
+    val fullyRetired: Boolean
+        get() = acquisitionFinished && channelRetired && serverRetired && processDestroyed && processReaped && cgroupRetired && pumpRetired && endpointRetired
+
+    fun attachCgroup(
+        controller: PortalCgroupController,
+        root: Path?,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle? {
+        val attached = controller.attachRequired(root, pid, profile)
+        // Retain ownership before verification so rejection can reap the worker and remove its group.
+        retirementLock.withLock { cgroup = attached }
+        profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
+        return attached
+    }
+}
+
+private fun requireWorkerClasspath(workerClasspath: String): String {
+    require(workerClasspath.isNotBlank()) { "portal worker classpath is required from a verified runtime artifact" }
+    return workerClasspath
+}
+
+@Suppress("InstanceOfCheckForException") // Cleanup aggregation deliberately promotes fatal failures.
+internal fun throwWithCleanupFailure(
+    primary: Throwable,
+    cleanup: Throwable?,
+): Nothing {
+    if (cleanup is Error && primary !is Error) {
+        cleanup.addSuppressed(primary)
+        throw cleanup
+    }
+    cleanup?.takeIf { it !== primary }?.let(primary::addSuppressed)
+    throw primary
+}

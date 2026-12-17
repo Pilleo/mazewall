@@ -46,30 +46,36 @@ internal class PortalIo(
         if (bytes.isEmpty()) return
         NativeArena.ofConfined().use { arena ->
             val buffer = arena.allocate(bytes.size.toLong())
-            if (writing) {
-                ManagedSegment.copy(bytes, 0, buffer, 0L, bytes.size)
-            }
+            if (writing) ManagedSegment.copy(bytes, 0, buffer, 0L, bytes.size)
             var position = 0
             while (position < bytes.size) {
-                val beforeFrame = idleAllowed && position == 0
-                await(deadline, if (writing) NativeConstants.POLLOUT else NativeConstants.POLLIN, beforeFrame)
-                val slice = buffer.asSlice(position.toLong(), (bytes.size - position).toLong())
-                val result = if (writing) LinuxNative.memory.write(socket, slice, slice.byteSize()) else LinuxNative.memory.read(socket, slice, slice.byteSize())
-                when (result) {
-                    is LinuxNative.SyscallResult.Success -> {
-                        position += transferProgress(result.value, beforeFrame)
-                    }
-                    is LinuxNative.SyscallResult.Error -> if (result.errno != NativeConstants.EINTR &&
-                        result.errno != NativeConstants.EAGAIN
-                    ) {
-                            throw IOException("portal transfer errno=${result.errno}")
-                        }
-                }
+                position += transferStep(buffer, bytes.size, position, deadline, writing, idleAllowed)
             }
-            if (!writing) {
-                ManagedSegment.copy(buffer, 0L, bytes, 0, bytes.size)
-            }
+            if (!writing) ManagedSegment.copy(buffer, 0L, bytes, 0, bytes.size)
         }
+    }
+
+    private fun transferStep(
+        buffer: ManagedSegment,
+        totalSize: Int,
+        position: Int,
+        deadline: Deadline,
+        writing: Boolean,
+        idleAllowed: Boolean,
+    ): Int {
+        val beforeFrame = idleAllowed && position == 0
+        await(deadline, if (writing) NativeConstants.POLLOUT else NativeConstants.POLLIN, beforeFrame)
+        val slice = buffer.asSlice(position.toLong(), (totalSize - position).toLong())
+        val result = if (writing) LinuxNative.memory.write(socket, slice, slice.byteSize()) else LinuxNative.memory.read(socket, slice, slice.byteSize())
+        return when (result) {
+            is LinuxNative.SyscallResult.Success -> transferProgress(result.value, beforeFrame)
+            is LinuxNative.SyscallResult.Error -> retryableOrThrow(result.errno)
+        }
+    }
+
+    private fun retryableOrThrow(errno: Int): Int {
+        if (errno != NativeConstants.EINTR && errno != NativeConstants.EAGAIN) throw IOException("portal transfer errno=$errno")
+        return 0
     }
 
     private fun transferProgress(
