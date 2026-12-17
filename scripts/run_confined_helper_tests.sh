@@ -104,12 +104,12 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
             /bin/sh -c '\''
                 set -eu
                 [ "$(readlink /proc/self/ns/user)" = "$3" ]
-                readlink /proc/self/ns/user > "$4/workload-userns.txt"
-                cat /proc/self/uid_map > "$4/workload-uid-map.txt"
-                grep -E " /dev(/null)? " /proc/self/mountinfo > "$4/dev-mountinfo.txt"
-                stat -c "%F %t:%T %d %n" /dev /dev/null > "$4/dev-stat.txt"
-                stat -c "%F %a %n" /proc/self/map_files > "$4/map-files-probe.txt"
-                cat /proc/self/status > "$4/workload-status.txt"
+                readlink /proc/self/ns/user > "$5/workload-userns.txt"
+                cat /proc/self/uid_map > "$5/workload-uid-map.txt"
+                grep -E " /dev(/null)? " /proc/self/mountinfo > "$5/dev-mountinfo.txt"
+                stat -c "%F %t:%T %d %n" /dev /dev/null > "$5/dev-stat.txt"
+                stat -c "%F %a %n" /proc/self/map_files > "$5/map-files-probe.txt"
+                cat /proc/self/status > "$5/workload-status.txt"
                 [ "$(id -u)" = "$1" ] && [ "$(id -g)" = "$2" ]
                 [ -z "$(awk "/^Groups:/ {\$1=\"\"; print}" /proc/self/status | tr -d "[:space:]")" ]
                 grep -qx "$(printf "NoNewPrivs:\\t1")" /proc/self/status
@@ -117,14 +117,14 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
                     grep -qx "$(printf "%s:\\t0000010000000000" "$field")" /proc/self/status
                 done
                 if [ "$MAZEWALL_CONFINED_ALLOW_CACHE" = 1 ]; then
-                    set -- :enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED --build-cache --configuration-cache --no-daemon --parallel --max-workers="$5"
+                    set -- :enforcer:confinedIntegrationTest -PmazewallKernelLane=CONFINED --build-cache --configuration-cache --no-daemon --parallel --max-workers="$4"
                 else
-                    set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true --build-cache --configuration-cache --no-daemon --parallel --max-workers="$5"
+                    set -- :enforcer:confinedIntegrationTest --rerun -PmazewallKernelLane=CONFINED -Pmazewall.freshKernelEvidence=true --build-cache --configuration-cache --no-daemon --parallel --max-workers="$4"
                 fi
                 if [ "$MAZEWALL_CONFINED_GRADLE_PROFILE" = 1 ]; then set -- "$@" --profile; fi
                 exec ./gradlew "$@"
             '\'' sh "$1" "$2" "$3" "$4" "$5"
-    ' sh "$uid" "$gid" "$host_userns" "$receipt" "$cpus")
+    ' sh "$uid" "$gid" "$host_userns" "$cpus" "$receipt")
 [[ "$id" =~ ^[0-9a-f]{64}$ ]] || exit 2
 printf '%s\n' "$id" > "$receipt/container-id.txt"
 finish() {
