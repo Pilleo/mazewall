@@ -27,7 +27,7 @@ class TraceeAuthorityCwdTest {
     fun `relative open uses tracee cwd and preserves that directory after rename`() {
         val cwd = Files.createDirectory(directory.resolve("cwd"))
         Files.writeString(cwd.resolve("authority-target"), "tracee contents")
-        val tracee = ProcessBuilder("sleep", "30").directory(cwd.toFile()).start()
+        val tracee = TestProcessLauncher.startDiscarded(ProcessBuilder("sleep", "30").directory(cwd.toFile()))
         try {
             Files.move(cwd, directory.resolve("moved"))
             NativeArena.ofConfined().use { arena ->

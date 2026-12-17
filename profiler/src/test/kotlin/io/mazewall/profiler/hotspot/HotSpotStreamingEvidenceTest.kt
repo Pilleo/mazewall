@@ -158,9 +158,9 @@ class HotSpotStreamingEvidenceTest {
     @Test
     fun `retention0 with positive delivery admits pairs and classifies discards`() {
         val limits = HotSpotReplayLimits(maxRetainedOccurrences = 0)
-        val snapshot = HotSpotEvidenceAssembler(limits).read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler(limits).read(it)
+        }
         assertTrue(snapshot.records.isEmpty())
         assertEquals(1uL, snapshot.discardedOccurrences)
         assertTrue(snapshot.terminalAccountingComplete)
@@ -170,9 +170,9 @@ class HotSpotStreamingEvidenceTest {
 
     @Test
     fun `forged true report without proof envelope is rejected`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         val encoded = HotSpotEvidenceDocument.encode(snapshot)
         val parsed = Json.parseToJsonElement(encoded) as JsonObject
         val forged = JsonObject(
@@ -188,9 +188,9 @@ class HotSpotStreamingEvidenceTest {
 
     @Test
     fun `genuine projection fixture honestly reports definitions lane unproven and collectionLossComplete false`() {
-        val snapshot = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val snapshot = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         assertFalse(snapshot.collectionLossComplete)
         val accounting = snapshot.collectionAccounting
         assertTrue(accounting is HotSpotCollectionOutcome.Unknown)
@@ -242,9 +242,9 @@ class HotSpotStreamingEvidenceTest {
 
     @Test
     fun `receipt document rejects malformed fields and cannot establish true`() {
-        val evidence = HotSpotEvidenceAssembler().read(
-            checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")),
-        )
+        val evidence = checkNotNull(javaClass.getResourceAsStream("/hotspot/measured-event-projection.jsonl")).use {
+            HotSpotEvidenceAssembler().read(it)
+        }
         val root = Json.parseToJsonElement(HotSpotEvidenceDocument.encode(evidence)) as JsonObject
         val bundle = root.getValue("collectionReceipt") as JsonObject
         val counts = bundle.getValue("counts") as JsonObject

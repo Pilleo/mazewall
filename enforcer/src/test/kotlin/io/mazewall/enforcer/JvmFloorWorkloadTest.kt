@@ -69,19 +69,20 @@ class JvmFloorWorkloadTest {
             System.getProperty("java.class.path"),
             JvmFloorWorkloadTest::class.java.name,
             mode,
-        ).redirectErrorStream(true).redirectOutput(log.toFile())
+        )
         JvmChildProcess.stripInheritedJvmOptions(builder.environment())
-        val child = builder.start()
+        val child = TestProcessLauncher.startWithLog(builder, log)
         try {
             assertTrue(child.waitFor(120, TimeUnit.SECONDS), "floor child must complete original work within the existing isolated timeout")
             assertTrue(
                 child.exitValue() == 0,
-                java.nio.file.Files
-                .readString(log),
+                TestProcessLauncher.readLog(log),
             )
         } finally {
             child.destroyForcibly()
             assertTrue(child.waitFor(2, TimeUnit.SECONDS), "owned floor child termination must be confirmed")
+            java.nio.file.Files
+                .deleteIfExists(log)
         }
     }
 

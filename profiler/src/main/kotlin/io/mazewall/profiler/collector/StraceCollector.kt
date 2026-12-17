@@ -181,8 +181,9 @@ internal object StraceProcessTree {
     ): OwnedStraceProcess {
         val setsid = resolveSetsidBinary()
         val builder = ProcessBuilder(listOf(setsid, "--") + command)
-        redirectOut?.let { builder.redirectOutput(it.toFile()) }
-        redirectErr?.let { builder.redirectError(it.toFile()) }
+        builder.redirectInput(Path.of("/dev/null").toFile())
+        builder.redirectOutput(redirectOut?.let { ProcessBuilder.Redirect.to(it.toFile()) } ?: ProcessBuilder.Redirect.DISCARD)
+        builder.redirectError(redirectErr?.let { ProcessBuilder.Redirect.to(it.toFile()) } ?: ProcessBuilder.Redirect.DISCARD)
         val process = builder.start()
         val childPid = process.pid().toInt()
         val callerPgid = readProcessGroup(native.process.getpgrp())

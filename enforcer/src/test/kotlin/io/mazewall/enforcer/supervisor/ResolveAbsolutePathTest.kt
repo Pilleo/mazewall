@@ -70,11 +70,15 @@ class ResolveAbsolutePathTest {
     @Test
     fun `missing relative bypass path is rejected after tracee dirfd resolution`() {
         val traceeDirectory = Files.createTempDirectory("mazewall-tracee-dir")
-        val tracee = ProcessBuilder(
-            "bash",
-            "-c",
-            "exec 9<\"$traceeDirectory\"; echo $$; sleep 30",
-        ).redirectErrorStream(true).start()
+        val tracee =
+            ProcessBuilder(
+                "bash",
+                "-c",
+                "exec 9<\"$traceeDirectory\"; echo $$; sleep 30",
+            ).redirectInput(Path.of("/dev/null").toFile())
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectErrorStream(true)
+                .start()
 
         try {
             val traceePid = tracee.inputReader().readLine().toInt()
@@ -82,6 +86,7 @@ class ResolveAbsolutePathTest {
         } finally {
             tracee.destroyForcibly()
             tracee.waitFor()
+            TestProcessLauncher.closeStreams(tracee)
             Files.deleteIfExists(traceeDirectory)
         }
     }

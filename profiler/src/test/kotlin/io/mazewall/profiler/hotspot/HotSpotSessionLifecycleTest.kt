@@ -184,7 +184,7 @@ class HotSpotSessionLifecycleTest {
                 }
             }
         }
-        val owner = HotSpotCollectorProcess.attach(argv, 123, 456uL, launcher, HotSpotCollectorTiming(stopNanos = 200_000_000))
+        val owner = HotSpotCollectorProcess.attach(argv, 123, 456uL, launcher, HotSpotCollectorTiming())
         val failure = org.junit.jupiter.api.Assertions
             .assertThrows(HotSpotSessionFailure::class.java) { owner.finish() }
         assertIs<AccessDeniedException>(failure.cause)

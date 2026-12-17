@@ -196,6 +196,12 @@ tasks.withType<Test>().configureEach {
                         println("\n========== TEST FAILED ==========")
                         println(testId)
                         println("=================================")
+                        val failureMessage = result.exception?.message?.trim()
+                        if (!failureMessage.isNullOrBlank()) {
+                            println("Failure message:")
+                            println(failureMessage.take(8 * 1024))
+                            println("=================================")
+                        }
                         val output = failedTestsOutputs[testId]?.toString()
                         if (!output.isNullOrBlank()) {
                             println("Captured stdout/stderr:")

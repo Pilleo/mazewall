@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
+import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.process.JvmChildProcess
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -46,7 +47,10 @@ class PreparedSystemLoaderReviewTest {
                 if (custom) "custom" else "ordinary",
             ),
         )
-        val builder = ProcessBuilder(command).redirectErrorStream(true)
+        val builder = ProcessBuilder(command)
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .redirectErrorStream(true)
         JvmChildProcess.stripInheritedJvmOptions(builder.environment())
         val process = builder.start()
         try {
@@ -56,6 +60,7 @@ class PreparedSystemLoaderReviewTest {
         } finally {
             if (process.isAlive) process.destroyForcibly()
             assertTrue(process.waitFor(5, TimeUnit.SECONDS), "Probe child must be reaped")
+            TestProcessLauncher.closeStreams(process)
         }
     }
 

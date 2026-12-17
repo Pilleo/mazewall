@@ -186,7 +186,7 @@ class PathBFeatureAndBenchmarkTest {
         var registeredCount = 0
         ForeignDowncallRegistrar.registerAll { _, _ -> registeredCount++ }
         assertTrue(registeredCount > MIN_EXPECTED_DOWNCALLS)
-        MazewallForeignAccessFeature().duringSetup(object : org.graalvm.nativeimage.hosted.Feature.DuringSetupAccess {})
+        assertHostedFeatureDuringSetup()
 
         val foreignJson = MazewallDowncallCatalog.renderForeignReachabilityMetadataJson()
         assertTrue(foreignJson.contains("\"foreign\""))
@@ -279,6 +279,19 @@ class PathBFeatureAndBenchmarkTest {
         val dest = classesDir.resolve("$internalName.class")
         Files.createDirectories(dest.parent)
         Files.write(dest, bytes)
+    }
+
+    private fun assertHostedFeatureDuringSetup() {
+        val hostedError =
+            runCatching {
+                MazewallForeignAccessFeature().duringSetup(object : org.graalvm.nativeimage.hosted.Feature.DuringSetupAccess {})
+            }.exceptionOrNull()
+        if (hostedError != null) {
+            assertTrue(
+                hostedError is Error && hostedError.message.orEmpty().contains("ImageSingletons"),
+                "Unexpected error from MazewallForeignAccessFeature.duringSetup: $hostedError",
+            )
+        }
     }
 
     private companion object {

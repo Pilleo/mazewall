@@ -3,10 +3,15 @@ package io.mazewall.enforcer.api
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.lang.classfile.Annotation
+import java.lang.classfile.AnnotationElement
+import java.lang.classfile.AnnotationValue
+import java.lang.classfile.AttributedElement
 import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.MethodModel
+import java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.constant.ClassDesc
@@ -80,6 +85,44 @@ class TestArchitectureTest {
         assertTrue(violations.isNotEmpty()) { "Expected FFM isolation violation on synthetic class" }
     }
 
+    @Test
+    fun `concurrent tests must declare process descriptor lock`() {
+        val classes = loadCompiledTestClasses()
+        val violations = findConcurrentDescriptorLockViolations(classes)
+        assertTrue(violations.isEmpty()) {
+            "Concurrent test methods missing @UsesProcessDescriptors / @GuardProcessDescriptors / @Isolated:\n" +
+                violations.joinToString("\n")
+        }
+    }
+
+    @Test
+    fun `concurrent descriptor lock rule detects synthetic concurrent test without lock`() {
+        val concurrentAnnotation =
+            Annotation.of(
+                ClassDesc.of("org.junit.jupiter.api.parallel.Execution"),
+                AnnotationElement.of(
+                    "value",
+                    AnnotationValue.ofEnum(
+                        ClassDesc.of("org.junit.jupiter.api.parallel.ExecutionMode"),
+                        "CONCURRENT",
+                    ),
+                ),
+            )
+        val bytecode =
+            ClassFile.of().build(ClassDesc.of("io.mazewall.synthetic.BadConcurrentTest")) { cb ->
+                cb.with(RuntimeVisibleAnnotationsAttribute.of(concurrentAnnotation))
+                cb.withMethod("bad", MethodTypeDesc.ofDescriptor("()V"), ClassFile.ACC_PUBLIC) { mb ->
+                    mb.with(RuntimeVisibleAnnotationsAttribute.of(Annotation.of(ClassDesc.of("org.junit.jupiter.api.Test"))))
+                    mb.withCode { code -> code.return_() }
+                }
+            }
+        val model = ClassFile.of().parse(bytecode)
+        val violations = findConcurrentDescriptorLockViolations(listOf(model))
+        assertTrue(violations.isNotEmpty()) {
+            "Expected missing process-descriptor lock violation on synthetic concurrent @Test class"
+        }
+    }
+
     private fun loadCompiledTestClasses(): List<ClassModel> {
         val classpathEntries = System.getProperty("java.class.path").split(File.pathSeparator)
         val testRoots =
@@ -125,9 +168,43 @@ class TestArchitectureTest {
         return violations
     }
 
-    private fun hasJunitTestAnnotation(method: MethodModel): Boolean {
-        val annotations = method.findAttribute(Attributes.runtimeVisibleAnnotations()).orElse(null) ?: return false
-        return annotations.annotations().any { it.className().stringValue() == JUNIT_TEST_DESCRIPTOR }
+    private fun hasJunitTestAnnotation(method: MethodModel): Boolean = annotationsOf(method).any { it.className().stringValue() in JUNIT_TEST_DESCRIPTORS }
+
+    private fun annotationsOf(element: AttributedElement): List<Annotation> =
+        element
+            .findAttribute(Attributes.runtimeVisibleAnnotations())
+            .orElse(null)
+            ?.annotations()
+            .orEmpty()
+
+    private fun hasDescriptorLock(element: AttributedElement): Boolean = annotationsOf(element).any { it.className().stringValue() in PROCESS_DESCRIPTOR_LOCK_DESCRIPTORS }
+
+    private fun hasConcurrentExecution(element: AttributedElement): Boolean =
+        annotationsOf(element).any { annotation ->
+            annotation.className().stringValue() == JUNIT_EXECUTION_DESCRIPTOR &&
+                annotation.elements().any { member ->
+                    member.name().stringValue() == "value" &&
+                        (member.value() as? AnnotationValue.OfEnum)?.constantName()?.stringValue() == "CONCURRENT"
+                }
+        }
+
+    private fun findConcurrentDescriptorLockViolations(classes: List<ClassModel>): List<String> {
+        val violations = mutableListOf<String>()
+        for (model in classes) {
+            val testMethods = model.methods().filter(::hasJunitTestAnnotation)
+            if (testMethods.isEmpty()) continue
+            val classConcurrent = hasConcurrentExecution(model)
+            val classLocked = hasDescriptorLock(model)
+            if (classLocked) continue
+            val ownerName = model.thisClass().asInternalName().replace('/', '.')
+            for (method in testMethods) {
+                val isConcurrent = classConcurrent || hasConcurrentExecution(method)
+                if (isConcurrent && !hasDescriptorLock(method)) {
+                    violations.add("$ownerName.${method.methodName().stringValue()} uses @Execution(CONCURRENT) without a descriptor lock")
+                }
+            }
+        }
+        return violations
     }
 
     private fun findInstallOnProcessCalls(
@@ -183,7 +260,20 @@ class TestArchitectureTest {
     }
 
     companion object {
-        private const val JUNIT_TEST_DESCRIPTOR = "Lorg/junit/jupiter/api/Test;"
+        private val JUNIT_TEST_DESCRIPTORS =
+            setOf(
+                "Lorg/junit/jupiter/api/Test;",
+                "Lorg/junit/jupiter/params/ParameterizedTest;",
+                "Lorg/junit/jupiter/api/RepeatedTest;",
+                "Lorg/junit/jupiter/api/TestFactory;",
+            )
+        private const val JUNIT_EXECUTION_DESCRIPTOR = "Lorg/junit/jupiter/api/parallel/Execution;"
+        private val PROCESS_DESCRIPTOR_LOCK_DESCRIPTORS =
+            setOf(
+                "Lio/mazewall/platform/lifecycle/UsesProcessDescriptors;",
+                "Lio/mazewall/platform/lifecycle/GuardProcessDescriptors;",
+                "Lorg/junit/jupiter/api/parallel/Isolated;",
+            )
         private val EXEMPT_ISOLATION_TEST_CLASSES =
             setOf(
                 "io/mazewall/enforcer/api/IsolatedTestRunner",

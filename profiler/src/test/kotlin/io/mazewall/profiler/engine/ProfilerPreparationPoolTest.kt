@@ -140,7 +140,7 @@ class ProfilerPreparationPoolTest {
         val started = CountDownLatch(1)
         val child = AtomicReference<Process>()
         ProfilerPreparationPool(parallelism = 1, capacity = 1, launch = {
-            ProcessBuilder("/bin/sleep", "30").start().also {
+            ProcessBuilder("/bin/sleep", "30").redirectError(ProcessBuilder.Redirect.DISCARD).start().also {
                 child.set(it)
                 started.countDown()
             }
@@ -162,7 +162,7 @@ class ProfilerPreparationPoolTest {
         val launches = java.util.concurrent.atomic
             .AtomicInteger()
         ProfilerPreparationPool(parallelism = 1, capacity = 1, launch = {
-            ProcessBuilder("/bin/sleep", "30").start().also {
+            ProcessBuilder("/bin/sleep", "30").redirectError(ProcessBuilder.Redirect.DISCARD).start().also {
                 launches.incrementAndGet()
                 started.countDown()
             }

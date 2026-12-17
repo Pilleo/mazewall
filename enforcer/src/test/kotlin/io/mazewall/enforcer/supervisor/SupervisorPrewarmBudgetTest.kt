@@ -13,6 +13,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonEngine
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
 import io.mazewall.enforcer.internal.supervisor.SupervisorPrewarmBudget
+import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.util.ClearSystemProperty
 import org.junit.jupiter.api.util.SetSystemProperty
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -103,7 +105,11 @@ class SupervisorPrewarmBudgetTest {
             extraJvmArgs = listOf("-D${SupervisorPrewarmBudget.PROPERTY}=0"),
             javaAgents = JavaAgentSelection.None,
         )
-        val child = ProcessBuilder(JvmChildProcess.commandLine(spec)).redirectErrorStream(true).start()
+        val child = ProcessBuilder(JvmChildProcess.commandLine(spec))
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .redirectErrorStream(true)
+            .start()
         try {
             assertTrue(child.waitFor(15, TimeUnit.SECONDS), "owned child must exit")
             val bytes = child.inputStream.readNBytes(65537)
@@ -117,6 +123,7 @@ class SupervisorPrewarmBudgetTest {
                 child.destroyForcibly()
                 assertTrue(child.waitFor(5, TimeUnit.SECONDS), "owned child must be reaped")
             }
+            TestProcessLauncher.closeStreams(child)
         }
     }
 
@@ -128,7 +135,11 @@ class SupervisorPrewarmBudgetTest {
             extraJvmArgs = listOf("-D${SupervisorPrewarmBudget.PROPERTY}=0"),
             javaAgents = JavaAgentSelection.None,
         )
-        val child = ProcessBuilder(JvmChildProcess.commandLine(spec)).redirectErrorStream(true).start()
+        val child = ProcessBuilder(JvmChildProcess.commandLine(spec))
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .redirectErrorStream(true)
+            .start()
         try {
             assertTrue(child.waitFor(15, TimeUnit.SECONDS), "owned daemon child must exit")
             val bytes = child.inputStream.readNBytes(65537)
@@ -142,6 +153,7 @@ class SupervisorPrewarmBudgetTest {
                 child.destroyForcibly()
                 assertTrue(child.waitFor(5, TimeUnit.SECONDS), "owned daemon child must be reaped")
             }
+            TestProcessLauncher.closeStreams(child)
         }
     }
 

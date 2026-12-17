@@ -25,19 +25,27 @@ class SocketHelperOwnerDeathTest {
         val command = JvmChildProcess.commandLine(
             JvmChildSpec(SocketHelperMain::class.java.name, listOf("/nonexistent/helper.sock", "0"), javaAgents = JavaAgentSelection.None),
         )
-        val helper = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val helper = ProcessBuilder(command)
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
         try {
             assertTrue(helper.waitFor(10, TimeUnit.SECONDS))
             assertEquals(125, helper.exitValue())
         } finally {
             helper.destroyForcibly()
+            helper.waitFor(5, TimeUnit.SECONDS)
+            TestProcessLauncher.closeStreams(helper)
         }
     }
 
     @Test
     fun `killing owner exits helper blocked in accept and releases imported listener`() {
         val command = JvmChildProcess.commandLine(JvmChildSpec(SocketHelperOwnerFixture::class.java.name, javaAgents = JavaAgentSelection.None))
-        val owner = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val owner = ProcessBuilder(command)
+            .redirectInput(Path.of("/dev/null").toFile())
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
         var helper: ProcessHandle? = null
         try {
             val identity = java.util.concurrent.CompletableFuture
@@ -85,6 +93,7 @@ class SocketHelperOwnerDeathTest {
         } finally {
             owner.destroyForcibly()
             owner.waitFor(5, TimeUnit.SECONDS)
+            TestProcessLauncher.closeStreams(owner)
             helper?.destroyForcibly()
         }
     }
