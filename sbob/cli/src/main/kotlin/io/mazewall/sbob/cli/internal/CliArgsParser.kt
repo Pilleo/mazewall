@@ -29,7 +29,9 @@ internal object CliArgsParser {
         )
 
     fun parse(args: List<String>): ParsedCliArgs {
-        require(args.isNotEmpty()) { "Expected subcommand: generate | seal-jar | attach-signature | verify-digest | benchmark-graalvm | print-jlink" }
+        require(args.isNotEmpty()) {
+            "Expected subcommand: generate | seal-jar | seal-native | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
+        }
         val subcommand = args.first()
         val singles = linkedMapOf<String, String>()
         val multis = linkedMapOf<String, MutableList<String>>()

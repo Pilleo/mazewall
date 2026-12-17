@@ -160,6 +160,49 @@ public final class io/mazewall/sbob/core/MethodSignature$Companion {
 	public final fun parse (Ljava/lang/String;)Lio/mazewall/sbob/core/MethodSignature;
 }
 
+public final class io/mazewall/sbob/core/NativeBinarySealer {
+	public static final field DETACHED_EXTENSION Ljava/lang/String;
+	public static final field ELF_SECTION_NAME Ljava/lang/String;
+	public static final field INSTANCE Lio/mazewall/sbob/core/NativeBinarySealer;
+	public final fun computeCanonicalBinarySha256 (Ljava/nio/file/Path;)Ljava/lang/String;
+	public final fun defaultDetachedSealPath (Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public final fun sealFromArtifactsDir (Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/mazewall/sbob/core/NativeSealMode;Ljava/lang/String;)Lio/mazewall/sbob/core/NativeSealResult;
+	public static synthetic fun sealFromArtifactsDir$default (Lio/mazewall/sbob/core/NativeBinarySealer;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/mazewall/sbob/core/NativeSealMode;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/NativeSealResult;
+	public final fun sealFromGeneratorResult (Ljava/nio/file/Path;Lio/mazewall/sbob/core/GeneratorResult;Ljava/nio/file/Path;Lio/mazewall/sbob/core/NativeSealMode;Ljava/lang/String;)Lio/mazewall/sbob/core/NativeSealResult;
+	public static synthetic fun sealFromGeneratorResult$default (Lio/mazewall/sbob/core/NativeBinarySealer;Ljava/nio/file/Path;Lio/mazewall/sbob/core/GeneratorResult;Ljava/nio/file/Path;Lio/mazewall/sbob/core/NativeSealMode;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/NativeSealResult;
+}
+
+public final class io/mazewall/sbob/core/NativeSealMode : java/lang/Enum {
+	public static final field DETACHED_SIDECAR Lio/mazewall/sbob/core/NativeSealMode;
+	public static final field EMBEDDED_ELF_SECTION Lio/mazewall/sbob/core/NativeSealMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/NativeSealMode;
+	public static fun values ()[Lio/mazewall/sbob/core/NativeSealMode;
+}
+
+public final class io/mazewall/sbob/core/NativeSealResult {
+	public fun <init> (Lio/mazewall/sbob/core/NativeSealMode;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;)V
+	public final fun component1 ()Lio/mazewall/sbob/core/NativeSealMode;
+	public final fun component2 ()Ljava/nio/file/Path;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lio/mazewall/sbob/schema/SbobSealManifest;
+	public final fun component6 ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun component7 ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun copy (Lio/mazewall/sbob/core/NativeSealMode;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;)Lio/mazewall/sbob/core/NativeSealResult;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/NativeSealResult;Lio/mazewall/sbob/core/NativeSealMode;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;ILjava/lang/Object;)Lio/mazewall/sbob/core/NativeSealResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseProfile ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
+	public final fun getCanonicalBinarySha256 ()Ljava/lang/String;
+	public final fun getJvmProfile ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun getMode ()Lio/mazewall/sbob/core/NativeSealMode;
+	public final fun getOutputPath ()Ljava/nio/file/Path;
+	public final fun getSealManifest ()Lio/mazewall/sbob/schema/SbobSealManifest;
+	public final fun getUnsealedBinarySha256 ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/core/SbobGenerator {
 	public static final field INSTANCE Lio/mazewall/sbob/core/SbobGenerator;
 	public final fun analyze (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/GeneratorResult;
@@ -171,9 +214,13 @@ public final class io/mazewall/sbob/core/SealVerifier {
 	public final fun loadVerifiedExtractedLauncher (Ljava/nio/file/Path;Z)Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public static synthetic fun loadVerifiedExtractedLauncher$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public final fun loadVerifiedFatJar (Ljava/nio/file/Path;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun loadVerifiedNativeBinary (Ljava/nio/file/Path;Ljava/nio/file/Path;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public static synthetic fun loadVerifiedNativeBinary$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public final fun verifyExtractedLauncher (Ljava/nio/file/Path;Z)Lio/mazewall/sbob/schema/SbobSealManifest;
 	public static synthetic fun verifyExtractedLauncher$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/sbob/schema/SbobSealManifest;
 	public final fun verifyFatJar (Ljava/nio/file/Path;)Lio/mazewall/sbob/schema/SbobSealManifest;
+	public final fun verifyNativeBinary (Ljava/nio/file/Path;Ljava/nio/file/Path;)Lio/mazewall/sbob/schema/SbobSealManifest;
+	public static synthetic fun verifyNativeBinary$default (Lio/mazewall/sbob/core/SealVerifier;Ljava/nio/file/Path;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/sbob/schema/SbobSealManifest;
 }
 
 public final class io/mazewall/sbob/core/VerifiedSealBundle {

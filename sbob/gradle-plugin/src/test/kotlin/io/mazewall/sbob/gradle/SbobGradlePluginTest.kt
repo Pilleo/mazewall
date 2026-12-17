@@ -96,6 +96,31 @@ class SbobGradlePluginTest {
         val foreignMeta = nativeOutDir.resolve("META-INF/native-image/io.mazewall.platform/reachability-metadata.json")
         assertTrue(Files.isRegularFile(foreignMeta))
         assertTrue(Files.readString(foreignMeta).contains("\"foreign\""))
+
+        val rawNative = tmp.resolve("sample-native")
+        Files.copy(Path.of("/usr/bin/true"), rawNative)
+        rawNative.toFile().setExecutable(true)
+        ext.inputNativeBinary.set(rawNative.toFile())
+        ext.outputDir.set(nativeOutDir.toFile())
+
+        val sealNativeTask = project.tasks.getByName("sealNativeSbob") as SealNativeSbobTask
+        sealNativeTask.sealNative()
+        val sealedNativeBin = ext.sealedNativeBinary
+            .get()
+            .asFile
+            .toPath()
+        assertEquals("sample-native", SealVerifier.verifyNativeBinary(sealedNativeBin).subject.jarName)
+
+        sealNativeTask.detached.set(true)
+        sealNativeTask.sealNative()
+        val detachedSidecar = ext.detachedNativeSeal
+            .get()
+            .asFile
+            .toPath()
+        assertEquals(
+            "sample-native",
+            SealVerifier.verifyNativeBinary(rawNative, detachedSealPath = detachedSidecar).subject.jarName,
+        )
     }
 
     private fun buildBoot4AotJar(dest: Path): Path {

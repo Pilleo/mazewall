@@ -1,27 +1,33 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.Elf64Support
 import io.mazewall.sbob.core.internal.UniverseScanner
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.TreeMap
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import kotlin.io.path.invariantSeparatorsPathString
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
  * In-memory, cryptographically verified SBoB artifact bundle parsed in a single pass
- * from either a sealed Fat JAR or an `EXTRACTED_LAUNCHER` directory.
+ * from a sealed Fat JAR, an `EXTRACTED_LAUNCHER` directory, or a sealed `NATIVE_BINARY` ELF.
  */
 public data class VerifiedSealBundle(
     public val layout: PackagingLayout,
@@ -35,7 +41,8 @@ public data class VerifiedSealBundle(
 )
 
 /**
- * TOCTOU-safe fail-closed cryptographic verifier for sealed Fat JARs and `EXTRACTED_LAUNCHER` roots.
+ * TOCTOU-safe fail-closed cryptographic verifier for sealed Fat JARs, `EXTRACTED_LAUNCHER` roots,
+ * and sealed ELF64 `NATIVE_BINARY` executables.
  */
 public object SealVerifier {
     private const val SPRING_PROPERTIES_PATH = "BOOT-INF/classes/spring.properties"
@@ -102,6 +109,127 @@ public object SealVerifier {
         return verifyAndParseEntries(PackagingLayout.EXTRACTED_LAUNCHER, entries)
     }
 
+    /**
+     * Verifies a sealed ELF64 executable at [binaryPath] against its embedded `.note.sbob` section or
+     * detached [detachedSealPath] sidecar (falling back to `<binaryPath>.sbob-seal` when unembedded).
+     */
+    public fun verifyNativeBinary(
+        binaryPath: Path,
+        detachedSealPath: Path? = null,
+    ): SbobSealManifest = loadVerifiedNativeBinary(binaryPath, detachedSealPath).sealManifest
+
+    /** Single-pass verified bundle loader for a sealed ELF64 `NATIVE_BINARY` executable at [binaryPath]. */
+    public fun loadVerifiedNativeBinary(
+        binaryPath: Path,
+        detachedSealPath: Path? = null,
+    ): VerifiedSealBundle {
+        val inspected = Elf64Support.inspect(binaryPath, NativeBinarySealer.ELF_SECTION_NAME)
+        val (sourceLabel, payloadBytes) = resolveNativePayload(binaryPath, detachedSealPath, inspected.sectionBytes)
+        val entries = readVerifiedNativeSealEntries(payloadBytes, sourceLabel)
+        val bundle =
+            verifyBundleWithCanonical(
+                layout = PackagingLayout.NATIVE_BINARY,
+                entries = entries,
+                canonicalActual = inspected.canonicalBinarySha256,
+            ) { jvm, loaderBytes ->
+                if (jvm.runtimeKind != RuntimeKind.GRAALVM_NATIVE ||
+                    PackagingLayout.NATIVE_BINARY !in jvm.runtimeInvariants.allowedPackagingLayouts
+                ) {
+                    failIntegrity("Native binary seal must declare GRAALVM_NATIVE and NATIVE_BINARY layout: $binaryPath")
+                }
+                if (String(loaderBytes, StandardCharsets.UTF_8).isNotBlank()) {
+                    failIntegrity("Native binary seal must have empty sbob-loader.sha256: $binaryPath")
+                }
+                emptyMap<String, String>() to null
+            }
+        return bundle
+    }
+
+    private fun resolveNativePayload(
+        binaryPath: Path,
+        detachedSealPath: Path?,
+        embeddedSection: ByteArray?,
+    ): Pair<String, ByteArray> {
+        if (detachedSealPath != null) {
+            requireRegularNonSymlink(detachedSealPath, "detached native seal file")
+            return detachedSealPath.toString() to Files.readAllBytes(detachedSealPath)
+        }
+        if (embeddedSection != null) {
+            return "$binaryPath(${NativeBinarySealer.ELF_SECTION_NAME})" to embeddedSection
+        }
+        val sidecar = NativeBinarySealer.defaultDetachedSealPath(binaryPath)
+        if (Files.isSymbolicLink(sidecar) || Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) {
+            requireRegularNonSymlink(sidecar, "detached native seal sidecar")
+            return sidecar.toString() to Files.readAllBytes(sidecar)
+        }
+        failIntegrity(
+            "Native binary has no embedded ${NativeBinarySealer.ELF_SECTION_NAME} section and no sidecar $sidecar: $binaryPath",
+        )
+    }
+
+    private fun requireRegularNonSymlink(
+        path: Path,
+        label: String,
+    ) {
+        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            failIntegrity("Missing or unsafe (symlink/non-regular) $label: $path")
+        }
+    }
+
+    private fun readVerifiedNativeSealEntries(
+        payloadBytes: ByteArray,
+        sourceLabel: String,
+    ): TreeMap<String, ByteArray> {
+        val scan =
+            try {
+                ZipHygieneScanner.scanBytes(payloadBytes, sourceLabel)
+            } catch (ex: SbobFailureException) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "Malformed native SBoB seal archive $sourceLabel: ${ex.message.orEmpty()}",
+                    cause = ex,
+                )
+            }
+        if (scan.hasOuterSignature) {
+            failIntegrity("Unexpected JAR signature entry inside native seal archive: $sourceLabel")
+        }
+        val entries = TreeMap<String, ByteArray>()
+        try {
+            ZipInputStream(ByteArrayInputStream(payloadBytes)).use { zis ->
+                drainZipEntries(zis, entries)
+            }
+        } catch (ex: ZipException) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "Corrupt ZIP stream in native seal archive $sourceLabel: ${ex.message.orEmpty()}",
+                cause = ex,
+            )
+        }
+        val cdFiles = scan.entryNames.filterNot { it.endsWith("/") }.toSet()
+        if (entries.keys != cdFiles) {
+            failIntegrity("ZIP Central Directory and local file headers diverge in $sourceLabel")
+        }
+        verifyStrictClosedSet(entries.keys)
+        return entries
+    }
+
+    private fun drainZipEntries(
+        zis: ZipInputStream,
+        out: TreeMap<String, ByteArray>,
+    ) {
+        var entry = zis.nextEntry
+        while (entry != null) {
+            if (!entry.isDirectory) {
+                val content = zis.readAllBytes()
+                if (out.putIfAbsent(entry.name, content) != null) {
+                    failIntegrity("Duplicate entry in native seal archive: ${entry.name}")
+                }
+            }
+            zis.closeEntry()
+            entry = zis.nextEntry
+        }
+    }
+
     private fun collectSafeExtractedEntries(appRoot: Path): Map<String, ByteArray> {
         val entries = TreeMap<String, ByteArray>()
         Files.walk(appRoot).use { stream ->
@@ -126,6 +254,23 @@ public object SealVerifier {
         entries: Map<String, ByteArray>,
     ): VerifiedSealBundle {
         verifyClosedSet(entries.keys)
+        return verifyBundleWithCanonical(
+            layout = layout,
+            entries = entries,
+            canonicalActual = UniverseScanner.computeCanonicalHash(entries),
+        ) { _, loaderBytes ->
+            val loaderDigests = verifyAndParseLoaderDigests(loaderBytes, entries)
+            val springProps = entries[SPRING_PROPERTIES_PATH]?.let { String(it, StandardCharsets.UTF_8) }
+            loaderDigests to springProps
+        }
+    }
+
+    private fun verifyBundleWithCanonical(
+        layout: PackagingLayout,
+        entries: Map<String, ByteArray>,
+        canonicalActual: String,
+        extraVerifier: (SbobJvmProfile, ByteArray) -> Pair<Map<String, String>, String?>,
+    ): VerifiedSealBundle {
         verifyRequiredEntriesPresent(entries)
 
         val sealBytes = entries.getValue(SbobSealManifest.PATH_SEAL_YAML)
@@ -139,7 +284,6 @@ public object SealVerifier {
         val base = RuntimeProfileCodec.fromYaml(String(baseBytes, StandardCharsets.UTF_8))
         val jvm = SbobJvmProfile.fromYaml(String(jvmBytes, StandardCharsets.UTF_8))
 
-        val canonicalActual = UniverseScanner.computeCanonicalHash(entries)
         val jvmActualSha = Sha256.hex(jvmBytes)
         val actualHashes = mapOf(
             SbobSealManifest.PATH_BASE_YAML to Sha256.hex(baseBytes),
@@ -151,10 +295,9 @@ public object SealVerifier {
 
         verifySealArtifacts(seal, actualHashes)
         verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
-        val loaderDigests = verifyAndParseLoaderDigests(loaderBytes, entries)
+        val (loaderDigests, springProps) = extraVerifier(jvm, loaderBytes)
         val allowedClasses = parseAllowedClasses(classesBytes)
         val allowedProxies = parseAllowedProxies(proxiesBytes)
-        val springProps = entries[SPRING_PROPERTIES_PATH]?.let { String(it, StandardCharsets.UTF_8) }
         return VerifiedSealBundle(
             layout = layout,
             sealManifest = seal,
@@ -165,6 +308,14 @@ public object SealVerifier {
             loaderClassDigests = loaderDigests,
             springPropertiesContent = springProps,
         )
+    }
+
+    private fun verifyStrictClosedSet(entryNames: Set<String>) {
+        for (name in entryNames) {
+            if (name !in SbobSealManifest.CLOSED_ENTRY_SET) {
+                failIntegrity("Unexpected non-SBoB entry inside native SBoB seal archive: $name")
+            }
+        }
     }
 
     private fun parseAllowedClasses(bytes: ByteArray): Set<String> =
