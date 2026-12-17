@@ -52,9 +52,6 @@ public final class io/mazewall/profiler/api/BillOfBehavior {
 	public static final fun empty ()Lio/mazewall/profiler/api/BillOfBehavior;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun filterPaths (Lio/mazewall/profiler/api/BaselinePathProfile;)Lio/mazewall/profiler/api/BillOfBehavior;
-	public static final fun fromFile (Ljava/nio/file/Path;)Lio/mazewall/profiler/api/BillOfBehavior;
-	public static final fun fromJson (Ljava/lang/String;)Lio/mazewall/profiler/api/BillOfBehavior;
-	public static final fun fromStream (Ljava/io/InputStream;)Lio/mazewall/profiler/api/BillOfBehavior;
 	public final fun getConnects ()Ljava/util/Set;
 	public final fun getExecs ()Ljava/util/Set;
 	public final fun getFsWritePaths ()Ljava/util/Set;
@@ -70,7 +67,6 @@ public final class io/mazewall/profiler/api/BillOfBehavior {
 	public final fun toDsl (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Ljava/lang/String;
 	public final fun toDsl (Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;Lio/mazewall/profiler/api/ProfilingCoverage;)Ljava/lang/String;
 	public static synthetic fun toDsl$default (Lio/mazewall/profiler/api/BillOfBehavior;Ljava/lang/String;Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;Lio/mazewall/profiler/api/ProfilingCoverage;ILjava/lang/Object;)Ljava/lang/String;
-	public final fun toJson ()Ljava/lang/String;
 	public final fun toPolicy ()Lio/mazewall/enforcer/api/Policy;
 	public final fun toPolicy (Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public final fun toPolicy (Lio/mazewall/enforcer/api/Policy;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/Policy;
@@ -89,9 +85,6 @@ public final class io/mazewall/profiler/api/BillOfBehavior {
 
 public final class io/mazewall/profiler/api/BillOfBehavior$Companion {
 	public final fun empty ()Lio/mazewall/profiler/api/BillOfBehavior;
-	public final fun fromFile (Ljava/nio/file/Path;)Lio/mazewall/profiler/api/BillOfBehavior;
-	public final fun fromJson (Ljava/lang/String;)Lio/mazewall/profiler/api/BillOfBehavior;
-	public final fun fromStream (Ljava/io/InputStream;)Lio/mazewall/profiler/api/BillOfBehavior;
 }
 
 public final class io/mazewall/profiler/api/EbpfCapability {

@@ -233,7 +233,7 @@ class TraceEventTest {
         )
         val behavior = BillOfBehavior(stackProfile = events.associateWith { listOf(frame) })
 
-        val decoded = BillOfBehavior.fromJson(behavior.toJson())
+        val decoded = BillOfBehavior.decodeJson(behavior.encodeBehaviorJson(), requireKnownSyscalls = false)
         val decodedByName = decoded.stackProfile.keys.associateBy(TraceEvent::syscallName)
 
         for (event in events) {

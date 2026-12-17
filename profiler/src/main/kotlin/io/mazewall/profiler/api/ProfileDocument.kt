@@ -56,7 +56,7 @@ public class ProfileDocument private constructor(
     private fun encoded(): JsonObject =
         buildJsonObject {
             put("formatVersion", formatVersion)
-            put("behavior", serializer.parseToJsonElement(behavior.toJson()))
+            put("behavior", serializer.parseToJsonElement(behavior.encodeBehaviorJson()))
             put("coverage", coverage.encode())
         }
 

@@ -5,15 +5,10 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
-import io.mazewall.sbob.BobDeserializer
-import io.mazewall.sbob.PathNormalizer
-import io.mazewall.sbob.PolicyTransformer
 import io.mazewall.sbob.SbobProjector
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobFailureException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -22,7 +17,7 @@ import java.nio.file.Path
 // @ref: docs/architecture/proposal-sbob-spec-interop.md
 
 /**
- * A lightweight parser for Software Bill of Behavior (SBoB) JSON files.
+ * Parser and kernel projector for standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON manifests.
  *
  * NOTE ON MULTI-THREADED I/O & TOCTOU: SBoB parsing performing static pruning and
  * path resolution assumes a stable filesystem layout during execution. If symlinks or
@@ -118,58 +113,41 @@ public object SbobParser {
     ): SbobProjection = project(parseRuntimeProfile(yaml), base, runtime, container, baseCwd)
 
     /**
-     * Parses a Bill of Behavior from a Path pointing to an SBoB JSON or SBOB v0.4.0 YAML file
-     * and applies it to a base policy.
+     * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON file from [path] and projects it onto [base].
+     * This is policy learning: observed calls may unblock the starting [base].
+     * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
+    @JvmOverloads
     public fun parseToPolicy(
         path: Path,
         base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
         baseCwd: Path? = null,
-    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
-        return parseJsonToPolicy(Files.readString(path), base, baseCwd)
-    }
+    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = parseToPolicy(Files.readString(path, StandardCharsets.UTF_8), base, baseCwd)
 
     /**
-     * Parses a Bill of Behavior from a JSON or SBOB v0.4.0 YAML input stream and applies it to a base policy.
+     * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON manifest from [stream] and projects it onto [base].
+     * This is policy learning: observed calls may unblock the starting [base].
+     * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
+    @JvmOverloads
     public fun parseToPolicy(
         stream: InputStream,
         base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
         baseCwd: Path? = null,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
         val content = stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-        return parseJsonToPolicy(content, base, baseCwd)
+        return parseToPolicy(content, base, baseCwd)
     }
 
     /**
-     * Parses an SBoB JSON or SBOB v0.4.0 `RuntimeProfile` YAML manifest and generates a [Policy].
+     * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON manifest string and projects it onto [base].
      * This is policy learning: observed calls may unblock the starting [base].
      * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
-    public fun parseJsonToPolicy(
-        json: String,
+    @JvmOverloads
+    public fun parseToPolicy(
+        content: String,
         base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
         baseCwd: Path? = null,
-    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
-        if (isRuntimeProfileManifest(json)) {
-            return projectYaml(json, base = base, baseCwd = baseCwd).policy
-        }
-        // 1. DESERIALIZE: Convert legacy private JSON to DTO
-        val dto = BobDeserializer.deserialize(json)
-
-        // 2. NORMALIZE & PRUNE: Handle filesystem paths
-        val prunedReads = PathNormalizer.normalizeAndPrune(dto.opens + base.allowedFsReadPaths.map { it.value }, baseCwd)
-        val prunedWrites = PathNormalizer.normalizeAndPrune(dto.fsWritePaths + base.allowedFsWritePaths.map { it.value }, baseCwd)
-
-        // 3. TRANSFORM: Convert DTO data into a PolicyDefinition
-        val def = PolicyTransformer.transform(dto, prunedReads, prunedWrites, base.definition)
-        return Policy(def)
-    }
-
-    private fun isRuntimeProfileManifest(input: String): Boolean {
-        val trimmed = input.trimStart()
-        if (!trimmed.startsWith("{")) return true
-        val parsed = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return false
-        return "kind" in parsed || "apiVersion" in parsed
-    }
+    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = projectYaml(content, base = base, baseCwd = baseCwd).policy
 }

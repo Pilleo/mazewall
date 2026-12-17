@@ -13,7 +13,7 @@ class EnforcementEvidenceTest {
 
     @Test
     fun `enforcement rejects incomplete mounted generation`() {
-        val target = root.resolve("sbob.json")
+        val target = root.resolve("sbob.yaml")
         ProfileArtifactPublisher.publish(
             target,
             BillOfBehavior(),

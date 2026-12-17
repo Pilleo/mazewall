@@ -1,6 +1,7 @@
 package demo.vulnapp.config
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.profiler.api.BillOfBehavior
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -18,7 +19,7 @@ class ProfileArtifactPublisherTest {
 
     @Test
     fun `old generation with drain-only complete marker cannot bypass collector validation`() {
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         val generation = ProfileArtifactPublisher.publish(target, BillOfBehavior(), ExecutorDrain.Complete, listOf(collectorCoverage()))
         val json = ObjectMapper().readTree(Files.readString(generation.integrity)) as com.fasterxml.jackson.databind.node.ObjectNode
         json.remove("collectors")
@@ -28,22 +29,24 @@ class ProfileArtifactPublisherTest {
 
     @Test
     fun `publishes one coherent immutable generation behind an atomic pointer`() {
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         val published = ProfileArtifactPublisher.publish(target, BillOfBehavior(), ExecutorDrain.Complete, listOf(collectorCoverage()))
         val current = ProfileArtifactPublisher.readCurrent(target)
 
         assertEquals(published, current)
-        assertEquals(BillOfBehavior(), BillOfBehavior.fromFile(current.evidence))
+        val profile = SbobParser.parseRuntimeProfile(current.evidence)
+        assertEquals("vulnerable-web-app", profile.metadata.name)
+        assertEquals("completed", profile.metadata.annotations["sbob/status"])
         assertTrue(Files.readString(current.integrity).contains("\"complete\":true"))
         assertTrue(Files.exists(current.stackDictionary))
         Files.list(directory).use { children ->
-            assertFalse(children.anyMatch { it.fileName.toString().matches(Regex("\\.sbob\\.json\\..+\\.tmp")) })
+            assertFalse(children.anyMatch { it.fileName.toString().matches(Regex("\\.sbob\\.yaml\\..+\\.tmp")) })
         }
     }
 
     @Test
     fun `incomplete drain is explicit in companion evidence`() {
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         ProfileArtifactPublisher.publish(target, BillOfBehavior(), ExecutorDrain.Incomplete.Timeout(Duration.ofMillis(7)))
 
         val integrity = Files.readString(ProfileArtifactPublisher.readCurrent(target).integrity)
@@ -53,7 +56,7 @@ class ProfileArtifactPublisherTest {
 
     @Test
     fun `incomplete profile is diagnostic only unless unsafe enforcement is explicit`() {
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         ProfileArtifactPublisher.publish(target, BillOfBehavior(), ExecutorDrain.Incomplete.Timeout(Duration.ofMillis(7)))
 
         val failure = assertFailsWith<IllegalStateException> {
@@ -75,7 +78,7 @@ class ProfileArtifactPublisherTest {
     @Test
     fun `integrity diagnostics are valid JSON for every control character`() {
         val reason = "quote\" slash\\ newline\n tab\t return\r backspace\b formfeed\u000C nul\u0000"
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         ProfileArtifactPublisher.publish(
             target,
             BillOfBehavior(),
@@ -92,7 +95,7 @@ class ProfileArtifactPublisherTest {
 
     @Test
     fun `failure between generation components leaves prior generation authoritative`() {
-        val target = directory.resolve("sbob.json")
+        val target = directory.resolve("sbob.yaml")
         val firstEvidence = BillOfBehavior(opens = setOf("/first"))
         val first = ProfileArtifactPublisher.publish(target, firstEvidence, ExecutorDrain.Complete, listOf(collectorCoverage()))
 
@@ -109,7 +112,12 @@ class ProfileArtifactPublisherTest {
 
             val current = ProfileArtifactPublisher.readCurrent(target)
             assertEquals(first, current)
-            assertEquals(firstEvidence, BillOfBehavior.fromFile(current.evidence))
+            assertTrue(
+                SbobParser
+                .parseRuntimeProfile(current.evidence)
+                .spec.opens
+                .any { it.path == "/first" },
+            )
             assertTrue(Files.readString(current.integrity).contains("\"complete\":true"))
         }
     }

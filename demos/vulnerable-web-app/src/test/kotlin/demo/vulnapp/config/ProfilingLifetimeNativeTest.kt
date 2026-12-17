@@ -66,7 +66,7 @@ class ProfilingLifetimeNativeTest {
             val before = wrapper.snapshot()
             assertFalse(Syscall.MKDIR in before.behavior.syscalls || Syscall.MKDIRAT in before.behavior.syscalls)
             assertFalse(before.coverage.complete)
-            assertIs<ExecutorDrain.Incomplete>(manager.publish(root.resolve("sbob.json")))
+            assertIs<ExecutorDrain.Incomplete>(manager.publish(root.resolve("sbob.yaml")))
             late.countDown()
             assertTrue(performed.await(10, TimeUnit.SECONDS))
             assertFalse(raw.isTerminated)
@@ -80,9 +80,9 @@ class ProfilingLifetimeNativeTest {
             val snapshot = wrapper.snapshot()
             assertTrue(Syscall.MKDIR in snapshot.behavior.syscalls || Syscall.MKDIRAT in snapshot.behavior.syscalls, "the late mkdir must be observed by the actual collector")
             if (!snapshot.coverage.complete) {
-                kotlin.test.assertFailsWith<IncompleteProfileEvidenceException> { ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.json")) }
+                kotlin.test.assertFailsWith<IncompleteProfileEvidenceException> { ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.yaml")) }
             } else {
-                kotlin.test.assertEquals(ProfileArtifactPublisher.readCurrent(root.resolve("sbob.json")).evidence, ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.json")))
+                kotlin.test.assertEquals(ProfileArtifactPublisher.readCurrent(root.resolve("sbob.yaml")).evidence, ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.yaml")))
             }
         } finally {
             late.countDown()

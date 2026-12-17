@@ -66,7 +66,7 @@ class VulnerableWebAppFreshJvmTest {
     @Suppress("unused")
     fun networkCeilingBody() {
         val root = Files.createTempDirectory("web-network-ceiling-")
-        val target = root.resolve("sbob.json")
+        val target = root.resolve("sbob.yaml")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
         val server = com.sun.net.httpserver.HttpServer
             .create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
@@ -141,12 +141,12 @@ class VulnerableWebAppFreshJvmTest {
         val root = Files.createTempDirectory("mazewall-web-incomplete-profile-")
         try {
             IsolatedProcessTester.runIsolatedMethod(javaClass.name, "profileIncompleteEvidenceBody", root.toString())
-            val target = root.resolve("sbob.json")
+            val target = root.resolve("sbob.yaml")
             val complete = ProfileArtifactPublisher.readCurrent(target)
             assertTrue(ObjectMapper().readTree(Files.readString(complete.integrity)).path("complete").asBoolean(), "Actual benign collection must complete before exercising the negative handoff")
             assertEquals(complete.evidence, ProfileArtifactPublisher.resolveEvidencePath(target))
             // The negative control models interrupted retirement, not an accidental collector defect.
-            ProfileArtifactPublisher.publish(target, BillOfBehavior.fromFile(complete.evidence), ExecutorDrain.Incomplete.Interrupted, listOf(collectorCoverage()))
+            ProfileArtifactPublisher.publish(target, BillOfBehavior(), ExecutorDrain.Incomplete.Interrupted, listOf(collectorCoverage()))
             assertTrue(
                 ObjectMapper()
                 .readTree(Files.readString(ProfileArtifactPublisher.readCurrent(target).integrity))
@@ -155,7 +155,7 @@ class VulnerableWebAppFreshJvmTest {
                 .contains("interrupted"),
             )
             assertFailsWith<IncompleteProfileEvidenceException> {
-                ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.json"))
+                ProfileArtifactPublisher.resolveEvidencePath(root.resolve("sbob.yaml"))
             }
         } finally {
             root.toFile().deleteRecursively()
@@ -198,7 +198,7 @@ class VulnerableWebAppFreshJvmTest {
     fun protectedBody() {
         val root = Files.createTempDirectory("mazewall-web-protected-")
         val marker = root.resolve("marker")
-        val target = root.resolve("sbob.json")
+        val target = root.resolve("sbob.yaml")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
         ProfileArtifactPublisher.publish(
             target,
@@ -279,7 +279,7 @@ class VulnerableWebAppFreshJvmTest {
     fun profileIncompleteEvidenceBody(rootText: String) {
         val root = java.nio.file.Path
             .of(rootText)
-        val target = root.resolve("sbob.json")
+        val target = root.resolve("sbob.yaml")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
         System.setProperty("mazewall.sbob.path", target.toString())
         check(System.getProperty("mazewall.allow-incomplete-profile-enforcement") != "true") {
@@ -310,7 +310,7 @@ class VulnerableWebAppFreshJvmTest {
     fun profileBody() {
         val root = Files.createTempDirectory("mazewall-web-profile-")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
-        val target = root.resolve("sbob.json")
+        val target = root.resolve("sbob.yaml")
         val marker = root.resolve("profile-marker")
         System.setProperty("mazewall.sbob.path", target.toString())
         try {
@@ -323,10 +323,10 @@ class VulnerableWebAppFreshJvmTest {
             }
 
             val generation = ProfileArtifactPublisher.readCurrent(target)
-            val evidence = io.mazewall.profiler.api.BillOfBehavior
-                .fromFile(generation.evidence)
+            val profile = io.mazewall.enforcer.api.SbobParser
+                .parseRuntimeProfile(generation.evidence)
             assertTrue(
-                evidence.execs.isNotEmpty() || evidence.toJson().contains("\"syscalls\""),
+                profile.spec.execs.isNotEmpty() || profile.spec.syscalls.isNotEmpty(),
                 "shutdown must publish observed HTTP service evidence",
             )
             assertTrue(Files.readString(generation.stackDictionary).isNotBlank())

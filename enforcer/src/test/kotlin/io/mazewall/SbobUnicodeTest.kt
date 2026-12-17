@@ -23,16 +23,21 @@ class SbobUnicodeTest {
             return
         }
 
-        // /opt/café in JSON with unicode escape
+        // /opt/café in SBOB v0.4.0 JSON with unicode escape
         val json = """
             {
-                "opens": ["/opt/caf\u00e9"],
-                "fsWritePaths": [],
-                "syscalls": []
+                "apiVersion": "profiles.sbob/v1beta1",
+                "kind": "RuntimeProfile",
+                "metadata": { "name": "unicode-test" },
+                "spec": {
+                    "opens": [
+                        { "path": "/opt/caf\u00e9", "flags": ["O_RDONLY"] }
+                    ]
+                }
             }
         """.trimIndent()
 
-        val policy = SbobParser.parseJsonToPolicy(json)
+        val policy = SbobParser.parseToPolicy(json)
         val allowedPaths = policy.allowedFsReadPaths.map { it.value }
 
         assertTrue(allowedPaths.any { it.endsWith("/opt/café") }, "Path should contain café, but was: $allowedPaths")

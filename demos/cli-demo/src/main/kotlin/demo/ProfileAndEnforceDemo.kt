@@ -30,7 +30,7 @@ internal fun runProfileAndEnforce(): DemoReport = DemoFixture.create("profile").
     val results = mutableListOf<ScenarioResult>()
     val profiled = Profiler.profile { workload.readConfiguration() }
     results += ScenarioResult("profiling workload", ExpectedResult.ALLOWED, ScenarioOutcome.Completed(profiled.value))
-    println("Profile diagnostics: ${profiled.behavior.toJson()}")
+    println("Profile diagnostics:\n${profiled.toRuntimeProfileYaml("cli-demo")}")
     println("Coverage complete: ${profiled.coverage.complete}; warnings: ${profiled.coverage.warnings}")
 
     val compiled = try {

@@ -59,7 +59,11 @@ internal object ProfileArtifactPublisher {
             generationDirectory.resolve(STACK_DICTIONARY_FILE),
             generationDirectory.resolve(INTEGRITY_FILE),
         )
-        val evidenceText = evidence.toJson()
+        val evidenceCoverage =
+            coverages.firstOrNull()?.takeIf {
+                drain == ExecutorDrain.Complete && incompleteCollectorReasons(coverages).isEmpty()
+            }
+        val evidenceText = evidence.toRuntimeProfileYaml("vulnerable-web-app", coverage = evidenceCoverage)
         val stackText = evidence.toStackTracesJson()
 
         writeImmutable(published.evidence, evidenceText)
@@ -235,7 +239,7 @@ internal object ProfileArtifactPublisher {
     private fun generationRoot(target: Path): Path = target.resolveSibling(".${target.fileName}.generations")
 
     private const val FORMAT = "mazewall-profile-generation-v1"
-    private const val EVIDENCE_FILE = "sbob.json"
+    private const val EVIDENCE_FILE = "sbob.yaml"
     private const val STACK_DICTIONARY_FILE = "stacktraces.json"
     private const val INTEGRITY_FILE = "integrity.json"
     private val POINTER_PATTERN = Regex("""\{"format":"$FORMAT","generation":"([0-9a-f-]{36})"\}""")

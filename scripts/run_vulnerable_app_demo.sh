@@ -483,7 +483,7 @@ validate_generation() {
 import hashlib, json, re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-pointer_path = root / "sbob.json"
+pointer_path = root / "sbob.yaml"
 if not pointer_path.is_file():
     sys.exit("missing profile pointer")
 pointer = pointer_path.read_text(encoding="utf-8").strip()
@@ -491,11 +491,11 @@ match = re.fullmatch(r'\{"format":"mazewall-profile-generation-v1","generation":
 if not match or ".." in match.group(1):
     sys.exit("invalid profile pointer")
 generation = match.group(1)
-base = (root / ".sbob.json.generations").resolve()
+base = (root / ".sbob.yaml.generations").resolve()
 directory = (base / generation).resolve()
 if base not in directory.parents:
     sys.exit("profile generation escapes its directory")
-needed = ("sbob.json", "stacktraces.json", "integrity.json")
+needed = ("sbob.yaml", "stacktraces.json", "integrity.json")
 paths = {name: directory / name for name in needed}
 missing = [name for name, path in paths.items() if not path.is_file()]
 if missing:
@@ -505,7 +505,7 @@ integrity = json.loads(paths["integrity.json"].read_text(encoding="utf-8"))
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-for field, name in (("evidenceSha256", "sbob.json"), ("stackDictionarySha256", "stacktraces.json")):
+for field, name in (("evidenceSha256", "sbob.yaml"), ("stackDictionarySha256", "stacktraces.json")):
     expected = integrity.get(field)
     actual = digest(paths[name])
     if not isinstance(expected, str) or expected != actual:
@@ -521,9 +521,9 @@ for index, collector in enumerate(collectors):
     dropped = collector.get("droppedEvents")
     if type(dropped) is not int or dropped != 0:
         sys.exit("collector[%s] dropped events" % index)
-evidence = paths["sbob.json"].read_text(encoding="utf-8").strip()
-if evidence in ("", "{}", "[]"):
-    sys.exit("profile evidence is empty")
+evidence = paths["sbob.yaml"].read_text(encoding="utf-8").strip()
+if evidence in ("", "{}", "[]") or "apiVersion: profiles.sbob/v1beta1" not in evidence:
+    sys.exit("profile evidence is empty or not SBOB v0.4.0 RuntimeProfile")
 print(generation)
 print("sha256=" + integrity["evidenceSha256"])
 print("sha256=" + integrity["stackDictionarySha256"])

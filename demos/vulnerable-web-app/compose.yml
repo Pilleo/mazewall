@@ -36,7 +36,7 @@ services:
             - SERVER_ADDRESS=0.0.0.0
             - SERVER_PORT=8081
             - SPRING_PROFILES_ACTIVE=${MAZEWALL_SPRING_PROFILES:-}
-            - JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.json
+            - JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.yaml
         volumes:
             - profile-artifacts:/app/profiles:ro
         healthcheck:
@@ -63,7 +63,7 @@ services:
             - SERVER_ADDRESS=0.0.0.0
             - SERVER_PORT=8083
             - SPRING_PROFILES_ACTIVE=${MAZEWALL_SPRING_PROFILES:-}
-            - JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.json
+            - JAVA_TOOL_OPTIONS=-Dmazewall.sbob.path=/app/profiles/sbob.yaml
         healthcheck:
             test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8083/admin/log"]
             interval: 10s

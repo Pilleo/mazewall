@@ -1,24 +1,24 @@
 ---
-status: in-progress
+status: active
 owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api", "io.mazewall.sbob.schema"]
 last_verified: 2026-12-17
 ---
 
 # SBOB spec interop
 
-Status: PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy), PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser` dispatch), and PR 4B (`:profiler` rootless `USER_NOTIF` `argv`/`/proc/<tid>/exe`/protocol capture + `BillOfBehavior.toRuntimeProfile` / `RuntimeProfileExporter`) implemented; PR 4C (retiring legacy private `sbob.schema.json` / `BobDeserializer`) pending.
+Status: Implemented across PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy), PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser`), PR 4B (`:profiler` rootless `USER_NOTIF` `argv`/`/proc/<tid>/exe`/protocol capture + `BillOfBehavior.toRuntimeProfile` / `RuntimeProfileExporter`), and PR 4C (retired legacy private `sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `BillOfBehaviorDto`, `SbobParser.parseJsonToPolicy`, and `BillOfBehavior.toJson`/`fromJson`/`fromFile`/`fromStream`).
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
 Date: 2026-12-16.
 
-This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and the enforcer installs a kernel projection of a 0.4.0 document. Once standard SBOB 0.4.0 `RuntimeProfile` YAML interop ships, Mazewall will support only the standard SBOB YAML format and retire/remove the legacy private `BillOfBehavior` JSON format (`enforcer/src/main/resources/sbob.schema.json` and `SbobParser.parseJsonToPolicy`) rather than carrying two SBOB formats permanently. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
+This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and the enforcer installs a kernel projection of a 0.4.0 document. Mazewall supports only the standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON format (`SbobParser.parseToPolicy` / `parseRuntimeProfile` / `project` / `projectYaml`, and `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile` / `toRuntimeProfileYaml`); legacy private JSON (`sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`) has been removed pre-1.0. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
 
 ## Decision
 
 Enforcement is best-effort. `project` always returns a policy plus a fidelity report. It does not refuse a document because a field cannot be expressed in seccomp or Landlock. The report is part of the return value, not a log line.
 
-That choice widens argument lists, DNS names, addresses, and path patterns by default. It is an explicit product choice for this interop, not a silent fallback. Three cases still throw, because they are not gaps:
+That choice widens argument lists, DNS names, addresses, and path patterns by default. It is an explicit product choice for this interop, not a silent fallback. - Three cases still throw, because they are not gaps:
 
-- the text is not a `RuntimeProfile` in `profiles.sbob` and not the legacy private JSON
+- the text is not a valid `RuntimeProfile` in `profiles.sbob` (including legacy private JSON)
 - a grouped document is projected without a container name
 - the selected `subject` label disagrees with the `subject` field
 
@@ -52,7 +52,7 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 - Reference collapse, fragment composition, signatures, CEL, and wire-intent evaluation.
 - Applying `spec.seccompProfile`. The spec carries it and does not evaluate it.
-- Replacing `ProfileDocument` (`formatVersion`, `behavior`, `coverage`). (Legacy `BillOfBehavior.toJson()` / `SbobParser.parseJsonToPolicy` and `sbob.schema.json` will be retired once standard SBOB 0.4.0 YAML interop lands.)
+- Replacing `ProfileDocument` (`formatVersion`, `behavior`, `coverage`). (Legacy `sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`, and `BillOfBehavior.toJson`/`fromJson`/`fromFile`/`fromStream` were retired in PR 4C.)
 - A new Gradle module. `:profiler` already depends on `:enforcer`.
 - HTTP, TLS, headers, capabilities, and argv as kernel policy. They stay in the report.
 
@@ -60,12 +60,7 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 Reuses [`:sbob:schema`](../../sbob/schema/src/main/kotlin/io/mazewall/sbob/schema/RuntimeProfileDocument.kt) (`io.mazewall.sbob.schema.RuntimeProfileDocument` and `RuntimeProfileCodec`), exposed via compiled JPMS (`module io.mazewall.sbob.schema`, `requires transitive` from `io.mazewall.enforcer`) rather than duplicating a second model or YAML parser in `:enforcer`. YAML uses `snakeyaml-engine` (`3.2`) with duplicate keys, recursive keys, and alias expansion disabled; JSON stays on `kotlinx.serialization`. Unknown fields and the difference between absent, empty, and null round-trip unchanged (1.9).
 
-Legacy private JSON parsing (`sbob.schema.json` / `BobDeserializer`) is kept during the PR 4A transition until PR 4B completes standard SBOB 0.4.0 YAML generation in `:profiler` and retires legacy private JSON cleanly pre-1.0.
-
-Dispatch (`SbobParser.parseJsonToPolicy` / `parseToPolicy`):
-
-- YAML documents and JSON documents carrying `kind` or `apiVersion` go through `parseRuntimeProfile` (`kind: RuntimeProfile` and `apiVersion` starting with `profiles.sbob/`), and project via `SbobProjector`
-- legacy JSON objects without `kind`/`apiVersion` stay on `BobDeserializer` -> `PolicyTransformer` until PR 4B retires them
+`SbobParser.parseToPolicy` parses standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON documents (`kind: RuntimeProfile` and `apiVersion` starting with `profiles.sbob/`) via `parseRuntimeProfile` and projects them through `SbobProjector`. Legacy private JSON objects without `kind`/`apiVersion` are rejected with `IllegalArgumentException`.
 
 ## Generation
 
@@ -137,13 +132,10 @@ A subtract that would need a hole inside a granted directory cannot be expressed
 
 ## Public surface
 
-Keep the legacy methods. Add:
-
-- parse and write of `RuntimeProfileDocument` (`toYaml`, `toJson`)
-- `project(document, base, runtime, container?)`
-- `BillOfBehavior.toRuntimeProfile(name, subject, coverage)`
-
-`toPolicy()` on a generated document goes through `project`. Callers that want a `Policy` still get one; the report is on the projection.
+- Parse and write `RuntimeProfileDocument` (`parseRuntimeProfile`, `toYaml`, `toJson`)
+- `parseToPolicy(path | stream | content, base, baseCwd)`
+- `project(document, base, runtime, container?, baseCwd?)` and `projectYaml(...)`
+- `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile(name, subject, coverage)` and `toRuntimeProfileYaml(...)`
 
 No install method. Existing install paths take the projected policy. Landlock still runs before seccomp.
 
@@ -155,7 +147,7 @@ Host tests, no new container suite:
 - the export has the envelope above and never has `sbob/managed-by: User`
 - a path-only exec is not emitted; a failed argv read emits `args: [⋯⋯]` and `partial`
 - syscall names are lowercase Linux names
-- legacy JSON still parses through `parseJsonToPolicy`
+- legacy private `BillOfBehavior` JSON (`{}`, `{"opens":[...]}`, etc.) is rejected by `parseToPolicy`, `parseRuntimeProfile`, and `projectYaml`
 - projection: literal open granted; trailing `*` widened and reported; `/tmp/⋯⋯` not granted; floor syscall kept despite subtract; unknown syscall reported; grouped document without a container name throws
 - an empty TCP port set does not set the net handled-access mask
 
