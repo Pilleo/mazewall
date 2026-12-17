@@ -116,7 +116,7 @@ class OwnedProcessRunnerTest {
             val caller = Thread.ofPlatform().start {
                 runCatching {
                     tools.executeDataAnalysis(
-                        "touch '${started}'; (sleep 2; touch '${lateWrite}') & wait",
+                        "(touch '${started}'; sleep 2; touch '${lateWrite}') & wait",
                     )
                 }
             }
