@@ -1,0 +1,16 @@
+# syntax=docker/dockerfile:1
+# Unprivileged zero-capability Kubescape/SBOB merger image (`mw-kubescape-merge`).
+# Build static binary first: make -C profiler/jvm-enricher build
+
+FROM golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS certs
+
+FROM scratch
+
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY build/mw-kubescape-merge /mw-kubescape-merge
+COPY LICENSE /licenses/LICENSE
+COPY deploy/THIRD_PARTY_NOTICES.md /licenses/THIRD_PARTY_NOTICES.md
+
+USER 65532:65532
+
+ENTRYPOINT ["/mw-kubescape-merge"]
