@@ -25,7 +25,6 @@ import kotlin.test.assertTrue
 class BobCompilerTest {
     companion object {
         private const val O_WRONLY = 1L
-        private const val O_CREAT = 64L
     }
 
     @Test

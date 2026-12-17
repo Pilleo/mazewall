@@ -28,7 +28,7 @@ public class TierERootfulExtension :
         checkNotNull(
             context.root
                 .getStore(ExtensionContext.Namespace.create(TierERootfulExtension::class.java))
-                .getOrComputeIfAbsent(TierERootfulExtension::class.java.name, {
+                .computeIfAbsent(TierERootfulExtension::class.java.name, {
                     try {
                         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
                             .first { Files.exists(it.resolve("profiler/config/tier-e/smoke.json")) }

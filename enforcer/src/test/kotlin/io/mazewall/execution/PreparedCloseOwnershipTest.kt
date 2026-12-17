@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import org.junit.jupiter.api.util.ReadsSystemProperty
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,6 +47,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @Execution(ExecutionMode.CONCURRENT)
+@ReadsSystemProperty
 @UsesProcessDescriptors
 class PreparedCloseOwnershipTest {
     @TempDir lateinit var directory: Path
@@ -194,9 +196,7 @@ class PreparedCloseOwnershipTest {
             mode: String,
         ) {
             val coverageFile = ChildProbePool.runIsolated(PreparedCloseOwnershipProbe::class.java.name, "ownership", directory, mode, "close-ownership-$mode.log", timeoutSeconds = 20L)
-            if (coverageFile != null) {
-                validateOwnedCoverage(coverageFile, Path.of(requireNotNull(System.getProperty("mazewall.test.childCoverage.agent"))))
-            }
+            if (coverageFile != null) validateOwnedCoverage(coverageFile, Path.of(requireNotNull(System.getProperty("mazewall.test.childCoverage.agent"))))
         }
 
         private fun validateOwnedCoverage(

@@ -34,8 +34,9 @@ dependencies {
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
-    testImplementation("org.junit.jupiter:junit-jupiter")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test {

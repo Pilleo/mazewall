@@ -21,7 +21,7 @@ public class RootfulContainerExtension :
         checkNotNull(
             context.root
                 .getStore(ExtensionContext.Namespace.create(RootfulContainerExtension::class.java))
-                .getOrComputeIfAbsent(key, { ContainerEndpointDiscovery().discover() }, EndpointSelection::class.java),
+                .computeIfAbsent(key, { ContainerEndpointDiscovery().discover() }, EndpointSelection::class.java),
         )
 
     override fun evaluateExecutionCondition(context: ExtensionContext): ConditionEvaluationResult =

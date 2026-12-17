@@ -238,14 +238,4 @@ class ProfilerArchitectureTest {
             ).because("Virtual thread executors are not permitted in production runtime paths of mazewall profiler")
             .check(allClasses)
     }
-
-    @ArchTest
-    fun `cross-module invariant - enforcer must not depend on profiler`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        // We actually check this in the Enforcer module's tests, but it's good to re-affirm.
-        // Since we are analyzing `io.mazewall.profiler`, we can't easily check `io.mazewall.enforcer`.
-        // However, we can ensure profiler doesn't try to access enforcer test classes or internal details if we want.
-        // The rule described in the plan was:
-        // noClasses().that().resideInAPackage("io.mazewall.enforcer..").should().dependOnClassesThat().resideInAPackage("..profiler..")
-        // Since this is the profiler test suite, we're only scanning profiler classes. We'll leave the enforcer test in the enforcer module.
-    }
 }

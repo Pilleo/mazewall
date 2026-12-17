@@ -14,11 +14,12 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.UntrackedTask
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Enforces a shrinking allowlist for `java.lang.reflect` usages across core test roots. */
+/** Enforces a monotonic per-file site-count allowlist for reflection usages across core test roots. */
 object TestReflectionRatchetPolicy {
     const val ALLOWLIST_RELATIVE_PATH = "config/detekt/test-reflection-allowlist.txt"
 
@@ -43,73 +44,165 @@ object TestReflectionRatchetPolicy {
             "portals/codegen/src/test/java",
             "portals/worker/src/test/kotlin",
             "portals/worker/src/integrationTest/kotlin",
+            "tests/repository/src/test/kotlin",
+            "tests/repository/src/test/java",
+            "test-support/shared/src/main/kotlin",
+            "test-support/shared/src/main/java",
+            "test-support/shared/src/test/kotlin",
+            "test-support/shared/src/test/java",
+            "test-support/enforcer-fixtures/src/main/kotlin",
+            "test-support/enforcer-fixtures/src/main/java",
+            "test-support/enforcer-fixtures/src/test/kotlin",
+            "test-support/enforcer-fixtures/src/test/java",
+            "test-support/native-fixtures/src/main/kotlin",
+            "test-support/native-fixtures/src/main/java",
+            "test-support/native-fixtures/src/test/kotlin",
+            "test-support/native-fixtures/src/test/java",
+            "test-support/containers/src/main/kotlin",
+            "test-support/containers/src/main/java",
+            "test-support/containers/src/test/kotlin",
+            "test-support/containers/src/test/java",
         )
 
     private val REFLECTION_REFERENCE =
         Regex(
-            """\bjava\.lang\.reflect\.|\bgetDeclared(?:Field|Method|Constructor)s?\s*\(|\b(?:setAccessible|isAccessible)\b|\bprivateLookupIn\s*\(|\bkotlin\.reflect\.""",
+            """\bjava\.lang\.reflect\.|\bgetDeclared(?:Field|Method|Constructor|Class)(?:s|es)?\s*\(|\.declared(?:Fields|Methods|Constructors|Classes)\b|\b(?:setAccessible|trySetAccessible|isAccessible)\b|\bprivateLookupIn\s*\(|\bMethodHandles\.|\bkotlin\.reflect\.""",
         )
 
+    data class SiteCountEntry(
+        val path: String,
+        val actualCount: Int,
+        val allowedCount: Int,
+    )
+
+    data class ParsedAllowlist(
+        val entries: Map<String, Int>,
+        val duplicates: List<String>,
+        val malformed: List<String>,
+    )
+
     data class Evaluation(
-        val unallowlisted: List<String>,
-        val staleAllowlistEntries: List<String>,
+        val unallowlisted: List<SiteCountEntry>,
+        val increased: List<SiteCountEntry>,
+        val stale: List<SiteCountEntry>,
         val duplicateAllowlistEntries: List<String>,
+        val malformedAllowlistEntries: List<String>,
+        val actualCounts: Map<String, Int>,
     ) {
         val hasViolations: Boolean
             get() =
                 unallowlisted.isNotEmpty() ||
-                    staleAllowlistEntries.isNotEmpty() ||
-                    duplicateAllowlistEntries.isNotEmpty()
+                    increased.isNotEmpty() ||
+                    stale.isNotEmpty() ||
+                    duplicateAllowlistEntries.isNotEmpty() ||
+                    malformedAllowlistEntries.isNotEmpty()
+
+        val hasExpansionViolations: Boolean
+            get() =
+                unallowlisted.isNotEmpty() ||
+                    increased.isNotEmpty() ||
+                    duplicateAllowlistEntries.isNotEmpty() ||
+                    malformedAllowlistEntries.isNotEmpty()
 
         fun formatMessage(): String =
             buildString {
                 appendLine("Test reflection ratchet failed ($ALLOWLIST_RELATIVE_PATH):")
                 if (unallowlisted.isNotEmpty()) {
-                    appendLine("  Unallowlisted java.lang.reflect usages:")
-                    unallowlisted.forEach { appendLine("    - $it") }
+                    appendLine("  Unallowlisted reflection usages:")
+                    unallowlisted.forEach { appendLine("    - ${it.path} (actual=${it.actualCount})") }
                 }
-                if (staleAllowlistEntries.isNotEmpty()) {
-                    appendLine("  Stale allowlist entries (remove once cleaned up):")
-                    staleAllowlistEntries.forEach { appendLine("    - $it") }
+                if (increased.isNotEmpty()) {
+                    appendLine("  Increased reflection site counts (shrink or refactor):")
+                    increased.forEach { appendLine("    - ${it.path} (actual=${it.actualCount}, allowed=${it.allowedCount})") }
+                }
+                if (stale.isNotEmpty()) {
+                    appendLine("  Stale allowlist entries (run ./gradlew shrinkTestReflectionRatchet):")
+                    stale.forEach { appendLine("    - ${it.path} (actual=${it.actualCount}, allowed=${it.allowedCount})") }
                 }
                 if (duplicateAllowlistEntries.isNotEmpty()) {
                     appendLine("  Duplicate allowlist entries:")
                     duplicateAllowlistEntries.forEach { appendLine("    - $it") }
                 }
+                if (malformedAllowlistEntries.isNotEmpty()) {
+                    appendLine("  Malformed allowlist entries (expected '<path> = <positive int>'):")
+                    malformedAllowlistEntries.forEach { appendLine("    - $it") }
+                }
             }.trimEnd()
     }
 
-    fun parseAllowlist(lines: List<String>): Pair<Set<String>, List<String>> {
-        val entries = linkedSetOf<String>()
+    fun countReflectionReferences(content: String): Int = REFLECTION_REFERENCE.findAll(content).count()
+
+    fun parseAllowlist(lines: List<String>): ParsedAllowlist {
+        val entries = linkedMapOf<String, Int>()
         val duplicates = linkedSetOf<String>()
+        val malformed = mutableListOf<String>()
         for (rawLine in lines) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            val normalized = trimmed.replace('\\', '/')
-            if (!entries.add(normalized)) {
-                duplicates.add(normalized)
+            val parts = trimmed.split("=")
+            if (parts.size != 2) {
+                malformed.add(trimmed)
+                continue
+            }
+            val normalizedPath = parts[0].trim().replace('\\', '/')
+            val maxCount = parts[1].trim().toIntOrNull()
+            if (normalizedPath.isEmpty() || maxCount == null || maxCount <= 0) {
+                malformed.add(trimmed)
+                continue
+            }
+            if (entries.containsKey(normalizedPath)) {
+                duplicates.add(normalizedPath)
+            } else {
+                entries[normalizedPath] = maxCount
             }
         }
-        return entries to duplicates.sorted()
+        return ParsedAllowlist(
+            entries = entries,
+            duplicates = duplicates.sorted(),
+            malformed = malformed,
+        )
     }
 
     fun evaluate(
         filesByRelativePath: Map<String, String>,
         allowlistLines: List<String>,
     ): Evaluation {
-        val (allowlisted, duplicates) = parseAllowlist(allowlistLines)
-        val reflectionFiles =
+        val parsed = parseAllowlist(allowlistLines)
+        val actualCounts =
             filesByRelativePath.entries
                 .asSequence()
-                .filter { (_, content) -> REFLECTION_REFERENCE.containsMatchIn(content) }
-                .map { (path, _) -> path }
-                .toSet()
-        val unallowlisted = reflectionFiles.filterNot(allowlisted::contains).sorted()
-        val stale = allowlisted.filterNot(reflectionFiles::contains).sorted()
+                .map { (path, content) -> path to countReflectionReferences(content) }
+                .filter { (_, count) -> count > 0 }
+                .sortedBy { (path, _) -> path }
+                .associateTo(linkedMapOf()) { it }
+
+        val unallowlisted = mutableListOf<SiteCountEntry>()
+        val increased = mutableListOf<SiteCountEntry>()
+        val stale = mutableListOf<SiteCountEntry>()
+
+        for ((path, actual) in actualCounts) {
+            val allowed = parsed.entries[path]
+            if (allowed == null) {
+                unallowlisted.add(SiteCountEntry(path = path, actualCount = actual, allowedCount = 0))
+            } else if (actual > allowed) {
+                increased.add(SiteCountEntry(path = path, actualCount = actual, allowedCount = allowed))
+            } else if (actual < allowed) {
+                stale.add(SiteCountEntry(path = path, actualCount = actual, allowedCount = allowed))
+            }
+        }
+        for ((path, allowed) in parsed.entries) {
+            if (!actualCounts.containsKey(path)) {
+                stale.add(SiteCountEntry(path = path, actualCount = 0, allowedCount = allowed))
+            }
+        }
+
         return Evaluation(
-            unallowlisted = unallowlisted,
-            staleAllowlistEntries = stale,
-            duplicateAllowlistEntries = duplicates,
+            unallowlisted = unallowlisted.sortedBy { it.path },
+            increased = increased.sortedBy { it.path },
+            stale = stale.sortedBy { it.path },
+            duplicateAllowlistEntries = parsed.duplicates,
+            malformedAllowlistEntries = parsed.malformed,
+            actualCounts = actualCounts,
         )
     }
 
@@ -138,9 +231,36 @@ object TestReflectionRatchetPolicy {
         }
         return evaluate(files, allowlistLines)
     }
+
+    fun shrinkAllowlist(
+        repositoryRoot: Path,
+        testRelativeRoots: List<String> = CORE_TEST_ROOTS,
+        allowlistFile: Path,
+    ): List<SiteCountEntry> {
+        val existingLines = Files.readAllLines(allowlistFile)
+        val evaluation =
+            scanRepository(
+                repositoryRoot = repositoryRoot,
+                testRelativeRoots = testRelativeRoots,
+                allowlistLines = existingLines,
+            )
+        check(!evaluation.hasExpansionViolations) { evaluation.formatMessage() }
+        if (evaluation.stale.isEmpty()) return emptyList()
+
+        val headerComments = existingLines.takeWhile { it.trim().isEmpty() || it.trim().startsWith("#") }
+        val updatedLines =
+            buildList {
+                addAll(headerComments)
+                evaluation.actualCounts.forEach { (path, count) ->
+                    add("$path = $count")
+                }
+            }
+        Files.writeString(allowlistFile, updatedLines.joinToString(separator = "\n", postfix = "\n"))
+        return evaluation.stale
+    }
 }
 
-/** Rejects unallowlisted `java.lang.reflect` references and stale allowlist entries in core test roots. */
+/** Rejects unallowlisted/increased reflection references and stale allowlist entries in core test roots. */
 @CacheableTask
 abstract class VerifyTestReflectionRatchet : DefaultTask() {
     @get:InputFiles
@@ -176,5 +296,33 @@ abstract class VerifyTestReflectionRatchet : DefaultTask() {
         val stamp = stampFile.asFile.get().toPath()
         Files.createDirectories(stamp.parent)
         Files.writeString(stamp, "ok\n")
+    }
+}
+
+/** Shrinks `config/detekt/test-reflection-allowlist.txt` after cleaning up test reflection without accepting increases. */
+@UntrackedTask(because = "Mutates the tracked reflection allowlist inventory in place")
+abstract class ShrinkTestReflectionRatchet : DefaultTask() {
+    @get:Input
+    abstract val testRelativeRoots: ListProperty<String>
+
+    @get:Internal
+    abstract val allowlistFile: RegularFileProperty
+
+    @get:Internal
+    abstract val repositoryRoot: DirectoryProperty
+
+    @TaskAction
+    fun shrink() {
+        val allowlistPath = allowlistFile.get().asFile.toPath()
+        check(Files.isRegularFile(allowlistPath)) {
+            "Missing test reflection allowlist file: $allowlistPath"
+        }
+        val shrunk =
+            TestReflectionRatchetPolicy.shrinkAllowlist(
+                repositoryRoot = repositoryRoot.get().asFile.toPath(),
+                testRelativeRoots = testRelativeRoots.get(),
+                allowlistFile = allowlistPath,
+            )
+        logger.lifecycle("Shrunk ${shrunk.size} reflection allowlist entries in $allowlistPath")
     }
 }

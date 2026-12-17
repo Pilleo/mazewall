@@ -83,15 +83,4 @@ class PortalManifestGeneratorTest {
             PortalManifestGenerator.schemaFingerprint(loader.loadClass("fixture.Contract"))
         }
     }
-
-    private fun registrationFor(contract: Class<*>): PortalServiceRegistration =
-        PortalServiceRegistration(
-            serviceId = contract.simpleName,
-            contractName = contract.name,
-            implementationName = "fixture.${contract.simpleName}Impl",
-            isolationGroup = contract.simpleName,
-            instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
-            policyProfile = "restricted",
-            workerArtifact = "fixture.portal-worker.zip",
-        )
 }

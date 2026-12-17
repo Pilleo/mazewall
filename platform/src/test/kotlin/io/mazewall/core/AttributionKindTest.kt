@@ -17,9 +17,4 @@ internal class AttributionKindTest {
         val names = AttributionKind.entries.map { it.name }
         assertEquals(listOf("NONE", "EXPLICIT_CONTEXT", "AGENT_CONTEXT", "USER_NOTIF_ORACLE"), names)
     }
-
-    @Test
-    fun `oracle kind exists alongside tier e kinds`() {
-        assertEquals("USER_NOTIF_ORACLE", AttributionKind.USER_NOTIF_ORACLE.name)
-    }
 }
