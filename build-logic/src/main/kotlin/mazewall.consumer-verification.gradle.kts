@@ -1,8 +1,12 @@
+import io.mazewall.build.ConsumerCheckArgumentProvider
 import io.mazewall.build.StageTestKitMavenRepoTask
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.attributes.Usage
+import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.testing.Test
+import java.io.File
+import java.net.URI
 
 plugins {
     id("mazewall.quality-conventions")
@@ -50,7 +54,11 @@ val stageConsumerMavenRepo =
                 "kotlinCompilerClasspath",
                 "kotlinCompilerPluginClasspathMain",
                 "testRuntimeClasspath",
-            ).mapNotNull { configurations.findByName(it) }
+            ).map { name ->
+                requireNotNull(configurations.findByName(name)) {
+                    "Missing required configuration '$name' for offline Maven repo staging"
+                }
+            }
         sourceConfigs.forEach { cfg ->
             resolvedArtifacts.from(
                 cfg.incoming
@@ -92,19 +100,63 @@ tasks.register<Test>("consumerCheck") {
     testClassesDirs = consumerVerification.output.classesDirs
     classpath = consumerVerification.runtimeClasspath
     useJUnitPlatform { includeTags("packaged-consumer") }
-    systemProperty("consumerWorkspace", layout.projectDirectory.asFile.absolutePath)
-    for (name in listOf("consumerRepository", "consumerVersion", "consumerKotlinVersion", "consumerJdk", "consumerEvidence", "consumerWriteLocks", "verificationLock", "includeProfilerApi")) {
-        providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
-    }
     val rootKotlinVersion = libs.findVersion("kotlin").get().requiredVersion
     val requestedKotlinVersion = providers.gradleProperty("consumerKotlinVersion").orElse(rootKotlinVersion).get()
-    val offlineEnabled = providers.gradleProperty("consumerOffline").orElse("true").get().toBoolean()
-    if (offlineEnabled && requestedKotlinVersion == rootKotlinVersion) {
-        dependsOn(stageConsumerMavenRepo)
-        systemProperty("consumerOfflineRepo", layout.buildDirectory.dir("consumer-m2").get().asFile.absolutePath)
+    val offlineEnabled =
+        providers
+            .gradleProperty("consumerOffline")
+            .orElse("true")
+            .get()
+            .toBoolean()
+    val consumerEvidence = providers.gradleProperty("consumerEvidence").orNull
+    val consumerRepositoryProp = providers.gradleProperty("consumerRepository").orNull
+    val localRepoDir =
+        consumerRepositoryProp
+            ?.takeIf { !it.startsWith("http://") && !it.startsWith("https://") }
+            ?.let { raw -> if (raw.startsWith("file:")) File(URI(raw)) else File(raw) }
+    val consumerArgs =
+        objects.newInstance(ConsumerCheckArgumentProvider::class.java).apply {
+            consumerWorkspace.set(layout.projectDirectory)
+            consumerProjectFiles.from(
+                fileTree(layout.projectDirectory.dir("tests/consumers")) {
+                    exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "locks/0.1.0-ci/**")
+                },
+                layout.projectDirectory.file("gradle/wrapper/gradle-wrapper.properties"),
+                layout.projectDirectory.file("gradle/libs.versions.toml"),
+            )
+            consumerVersion.set(providers.gradleProperty("consumerVersion"))
+            consumerKotlinVersion.set(providers.gradleProperty("consumerKotlinVersion"))
+            consumerJdk.set(providers.gradleProperty("consumerJdk"))
+            consumerWriteLocks.set(providers.gradleProperty("consumerWriteLocks"))
+            verificationLock.set(providers.gradleProperty("verificationLock"))
+            includeProfilerApi.set(providers.gradleProperty("includeProfilerApi"))
+            consumerRepositoryPath.set(providers.gradleProperty("consumerRepository"))
+            if (localRepoDir != null) {
+                stagedLibraryArtifacts.from(
+                    fileTree(localRepoDir) {
+                        exclude("**/maven-metadata*")
+                    },
+                )
+            }
+            if (offlineEnabled && requestedKotlinVersion == rootKotlinVersion) {
+                dependsOn(stageConsumerMavenRepo)
+                offlineMavenManifest.set(stageConsumerMavenRepo.flatMap { it.manifestFile })
+                consumerOfflineRepo.set(stageConsumerMavenRepo.flatMap { it.outputRepoDir })
+            }
+        }
+    jvmArgumentProviders.add(consumerArgs)
+    if (consumerEvidence != null) {
+        systemProperty("consumerEvidence", consumerEvidence)
     }
-    outputs.upToDateWhen { false }
-    outputs.cacheIf { false }
+    val cacheableConsumerRun =
+        consumerEvidence == null &&
+            offlineEnabled &&
+            requestedKotlinVersion == rootKotlinVersion &&
+            localRepoDir != null
+    if (!cacheableConsumerRun) {
+        outputs.upToDateWhen(Specs.SATISFIES_NONE)
+        outputs.doNotCacheIf("Consumer check requires fresh execution in this mode", Specs.SATISFIES_ALL)
+    }
 }
 
 tasks.matching { it.name == "unitCheck" }.configureEach { dependsOn("consumerHarnessTest") }

@@ -2,8 +2,17 @@
 set -euo pipefail
 
 operation=$1
-base=$2
 recipe=$(dirname "$0")/../infra/dev/Containerfile.confined
+if [[ "$operation" == base ]]; then
+    base=$(sed -nE 's/^ARG MAZEWALL_BASE_IMAGE=(.+)$/\1/p' "$recipe" | head -n 1)
+    [[ "$base" =~ ^eclipse-temurin:25-jdk@sha256:[0-9a-f]{64}$ ]] || {
+        echo "Unpinned or missing MAZEWALL_BASE_IMAGE in $recipe" >&2
+        exit 2
+    }
+    printf '%s\n' "$base"
+    exit 0
+fi
+base=$2
 [[ "$base" =~ ^eclipse-temurin:25-jdk@sha256:[0-9a-f]{64}$ ]]
 
 # The workflow key and manifest share a recipe identity.

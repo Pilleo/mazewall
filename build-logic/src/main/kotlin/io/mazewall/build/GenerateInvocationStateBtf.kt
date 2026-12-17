@@ -6,6 +6,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Optional
@@ -25,7 +26,10 @@ abstract class ClangVersionValueSource : ValueSource<String, ValueSourceParamete
     override fun obtain(): String =
         try {
             val process = ProcessBuilder("clang", "--version").redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().readText().trim()
+            val output = process.inputStream
+                .bufferedReader()
+                .readText()
+                .trim()
             if (process.waitFor() == 0 && output.isNotEmpty()) output else "absent"
         } catch (_: IOException) {
             "absent"
@@ -36,6 +40,7 @@ abstract class ClangVersionValueSource : ValueSource<String, ValueSourceParamete
 }
 
 /** Compiles `invocation_state.c` to BPF ELF and extracts its `.BTF` section. */
+@CacheableTask
 abstract class GenerateInvocationStateBtf
     @Inject
     constructor(
@@ -92,7 +97,7 @@ abstract class GenerateInvocationStateBtf
             extractBtf(compiledObject, outputFile)
         }
 
-        private fun extractBtf(
+        internal fun extractBtf(
             objectFile: File,
             resourceFile: File,
         ) {

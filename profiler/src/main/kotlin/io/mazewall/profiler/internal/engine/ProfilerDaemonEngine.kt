@@ -33,11 +33,11 @@ import io.mazewall.profiler.ffi.TransportNativeEngine
  * structures and resolving memory using [ProfilerMemoryReader].
  */
 internal class ProfilerDaemonEngine internal constructor(
-    private val socketPath: String,
+    socketPath: String,
     private val transport: ProfilerTransport = RealProfilerTransport,
-    private val memoryReader: ProfilerMemoryReader = RealMemoryReader,
-    private val engine: NativeEngine = LinuxNative,
-    private val socketManager: SocketManager = transport,
+    memoryReader: ProfilerMemoryReader = RealMemoryReader,
+    engine: NativeEngine = LinuxNative,
+    socketManager: SocketManager = transport,
     private val prewarmPreparation: Boolean = false,
 ) {
     public constructor(socketPath: String) : this(socketPath, RealProfilerTransport)

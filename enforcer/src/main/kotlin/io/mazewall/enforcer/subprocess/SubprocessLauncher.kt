@@ -139,29 +139,33 @@ internal object SubprocessLauncher {
     }
 
     private fun preloadPostLandlockClasses() {
-        PureJavaBpfEngine.toString()
-        SeccompInstallationState.SystemCallApplied.toString()
-        SeccompInstallationState.FallbackPrctlApplied.toString()
-        Landlock.toString()
-        LandlockApplyResult.Applied.toString()
-        LandlockApplyResult.Bypassed::class.java.name
-        LandlockApplyResult.Rejected::class.java.name
-        LandlockRestrictOutcome.Ok::class.java.name
-        LandlockRestrictOutcome.Err::class.java.name
-        SubprocessLandlockRuleset.Skipped.toString()
-        SubprocessLandlockRuleset.Prepared::class.java.name
-        SubprocessSeccompComposer.toString()
-        SubprocessSpawnHelper.toString()
-        SubprocessSpawnRequest::class.java.name
-        ErrnoMapping.toString()
-        HandoffState.Pending.toString()
-        HandoffState.CallerAbandoned.toString()
-        HandoffState.Completed::class.java.name
-        HandoffState.Consumed.toString()
-        SpawnThreadOutcome.Spawned::class.java.name
-        SpawnThreadOutcome.Failed::class.java.name
-        LinuxNative.SyscallResult.Success::class.java.name
-        LinuxNative.SyscallResult.Error::class.java.name
+        check(
+            listOf<Any>(
+                PureJavaBpfEngine,
+                SeccompInstallationState.SystemCallApplied,
+                SeccompInstallationState.FallbackPrctlApplied,
+                Landlock,
+                LandlockApplyResult.Applied,
+                LandlockApplyResult.Bypassed::class.java,
+                LandlockApplyResult.Rejected::class.java,
+                LandlockRestrictOutcome.Ok::class.java,
+                LandlockRestrictOutcome.Err::class.java,
+                SubprocessLandlockRuleset.Skipped,
+                SubprocessLandlockRuleset.Prepared::class.java,
+                SubprocessSeccompComposer,
+                SubprocessSpawnHelper,
+                SubprocessSpawnRequest::class.java,
+                ErrnoMapping,
+                HandoffState.Pending,
+                HandoffState.CallerAbandoned,
+                HandoffState.Completed::class.java,
+                HandoffState.Consumed,
+                SpawnThreadOutcome.Spawned::class.java,
+                SpawnThreadOutcome.Failed::class.java,
+                LinuxNative.SyscallResult.Success::class.java,
+                LinuxNative.SyscallResult.Error::class.java,
+            ).isNotEmpty(),
+        )
     }
 
     @Throws(IOException::class)
@@ -405,7 +409,8 @@ internal object SubprocessLauncher {
             bindings.add(Dup2Binding(normalized.value, targetFd))
             return normalized.value
         }
-        return when (redirect.type()) {
+        val redirectType: Redirect.Type = redirect.type()
+        return when (redirectType) {
             Redirect.Type.PIPE -> {
                 val (readEnd, writeEnd) = createPipePair(engine)
                 configurePipeNonBlocking(engine, readEnd, closeOnFailure = listOf(readEnd, writeEnd))
@@ -530,7 +535,7 @@ internal object SubprocessLauncher {
                 }
             }
 
-        val outcome =
+        val outcome: SpawnThreadOutcome =
             try {
                 future.get()
             } catch (interrupted: InterruptedException) {
@@ -594,7 +599,8 @@ internal object SubprocessLauncher {
         } else {
             var settled = false
             while (!settled) {
-                when (handoff.get()) {
+                val currentState: HandoffState = handoff.get()
+                when (currentState) {
                     HandoffState.Pending ->
                         if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
                             future.complete(outcome)
@@ -620,7 +626,7 @@ internal object SubprocessLauncher {
         Thread.currentThread().interrupt()
         var settled = false
         while (!settled) {
-            when (val current = handoff.get()) {
+            when (val current: HandoffState = handoff.get()) {
                 HandoffState.Pending ->
                     settled = handoff.compareAndSet(HandoffState.Pending, HandoffState.CallerAbandoned)
                 is HandoffState.Completed ->

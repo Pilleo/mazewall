@@ -58,11 +58,11 @@ import java.io.IOException
  */
 internal class ProfilerSessionHandler(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     private val publisher: TraceEventPublisher,
     private val responder: SeccompResponder,
     private val ioOps: NativeIoOperations,
-    private val memoryReader: ProfilerMemoryReader,
+    memoryReader: ProfilerMemoryReader,
     private val syscallMap: Map<Int, String>,
     private val parser: SeccompNotificationParser = RealSeccompNotificationParser,
     private val preparation: ProfilerPreparation? = null,

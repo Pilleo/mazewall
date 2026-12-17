@@ -13,7 +13,7 @@ repositories {
 dependencies {
     def artifact = providers.gradleProperty('useStarter').getOrElse('false') == 'true' ? 'mazewall-spring-boot-starter' : 'mazewall-spring-boot'
     implementation "io.mazewall:${artifact}:${providers.gradleProperty('consumerVersion').get()}"
-    implementation platform('org.springframework.boot:spring-boot-dependencies:4.1.1')
+    implementation platform('org.springframework.boot:spring-boot-dependencies:4.2.0')
     implementation 'com.h2database:h2'
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'

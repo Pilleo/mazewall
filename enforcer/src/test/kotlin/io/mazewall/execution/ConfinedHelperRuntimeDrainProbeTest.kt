@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.platform.lifecycle.UsesProcessDescriptors
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
@@ -8,17 +9,50 @@ import org.junit.jupiter.api.parallel.ExecutionMode
 import java.nio.file.Path
 
 /**
- * Child-JVM isolation probes for [ConfinedHelperRuntimeDrainTest].
+ * Child-JVM probes for [ConfinedHelperRuntimeDrainTest].
  *
- * Each test runs in its own OS process with an isolated [TempDir] and unique JaCoCo child
- * execution file, touching no shared mutable state in the parent JUnit JVM.
+ * Runs probes across a bounded pool of fresh-flag child JVMs while isolating modes
+ * whose intentional poison/drain state requires a dedicated disposable process.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @UsesProcessDescriptors
 class ConfinedHelperRuntimeDrainProbeTest {
     @TempDir lateinit var directory: Path
 
-    private fun runSupportCloseProbe(mode: String) = ConfinedHelperRuntimeDrainTest.runSupportCloseProbe(directory, mode)
+    private fun runSupportCloseProbe(mode: String) {
+        if (mode in isolatedModes) {
+            ConfinedHelperRuntimeDrainTest.runSupportCloseProbe(directory, mode)
+        } else {
+            pool.run(directory, mode)
+        }
+    }
+
+    companion object {
+        // Isolate modes that intentionally leave a non-daemon thread or retained native pin alive on exit.
+        private val isolatedModes =
+            setOf(
+                "fatal",
+                "multiple",
+                "live_multiple",
+                "task_begin_fatal",
+                "task_begin_late_fatal_end",
+                "task_begin_fatal_pending",
+                "live_session",
+                "live_session_failure",
+            )
+
+        private val pool =
+            ChildProbePool(
+                mainClassName = ConfinedHelperRuntimeDrainTest::class.java.name,
+                coveragePrefix = "drain-pool",
+            )
+
+        @JvmStatic
+        @AfterAll
+        fun shutdownPool() {
+            pool.shutdownAndCollectCoverage()
+        }
+    }
 
     @Test
     fun `transferred live plan reaches exact Ready before B6 refusal`() = runSupportCloseProbe("history_only")

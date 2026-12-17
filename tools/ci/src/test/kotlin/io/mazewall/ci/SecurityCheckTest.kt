@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -103,5 +105,44 @@ class SecurityCheckTest {
         Files.createDirectories(fakeRepo.resolve("scripts/hooks"))
         Files.writeString(fakeRepo.resolve("scripts/hooks/pre-commit"), "echo 'drifted'\n")
         assertEquals(2, SecurityCheck.checkPreCommitRegexParity(fakeRepo).size)
+    }
+
+    @Test
+    fun `runAll validates explicit workflow files and emits failure groups on synthetic repo`(
+        @TempDir tempDir: Path,
+    ) {
+        val validWf = tempDir.resolve("valid.yml")
+        Files.writeString(validWf, "name: ok\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/local\n")
+        val okOut = StringWriter()
+        val okErr = StringWriter()
+        assertEquals(0, SecurityCheck.runAll(tempDir, emptyMap(), listOf(validWf), PrintWriter(okOut, true), PrintWriter(okErr, true)))
+        assertTrue("Validated YAML syntax" in okOut.toString())
+
+        val badWf = tempDir.resolve("bad.yml")
+        Files.writeString(badWf, "name: bad\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n")
+        val badOut = StringWriter()
+        val badErr = StringWriter()
+        assertEquals(1, SecurityCheck.runAll(tempDir, emptyMap(), listOf(badWf), PrintWriter(badOut, true), PrintWriter(badErr, true)))
+        assertTrue("actions/checkout@v6" in badErr.toString())
+
+        // Full repo run against a synthetic repo failing fixture author + missing workflows reports all groups.
+        val repo = TestGitRepo.create(tempDir.resolve("repo"), mapOf("README.md" to "hi\n"))
+        repo.git("config", "user.name", "Test User")
+        val badSha = repo.commitFile(".superpowers/trace.md", "bad\n", "spoofed")
+        val fullOut = StringWriter()
+        val fullErr = StringWriter()
+        val exitCode =
+            SecurityCheck.runAll(
+                repoRoot = repo.root,
+                env = mapOf("EVENT_NAME" to "workflow_dispatch", "GITHUB_SHA" to badSha),
+                explicitWorkflowFiles = emptyList(),
+                out = PrintWriter(fullOut, true),
+                err = PrintWriter(fullErr, true),
+            )
+        assertEquals(1, exitCode)
+        assertTrue("::group::Reject Fixture Commit Authors" in fullOut.toString())
+        assertTrue("::group::Reject Banned Artifact Paths" in fullOut.toString())
+        assertTrue("::group::Validate Workflows, Composite Actions, Policy & Hook Parity" in fullOut.toString())
+        assertTrue("ERROR:" in fullErr.toString())
     }
 }

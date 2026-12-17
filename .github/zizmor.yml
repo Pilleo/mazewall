@@ -1,0 +1,4 @@
+rules:
+  # Local `./.github/...` syntax is required by actionlint v1.7.12 and WorkflowValidator.
+  self-repository:
+    disable: true

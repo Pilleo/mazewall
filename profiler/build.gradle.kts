@@ -292,8 +292,10 @@ tasks.named<ProcessResources>("processTestResources") {
 fun Test.configureHotSpotObservedEnvironment() {
     val observedHotSpotAcceptance = providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
     inputs.property("observedHotSpotAcceptance", observedHotSpotAcceptance)
-    outputs.upToDateWhen { !observedHotSpotAcceptance }
-    outputs.cacheIf { !observedHotSpotAcceptance }
+    if (observedHotSpotAcceptance) {
+        outputs.upToDateWhen(org.gradle.api.specs.Specs.SATISFIES_NONE)
+        outputs.doNotCacheIf("Observed HotSpot acceptance requires fresh execution", org.gradle.api.specs.Specs.SATISFIES_ALL)
+    }
     for (name in listOf("MW_HOTSPOT_OBSERVED_ACCEPTANCE", "MW_HOTSPOT_OBSERVED_JAVA", "MW_HOTSPOT_ASSET_TEST_DIR")) {
         environment(name, providers.environmentVariable(name).orElse("").get())
     }

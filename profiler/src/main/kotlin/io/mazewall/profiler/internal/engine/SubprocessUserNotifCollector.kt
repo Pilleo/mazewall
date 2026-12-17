@@ -77,7 +77,7 @@ internal data class SubprocessCollectionResult(
 
 internal class SubprocessUserNotifCollector(
     private val engine: NativeEngine,
-    private val arch: Arch,
+    arch: Arch,
     private val maxObservations: Int,
     private val ioUringMode: SubprocessIoUringMode,
     private val memoryReader: ProfilerMemoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),

@@ -11,24 +11,27 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** Parses Linux `CapEff` from `/proc/self/status` and checks bit 40 (`CAP_CHECKPOINT_RESTORE`). */
+internal fun parseCapCheckpointRestore(statusContent: String): Boolean {
+    val capEffHex =
+        statusContent
+            .lineSequence()
+            .firstOrNull { it.startsWith("CapEff:") }
+            ?.substringAfter(':')
+            ?.trim()
+            ?: return false
+    val capEff = capEffHex.toULongOrNull(16) ?: return false
+    return (capEff and (1uL shl 40)) != 0uL
+}
+
 /** Value source probing whether the current JVM process has `CAP_CHECKPOINT_RESTORE` (bit 40). */
 abstract class CapCheckpointRestoreValueSource : ValueSource<Boolean, ValueSourceParameters.None> {
-    override fun obtain(): Boolean {
-        return try {
-            val status = Files.readString(Path.of("/proc/self/status"))
-            val capEffHex =
-                status
-                    .lineSequence()
-                    .firstOrNull { it.startsWith("CapEff:") }
-                    ?.substringAfter(':')
-                    ?.trim()
-                    ?: return false
-            val capEff = capEffHex.toULongOrNull(16) ?: return false
-            (capEff and (1uL shl 40)) != 0uL
+    override fun obtain(): Boolean =
+        try {
+            parseCapCheckpointRestore(Files.readString(Path.of("/proc/self/status")))
         } catch (_: IOException) {
             false
         }
-    }
 }
 
 /** Grants internal Kotlin visibility across [friendProjectPaths] using packaged JAR artifacts. */

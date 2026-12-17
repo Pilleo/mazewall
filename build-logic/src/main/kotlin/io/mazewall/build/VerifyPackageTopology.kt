@@ -5,6 +5,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -44,12 +45,60 @@ object PackageTopologyPolicy {
 
     val JAVA_KEYWORDS =
         setOf(
-            "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-            "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-            "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
-            "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
-            "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
-            "volatile", "while", "true", "false", "null", "_",
+            "abstract",
+            "assert",
+            "boolean",
+            "break",
+            "byte",
+            "case",
+            "catch",
+            "char",
+            "class",
+            "const",
+            "continue",
+            "default",
+            "do",
+            "double",
+            "else",
+            "enum",
+            "extends",
+            "final",
+            "finally",
+            "float",
+            "for",
+            "goto",
+            "if",
+            "implements",
+            "import",
+            "instanceof",
+            "int",
+            "interface",
+            "long",
+            "native",
+            "new",
+            "package",
+            "private",
+            "protected",
+            "public",
+            "return",
+            "short",
+            "static",
+            "strictfp",
+            "super",
+            "switch",
+            "synchronized",
+            "this",
+            "throw",
+            "throws",
+            "transient",
+            "try",
+            "void",
+            "volatile",
+            "while",
+            "true",
+            "false",
+            "null",
+            "_",
         )
 
     private val PACKAGE_PATTERN = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*;?\\s*$")
@@ -95,7 +144,10 @@ object PackageTopologyPolicy {
                     .filter { it.isFile && (it.extension == "kt" || it.extension == "java") && it.name != "module-info.java" }
                     .sortedBy { it.invariantSeparatorsPath }
                     .forEach { source ->
-                        val rel = source.toPath().toAbsolutePath().normalize()
+                        val rel = source
+                            .toPath()
+                            .toAbsolutePath()
+                            .normalize()
                             .let { repositoryRoot.toAbsolutePath().normalize().relativize(it) }
                             .toString()
                             .replace(File.separatorChar, '/')
@@ -109,6 +161,7 @@ object PackageTopologyPolicy {
 }
 
 /** Rejects retired flat packages, split packages across published modules, and Java keyword segments. */
+@CacheableTask
 abstract class VerifyPackageTopology : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)

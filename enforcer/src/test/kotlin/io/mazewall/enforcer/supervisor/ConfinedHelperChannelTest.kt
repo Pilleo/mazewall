@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 class ConfinedHelperChannelTest {
     internal class Fixture(
         socketValue: Long = 0L,
-        private val receivedFd: Int = 812,
+        receivedFd: Int = 812,
     ) : AutoCloseable {
         var now = 1_000_000_000L
         var cancelled = false

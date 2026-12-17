@@ -659,7 +659,7 @@ public object ContainedExecutors {
         val native = attempt.native
         val owner = Thread.currentThread()
         val prior = ContainmentStateRegistry.threadState.installationEvidence.cet
-        if (prior?.owner === owner && prior.nativeIdentity === native.engineIdentity) {
+        if (prior != null && prior.owner === owner && prior.nativeIdentity === native.engineIdentity) {
             attempt.cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD
             return
         }

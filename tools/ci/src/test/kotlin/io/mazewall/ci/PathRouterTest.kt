@@ -316,5 +316,131 @@ class PathRouterTest {
         val failClosed = PathRouter.classify(PrDiffResult.FailClosed("non-PR"))
         assertEquals(listOf(BaselineKernelTarget.FULL), failClosed.baselineKernelTasks)
         assertTrue(failClosed.verifyBaselineResults)
+        assertTrue(failClosed.runBuildLogic && failClosed.runToolsCi && failClosed.runSpringDemos && failClosed.runConsumers)
+    }
+
+    @Test
+    fun `integrations scope routes build-logic, tools-ci, spring-demos, consumers, and safe-skips fail-closed`() {
+        val safeSkip = PathRouter.classifyPaths(
+            listOf(
+                "docs/architecture/testing-strategy.md",
+                "README.md",
+                "infra/dev/Containerfile",
+                "scripts/ci_cache_key.sh",
+                "profiler/hotspot-agentless/main.go",
+                "profiler/native/src/agent.cpp",
+                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
+                ".github/workflows/_publish-preview.yml",
+            ),
+        )
+        assertEquals(
+            listOf("build_logic" to "false", "tools_ci" to "false", "spring_demos" to "false", "consumers" to "false", "any" to "false"),
+            safeSkip.githubOutputPairs(RoutingScope.INTEGRATIONS),
+        )
+
+        val consumerOnly = PathRouter.classifyPaths(listOf("tests/consumers/kotlin-api/build.gradle"))
+        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runToolsCi || consumerOnly.runSpringDemos)
+        assertTrue(consumerOnly.runConsumers)
+
+        val demosOnly = PathRouter.classifyPaths(listOf("demos/cli-demo/src/main/kotlin/Main.kt"))
+        assertFalse(demosOnly.runBuildLogic || demosOnly.runToolsCi || demosOnly.runConsumers)
+        assertTrue(demosOnly.runSpringDemos)
+
+        val coreModule = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt"))
+        assertFalse(coreModule.runBuildLogic || coreModule.runToolsCi)
+        assertTrue(coreModule.runSpringDemos && coreModule.runConsumers)
+
+        val buildLogic = PathRouter.classifyPaths(listOf("build-logic/src/main/kotlin/BuildPolicy.kt"))
+        assertTrue(buildLogic.runBuildLogic && buildLogic.runSpringDemos && buildLogic.runConsumers)
+        assertFalse(buildLogic.runToolsCi)
+
+        for (allTrue in listOf(
+            "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
+            ".github/workflows/ci.yml",
+            ".github/workflows/cache-cleanup.yml",
+            "gradle/libs.versions.toml",
+            "gradlew",
+            "unexpected-root.txt",
+            "../escape",
+        )) {
+            val d = PathRouter.classifyPaths(listOf(allTrue))
+            assertTrue(
+                d.runBuildLogic && d.runToolsCi && d.runSpringDemos && d.runConsumers,
+                "Expected all integration flags true for $allTrue",
+            )
+        }
+    }
+
+    @Test
+    fun `every concrete path and directory referenced by PathRouter exists in the repository`() {
+        var root = Path.of(".").toAbsolutePath().normalize()
+        while (!Files.isDirectory(root.resolve(".git"))) {
+            root = root.parent ?: error("Unable to locate repo root")
+        }
+        val expectedPaths =
+            listOf(
+                "tools/ci/",
+                ".github/actions/",
+                ".github/workflows/ci.yml",
+                ".github/workflows/cache-cleanup.yml",
+                ".github/workflows/_publish-preview.yml",
+                "docs/",
+                ".agents/",
+                "infra/",
+                "scripts/",
+                "profiler/hotspot-agentless/",
+                "profiler-tier-e/",
+                "profiler/native/",
+                "profiler/native/include/",
+                "profiler/native/tests/TierEAllTargetWorkload.java",
+                "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java",
+                "platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java",
+                "platform/",
+                "test-support/shared/",
+                "test-support/native-fixtures/",
+                "build-logic/",
+                "gradle/",
+                "build.gradle.kts",
+                "settings.gradle.kts",
+                "gradle.properties",
+                "gradle.lockfile",
+                "settings-gradle.lockfile",
+                "gradlew",
+                "gradlew.bat",
+                "enforcer/",
+                "test-support/enforcer-fixtures/",
+                "portals/build.gradle.kts",
+                "portals/gradle.lockfile",
+                "demos/",
+                "integrations/spring/",
+                "detekt-rules/",
+                "config/",
+                "tests/",
+                "portals/codegen/",
+                "portals/worker/",
+                "portals/runtime/",
+                "test-support/containers/",
+                ".github/dependabot.yml",
+                ".gitignore",
+                ".gitattributes",
+                ".editorconfig",
+                "LICENSE",
+                "README.md",
+                "GETTING_STARTED.md",
+                "SECURITY.md",
+                "AGENTS.md",
+            )
+        val outcome = GitProcess.runGit(root, "-c", "core.quotePath=false", "ls-files", "-z")
+        assertEquals(0, outcome.exitCode, "git ls-files failed")
+        val trackedFiles = splitNullDelimitedStrictUtf8(outcome.stdout).getOrThrow().toSet()
+        for (rel in expectedPaths) {
+            val matched =
+                if (rel.endsWith("/")) {
+                    trackedFiles.any { it.startsWith(rel) }
+                } else {
+                    rel in trackedFiles
+                }
+            assertTrue(matched, "Stale PathRouter reference in git index: $rel")
+        }
     }
 }

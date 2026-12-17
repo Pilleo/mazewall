@@ -46,14 +46,16 @@ internal sealed interface TraceListenerEvent {
 internal object TraceListenerMachine {
     /** Preloads every sealed event implementation used after USER_NOTIF installation. */
     fun preload() {
-        listOf(
-            TraceListenerEvent.HandshakeReceived,
-            TraceListenerEvent.HandshakeRejected,
-            TraceListenerEvent.AwaitEvent,
-            TraceListenerEvent.SocketClosed,
-            TraceListenerState.AwaitingEvent,
-            TraceListenerState.Disconnected,
-            TraceListenerState.HandshakeRejected,
+        check(
+            listOf(
+                TraceListenerEvent.HandshakeReceived,
+                TraceListenerEvent.HandshakeRejected,
+                TraceListenerEvent.AwaitEvent,
+                TraceListenerEvent.SocketClosed,
+                TraceListenerState.AwaitingEvent,
+                TraceListenerState.Disconnected,
+                TraceListenerState.HandshakeRejected,
+            ).isNotEmpty(),
         )
     }
 

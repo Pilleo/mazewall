@@ -567,65 +567,42 @@ class ConfinedHelperRuntimeDrainTest {
             if (!Files.isRegularFile(jar)) {
                 Files.write(jar, compiledOperationJar)
             }
-            val agent = System.getProperty("mazewall.test.childCoverage.agent")
-            val coverageDirectory = System.getProperty("mazewall.test.childCoverage.directory")
-            check((agent == null) == (coverageDirectory == null))
-            val coverageArguments = if (agent == null) {
-                emptyList()
-            } else {
-                val root = Path.of(checkNotNull(coverageDirectory))
-                check(root.isAbsolute && Files.isDirectory(root) && !Files.isSymbolicLink(root))
-                check(root.toRealPath() == root && root == Path.of(System.getProperty("user.dir")).toRealPath().resolve("build/jacoco/unit-children"))
-                val agentPath = Path.of(agent)
-                check(agentPath == root.resolve("jacocoagent.jar") && Files.isRegularFile(agentPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-                val output = root.resolve("ownership-${java.util.UUID.randomUUID()}.exec")
-                check(!Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-                listOf("-javaagent:$agentPath=destfile=$output,append=false,includes=io.mazewall.*")
-            }
-            val command = listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString()) +
-                coverageArguments +
-                listOf(
-                    "-XX:TieredStopAtLevel=1",
-                    "-Xmx256m",
-                    "-Xms64m",
-                    "--enable-native-access=ALL-UNNAMED",
-                    "-cp",
-                    System.getProperty("java.class.path"),
-                    ConfinedHelperRuntimeDrainTest::class.java.name,
-                    directory.toString(),
-                    mode,
-                )
-            val builder = ProcessBuilder(command)
-            JvmChildProcess.stripInheritedJvmOptions(builder.environment())
-            val log = directory.resolve("support-close-$mode.log")
-            val process = TestProcessLauncher.startWithLog(builder, log)
+            ChildProbePool.runIsolated(ConfinedHelperRuntimeDrainTest::class.java.name, "ownership", directory, mode, "support-close-$mode.log")
+        }
+
+        internal fun runSingleProbe(
+            directory: Path,
+            mode: String,
+        ) {
+            val fixture = ConfinedHelperRuntimeDrainTest()
+            fixture.directory = directory
+            fixture.nativeBoundary()
             try {
-                assertTrue(process.waitFor(45, TimeUnit.SECONDS), "support ownership child did not finish")
-                Assertions.assertEquals(0, process.exitValue()) { TestProcessLauncher.readLog(log) }
+                when {
+                    mode == "receiver_retirement" -> fixture.receiverRetirementProbe()
+                    mode == "b6_unprepared_receiver" || mode.startsWith("b6_handshake_frame_") -> fixture.standaloneTransportProbe(mode)
+                    mode.startsWith("task_begin") -> fixture.liveInvocationBeginProbe(mode)
+                    mode.startsWith("b6_handshake") -> fixture.liveHandshakeProbe(mode)
+                    mode == "history_only" -> fixture.historyOnlyProbe()
+                    mode == "worker_refused" -> fixture.refusedWorkerRegistrationProbe(false)
+                    mode == "worker_wrong_identity" -> fixture.refusedWorkerRegistrationProbe(true)
+                    mode.startsWith("worker_retire_") -> fixture.workerRetirementIncompleteProbe(mode)
+                    mode.startsWith("live_session") -> fixture.liveSessionRetirementProbe(mode)
+                    else -> fixture.failedSupportCloseProbe(mode)
+                }
             } finally {
-                if (process.isAlive) process.destroyForcibly()
-                assertTrue(process.waitFor(5, TimeUnit.SECONDS), "support ownership child was not reaped")
+                fixture.resetNative()
             }
         }
 
         @JvmStatic
         fun main(args: Array<String>) {
-            val fixture = ConfinedHelperRuntimeDrainTest()
-            fixture.directory = Path.of(args[0])
             try {
-                fixture.nativeBoundary()
-                when {
-                    args[1] == "receiver_retirement" -> fixture.receiverRetirementProbe()
-                    args[1] == "b6_unprepared_receiver" || args[1].startsWith("b6_handshake_frame_") -> fixture.standaloneTransportProbe(args[1])
-                    args[1].startsWith("task_begin") -> fixture.liveInvocationBeginProbe(args[1])
-                    args[1].startsWith("b6_handshake") -> fixture.liveHandshakeProbe(args[1])
-                    args[1] == "history_only" -> fixture.historyOnlyProbe()
-                    args[1] == "worker_refused" -> fixture.refusedWorkerRegistrationProbe(false)
-                    args[1] == "worker_wrong_identity" -> fixture.refusedWorkerRegistrationProbe(true)
-                    args[1].startsWith("worker_retire_") -> fixture.workerRetirementIncompleteProbe(args[1])
-                    args[1].startsWith("live_session") -> fixture.liveSessionRetirementProbe(args[1])
-                    else -> fixture.failedSupportCloseProbe(args[1])
+                if (args.firstOrNull() == ChildProbePool.BATCH_ARG) {
+                    ChildProbePool.serve(::runSingleProbe)
+                    kotlin.system.exitProcess(0)
                 }
+                runSingleProbe(Path.of(args[0]), args[1])
                 kotlin.system.exitProcess(0)
             } catch (failure: Throwable) {
                 System.err.print(failure.stackTraceToString())

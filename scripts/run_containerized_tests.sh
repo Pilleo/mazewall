@@ -7,7 +7,7 @@ set -euo pipefail
 # engine.
 
 # Preserve a trailing newline in the actual path so validation can reject it.
-PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && printf '%s.' "$PWD")
+PROJECT_ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && printf '%s.' "$PWD")
 PROJECT_ROOT=${PROJECT_ROOT%.}
 SECCOMP_PROFILE="${PROJECT_ROOT}/infra/dev/podman-seccomp.json"
 CONTAINER_NAME="mazewall-integration-tests-$$-$(date +%s)"
@@ -86,20 +86,18 @@ verify_caller_owned_outputs() {
 
 verify_caller_owned_caches() {
     local phase=$1
-    local cache_dir foreign status=0
-    for cache_dir in "${CACHE_HOME}"; do
-        if [[ -d "${cache_dir}" ]]; then
-            foreign=$(find "${cache_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
-            if [[ -n "${foreign}" ]]; then
-                if [[ "${phase}" == preflight ]]; then
-                    echo "Non-caller-owned container cache entry: ${foreign}" >&2
-                    return 1
-                fi
-                echo "Post-run ownership verification failed: non-caller-owned container cache entry: ${foreign}" >&2
-                status=1
+    local cache_dir="${CACHE_HOME}" foreign status=0
+    if [[ -d "${cache_dir}" ]]; then
+        foreign=$(find "${cache_dir}" -xdev ! -user "${CALLER_UID}" -print -quit)
+        if [[ -n "${foreign}" ]]; then
+            if [[ "${phase}" == preflight ]]; then
+                echo "Non-caller-owned container cache entry: ${foreign}" >&2
+                return 1
             fi
+            echo "Post-run ownership verification failed: non-caller-owned container cache entry: ${foreign}" >&2
+            status=1
         fi
-    done
+    fi
     return "${status}"
 }
 

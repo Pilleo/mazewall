@@ -4,6 +4,8 @@ import io.mazewall.enforcer.api.execution.ConfinedHelperRuntimeDrainTest
 import io.mazewall.platform.process.JvmChildProcess
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Execution
+import org.junit.jupiter.api.parallel.ExecutionMode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -11,6 +13,7 @@ import kotlin.system.exitProcess
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@Execution(ExecutionMode.CONCURRENT)
 class PreparedLandlockRetainedTest {
     @TempDir lateinit var directory: Path
 
@@ -30,6 +33,9 @@ class PreparedLandlockRetainedTest {
         val output = directory.resolve("probe-$mode.log")
         val builder = ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-XX:TieredStopAtLevel=1",
+            "-Xmx256m",
+            "-Xms64m",
             "--enable-native-access=ALL-UNNAMED",
             "-cp",
             System.getProperty("java.class.path"),

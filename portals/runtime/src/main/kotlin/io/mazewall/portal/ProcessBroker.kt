@@ -50,12 +50,12 @@ public class ProcessBroker internal constructor(
     private val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
     private val sockets: SocketManager = RealSocketManager,
     private val launcher: ProcessLauncher = RealProcessLauncher,
-    private val workerClasspath: String = defaultWorkerClasspath(),
+    workerClasspath: String = defaultWorkerClasspath(),
     private val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
     private val cgroupRoot: java.nio.file.Path? = null,
     private val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
     private val policy: PortalBrokerPolicy = PortalBrokerPolicy(),
-    private val workerLaunch: PortalWorkerLaunch? = null,
+    workerLaunch: PortalWorkerLaunch? = null,
     private val launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
 ) : AutoCloseable {
     private val launchContract = launchProfile.contract()

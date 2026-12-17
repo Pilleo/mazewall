@@ -85,19 +85,8 @@ val portalWorkerClasspath =
 // (configuration-cache requirement).
 val portalWorkerCpFiles: FileCollection = portalWorkerClasspath
 
-/**
- * Carries the worker classpath as a JVM arg; public @Classpath gives implicit producer deps
- * (:portals:worker:jar) and CC-compatible fingerprinting. Resolution happens at execution time.
- */
-abstract class PortalWorkerClasspathArgProvider : CommandLineArgumentProvider {
-    @get:Classpath
-    abstract val workerCp: ConfigurableFileCollection
-
-    override fun asArguments(): Iterable<String> = listOf("-Dio.mazewall.portal.worker.classpath=" + workerCp.asPath)
-}
-
 val portalWorkerCpArgProvider =
-    objects.newInstance(PortalWorkerClasspathArgProvider::class.java).apply {
+    objects.newInstance(io.mazewall.build.PortalWorkerClasspathArgProvider::class.java).apply {
         workerCp.from(portalWorkerCpFiles)
     }
 

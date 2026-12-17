@@ -415,7 +415,7 @@ class ProfilerDaemonTest {
     }
 
     private open class MockTransport(
-        private val beforeSetFlags: (FileDescriptor<*, FdState.Open, FdOwnership>) -> Unit = {},
+        beforeSetFlags: (FileDescriptor<*, FdState.Open, FdOwnership>) -> Unit = {},
     ) : ProfilerTransport {
         val sentEvents = mutableListOf<SyscallEvent<SyscallEventState.Resolved>>()
         var continueSent = false

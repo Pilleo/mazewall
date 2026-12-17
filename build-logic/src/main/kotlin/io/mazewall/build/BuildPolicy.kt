@@ -46,7 +46,8 @@ object BuildPolicy {
         totalMemGiB: Long,
     ): String =
         when {
-            isCi || totalMemGiB < 24L -> DEFAULT_TEST_HEAP
+            isCi -> if (totalMemGiB >= 12L) "768m" else DEFAULT_TEST_HEAP
+            totalMemGiB < 24L -> DEFAULT_TEST_HEAP
             totalMemGiB < 32L -> "512m"
             else -> "768m"
         }

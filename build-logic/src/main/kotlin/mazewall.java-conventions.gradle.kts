@@ -139,8 +139,7 @@ tasks.withType<Test>().configureEach {
                 .withPathSensitivity(PathSensitivity.RELATIVE)
         }
         val alwaysUncachedKernel =
-            name == "confinedIntegrationTest" ||
-                name == "rootfulContainerTest" ||
+            name == "rootfulContainerTest" ||
                 name.endsWith("Focused")
         if (alwaysUncachedKernel || forceFreshKernel) {
             outputs.doNotCacheIf("Kernel integration evidence requires live-kernel execution or is focused", Specs.SATISFIES_ALL)

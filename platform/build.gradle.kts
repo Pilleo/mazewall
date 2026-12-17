@@ -109,7 +109,7 @@ val compileCAbiOracle =
             mkdir -p "$1"
             temporary=${'$'}(mktemp -d "$1/.layout-oracle.XXXXXXXX")
             trap 'rm -rf -- "${'$'}temporary"' EXIT
-            cc -std=c11 -Wall -Werror -I"$4" "$2" -o "${'$'}temporary/layout-oracle"
+            cc -std=c11 -Wall -Werror -Wl,--build-id=none -I"$4" "$2" -o "${'$'}temporary/layout-oracle"
             mv -fT -- "${'$'}temporary/layout-oracle" "$3"
             """.trimIndent(),
             "compileCAbiOracle",

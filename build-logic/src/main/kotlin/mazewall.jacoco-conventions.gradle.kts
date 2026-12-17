@@ -89,7 +89,8 @@ if (JacocoCoveragePolicy.isCoveredSubproject(project.path, isRootProject = proje
     val mainSourceSet = extensions.getByType<SourceSetContainer>().named("main")
     val coveredClasses =
         mainSourceSet.map { main ->
-            main.output.classesDirs.asFileTree.matching { exclude(JacocoCoveragePolicy.JACOCO_EXCLUDES) }
+            main.output.classesDirs.asFileTree
+                .matching { exclude(JacocoCoveragePolicy.JACOCO_EXCLUDES) }
         }
 
     fun JacocoReport.configureClasses() {

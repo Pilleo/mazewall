@@ -81,7 +81,7 @@ internal class ListenerFdSlot internal constructor() {
     fun awaitAndClaim(): Pair<OwnedNotifFd, Tid>? {
         deliveredOrAborted.await()
         while (true) {
-            when (val current = state.get()) {
+            when (val current: ListenerHandoffState = state.get()) {
                 is ListenerHandoffState.Delivered ->
                     if (state.compareAndSet(current, ListenerHandoffState.Claimed)) {
                         return current.notifFd to current.spawnerTid
@@ -116,7 +116,7 @@ internal class ListenerFdSlot internal constructor() {
     private fun retireUnclaimedLoop(engine: NativeEngine) {
         var done = false
         while (!done) {
-            when (val current = state.get()) {
+            when (val current: ListenerHandoffState = state.get()) {
                 ListenerHandoffState.Waiting ->
                     done = state.compareAndSet(ListenerHandoffState.Waiting, ListenerHandoffState.Aborted)
                 is ListenerHandoffState.Delivered ->
@@ -196,30 +196,34 @@ internal object SubprocessObservedLauncher {
     }
 
     private fun preloadPostSeccompClasses() {
-        PureJavaBpfEngine.toString()
-        UserNotifValidation.toString()
-        NativeDescriptorReceipt::class.java.name
-        FdEpoch.toString()
-        FdLifecycle::class.java.name
-        FileDescriptorRole.SeccompNotif.toString()
-        ListenerFdSlot::class.java.name
-        Pair::class.java.name
-        IOException::class.java.name
-        InterruptedIOException::class.java.name
-        CountDownLatch::class.java.name
-        AtomicReference::class.java.name
-        ListenerHandoffState.Waiting.toString()
-        ListenerHandoffState.Delivered::class.java.name
-        ListenerHandoffState.Claimed.toString()
-        ListenerHandoffState.Aborted.toString()
-        ObservedSpawnOutcome.Started::class.java.name
-        ObservedSpawnOutcome.Failed::class.java.name
-        ObservedHandoffState.Pending.toString()
-        ObservedHandoffState.CallerAbandoned.toString()
-        ObservedHandoffState.Completed::class.java.name
-        ObservedHandoffState.Consumed.toString()
-        LinuxNative.SyscallResult.Success::class.java.name
-        LinuxNative.SyscallResult.Error::class.java.name
+        check(
+            listOf<Any>(
+                PureJavaBpfEngine,
+                UserNotifValidation,
+                NativeDescriptorReceipt::class.java,
+                FdEpoch,
+                FdLifecycle::class.java,
+                FileDescriptorRole.SeccompNotif,
+                ListenerFdSlot::class.java,
+                Pair::class.java,
+                IOException::class.java,
+                InterruptedIOException::class.java,
+                CountDownLatch::class.java,
+                AtomicReference::class.java,
+                ListenerHandoffState.Waiting,
+                ListenerHandoffState.Delivered::class.java,
+                ListenerHandoffState.Claimed,
+                ListenerHandoffState.Aborted,
+                ObservedSpawnOutcome.Started::class.java,
+                ObservedSpawnOutcome.Failed::class.java,
+                ObservedHandoffState.Pending,
+                ObservedHandoffState.CallerAbandoned,
+                ObservedHandoffState.Completed::class.java,
+                ObservedHandoffState.Consumed,
+                LinuxNative.SyscallResult.Success::class.java,
+                LinuxNative.SyscallResult.Error::class.java,
+            ).isNotEmpty(),
+        )
     }
 
     @Throws(IOException::class)
@@ -380,7 +384,8 @@ internal object SubprocessObservedLauncher {
         } else {
             var settled = false
             while (!settled) {
-                when (handoff.get()) {
+                val currentState: ObservedHandoffState = handoff.get()
+                when (currentState) {
                     ObservedHandoffState.Pending ->
                         if (handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.Completed(outcome))) {
                             future.complete(outcome)
@@ -406,7 +411,7 @@ internal object SubprocessObservedLauncher {
         Thread.currentThread().interrupt()
         var settled = false
         while (!settled) {
-            when (val current = handoff.get()) {
+            when (val current: ObservedHandoffState = handoff.get()) {
                 ObservedHandoffState.Pending ->
                     settled = handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.CallerAbandoned)
                 is ObservedHandoffState.Completed ->
