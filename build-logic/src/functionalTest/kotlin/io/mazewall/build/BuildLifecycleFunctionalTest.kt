@@ -130,6 +130,7 @@ class BuildLifecycleFunctionalTest {
                         version("jacoco", "0.8.16")
                         version("ktlintEngine", "2.0.0")
                         version("kotlin", "2.4.21")
+                        version("springBoot4", "4.2.0")
                         library("kotlinxSerialization", "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
                         library("spring-boot4-bom", "org.springframework.boot:spring-boot-dependencies:4.2.0")
                     }
@@ -246,6 +247,7 @@ class BuildLifecycleFunctionalTest {
                 id("mazewall.java-conventions")
                 base
             }
+            dependencyLocking { lockMode.set(org.gradle.api.artifacts.dsl.LockMode.DEFAULT) }
             dependencies {
                 testImplementation(files($filesExpr))
             }

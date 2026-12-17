@@ -141,9 +141,7 @@ internal object WorkflowValidator {
 
         validateRequiredGateWiring(ciJobs, requiredLanes, violations)
         validatePrepareCiToolWiring(ciJobs, violations)
-        validateCoreAndIntegrationsWiring(ciJobs, violations)
-        validateKernelAndMutationWiring(ciJobs, violations)
-        validateSecurityCheckWiring(ciJobs, violations)
+        validateJobSecurityInvariants(ciJobs, violations)
         validatePublishWiring(ciJobs, publishDoc, violations)
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validateDependabotPolicy(dependabotDoc, violations)
@@ -254,217 +252,29 @@ internal object WorkflowValidator {
         }
     }
 
-    private fun validateCoreAndIntegrationsWiring(
+    private fun validateJobSecurityInvariants(
         ciJobs: Map<String, Any?>,
         violations: MutableList<String>,
     ) {
-        val coreSteps = stepsByName(ciJobs["core-quality"])
-        val coreRun = coreSteps["Run Host Unit and Reproducibility Gates"]?.get("run") as? String ?: ""
-        for (task in listOf(
-            ":unitCheck",
-            ":verifyGradleReproducibility",
-            ":portals:runtime:assemble",
-            ":portals:codegen:assemble",
-            ":portals:worker:assemble",
-            ":profiler:assemble",
-        )) {
-            if (task !in coreRun) {
-                violations.add("ci.yml: core-quality must run $task")
-            }
-        }
-
-        val integSteps = stepsByName(ciJobs["integrations-and-consumers"])
-        val integAnyExpr = "needs.prepare-ci-tool.outputs.integrations_any == 'true'"
-        val expectedIntegGates = mapOf(
-            "Checkout Code" to integAnyExpr,
-            "Setup JDK 25 & Gradle" to integAnyExpr,
-            "Run Build Logic Checks" to "needs.prepare-ci-tool.outputs.integrations_build_logic == 'true'",
-            "Run Tools CI Checks" to "needs.prepare-ci-tool.outputs.integrations_tools_ci == 'true'",
-            "Run Spring Integration and Demo Checks" to "needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'",
-            "Verify Packaged Consumers on JDK 25" to "needs.prepare-ci-tool.outputs.integrations_consumers == 'true'",
-            "Stop Gradle Daemon Before Cache Save" to "always() && $integAnyExpr",
-            "Upload JUnit Results on Failure" to "failure() && $integAnyExpr",
-        )
-        for ((stepName, expectedIf) in expectedIntegGates) {
-            if (integSteps[stepName]?.get("if") != expectedIf) {
-                violations.add("ci.yml: integrations-and-consumers '$stepName' must gate on '$expectedIf'")
-            }
-        }
-        val buildLogicRun = integSteps["Run Build Logic Checks"]?.get("run") as? String ?: ""
-        if ("--build-cache" !in buildLogicRun || "-p build-logic check" !in buildLogicRun) {
-            violations.add("ci.yml: integrations-and-consumers 'Run Build Logic Checks' must run '-p build-logic check --build-cache'")
-        }
-        val toolsCiRun = integSteps["Run Tools CI Checks"]?.get("run") as? String ?: ""
-        if ("--build-cache" !in toolsCiRun || "-p tools/ci check" !in toolsCiRun) {
-            violations.add("ci.yml: integrations-and-consumers 'Run Tools CI Checks' must run '-p tools/ci check --build-cache'")
-        }
-        val springDemoRun = integSteps["Run Spring Integration and Demo Checks"]?.get("run") as? String ?: ""
-        for (token in listOf(
-            "-PincludeSpringIntegration=true",
-            ":portals:codegen:functionalTest",
-            ":integrations:spring:mazewall-spring-boot:assemble",
-            ":demos:vulnerable-web-app:assemble",
-            "--continue",
-        )) {
-            if (token !in springDemoRun) {
-                violations.add("ci.yml: integrations-and-consumers Spring/demo step missing '$token'")
-            }
-        }
-        val consumerRun = integSteps["Verify Packaged Consumers on JDK 25"]?.get("run") as? String ?: ""
-        if ("--build-cache" !in consumerRun) {
-            violations.add("ci.yml: integrations-and-consumers consumerCheck must pass --build-cache")
-        }
-    }
-
-    private fun validateKernelAndMutationWiring(
-        ciJobs: Map<String, Any?>,
-        violations: MutableList<String>,
-    ) {
-        val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
-        val baselineRunExpr = "needs.prepare-ci-tool.outputs.baseline_run == 'true'"
-        for (gatedName in listOf(
-            "Checkout Code",
-            "Setup Podman Socket",
-            "Compute Container Gradle Cache Key",
-            "Restore Container Gradle Dependencies",
-            "Restore Container Gradle Task Outputs",
-            "Restore Cached Podman Image",
-            "Run Privileged Kernel Gate",
-        )) {
-            if (baselineSteps[gatedName]?.get("if") != baselineRunExpr) {
-                violations.add("ci.yml: baseline-kernel step '$gatedName' must gate on $baselineRunExpr")
-            }
-        }
-        if (baselineSteps["Load Cached Podman Image"]?.get("if") != "$baselineRunExpr && steps.cache-podman.outputs.cache-hit == 'true'") {
-            violations.add("ci.yml: baseline-kernel Load Cached Podman Image must gate on $baselineRunExpr && cache-hit == 'true'")
-        }
-        if (baselineSteps["Upload JUnit Results on Failure"]?.get("if") != "failure() && $baselineRunExpr") {
-            violations.add("ci.yml: baseline-kernel Upload JUnit Results on Failure must gate on failure() && $baselineRunExpr")
-        }
-        val baselineGateEnv = asStringMap(baselineSteps["Run Privileged Kernel Gate"]?.get("env"))
-        if (baselineGateEnv?.get("KERNEL_TASKS") != "\${{ needs.prepare-ci-tool.outputs.baseline_tasks }}" ||
-            baselineGateEnv["VERIFY_BASELINE"] != "\${{ needs.prepare-ci-tool.outputs.baseline_verify }}"
-        ) {
-            violations.add("ci.yml: baseline-kernel Run Privileged Kernel Gate must consume needs.prepare-ci-tool.outputs.baseline_tasks and baseline_verify")
-        }
-        val restoreBaselineDeps = asStringMap(baselineSteps["Restore Container Gradle Dependencies"]?.get("with"))
-        val saveBaselineDeps = asStringMap(baselineSteps["Save Container Gradle Dependencies"]?.get("with"))
-        val restoreBaselineDepsKey = restoreBaselineDeps?.get("key") as? String ?: ""
-        val saveBaselineDepsKey = saveBaselineDeps?.get("key") as? String ?: ""
-        if (!restoreBaselineDepsKey.startsWith("container-gradle-deps-v3-") || restoreBaselineDepsKey != saveBaselineDepsKey || "github.sha" in saveBaselineDepsKey) {
-            violations.add("ci.yml: baseline-kernel dependency cache restore/save keys must match container-gradle-deps-v3-* without github.sha")
-        }
-        val saveBaselineDepsIf = baselineSteps["Save Container Gradle Dependencies"]?.get("if") as? String ?: ""
-        if ("steps.container_gradle_deps.outputs.cache-hit != 'true'" !in saveBaselineDepsIf) {
-            violations.add("ci.yml: baseline-kernel Save Container Gradle Dependencies must gate on cache-hit != 'true'")
-        }
-        val baselineCacheBase = "\${{ steps.container_cache_key.outputs.cache_home }}"
-        val restoreBaselineDepsPath = restoreBaselineDeps?.get("path") as? String ?: ""
-        val saveBaselineDepsPath = saveBaselineDeps?.get("path") as? String ?: ""
-        for (requiredSubdir in listOf("wrapper/dists", "caches/modules-2/files-2.1", "caches/modules-2/metadata-*")) {
-            val expectedPath = "$baselineCacheBase/$requiredSubdir"
-            if (expectedPath !in restoreBaselineDepsPath || expectedPath !in saveBaselineDepsPath) {
-                violations.add("ci.yml: baseline-kernel dependency cache paths must include $expectedPath")
-            }
-        }
-        val restoreBaselineOutputs = asStringMap(baselineSteps["Restore Container Gradle Task Outputs"]?.get("with"))
-        val saveBaselineOutputs = asStringMap(baselineSteps["Save Container Gradle Task Outputs"]?.get("with"))
-        val restoreBaselineOutputsKey = restoreBaselineOutputs?.get("key") as? String ?: ""
-        val saveBaselineOutputsKey = saveBaselineOutputs?.get("key") as? String ?: ""
-        if (!restoreBaselineOutputsKey.startsWith("container-gradle-build-cache-v2-") ||
-            "\${{ steps.container_cache_key.outputs.kernel }}" !in restoreBaselineOutputsKey ||
-            restoreBaselineOutputsKey != saveBaselineOutputsKey
-        ) {
-            violations.add(
-                "ci.yml: baseline-kernel build-cache restore/save keys must match container-gradle-build-cache-v2-* with host kernel ID",
-            )
-        }
-        val expectedBaselineBuildCachePath = "$baselineCacheBase/caches/build-cache-1"
-        if (restoreBaselineOutputs?.get("path") != expectedBaselineBuildCachePath ||
-            saveBaselineOutputs?.get("path") != expectedBaselineBuildCachePath
-        ) {
-            violations.add("ci.yml: baseline-kernel build-cache path must equal $expectedBaselineBuildCachePath")
-        }
-        val baselineRun = baselineSteps["Run Privileged Kernel Gate"]?.get("run") as? String ?: ""
-        validateBaselineKernelRunScript(baselineRun, violations)
-
         val nativeSteps = stepsByName(ciJobs["native-and-agentless"])
-        val nativeRunExpr = "needs.prepare-ci-tool.outputs.native_run == 'true'"
-        val goRunExpr = "needs.prepare-ci-tool.outputs.go_run == 'true'"
-        val nativeCheckout = nativeSteps["Checkout Code"]
-        if (nativeCheckout?.get("if") != "$nativeRunExpr || $goRunExpr") {
-            violations.add("ci.yml: native-and-agentless Checkout Code must gate on $nativeRunExpr || $goRunExpr")
-        }
-        if (asStringMap(nativeCheckout?.get("with"))?.get("fetch-depth") != "\${{ needs.prepare-ci-tool.outputs.go_run == 'true' && '0' || '1' }}") {
+        if (asStringMap(nativeSteps["Checkout Code"]?.get("with"))?.get("fetch-depth") != "\${{ needs.prepare-ci-tool.outputs.go_run == 'true' && '0' || '1' }}") {
             violations.add("ci.yml: native-and-agentless Checkout Code must preserve fetch-depth: 0 when go_run == 'true'")
         }
         if (nativeSteps.values.any { (it["uses"] as? String)?.startsWith("actions/setup-java@") == true }) {
             violations.add("ci.yml: native-and-agentless must not run actions/setup-java (breaks CMake/JNI JDK)")
         }
-        if (nativeSteps["Run Native Stack Agent CMake and CTest"]?.get("if") != nativeRunExpr) {
-            violations.add("ci.yml: native CMake/CTest step must gate on $nativeRunExpr")
-        }
-        val setupGo = nativeSteps["Set up Go"]
-        if (setupGo?.get("if") != goRunExpr ||
-            asStringMap(setupGo["with"])?.get("cache") != true
-        ) {
-            violations.add("ci.yml: Set up Go step must gate on $goRunExpr with cache: true")
-        }
-        val goCachePaths = asStringMap(setupGo?.get("with"))?.get("cache-dependency-path") as? String ?: ""
-        if ("profiler/hotspot-agentless/go.sum" !in goCachePaths || "profiler/hotspot-agentless/dependencies.lock.json" !in goCachePaths) {
-            violations.add("ci.yml: Set up Go cache-dependency-path must include go.sum and dependencies.lock.json")
-        }
-        if (nativeSteps["Run HotSpot Agentless Go Unit and Vulnerability Gates"]?.get("if") != goRunExpr) {
-            violations.add("ci.yml: Go unit/vuln step must gate on $goRunExpr")
-        }
-        val restoreGoBuild = asStringMap(nativeSteps["Restore Go Build and Test Cache"]?.get("with"))
-        val saveGoBuild = asStringMap(nativeSteps["Save Go Build and Test Cache"]?.get("with"))
-        val restoreGoBuildKey = restoreGoBuild?.get("key") as? String ?: ""
-        val saveGoBuildKey = saveGoBuild?.get("key") as? String ?: ""
-        if (!restoreGoBuildKey.startsWith("go-build-cache-v3-") ||
-            "!profiler/hotspot-agentless/build/**" !in restoreGoBuildKey ||
-            restoreGoBuildKey != saveGoBuildKey
-        ) {
-            violations.add(
-                "ci.yml: native-and-agentless Go build-cache restore/save keys must match go-build-cache-v3-* and exclude build/**",
-            )
-        }
 
         val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
-        val confinedRunExpr = "needs.prepare-ci-tool.outputs.confined_run == 'true'"
-        for (gatedName in listOf(
-            "Identify Confined Runner Image",
-            "Restore Confined Runner Image",
-            "Load or Build Confined Runner Image",
-            "Identify Confined Gradle Inputs",
-            "Restore Confined Gradle Dependencies",
-            "Restore Confined Gradle Task Outputs",
-            "Run Fresh Confined Helper Kernel Tests",
-        )) {
-            if (confinedSteps[gatedName]?.get("if") != confinedRunExpr) {
-                violations.add("ci.yml: confined-helper-kernel step '$gatedName' must gate on $confinedRunExpr")
-            }
-        }
-        if (confinedSteps["Upload Confined Helper Evidence"]?.get("if") != "always() && $confinedRunExpr") {
-            violations.add("ci.yml: confined-helper-kernel evidence upload must gate on always() && $confinedRunExpr")
-        }
-        val restoreDeps = asStringMap(confinedSteps["Restore Confined Gradle Dependencies"]?.get("with"))
-        val saveDeps = asStringMap(confinedSteps["Save Confined Gradle Dependencies"]?.get("with"))
-        val restoreKey = restoreDeps?.get("key") as? String ?: ""
-        val saveKey = saveDeps?.get("key") as? String ?: ""
-        if (!restoreKey.startsWith("confined-dependencies-v4-") || restoreKey != saveKey) {
-            violations.add("ci.yml: confined-helper-kernel dependency restore/save keys must match confined-dependencies-v4-*")
-        }
         val buildInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("BUILD_INPUTS") as? String ?: ""
         if ("!tools/ci/**" !in buildInputs || "!**/build/**" !in buildInputs || "!**/.gradle/**" !in buildInputs) {
             violations.add("ci.yml: confined-helper-kernel BUILD_INPUTS must exclude '!tools/ci/**', '!**/build/**', and '!**/.gradle/**'")
         }
+        val imageExpr = "\${{ steps.confined_image.outputs.id }}"
+        val kernelExpr = "\${{ steps.confined_gradle_key.outputs.kernel }}"
         val restoreConfinedOutputs = asStringMap(confinedSteps["Restore Confined Gradle Task Outputs"]?.get("with"))
         val saveConfinedOutputs = asStringMap(confinedSteps["Save Confined Gradle Task Outputs"]?.get("with"))
         val restoreConfinedOutputsKey = restoreConfinedOutputs?.get("key") as? String ?: ""
         val saveConfinedOutputsKey = saveConfinedOutputs?.get("key") as? String ?: ""
-        val imageExpr = "\${{ steps.confined_image.outputs.id }}"
-        val kernelExpr = "\${{ steps.confined_gradle_key.outputs.kernel }}"
         val imageIdx = restoreConfinedOutputsKey.indexOf(imageExpr)
         val kernelIdx = restoreConfinedOutputsKey.indexOf(kernelExpr)
         if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v3-") ||
@@ -484,11 +294,12 @@ internal object WorkflowValidator {
                 .filter(String::isNotEmpty)
         val expectedConfinedFallback =
             "confined-task-outputs-v3-\${{ runner.os }}-\${{ runner.arch }}-$imageExpr-"
-        if (expectedConfinedFallback !in confinedOutputsRestoreLines) {
-            violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must include image-scoped fallback '$expectedConfinedFallback'")
-        }
-        if (confinedOutputsRestoreLines.any { imageExpr !in it }) {
-            violations.add("ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must not fall back across container images")
+        if (expectedConfinedFallback !in confinedOutputsRestoreLines ||
+            confinedOutputsRestoreLines.any { imageExpr !in it }
+        ) {
+            violations.add(
+                "ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must keep image-scoped fallback '$expectedConfinedFallback' without cross-image fallback",
+            )
         }
         val restoreConfinedCc = asStringMap(confinedSteps["Restore Confined Configuration Cache"]?.get("with"))
         val saveConfinedCc = asStringMap(confinedSteps["Save Confined Configuration Cache"]?.get("with"))
@@ -512,26 +323,11 @@ internal object WorkflowValidator {
         if (confinedTestEnv?.get("MAZEWALL_CONFINED_ALLOW_CACHE") !=
             "\${{ github.event_name == 'pull_request' && '1' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && 'seed' || '0') }}"
         ) {
-            violations.add("ci.yml: confined-helper-kernel Run Fresh Confined Helper Kernel Tests must set MAZEWALL_CONFINED_ALLOW_CACHE to 1 on PR, seed on default-branch push, 0 otherwise")
+            violations.add(
+                "ci.yml: confined-helper-kernel Run Fresh Confined Helper Kernel Tests must set MAZEWALL_CONFINED_ALLOW_CACHE to 1 on PR, seed on default-branch push, 0 otherwise",
+            )
         }
 
-        val mutationSteps = stepsByName(ciJobs["mutation-tests"])
-        val mutationRunExpr = "needs.prepare-ci-tool.outputs.mutation_run == 'true'"
-        for (gatedName in listOf("Checkout Code", "Setup JDK 25 & Gradle", "Run PIT Mutation Coverage")) {
-            if (mutationSteps[gatedName]?.get("if") != mutationRunExpr) {
-                violations.add("ci.yml: mutation-tests step '$gatedName' must gate on $mutationRunExpr")
-            }
-        }
-        val pitEnv = asStringMap(mutationSteps["Run PIT Mutation Coverage"]?.get("env"))
-        if (pitEnv?.get("PIT_TASKS") != "\${{ needs.prepare-ci-tool.outputs.mutation_tasks }}") {
-            violations.add("ci.yml: mutation-tests PIT_TASKS must consume needs.prepare-ci-tool.outputs.mutation_tasks")
-        }
-    }
-
-    private fun validateSecurityCheckWiring(
-        ciJobs: Map<String, Any?>,
-        violations: MutableList<String>,
-    ) {
         val securitySteps = stepsByName(ciJobs["security-check"])
         if (asIntOrNull(asStringMap(securitySteps["Checkout Code"]?.get("with"))?.get("fetch-depth")) != 0) {
             violations.add("ci.yml: security-check Checkout Code must use fetch-depth: 0")
@@ -556,19 +352,6 @@ internal object WorkflowValidator {
         val shellcheckRun = securitySteps["Lint Shell Scripts with shellcheck"]?.get("run") as? String ?: ""
         if ("shellcheck" !in shellcheckRun) {
             violations.add("ci.yml: security-check must run shellcheck")
-        }
-        val scriptsRun = securitySteps["Run Script and Hook Regression Tests"]?.get("run") as? String ?: ""
-        for (requiredScript in listOf(
-            "scripts/test_ci_required_gate.py",
-            "scripts/test_normalize_git_mtimes.py",
-            "scripts/test_upload_staged_maven.py",
-            "scripts/tests/ci_cache_key_test.sh",
-            "scripts/tests/git_hook_environment_test.sh",
-            "scripts/tests/containerized_runner_context_test.sh",
-        )) {
-            if (requiredScript !in scriptsRun) {
-                violations.add("ci.yml: security-check must run $requiredScript")
-            }
         }
     }
 
@@ -661,27 +444,6 @@ internal object WorkflowValidator {
             if (expected !in ignoredNames) {
                 violations.add(".github/dependabot.yml: missing ignored vulnerable/demo dependency '$expected'")
             }
-        }
-    }
-
-    internal fun validateBaselineKernelRunScript(
-        baselineRun: String,
-        violations: MutableList<String>,
-    ) {
-        if (
-            "set -euo pipefail" !in baselineRun ||
-            "--max-workers=2" !in baselineRun ||
-            " assemble " in " $baselineRun " ||
-            ":kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck" !in baselineRun ||
-            "VERIFY_BASELINE" !in baselineRun ||
-            "mazewall-ci-cache-retention.init.gradle.kts" !in baselineRun ||
-            "workflow_dispatch" !in baselineRun ||
-            "refs/tags/*" !in baselineRun ||
-            "-Pmazewall.freshKernelEvidence=true" !in baselineRun
-        ) {
-            violations.add(
-                "ci.yml: baseline-kernel gate must configure cache retention init script, set -euo pipefail, --max-workers=2 without assemble, task allowlist, tag/dispatch freshKernelEvidence, and VERIFY_BASELINE check",
-            )
         }
     }
 

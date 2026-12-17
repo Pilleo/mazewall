@@ -1,5 +1,6 @@
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.grantFriendAccess
+import io.mazewall.build.registerKernelSourceSet
 import java.math.BigDecimal
 
 plugins {
@@ -25,23 +26,15 @@ kotlin {
     abiValidation()
 }
 
-sourceSets {
-    create("integrationTest") {
-        compileClasspath += main.get().output + test.get().output
-        runtimeClasspath += main.get().output + test.get().output
-    }
-}
+registerKernelSourceSet("integrationTest")
 
 // Isolated synthetic helper; it is never added to the production or default test classpath.
 val managedT4Fixture = sourceSets.create("managedT4Fixture")
 val managedT4PlatformFixtureJar =
     tasks.register<Jar>("managedT4PlatformFixtureJar") {
-        val mainJar = tasks.named<Jar>("jar")
-        dependsOn(mainJar, managedT4Fixture.classesTaskName)
         archiveClassifier.set("managed-t4-fixture")
         duplicatesStrategy = DuplicatesStrategy.FAIL
-        from(mainJar.flatMap { it.archiveFile }.map { zipTree(it) }) {
-            exclude("META-INF/MANIFEST.MF")
+        from(sourceSets["main"].output) {
             exclude("io/mazewall/ffi/internal/LiveStackBootstrap.class")
             exclude("io/mazewall/ffi/internal/LiveStackBootstrap\$*.class")
         }
@@ -56,21 +49,6 @@ val managedT4FixtureElements =
         isCanBeResolved = false
         outgoing.artifact(managedT4PlatformFixtureJar)
     }
-
-val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
-val kotlinCompilations = kotlinExtension.target.compilations
-kotlinCompilations.named("integrationTest") {
-    associateWith(kotlinCompilations.getByName("main"))
-    associateWith(kotlinCompilations.getByName("test"))
-}
-
-configurations.named("integrationTestImplementation") {
-    extendsFrom(configurations.testImplementation.get())
-}
-
-configurations.named("integrationTestRuntimeOnly") {
-    extendsFrom(configurations.testRuntimeOnly.get())
-}
 
 val integrationTest =
     tasks.register<Test>("integrationTest") {

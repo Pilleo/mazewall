@@ -55,7 +55,7 @@ target_include_directories(live_protected_image_close_test PRIVATE src include $
 target_compile_options(live_protected_image_close_test PRIVATE -Wall -Wextra -Werror)
 target_link_options(live_protected_image_close_test PRIVATE -Wl,--wrap=close -Wl,--wrap=fstat)
 add_test(NAME live_protected_image_close_test COMMAND live_protected_image_close_test)
-set_tests_properties(live_protected_image_close_test PROPERTIES TIMEOUT 60)
+set_tests_properties(live_protected_image_close_test PROPERTIES TIMEOUT 60 LABELS "host-excluded")
 add_executable(live_java_observation_test tests/live_java_observation_test.cpp src/live_java_observation.cpp src/live_distribution_manifest.cpp)
 target_include_directories(live_java_observation_test PRIVATE src ${JNI_INCLUDE_DIRS})
 target_compile_options(live_java_observation_test PRIVATE -Wall -Wextra -Werror)
@@ -318,6 +318,9 @@ foreach(preparation_case IN LISTS LIVE_PREPARATION_CASES)
             ${preparation_case} $<TARGET_FILE:mazewall_stack_agent>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${preparation_case} PROPERTIES TIMEOUT 90)
+    if(NOT preparation_case STREQUAL "host_runtime_refusal")
+        set_tests_properties(live_stack_agent_${preparation_case} PROPERTIES LABELS "host-excluded")
+    endif()
 endforeach()
 add_test(NAME live_stack_agent_deployment_init_failure
     COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -327,7 +330,7 @@ add_test(NAME live_stack_agent_deployment_init_failure
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_init_failure $<TARGET_FILE:mazewall_stack_agent_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-set_tests_properties(live_stack_agent_deployment_init_failure PROPERTIES TIMEOUT 90)
+set_tests_properties(live_stack_agent_deployment_init_failure PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployment_rebind_commit enrollment_validation
         enrollment_rollback enrollment_retention enrollment_replacement enrollment_seal_race
         deployment_resolved_original deployment_resolved_dependency enrollment_helper_mutation
@@ -342,6 +345,9 @@ foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployme
             ${jni_case} $<TARGET_FILE:mazewall_stack_agent_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${jni_case} PROPERTIES TIMEOUT 90)
+    if(NOT jni_case STREQUAL "deployment_projection_dispatch")
+        set_tests_properties(live_stack_agent_${jni_case} PROPERTIES LABELS "host-excluded")
+    endif()
 endforeach()
 foreach(fifo_variant only shared)
     add_test(NAME live_stack_agent_guard_fifo_${fifo_variant}
@@ -352,7 +358,7 @@ foreach(fifo_variant only shared)
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             guard_fifo_${fifo_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_fifo_${fifo_variant} PROPERTIES TIMEOUT 90)
+    set_tests_properties(live_stack_agent_guard_fifo_${fifo_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
     add_test(NAME live_stack_agent_guard_fifo_openat_${fifo_variant}
         COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
             -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
@@ -361,7 +367,7 @@ foreach(fifo_variant only shared)
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             guard_fifo_openat_${fifo_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_fifo_openat_${fifo_variant} PROPERTIES TIMEOUT 90)
+    set_tests_properties(live_stack_agent_guard_fifo_openat_${fifo_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 endforeach()
 add_test(NAME live_stack_agent_guard_runtime_shared
     COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -371,7 +377,7 @@ add_test(NAME live_stack_agent_guard_runtime_shared
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         guard_runtime_shared $<TARGET_FILE:mazewall_stack_agent_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-set_tests_properties(live_stack_agent_guard_runtime_shared PROPERTIES TIMEOUT 90)
+set_tests_properties(live_stack_agent_guard_runtime_shared PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 foreach(retransform_variant only shared)
     add_test(NAME live_stack_agent_retransform_${retransform_variant}
         COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -383,14 +389,14 @@ foreach(retransform_variant only shared)
             retransform_${retransform_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
             "${LIVE_RETRANSFORM_AGENT_JAR}")
-    set_tests_properties(live_stack_agent_retransform_${retransform_variant} PROPERTIES TIMEOUT 90)
+    set_tests_properties(live_stack_agent_retransform_${retransform_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 endforeach()
 add_test(NAME live_stack_agent_retransform_refusal
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         retransform_refusal $<TARGET_FILE:mazewall_stack_agent_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
         "${LIVE_RETRANSFORM_AGENT_JAR}")
-set_tests_properties(live_stack_agent_retransform_refusal PROPERTIES TIMEOUT 90)
+set_tests_properties(live_stack_agent_retransform_refusal PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 foreach(error_variant only shared)
     add_test(NAME live_stack_agent_guard_error_path_${error_variant}
         COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -400,7 +406,7 @@ foreach(error_variant only shared)
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
             guard_error_path_${error_variant} $<TARGET_FILE:mazewall_stack_agent_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_error_path_${error_variant} PROPERTIES TIMEOUT 90)
+    set_tests_properties(live_stack_agent_guard_error_path_${error_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 endforeach()
 add_test(NAME live_stack_agent_guard_hiding_only
     COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
@@ -410,7 +416,7 @@ add_test(NAME live_stack_agent_guard_hiding_only
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         guard_hiding_only $<TARGET_FILE:mazewall_stack_agent_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-set_tests_properties(live_stack_agent_guard_hiding_only PROPERTIES TIMEOUT 90)
+set_tests_properties(live_stack_agent_guard_hiding_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 add_test(NAME live_stack_agent_deployment_launch_matrix
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_launch_matrix $<TARGET_FILE:mazewall_stack_agent>

@@ -19,6 +19,7 @@ class PackagedConsumerMatrixTest {
         val repository = Path.of(required("consumerRepository"))
         val version = required("consumerVersion")
         val compiler = System.getProperty("consumerKotlinVersion", "2.4.21")
+        val springBootVersion = System.getProperty("consumerSpringBootVersion")?.takeIf(String::isNotBlank)
         val consumerJdk = System.getProperty("consumerJdk", "25")
         val includeProfilerApi = System.getProperty("includeProfilerApi", "true") != "false"
         val offlineRepo = System.getProperty("consumerOfflineRepo")?.takeIf(String::isNotBlank)?.let(Path::of)
@@ -68,6 +69,7 @@ class PackagedConsumerMatrixTest {
                     consumerJdk,
                     includeProfilerApi,
                     offlineRepo,
+                    springBootVersion,
                 )
             runPackagedConsumer(root, evidence, arguments, Duration.ofMinutes(6), consumerJdk)
         }
@@ -85,6 +87,7 @@ internal fun packagedConsumerArguments(
     consumerJdk: String = "25",
     includeProfilerApi: Boolean = true,
     offlineRepo: Path? = null,
+    springBootVersion: String? = null,
 ): List<String> =
     buildList {
         add(root.resolve("gradlew").toString())
@@ -101,6 +104,7 @@ internal fun packagedConsumerArguments(
         add("-PconsumerRepository=$repository")
         add("-PconsumerVersion=$version")
         add("-PconsumerKotlinVersion=$compiler")
+        if (springBootVersion != null) add("-PconsumerSpringBootVersion=$springBootVersion")
         add("-PconsumerJdk=$consumerJdk")
         if (includeProfilerApi) add("-PincludeProfilerApi=true")
         if (writeLocks) add("--write-locks")
