@@ -286,6 +286,7 @@ internal object WorkflowValidator {
         val springDemoRun = integSteps["Run Spring Integration and Demo Checks"]?.get("run") as? String ?: ""
         for (token in listOf(
             "-PincludeSpringIntegration=true",
+            ":portals:codegen:functionalTest",
             ":integrations:spring:mazewall-spring-boot:assemble",
             ":demos:vulnerable-web-app:assemble",
             "--continue",

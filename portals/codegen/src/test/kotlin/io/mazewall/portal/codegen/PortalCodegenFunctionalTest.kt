@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -50,6 +51,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+@Tag("portal-testkit")
 class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
     @Test
     fun `generated sources compile and round trip Java and Kotlin DTOs`() {
@@ -67,7 +69,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
             compileGenerated = true,
         )
 
-        val result = runner("build", "roundTrip").build()
+        val result = runner("assemble", "roundTrip").build()
 
         assertBuilt(result, ":compileKotlin")
         assertEquals(TaskOutcome.SUCCESS, result.task(":portalWorkerJar")?.outcome)
@@ -248,7 +250,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
             """.trimIndent(),
         )
 
-        val result = runner("build", "roundTrip").build()
+        val result = runner("classes", "roundTrip").build()
 
         assertBuilt(result, ":compileKotlin")
         assertBuilt(result, ":compilePortalWorkerKotlin")

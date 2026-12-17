@@ -40,13 +40,16 @@ complexity:
         active: true
         allowedDepth: 5
 
+# Test suites run Detekt syntax-only (no classpath/type-resolution) so Core Host Quality does not
+# compile kernel test source sets or re-run test Detekt on main-code edits. Rules annotated with
+# @RequiresAnalysisApi are explicitly disabled below; production detekt.yml retains full K2 analysis.
 coroutines:
-    active: true
+    active: false # Requires Analysis API (test Detekt runs syntax-only)
     severity: error
     SuspendFunInFinallySection:
-        active: true
+        active: false
     SuspendFunSwallowedCancellation:
-        active: true
+        active: false
 
 empty-blocks:
     active: true
@@ -63,9 +66,9 @@ potential-bugs:
     InvalidRange:
         active: true
     UnreachableCatchBlock:
-        active: true
+        active: false # Requires Analysis API
     UnreachableCode:
-        active: true
+        active: false # Requires Analysis API
 
 style:
     active: true
@@ -84,10 +87,10 @@ style:
     UnusedPrivateClass:
         active: true
     UnusedPrivateFunction:
-        active: true
+        active: false # Requires Analysis API
     UnusedPrivateProperty:
-        active: true
+        active: false # Requires Analysis API
         allowedNames: "ignored|expected|serialVersionUID"
     UnusedVariable:
-        active: true
+        active: false # Requires Analysis API
         allowedNames: "ignored|_"
