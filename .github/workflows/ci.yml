@@ -25,6 +25,7 @@ jobs:
             jar_sha256: ${{ steps.verify.outputs.jar_sha256 }}
             native_run: ${{ steps.plan.outputs.native_run }}
             go_run: ${{ steps.plan.outputs.go_run }}
+            jvm_enricher_run: ${{ steps.plan.outputs.jvm_enricher_run }}
             mutation_run: ${{ steps.plan.outputs.mutation_run }}
             mutation_tasks: ${{ steps.plan.outputs.mutation_tasks }}
             confined_run: ${{ steps.plan.outputs.confined_run }}
@@ -213,10 +214,10 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true'
+              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: ${{ needs.prepare-ci-tool.outputs.go_run == 'true' && '0' || '1' }}
+                  fetch-depth: ${{ (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && '0' || '1' }}
                   persist-credentials: false
             - name: Restore Native Ccache
               id: cache-ccache
@@ -251,7 +252,7 @@ jobs:
                   path: ${{ runner.temp }}/ccache
                   key: native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/native/**') }}
             - name: Set up Go
-              if: needs.prepare-ci-tool.outputs.go_run == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
               uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
               with:
@@ -260,13 +261,14 @@ jobs:
                   cache-dependency-path: |
                       profiler/hotspot-agentless/go.sum
                       profiler/hotspot-agentless/dependencies.lock.json
+                      profiler/jvm-enricher/go.sum
             - name: Restore Cached govulncheck Binary
               id: cache-govulncheck
-              if: needs.prepare-ci-tool.outputs.go_run == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/jvm-enricher/go.mod') }}
             - name: Restore Prepared Go Agentless Deps
               id: cache-go-deps
               if: needs.prepare-ci-tool.outputs.go_run == 'true'
@@ -300,12 +302,6 @@ jobs:
                   fi
                   python3 scripts/normalize_git_mtimes.py profiler/hotspot-agentless
                   make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
-            - name: Save Cached govulncheck Binary
-              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod') }}
             - name: Save Prepared Go Agentless Deps
               if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-go-deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -318,6 +314,60 @@ jobs:
               with:
                   path: ${{ runner.temp }}/go-build-cache
                   key: go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
+            - name: Restore Prepared JVM Enricher Deps
+              id: cache-jvm-enricher-deps
+              if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: profiler/jvm-enricher/build/deps
+                  key: go-jvm-enricher-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/jvm-enricher/go.mod', 'profiler/jvm-enricher/go.sum', 'profiler/jvm-enricher/Makefile', 'profiler/jvm-enricher/cmd/prepare-otel/**', 'profiler/jvm-enricher/patches/**') }}
+            - name: Restore JVM Enricher Build and Test Cache
+              id: cache-jvm-enricher-build
+              if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/go-jvm-enricher-build-cache
+                  key: go-jvm-enricher-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/jvm-enricher/go.mod', 'profiler/jvm-enricher/go.sum', 'profiler/jvm-enricher/**/*.go', 'profiler/jvm-enricher/bpf/**', 'profiler/jvm-enricher/patches/**', 'profiler/jvm-enricher/Makefile', '!profiler/jvm-enricher/build/**') }}
+                  restore-keys: |
+                      go-jvm-enricher-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+            - name: Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates
+              if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              env:
+                  JVM_ENRICHER_DEPS_CACHE_HIT: ${{ steps.cache-jvm-enricher-deps.outputs.cache-hit }}
+                  GOCACHE: ${{ runner.temp }}/go-jvm-enricher-build-cache
+                  GOBIN: ${{ runner.temp }}/go-bin
+              run: |
+                  set -euo pipefail
+                  mkdir -p "$GOCACHE" "$GOBIN"
+                  if ! command -v clang >/dev/null 2>&1 || ! command -v bpftool >/dev/null 2>&1 || [ ! -f /usr/include/bpf/bpf_helpers.h ]; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang bpftool libbpf-dev
+                  fi
+                  if [ "$JVM_ENRICHER_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/jvm-enricher/build/deps ]; then
+                      docker --host unix:///var/run/docker.sock pull ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d2a2f189ae5fcdc08730e6cac128d4ed30c3af42e5fb93a5c8cf4c77aa
+                  fi
+                  if [ ! -x "$GOBIN/govulncheck" ]; then
+                      go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+                  fi
+                  python3 scripts/normalize_git_mtimes.py profiler/jvm-enricher
+                  make -C profiler/jvm-enricher unit vuln build
+            - name: Save Cached govulncheck Binary
+              if: success() && (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-govulncheck.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/go-bin
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/jvm-enricher/go.mod') }}
+            - name: Save Prepared JVM Enricher Deps
+              if: success() && needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-jvm-enricher-deps.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: profiler/jvm-enricher/build/deps
+                  key: go-jvm-enricher-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/jvm-enricher/go.mod', 'profiler/jvm-enricher/go.sum', 'profiler/jvm-enricher/Makefile', 'profiler/jvm-enricher/cmd/prepare-otel/**', 'profiler/jvm-enricher/patches/**') }}
+            - name: Save JVM Enricher Build and Test Cache
+              if: success() && needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-jvm-enricher-build.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/go-jvm-enricher-build-cache
+                  key: go-jvm-enricher-build-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/jvm-enricher/go.mod', 'profiler/jvm-enricher/go.sum', 'profiler/jvm-enricher/**/*.go', 'profiler/jvm-enricher/bpf/**', 'profiler/jvm-enricher/patches/**', 'profiler/jvm-enricher/Makefile', '!profiler/jvm-enricher/build/**') }}
 
     baseline-kernel:
         name: Baseline Privileged Kernel

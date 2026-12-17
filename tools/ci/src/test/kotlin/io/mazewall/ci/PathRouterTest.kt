@@ -52,6 +52,7 @@ class PathRouterTest {
             mapOf(
                 "native_run" to "false",
                 "go_run" to "false",
+                "jvm_enricher_run" to "false",
                 "mutation_run" to "false",
                 "mutation_tasks" to "",
                 "confined_run" to "false",
@@ -92,6 +93,7 @@ class PathRouterTest {
         assertEquals(emptyList<PitModule>(), noPit.mutationTasks)
         assertTrue(noPit.runNative)
         assertTrue(noPit.runGo)
+        assertFalse(noPit.runJvmEnricher)
         assertTrue(noPit.runConfined) // infra/ and scripts/ must trigger confined
 
         val confinedSkipWithNativeAndGo = PathRouter.classifyPaths(
@@ -127,6 +129,7 @@ class PathRouterTest {
             val d = PathRouter.classifyPaths(listOf(path))
             assertTrue(d.runNative, "Expected native=true for $path")
             assertTrue(d.runGo, "Expected go=true for $path")
+            assertTrue(d.runJvmEnricher, "Expected jvm_enricher=true for $path")
             assertTrue(d.runConfined, "Expected confined=true for $path")
             assertEquals(PitModule.entries, d.mutationTasks, "Expected all PIT tasks for $path")
         }
@@ -241,6 +244,7 @@ class PathRouterTest {
             "profiler/README.md",
             "profiler/native/README.md",
             "profiler/hotspot-agentless/README.md",
+            "profiler/jvm-enricher/README.md",
             "portals/runtime/AGENTS.md",
             "CHANGELOG.md",
             "STABILITY.md",
@@ -409,6 +413,7 @@ class PathRouterTest {
                 "infra/",
                 "scripts/",
                 "profiler/hotspot-agentless/",
+                "profiler/jvm-enricher/",
                 "profiler-tier-e/",
                 "profiler/native/",
                 "profiler/native/include/",
@@ -462,5 +467,33 @@ class PathRouterTest {
                 }
             assertTrue(matched, "Stale PathRouter reference in git index: $rel")
         }
+    }
+
+    @Test
+    fun `jvm-enricher routes strictly to jvm_enricher_run without triggering Kotlin profiler or Go agentless lanes`() {
+        val enricherOnly = PathRouter.classifyPaths(listOf("profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go"))
+        assertTrue(enricherOnly.runJvmEnricher)
+        assertFalse(enricherOnly.runGo)
+        assertFalse(enricherOnly.runNative)
+        assertFalse(enricherOnly.runConfined)
+        assertEquals(emptyList<PitModule>(), enricherOnly.mutationTasks)
+        assertEquals(emptyList<BaselineKernelTarget>(), enricherOnly.baselineKernelTasks)
+        assertEquals(
+            mapOf(
+                "build_logic" to "false",
+                "tools_ci" to "false",
+                "spring_demos" to "false",
+                "consumers" to "false",
+                "any" to "false",
+            ),
+            enricherOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
+        )
+        assertEquals(
+            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true"),
+            enricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
+        )
+
+        val ciTrigger = PathRouter.classifyPaths(listOf("tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt"))
+        assertTrue(ciTrigger.runJvmEnricher && ciTrigger.runGo && ciTrigger.runNative)
     }
 }

@@ -29,6 +29,9 @@ outputs:
     go:
         description: Whether HotSpot agentless Go checks should run
         value: ${{ steps.exec.outputs.go }}
+    jvm_enricher:
+        description: Whether JVM enricher Go/eBPF checks should run
+        value: ${{ steps.exec.outputs.jvm_enricher }}
     build_logic:
         description: Whether build-logic checks should run
         value: ${{ steps.exec.outputs.build_logic }}
