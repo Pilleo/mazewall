@@ -16,7 +16,7 @@ class OpenJdk25SinkCatalogAuditTest {
                     "Missing OpenJDK 25 method in jrt:/: ${entry.owner}#${entry.methodName}${entry.descriptor}",
                 )
             }
-            for (configurable in SinkCatalog.configurableChannelSinks) {
+            for (configurable in SinkCatalog.configurableChannelSinks + SinkCatalog.configurableRandomAccessFileSinks) {
                 assertTrue(
                     jdk.methodExists(configurable.owner, configurable.name, configurable.descriptor),
                     "Missing configurable sink in OpenJDK 25 jrt:/: $configurable",

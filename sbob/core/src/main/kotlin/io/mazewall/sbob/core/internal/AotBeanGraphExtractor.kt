@@ -25,6 +25,7 @@ internal object AotBeanGraphExtractor {
     private const val DESC_SBOB_REFLECTIVE = "Lio/mazewall/sbob/annotations/SbobReflectiveCaller;"
     private const val DESC_SBOB_SCOPE = "Lio/mazewall/sbob/annotations/SbobScope;"
     private const val DESC_SPRING_AI_TOOL = "Lorg/springframework/ai/tool/annotation/Tool;"
+    private const val SERVICES_PREFIX = "META-INF/services/"
     private const val DESC_SCHEDULED = "Lorg/springframework/scheduling/annotation/Scheduled;"
 
     private val requestMappingHttpMethods = mapOf(
@@ -63,6 +64,8 @@ internal object AotBeanGraphExtractor {
         val reflectiveCallerBindings: Map<MethodSignature, List<String>>,
         val scopedCandidates: List<ScopedCandidate>,
         val httpEndpoints: List<DiscoveredEndpoint>,
+        /** `META-INF/services` provider classes, instantiated in both passes so `ServiceLoader` dispatch resolves. */
+        val serviceProviderClasses: Set<String> = emptySet(),
     )
 
     fun extract(
@@ -72,6 +75,8 @@ internal object AotBeanGraphExtractor {
         val phaseAClasses = sortedSetOf(contract.startClassInternal, contract.aotInitializerInternal)
         addAotGeneratedCompanionClasses(universe, contract.startClassInternal, phaseAClasses)
         addSpringResourceClasses(universe, phaseAClasses)
+        val serviceProviders = sortedSetOf<String>()
+        collectResourceClasses(universe, SERVICES_PREFIX, serviceProviders)
 
         val state = ScanState()
         val cf = ClassFile.of()
@@ -86,6 +91,7 @@ internal object AotBeanGraphExtractor {
             reflectiveCallerBindings = state.reflectiveBindings,
             scopedCandidates = state.scopedCandidates,
             httpEndpoints = state.endpoints,
+            serviceProviderClasses = serviceProviders,
         )
     }
 
@@ -113,12 +119,19 @@ internal object AotBeanGraphExtractor {
         universe: ClasspathUniverse,
         target: MutableSet<String>,
     ) {
-        val prefixes = listOf("META-INF/spring/", "META-INF/services/")
-        for (prefix in prefixes) {
-            for (path in universe.listResources(prefix)) {
-                for (raw in universe.readAllResources(path)) {
-                    parseLinesToClasses(String(raw, StandardCharsets.UTF_8), target)
-                }
+        for (prefix in listOf("META-INF/spring/", SERVICES_PREFIX)) {
+            collectResourceClasses(universe, prefix, target)
+        }
+    }
+
+    private fun collectResourceClasses(
+        universe: ClasspathUniverse,
+        prefix: String,
+        target: MutableSet<String>,
+    ) {
+        for (path in universe.listResources(prefix)) {
+            for (raw in universe.readAllResources(path)) {
+                parseLinesToClasses(String(raw, StandardCharsets.UTF_8), target)
             }
         }
     }

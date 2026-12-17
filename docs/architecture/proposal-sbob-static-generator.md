@@ -132,6 +132,25 @@ waivers:
     expiresOn: "2027-06-30"
 ```
 
+3. **Binary / JDBC Driver JNI Waivers (`JNI_NATIVE_SUMMARY`):** Only Netty Epoll and `io_uring` ship as built-in `JniLibraryCatalog` models. Every other bundled native driver (`sqlite-jdbc`, DuckDB, RocksDB, `zstd-jni`, `netty-tcnative`, vendor JDBC drivers) is admitted through an explicit waiver. `JNI_NATIVE_SUMMARY` waivers accept three `caller` forms; all other escape kinds accept exact signatures only:
+   * **Exact** `owner#name(desc)ret` — one native method.
+   * **Class-wide** `owner#*` — every native method declared by `owner` (package-qualified, no `*` or `#` in `owner`).
+   * **Package prefix** `pkg/sub/**` — every native method whose owner starts with `pkg/sub/` (at least two non-blank package segments; `org/duck/**` does not cover `org/duckdb/`).
+   * Wildcard waivers require a non-blank `justification`; violations fail with `ERR_INVALID_CONFIGURATION`. When several waivers match, an exact caller wins, then the longest pattern.
+   * Optional `steadyStateEffects` (a subset of `declaredEffects`) splits phases: Pass A uses `declaredEffects`, Pass B uses `steadyStateEffects`, so startup-only effects (for example `.so` unpack writes and `NATIVE_LIB_LOAD`) land in `steadyStatePostStartupDrop`. An empty list drops every declared effect after startup; omitting the key keeps `declaredEffects` in both phases.
+   * Optional `phase0PreInitClass` adds the named loader class to `classUniverse.phase0PreInitClasses` when the waiver covers a reachable native method.
+   * `audit.appliedWaivers[].sha256` is the SHA-256 of the entry's canonical YAML encoding; wildcard waivers additionally record the sorted `coveredMethods` they resolved.
+
+```yaml
+  - id: "WAIVER-DUCKDB"
+    caller: "org/duckdb/**"
+    escapeKind: "JNI_NATIVE_SUMMARY"
+    declaredEffects: ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NATIVE_LIB_LOAD"]
+    steadyStateEffects: ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"]
+    phase0PreInitClass: "org/duckdb/DuckDBNative"
+    justification: "Embedded DuckDB; audited JNI surface limited to the data directory."
+```
+
 ---
 
 ## 3. Five-Stage Static Analysis Pipeline
@@ -166,13 +185,13 @@ Each build-time rejection or runtime `premain` / ratchet abort returns a dedicat
 3. **Abstract `ClasspathUniverse` & Multi-Release Overlays:**
    * **`FatJarUniverse`:** Indexes `BOOT-INF/classes/` first, followed by uncompressed (`STORED`) `BOOT-INF/lib/*.jar` entries in exact `BOOT-INF/classpath.idx` order using memory-mapped slices without `/tmp` extraction. First-wins shadowing matches `LaunchedClassLoader`.
    * **`ExplodedAotUniverse` (GraalVM Path A):** Indexes compiled `main` + `aot` class/resource directories and `runtimeClasspath` dependency JARs directly after `processAot` / `compileAotJava` before `nativeCompile`. See [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md).
-   * For JARs declaring `Multi-Release: true` and target JDK major version `V` (e.g., `25`), overlays `META-INF/versions/{v}/` entries in ascending order for all `v <= V`.
+   * For nested library JARs declaring `Multi-Release: true` and target JDK feature version `V` (taken from the indexed `--target-jdk`, e.g. `25`), each class resolves to its `META-INF/versions/{v}/` overlay with the highest `v <= V`, falling back to the base entry; overlay-only classes join the library class set. Overlays never override a class shadowed by an earlier classpath entry, `versions/*/module-info.class` is ignored, and `canonicalContentSha256` stays computed over the raw archive (unaffected by resolution). Overlays in JARs without `Multi-Release: true` are ignored, matching the JDK.
 4. **Target JDK `jrt:/` Indexing & Hidden-Class Caller Discovery:**
    * Mount `jrt:/` from `--target-jdk` (via `FileSystems.newFileSystem(URI.create("jrt:/"), Map.of("java.home", targetJdkPath))`, defaulting to the running JDK 25 runtime) and index `java.*` and `jdk.*` modules.
    * Scan `jrt:/modules/java.base` for every internal class containing a constant-pool `MethodRefEntry` to `MethodHandles$Lookup#defineHiddenClass` or `defineHiddenClassWithClassData` (excluding `java/lang/invoke/MethodHandles$Lookup` itself) to populate `classUniverse.allowedJdkHiddenClassCallers` directly from the target JDK binary.
 5. **Offline Metadata Repository, Factory Maps & Native Binary Inventory:**
    * Match nested JAR `META-INF/maven/*/*/pom.properties` coordinates against an optional embedded or CLI-supplied `--metadata-repo` ZIP snapshot, merging with bundled `reachability-metadata.json` or legacy `reflect-config.json` / `jni-config.json`.
-   * Index `META-INF/spring/aot.factories`, `META-INF/spring.factories`, and `META-INF/services/*` mappings, and record SHA-256 digests and ELF architectures of all embedded `*.so`, `*.dylib`, and `*.dll` files.
+   * Index `META-INF/spring/aot.factories`, `META-INF/spring.factories`, and `META-INF/services/*` mappings, and record SHA-256 digests of embedded Linux shared objects (`*.so` and versioned `*.so.N[.M…]`). `*.dylib` and `*.dll` resources in multi-platform driver JARs can never load on the Linux target and are ignored (they do not set `nativeLibraries.startupScratchUnpack`).
 
 ### 3.3 Stage 2: Root Set, Bean Graph, Profile Policy & Static Logging Analysis
 
@@ -182,7 +201,7 @@ Each build-time rejection or runtime `premain` / ratchet abort returns a dedicat
    * `AutoConfiguration.imports` is ignored (`processAot` already pruned inactive `@ConditionalOn*` branches into `*__BeanDefinitions`).
 2. **Conditional Metadata & `ServiceLoader` Triggers:**
    * `ReachabilityMetadataParser` supports both GraalVM 24/25 unified `"condition": {"typeReached": "X"}` and legacy `"condition": {"typeReachable": "X"}`. A condition on `X` activates as soon as `X` **or any subtype of `X`** enters `C_AOT`.
-   * Library-level metadata activates only when at least one class from that nested JAR enters `C_AOT`. `META-INF/services/{SPI}` providers activate only when `{SPI}` enters `C_AOT` alongside a reachable `ServiceLoader#load*` site.
+   * Library-level metadata activates only when at least one class from that nested JAR enters `C_AOT`. `META-INF/services/{SPI}` providers (for example `java.sql.Driver` implementations) are Pass A root classes and are added to `T_alloc` in both passes, so interface dispatch from steady-state code (`DriverManager` → `Driver#connect`) resolves to them. Types listed in the `reachability-metadata.json` `"jni"` array that exist in the universe are likewise seeded into both passes as JNI upcall targets; unknown types are ignored.
 3. **Normative `reachability-metadata.json` → RTA State Rules:**
 
 | Metadata Construct | Effect on `C_AOT` | Effect on `T_alloc` | Effect on `M_reach` |
@@ -236,7 +255,7 @@ Scans all non-JDK methods in `M_reach_process` and aborts with a shortest-path B
 
 ### 3.6 Stage 5: Multi-OS Sink Catalog, JNI Modeling & Scoped Slicing (`CapabilityProjector`)
 
-1. **`JVM_EFFECT_*` Multi-OS Sink Catalog (12 Effect Domains):** Includes the union of Linux (`UnixNativeDispatcher`, `LinuxNativeDispatcher`, `EPoll`), macOS (`BsdNativeDispatcher`, `KQueue`), and Windows (`WindowsNativeDispatcher`, `WEPoll`) OpenJDK 21–25 boundary sinks (verified against OpenJDK 25 `java.base` by an automated `:sbob:core` build test):
+1. **`JVM_EFFECT_*` Multi-OS Sink Catalog (12 Effect Domains):** The public-API sink table lives in the shared resource `io/mazewall/sbob/core/jdk-sink-catalog.tsv` (`EXACT`, `OPEN_OPTIONS`, `RAF_MODE` rows) consumed byte-identically by Path A (`SinkCatalog`) and GraalVM Path B (`GraalBytecodeSinkLookup`); every row must be declared verbatim in the JDK 25 `jrt:/` image. Because `javac` emits the static receiver type as the call owner, Path A also matches a non-constructor call against the same name and descriptor declared on the owner's supertypes (for example `SSLSocketFactory#createSocket(String,int)` → `SocketFactory`). The catalog includes the union of Linux (`UnixNativeDispatcher`, `LinuxNativeDispatcher`, `EPoll`), macOS (`BsdNativeDispatcher`, `KQueue`), and Windows (`WindowsNativeDispatcher`, `WEPoll`) OpenJDK 21–25 boundary sinks (verified against OpenJDK 25 `java.base` by an automated `:sbob:core` build test):
 
 | Effect ID | OpenJDK 21–25 Boundary Sinks & Rules | Runtime Enforcement Meaning |
 | --- | --- | --- |
@@ -258,8 +277,7 @@ Scans all non-JDK methods in `M_reach_process` and aborts with a shortest-path B
    * Curated `JniLibraryCatalog` entries propagate effects into Pass A, Pass B, and `ScopedEntrypoints`:
      * Netty Epoll (`io/netty/channel/unix/Socket` / `Epoll`): `#{bind*,listen*}` → `JVM_EFFECT_NET_BIND_LISTEN`; `#accept*` → `JVM_EFFECT_NET_ACCEPT`; `#connect*` → `JVM_EFFECT_NET_CONNECT_TCP`; `#{sendTo*,recvFrom*}` → `JVM_EFFECT_NET_DATAGRAM`; `#newSocketDomain*` → `JVM_EFFECT_NET_UNIX_SOCKET`.
      * Netty 4.2 `io_uring` (`io/netty/channel/uring/{IoUring,IoUringIoHandler,Native}`): ring initialization/submission/wait → `JVM_EFFECT_IO_URING` (+ underlying socket/network effects matching active Netty server/client channels).
-     * RocksDB: `openReadOnly*` → `JVM_EFFECT_FS_READ`; mutating ops → `JVM_EFFECT_FS_READ` + `JVM_EFFECT_FS_WRITE_MUTATE`.
-     * Zstd-jni (`com/github/luben/zstd/Zstd#*`): `[]` (no OS I/O effect beyond Phase-0 `.so` load).
+     * Other native drivers (RocksDB, `zstd-jni`, `sqlite-jdbc`, DuckDB, `netty-tcnative`) have no built-in model and require `JNI_NATIVE_SUMMARY` waivers (§2.4 item 3).
 3. **Bean-Scoped Local RTA (`ScopedEntrypoints`):**
    * Discovers methods annotated with `@RequestMapping` meta-annotations, `@KafkaListener`, `@RabbitListener`, `@JmsListener`, Spring AI `@Tool`, or `@SbobScope`.
    * Runs a local RTA pass per entrypoint `E` on bean `B`, seeding `T_alloc_scope` exclusively with: `B`, `B`'s transitive dependencies in `BeanTypeMap`, active container parameter wrappers (`ServletInputStream`, `ReactorNettyInputStream`, `ByteArrayInputStream`, `StandardMultipartFile`), concrete parameter types intersected with `T_alloc_global`, in-memory JDK collection/value implementations (Hibernate `Persistent*` types enter only if an `@Entity` or repository is reachable in `B`'s bean subgraph), and types allocated via `NEW` or synthetic reflection edges inside `E`.

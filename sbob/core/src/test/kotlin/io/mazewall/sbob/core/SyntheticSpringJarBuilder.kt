@@ -65,6 +65,15 @@ object SyntheticSpringJarBuilder {
                 buildClass(internalName, majorVersion, superClass, classAnnotations, block)
         }
 
+        /** Adds a raw entry (manifest, `META-INF/versions` overlay, native library) to nested library [jarName]. */
+        fun libEntry(
+            jarName: String,
+            entryPath: String,
+            bytes: ByteArray,
+        ) {
+            libJars.computeIfAbsent(jarName) { linkedMapOf() }[entryPath] = bytes
+        }
+
         fun resource(
             entryPath: String,
             content: String,

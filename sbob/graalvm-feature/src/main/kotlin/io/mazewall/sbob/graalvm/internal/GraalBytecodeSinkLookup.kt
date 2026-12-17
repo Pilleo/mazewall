@@ -8,11 +8,15 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobWaivers
+import io.mazewall.sbob.schema.SbobWaivers.WaiverEntry
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
+import java.lang.classfile.PseudoInstruction
+import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -24,55 +28,66 @@ import java.time.ZoneOffset
  */
 internal object GraalBytecodeSinkLookup {
     private const val OPEN_OPTION_LOOKBACK = 20
+    private const val SINK_TABLE_RESOURCE = "/io/mazewall/sbob/core/jdk-sink-catalog.tsv"
+    private const val SINK_TABLE_COLUMNS = 3
+    private const val EFFECT_PREFIX = "JVM_EFFECT_"
 
-    private val jdkMethodEffects: Map<String, Set<JvmEffect>> =
-        linkedMapOf(
-            "java/lang/ProcessBuilder#start()Ljava/lang/Process;" to setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
-            "java/lang/ProcessBuilder#startPipeline(Ljava/util/List;)Ljava/util/List;" to setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
-            "java/lang/Runtime#exec(Ljava/lang/String;)Ljava/lang/Process;" to setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
-            "java/lang/Runtime#exec([Ljava/lang/String;)Ljava/lang/Process;" to setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
-            "java/net/ServerSocket#<init>(I)V" to setOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN),
-            "java/net/ServerSocket#bind(Ljava/net/SocketAddress;)V" to setOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN),
-            "java/nio/channels/ServerSocketChannel#bind(Ljava/net/SocketAddress;)Ljava/nio/channels/ServerSocketChannel;" to
-                setOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN),
-            "java/net/ServerSocket#accept()Ljava/net/Socket;" to setOf(JvmEffect.JVM_EFFECT_NET_ACCEPT),
-            "java/nio/channels/ServerSocketChannel#accept()Ljava/nio/channels/SocketChannel;" to
-                setOf(JvmEffect.JVM_EFFECT_NET_ACCEPT),
-            "java/net/Socket#<init>(Ljava/lang/String;I)V" to setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
-            "java/net/Socket#connect(Ljava/net/SocketAddress;)V" to setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
-            "java/nio/channels/SocketChannel#open(Ljava/net/SocketAddress;)Ljava/nio/channels/SocketChannel;" to
-                setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
-            "java/nio/channels/SocketChannel#connect(Ljava/net/SocketAddress;)Z" to setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
-            "java/net/DatagramSocket#<init>()V" to setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM),
-            "java/net/DatagramSocket#send(Ljava/net/DatagramPacket;)V" to setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM),
-            "java/net/UnixDomainSocketAddress#of(Ljava/lang/String;)Ljava/net/UnixDomainSocketAddress;" to
-                setOf(JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET),
-            "java/io/FileInputStream#<init>(Ljava/lang/String;)V" to setOf(JvmEffect.JVM_EFFECT_FS_READ),
-            "java/io/FileInputStream#<init>(Ljava/io/File;)V" to setOf(JvmEffect.JVM_EFFECT_FS_READ),
-            "java/nio/file/Files#readAllBytes(Ljava/nio/file/Path;)[B" to setOf(JvmEffect.JVM_EFFECT_FS_READ),
-            "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;" to setOf(JvmEffect.JVM_EFFECT_FS_READ),
-            "java/nio/file/Files#newInputStream(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;" to
-                setOf(JvmEffect.JVM_EFFECT_FS_READ),
-            "java/io/FileOutputStream#<init>(Ljava/lang/String;)V" to setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/io/FileOutputStream#<init>(Ljava/io/File;)V" to setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/nio/file/Files#write(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;" to
-                setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/nio/file/Files#writeString(Ljava/nio/file/Path;Ljava/lang/CharSequence;[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;" to
-                setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/nio/file/Files#delete(Ljava/nio/file/Path;)V" to setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/nio/file/Files#deleteIfExists(Ljava/nio/file/Path;)Z" to setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
-            "java/lang/System#load(Ljava/lang/String;)V" to setOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
-            "java/lang/System#loadLibrary(Ljava/lang/String;)V" to setOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
-            "java/lang/foreign/SymbolLookup#libraryLookup(Ljava/lang/String;Ljava/lang/foreign/Arena;)Ljava/lang/foreign/SymbolLookup;" to
-                setOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
-            "com/sun/tools/attach/VirtualMachine#attach(Ljava/lang/String;)Lcom/sun/tools/attach/VirtualMachine;" to
-                setOf(JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX),
-        )
-
-    private val configurableOpenMethods = setOf(
-        "java/nio/file/Files#newByteChannel(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/SeekableByteChannel;",
-        "java/nio/channels/FileChannel#open(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+    /** Sink data shared byte-for-byte with Path A (`:sbob:core` `SinkCatalog`) via [SINK_TABLE_RESOURCE]. */
+    private class SharedSinkTable(
+        val exact: Map<String, Set<JvmEffect>>,
+        val openOptions: Set<String>,
+        val randomAccessModes: Set<String>,
     )
+
+    private val sinkTable: SharedSinkTable = loadSharedSinkTable()
+
+    /** Number of fixed-effect signatures loaded from the shared table (exposed for parity tests). */
+    val exactSinkCount: Int get() = sinkTable.exact.size
+
+    /** Fixed effects for the exact JDK signature [sig] (`owner#name(desc)`), empty when not a catalogued sink. */
+    fun effectsForExactSignature(sig: String): Set<JvmEffect> = sinkTable.exact[sig].orEmpty()
+
+    /** True when [sig] is a `RandomAccessFile` constructor whose effects depend on its mode argument. */
+    fun isRandomAccessFileModeSink(sig: String): Boolean = sig in sinkTable.randomAccessModes
+
+    private fun loadSharedSinkTable(): SharedSinkTable {
+        val stream =
+            ClasspathUniverse::class.java.getResourceAsStream(SINK_TABLE_RESOURCE)
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Missing shared sink catalog resource $SINK_TABLE_RESOURCE",
+                )
+        val lines = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }.lines()
+        val exact = linkedMapOf<String, Set<JvmEffect>>()
+        val openOptions = linkedSetOf<String>()
+        val randomAccess = linkedSetOf<String>()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isNotEmpty() && !line.startsWith("#")) {
+                parseSinkTableLine(line, exact, openOptions, randomAccess)
+            }
+        }
+        return SharedSinkTable(exact, openOptions, randomAccess)
+    }
+
+    private fun parseSinkTableLine(
+        line: String,
+        exact: MutableMap<String, Set<JvmEffect>>,
+        openOptions: MutableSet<String>,
+        randomAccess: MutableSet<String>,
+    ) {
+        val cols = line.split('\t')
+        if (cols.size != SINK_TABLE_COLUMNS) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Malformed sink catalog line: $line")
+        }
+        val sig = MethodSignature.parse(cols[1]).toString()
+        when (cols[0]) {
+            "EXACT" -> exact[sig] = cols[2].split(',').map { JvmEffect.valueOf(EFFECT_PREFIX + it.trim()) }.toSet()
+            "OPEN_OPTIONS" -> openOptions.add(sig)
+            "RAF_MODE" -> randomAccess.add(sig)
+            else -> throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Unknown sink catalog kind: ${cols[0]}")
+        }
+    }
 
     private val jniEpollEffects = setOf(
         JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
@@ -102,7 +117,7 @@ internal object GraalBytecodeSinkLookup {
         if (jniBuiltin.isNotEmpty()) {
             effects.addAll(jniBuiltin)
         }
-        jdkMethodEffects[sig.toString()]?.let(effects::addAll)
+        effects.addAll(effectsForExactSignature(sig.toString()))
 
         val model = loadClassModel(sig.owner, classModelCache, universe)
         val methodModel = model?.methods()?.firstOrNull { m ->
@@ -110,9 +125,7 @@ internal object GraalBytecodeSinkLookup {
         }
         val hasNativeFlag = isNative || ((methodModel?.flags()?.flagsMask() ?: 0) and ClassFile.ACC_NATIVE) != 0
         if (hasNativeFlag && !isJdkOrSvmOwner(sig.owner) && !svm.matched && jniBuiltin.isEmpty()) {
-            val nativeWaiver = waivers.waivers.firstOrNull {
-                it.escapeKind == EscapeKind.JNI_NATIVE_SUMMARY && it.caller == sig.toString()
-            } ?: throw SbobFailureException(
+            val nativeWaiver = resolveJniWaiver(sig.toString(), waivers) ?: throw SbobFailureException(
                 ExitCode.ERR_UNMODELED_NATIVE_METHOD,
                 "Unmodeled native method reachable in GraalVM points-to graph: $sig",
             )
@@ -162,9 +175,12 @@ internal object GraalBytecodeSinkLookup {
             }
             outEffects.addAll(builtinJniForClass(owner))
             val key = callee.toString()
-            jdkMethodEffects[key]?.let(outEffects::addAll)
-            if (key in configurableOpenMethods) {
+            outEffects.addAll(effectsForExactSignature(key))
+            if (key in sinkTable.openOptions) {
                 outEffects.addAll(classifyChannelOptions(elements, idx))
+            }
+            if (key in sinkTable.randomAccessModes) {
+                outEffects.addAll(classifyRandomAccessFileMode(elements, idx))
             }
             if (owner == "java/lang/foreign/Linker" && name == "downcallHandle") {
                 val ffiWaiver = waivers.waivers.firstOrNull {
@@ -175,6 +191,35 @@ internal object GraalBytecodeSinkLookup {
                 )
                 outEffects.addAll(ffiWaiver.declaredEffects)
             }
+        }
+    }
+
+    /**
+     * Most specific `JNI_NATIVE_SUMMARY` waiver covering [sig]: an exact caller wins, otherwise the longest
+     * `owner#*` / `pkg/` + `**` pattern (mirrors Path A `JniLibraryCatalog.resolveWaiver`).
+     */
+    private fun resolveJniWaiver(
+        sig: String,
+        waivers: SbobWaivers,
+    ): WaiverEntry? =
+        waivers.waivers
+            .filter { it.escapeKind == EscapeKind.JNI_NATIVE_SUMMARY && it.matchesCaller(sig) }
+            .maxByOrNull { if (it.isWildcard) it.caller.length else Int.MAX_VALUE }
+
+    private fun classifyRandomAccessFileMode(
+        elements: List<CodeElement>,
+        callIndex: Int,
+    ): Set<JvmEffect> {
+        val modeArg =
+            (callIndex - 1 downTo 0)
+                .asSequence()
+                .map { elements[it] }
+                .firstOrNull { it !is PseudoInstruction }
+        val mode: Any? = (modeArg as? ConstantInstruction)?.constantValue()
+        return if (mode == "r") {
+            setOf(JvmEffect.JVM_EFFECT_FS_READ)
+        } else {
+            setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
     }
 

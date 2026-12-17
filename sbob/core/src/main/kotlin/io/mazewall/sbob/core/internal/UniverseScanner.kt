@@ -210,6 +210,7 @@ internal object UniverseScanner {
         private val classBytesByName = linkedMapOf<String, ByteArray>()
         private val resourcesByPath = linkedMapOf<String, MutableList<ByteArray>>()
         private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
+        private val versionedClassBytes = TreeMap<String, MutableMap<Int, ByteArray>>()
 
         fun ingestTopLevelEntry(
             name: String,
@@ -235,16 +236,57 @@ internal object UniverseScanner {
         ) {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
             val seen = HashSet<String>()
+            val insertedBase = HashSet<String>()
+            val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
+            var multiRelease = false
             ZipInputStream(ByteArrayInputStream(jarBytes)).use { zis ->
                 var nested = zis.nextEntry
                 while (nested != null) {
                     if (!nested.isDirectory) {
                         ZipHygieneScanner.validateEntryName(nested.name, seen)
-                        val bytes = zis.readAllBytes()
-                        ingestLibraryEntry(nested.name, bytes)
+                        if (ingestLibraryJarEntry(nested.name, zis.readAllBytes(), versioned, insertedBase)) {
+                            multiRelease = true
+                        }
                     }
                     zis.closeEntry()
                     nested = zis.nextEntry
+                }
+            }
+            if (multiRelease) {
+                mergeVersionedOverlays(versioned, insertedBase)
+            }
+        }
+
+        private fun ingestLibraryJarEntry(
+            entryName: String,
+            bytes: ByteArray,
+            versioned: MutableMap<String, MutableMap<Int, ByteArray>>,
+            insertedBase: MutableSet<String>,
+        ): Boolean {
+            val overlay = parseVersionedClassEntry(entryName)
+            when {
+                overlay != null -> versioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
+                entryName == JAR_MANIFEST -> {
+                    val isMr = isMultiReleaseManifest(bytes)
+                    ingestLibraryEntry(entryName, bytes)
+                    return isMr
+                }
+                else -> if (ingestLibraryEntry(entryName, bytes)) {
+                    insertedBase.add(entryName.removeSuffix(".class"))
+                }
+            }
+            return false
+        }
+
+        private fun mergeVersionedOverlays(
+            versioned: Map<String, Map<Int, ByteArray>>,
+            insertedBase: Set<String>,
+        ) {
+            for ((internal, byVersion) in versioned) {
+                val ownedByThisJar = internal in insertedBase
+                val unclaimed = internal !in classBytesByName && internal !in versionedClassBytes
+                if (ownedByThisJar || unclaimed) {
+                    versionedClassBytes.getOrPut(internal) { TreeMap() }.putAll(byVersion)
                 }
             }
         }
@@ -269,6 +311,7 @@ internal object UniverseScanner {
                         classBytesByName = classBytesByName.toMap(),
                         resourcesByPath = resourcesByPath.mapValues { it.value.toList() },
                         nativeLibraryEntries = nativeLibs.sortedBy { it.entryPath },
+                        versionedClassBytes = versionedClassBytes.mapValues { (_, byVersion) -> byVersion.toSortedMap() },
                     ),
             )
 
@@ -294,20 +337,22 @@ internal object UniverseScanner {
             }
         }
 
+        /** Ingests one nested library entry; returns true when it supplied the first (winning) bytes of a class. */
         private fun ingestLibraryEntry(
             nestedName: String,
             content: ByteArray,
-        ) {
+        ): Boolean {
             if (nestedName.endsWith(".class") && !nestedName.endsWith("module-info.class")) {
-                if (!nestedName.startsWith("META-INF/versions/")) {
+                if (!nestedName.startsWith(VERSIONS_PREFIX)) {
                     val internal = nestedName.removeSuffix(".class")
                     libClasses.add(internal)
-                    classBytesByName.putIfAbsent(internal, content)
+                    return classBytesByName.putIfAbsent(internal, content) == null
                 }
             } else {
                 addResource(nestedName, content)
                 recordIfNative(nestedName, content)
             }
+            return false
         }
 
         private fun ingestGenericResourceOrNative(
@@ -331,14 +376,38 @@ internal object UniverseScanner {
             path: String,
             content: ByteArray,
         ) {
-            if (isSharedLibrary(path)) {
+            if (isLinuxSharedLibrary(path)) {
                 nativeLibs.add(ClasspathUniverse.NativeLibraryEntry(path, Sha256.hex(content)))
             }
         }
-
-        private fun isSharedLibrary(path: String): Boolean {
-            val lower = path.lowercase()
-            return lower.endsWith(".so") || lower.endsWith(".dylib") || lower.endsWith(".dll")
-        }
     }
+
+    private const val JAR_MANIFEST = "META-INF/MANIFEST.MF"
+    private const val VERSIONS_PREFIX = "META-INF/versions/"
+    private const val MIN_MULTI_RELEASE_VERSION = 9
+    private val linuxSharedLibraryName = Regex(""".*\.so(\.\d+)*""")
+
+    /**
+     * Returns true only for Linux ELF shared objects (`libx.so`, `libx.so.1.2`). Windows `.dll` and macOS `.dylib`
+     * resources in multi-platform JARs are never loadable on the Linux target and are ignored.
+     */
+    internal fun isLinuxSharedLibrary(path: String): Boolean = linuxSharedLibraryName.matches(path.lowercase())
+
+    /** Parses `META-INF/versions/<v>/<internal>.class` into `(v, internal)`; null for other entries or module-info. */
+    internal fun parseVersionedClassEntry(name: String): Pair<Int, String>? {
+        if (!name.startsWith(VERSIONS_PREFIX) || !name.endsWith(".class") || name.endsWith("module-info.class")) {
+            return null
+        }
+        val rest = name.removePrefix(VERSIONS_PREFIX)
+        val version = rest.substringBefore('/').toIntOrNull() ?: return null
+        val internal = rest.substringAfter('/', "").removeSuffix(".class")
+        return if (version >= MIN_MULTI_RELEASE_VERSION && internal.isNotEmpty()) version to internal else null
+    }
+
+    private fun isMultiReleaseManifest(bytes: ByteArray): Boolean =
+        Manifest(ByteArrayInputStream(bytes))
+        .mainAttributes
+        .getValue("Multi-Release")
+        ?.trim()
+        ?.equals("true", ignoreCase = true) == true
 }

@@ -8,9 +8,8 @@ import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobWaivers
 import java.lang.classfile.ClassFile
-import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
-import java.lang.classfile.MethodModel
+import java.lang.classfile.PseudoInstruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
@@ -63,6 +62,8 @@ internal object RtaCallGraphEngine {
         override val phase0PreInitClasses: Set<String>,
         private val methodEffectsMap: Map<MethodSignature, Set<JvmEffect>>,
         private val witnessParents: Map<MethodSignature, MethodSignature?>,
+        /** Visited non-JDK `ACC_NATIVE` methods across Pass A and Pass B. */
+        val nativeMethods: Set<MethodSignature> = emptySet(),
     ) : CallGraphView {
         override fun methodEffects(method: MethodSignature): Set<JvmEffect> = methodEffectsMap[method].orEmpty()
 
@@ -78,99 +79,6 @@ internal object RtaCallGraphEngine {
         }
     }
 
-    class HierarchyIndex(
-        private val universe: ClasspathUniverse,
-        private val jdkIndex: JdkRuntimeIndex,
-    ) {
-        private val parsedModels = HashMap<String, ClassModel>()
-        private val subtypesMap = HashMap<String, MutableSet<String>>()
-        private val methodsByClass = HashMap<String, MutableMap<String, MethodModel>>()
-
-        init {
-            val cf = ClassFile.of()
-            for (cls in universe.allClassNames) {
-                val bytes = universe.findClassBytes(cls) ?: continue
-                val model = cf.parse(bytes)
-                parsedModels[cls] = model
-                indexModel(cls, model)
-            }
-        }
-
-        private fun indexModel(
-            cls: String,
-            model: ClassModel,
-        ) {
-            model.superclass().ifPresent { sup ->
-                subtypesMap.computeIfAbsent(sup.asInternalName()) { sortedSetOf() }.add(cls)
-            }
-            for (iface in model.interfaces()) {
-                subtypesMap.computeIfAbsent(iface.asInternalName()) { sortedSetOf() }.add(cls)
-            }
-            val methodMap = linkedMapOf<String, MethodModel>()
-            for (m in model.methods()) {
-                methodMap["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m
-            }
-            methodsByClass[cls] = methodMap
-        }
-
-        fun modelOf(cls: String): ClassModel? = parsedModels[cls]
-
-        fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
-
-        fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
-            methodsByClass[cls]
-                ?.keys
-                ?.map { key ->
-                val paren = key.indexOf('(')
-                MethodSignature(cls, key.substring(0, paren), key.substring(paren))
-            }?.toSet()
-                .orEmpty()
-
-        fun allMethodSignaturesMap(): Map<String, Set<MethodSignature>> = methodsByClass.keys.associateWith { methodSignaturesForClass(it) }
-
-        fun subtypesOf(base: String): Set<String> {
-            val collected = sortedSetOf<String>()
-            val queue = ArrayDeque<String>()
-            queue.add(base)
-            while (queue.isNotEmpty()) {
-                val cur = queue.removeFirst()
-                for (sub in subtypesMap[cur].orEmpty()) {
-                    if (collected.add(sub)) {
-                        queue.add(sub)
-                    }
-                }
-            }
-            return collected
-        }
-
-        fun resolveMethodHierarchy(
-            startOwner: String,
-            name: String,
-            descriptor: String,
-        ): MethodSignature? {
-            val visited = HashSet<String>()
-            val queue = ArrayDeque<String>()
-            queue.add(startOwner)
-            while (queue.isNotEmpty()) {
-                val cls = queue.removeFirst()
-                if (!visited.add(cls)) {
-                    continue
-                }
-                if (methodsByClass[cls]?.containsKey("$name$descriptor") == true) {
-                    return MethodSignature(cls, name, descriptor)
-                }
-                parsedModels[cls]?.let { m ->
-                    m.superclass().ifPresent { queue.add(it.asInternalName()) }
-                    m.interfaces().forEach { queue.add(it.asInternalName()) }
-                } ?: jdkIndex.headerOf(cls)?.let { hdr ->
-                    hdr.superName?.let(queue::add)
-                    hdr.interfaces.forEach(queue::add)
-                }
-            }
-            return null
-        }
-    }
-
     fun analyze(
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
@@ -181,6 +89,12 @@ internal object RtaCallGraphEngine {
     ): AnalysisOutcome {
         val hierarchy = HierarchyIndex(universe, jdkIndex)
         val syntheticReflectiveEdges = buildSyntheticReflectionMap(aotGraph, waivers)
+        val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
+        val seeds =
+            PassSeeds(
+                instantiated = (aotGraph.serviceProviderClasses + jniUpcallTypes).filter { hierarchy.modelOf(it) != null }.toSortedSet(),
+                rootClasses = jniUpcallTypes,
+            )
 
         val phaseARoots = collectPhaseARoots(aotGraph, logging, hierarchy)
         val passA =
@@ -192,6 +106,7 @@ internal object RtaCallGraphEngine {
                 waivers = waivers,
                 initialInstantiated = sortedSetOf(),
                 steadyStateNativeOnly = false,
+                seeds = seeds,
             ).run(phaseARoots)
 
         val phaseBRoots = collectPhaseBRoots(aotGraph, passA.reachableClasses, hierarchy)
@@ -204,6 +119,7 @@ internal object RtaCallGraphEngine {
                 waivers = waivers,
                 initialInstantiated = passA.instantiatedTypes,
                 steadyStateNativeOnly = true,
+                seeds = seeds,
             ).run(phaseBRoots)
 
         val phaseAEffects = passA.effects.toMutableSet()
@@ -212,7 +128,8 @@ internal object RtaCallGraphEngine {
             phaseAEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
             phaseBEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
-        val preInit = collectPhase0PreInitClasses(passA.reachableClasses)
+        val nativeMethods = (passA.nativeMethods + passB.nativeMethods).toSortedSet()
+        val preInit = collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers)
         val view =
             RtaCallGraphView(
                 reachableClasses = passA.reachableClasses,
@@ -225,6 +142,7 @@ internal object RtaCallGraphEngine {
                 phase0PreInitClasses = preInit,
                 methodEffectsMap = passA.methodEffects,
                 witnessParents = passA.witnessParents,
+                nativeMethods = nativeMethods,
             )
         return AnalysisOutcome(
             callGraph = view,
@@ -319,15 +237,32 @@ internal object RtaCallGraphEngine {
         return roots
     }
 
-    private fun collectPhase0PreInitClasses(reachableClasses: Set<String>): Set<String> {
+    private fun collectPhase0PreInitClasses(
+        reachableClasses: Set<String>,
+        nativeMethods: Set<MethodSignature>,
+        waivers: SbobWaivers,
+    ): Set<String> {
         val result = sortedSetOf<String>()
-        if (reachableClasses.any { it.startsWith("io/netty/channel/epoll/") }) {
-            result.add("io/netty/channel/epoll/Epoll")
+        for (model in JniLibraryCatalog.builtinModels) {
+            val preInit = model.phase0PreInitClass ?: continue
+            if (reachableClasses.any { it.startsWith(model.classPrefix) }) {
+                result.add(preInit)
+            }
         }
-        if (reachableClasses.any { it.startsWith("io/netty/channel/uring/") }) {
-            result.add("io/netty/channel/uring/IoUring")
+        for (native in nativeMethods) {
+            JniLibraryCatalog.resolveWaiver(native.toString(), waivers)?.phase0PreInitClass?.let(result::add)
         }
         return result
+    }
+
+    /** Types instantiated and classes whose methods are enqueued at the start of every pass. */
+    private data class PassSeeds(
+        val instantiated: Set<String>,
+        val rootClasses: Set<String>,
+    ) {
+        companion object {
+            val NONE = PassSeeds(emptySet(), emptySet())
+        }
     }
 
     private data class PassOutput(
@@ -341,6 +276,7 @@ internal object RtaCallGraphEngine {
         val methodEffects: Map<MethodSignature, Set<JvmEffect>>,
         val escapeFindings: List<EscapeFinding>,
         val witnessParents: Map<MethodSignature, MethodSignature?>,
+        val nativeMethods: Set<MethodSignature>,
     )
 
     private class PassRunner(
@@ -351,6 +287,7 @@ internal object RtaCallGraphEngine {
         private val waivers: SbobWaivers,
         initialInstantiated: Set<String>,
         private val steadyStateNativeOnly: Boolean,
+        private val seeds: PassSeeds = PassSeeds.NONE,
     ) {
         private val visited = HashSet<MethodSignature>()
         private val queue = ArrayDeque<MethodSignature>()
@@ -365,6 +302,8 @@ internal object RtaCallGraphEngine {
         private val effects = sortedSetOf<JvmEffect>()
         private val methodEffects = LinkedHashMap<MethodSignature, MutableSet<JvmEffect>>()
         private val escapeFindings = mutableListOf<EscapeFinding>()
+        private val nativeMethods = sortedSetOf<MethodSignature>()
+        private val sinkMemo = HashMap<MethodSignature, Set<JvmEffect>>()
 
         fun run(roots: Set<MethodSignature>): PassOutput {
             for (t in reachability.unconditionalReflection) {
@@ -374,6 +313,12 @@ internal object RtaCallGraphEngine {
                     markClassReachable(t, null)
                 }
             }
+            for (t in seeds.instantiated) {
+                instantiateClass(t, null)
+            }
+            for (cls in seeds.rootClasses) {
+                hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) }
+            }
             for (root in roots) {
                 enqueueMethod(root, null)
             }
@@ -382,6 +327,7 @@ internal object RtaCallGraphEngine {
                 analyzeMethod(method)
             }
             return PassOutput(
+                nativeMethods = nativeMethods,
                 reachableClasses = reachableClasses,
                 visitedMethods = visited.toSortedSet(),
                 instantiatedTypes = instantiatedTypes.toSortedSet(),
@@ -484,6 +430,7 @@ internal object RtaCallGraphEngine {
         }
 
         private fun handleNativeMethod(sig: MethodSignature) {
+            nativeMethods.add(sig)
             val jniModel = JniLibraryCatalog.resolveForNativeMethod(sig.toString(), waivers)
             if (jniModel == null) {
                 escapeFindings.add(
@@ -575,14 +522,77 @@ internal object RtaCallGraphEngine {
             index: Int,
             callee: MethodSignature,
         ) {
-            val sinkFx = SinkCatalog.effectsForExactCall(callee)
+            val sinkFx = inheritedSinkEffects(callee)
             if (sinkFx.isNotEmpty()) {
                 recordEffects(caller, sinkFx)
             }
             if (SinkCatalog.isConfigurableOpenChannel(callee)) {
                 recordEffects(caller, classifyChannelOpenEffects(elements, index))
             }
+            if (SinkCatalog.isConfigurableRandomAccessFile(callee)) {
+                recordEffects(caller, classifyRandomAccessFileMode(elements, index))
+            }
             checkEscapeCallSite(caller, elements, index, callee)
+        }
+
+        /**
+         * Exact catalog effects for [callee], or for the same name/descriptor declared on a supertype of its owner
+         * (constructors are never inherited). javac emits the static receiver type as owner, so
+         * `SSLSocketFactory.createSocket(String,int)` must resolve to the `SocketFactory` declaration.
+         */
+        private fun inheritedSinkEffects(callee: MethodSignature): Set<JvmEffect> =
+            sinkMemo.getOrPut(callee) {
+                val direct = SinkCatalog.effectsForExactCall(callee)
+                if (direct.isNotEmpty() || callee.name == "<init>") {
+                    direct
+                } else {
+                    walkSupertypesForSink(callee)
+                }
+            }
+
+        private fun walkSupertypesForSink(callee: MethodSignature): Set<JvmEffect> {
+            val seen = HashSet<String>()
+            val pending = ArrayDeque(directSupertypes(callee.owner))
+            while (pending.isNotEmpty()) {
+                val cls = pending.removeFirst()
+                if (!seen.add(cls)) {
+                    continue
+                }
+                val fx = SinkCatalog.effectsForExactCall(MethodSignature(cls, callee.name, callee.descriptor))
+                if (fx.isNotEmpty()) {
+                    return fx
+                }
+                pending.addAll(directSupertypes(cls))
+            }
+            return emptySet()
+        }
+
+        private fun directSupertypes(cls: String): List<String> {
+            val model = hierarchy.modelOf(cls)
+            if (model != null) {
+                return listOfNotNull(model.superclass().map { it.asInternalName() }.orElse(null)) +
+                    model.interfaces().map { it.asInternalName() }
+            }
+            val header = jdkIndex.headerOf(cls) ?: return emptyList()
+            return listOfNotNull(header.superName) + header.interfaces
+        }
+
+        /** `RandomAccessFile(path, mode)`: a constant `"r"` mode is read-only; anything else may write. */
+        private fun classifyRandomAccessFileMode(
+            elements: List<CodeElement>,
+            callIndex: Int,
+        ): Set<JvmEffect> {
+            val modeArg =
+                (callIndex - 1 downTo 0)
+                    .asSequence()
+                    .map { elements[it] }
+                    .firstOrNull { it !is PseudoInstruction }
+            val mode: Any? = (modeArg as? ConstantInstruction)?.constantValue()
+            return if (mode == "r") {
+                setOf(JvmEffect.JVM_EFFECT_FS_READ)
+            } else {
+                setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+            }
         }
 
         private fun classifyChannelOpenEffects(

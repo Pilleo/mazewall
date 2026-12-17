@@ -1,0 +1,248 @@
+package io.mazewall.sbob.core
+
+import io.mazewall.sbob.core.internal.UniverseScanner
+import io.mazewall.sbob.schema.JvmEffect
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.lang.classfile.ClassFile
+import java.lang.classfile.CodeBuilder
+import java.lang.constant.ClassDesc
+import java.lang.constant.MethodTypeDesc
+import java.nio.file.Path
+
+/** Multi-Release JAR overlays, Linux-only native library detection and new/inherited JDK sinks. */
+class MultiReleaseAndSinkTest {
+    private val helper = "com/mr/Helper"
+    private val mrManifest = "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n".encodeToByteArray()
+
+    @Test
+    fun `multi-release overlay replaces the base class only when its version is at most the target JDK`(
+        @TempDir tmp: Path,
+    ) {
+        val active = SbobGenerator.analyze(FatJarUniverse.open(buildMrApp(tmp.resolve("mr21.jar"), overlayVersion = 21, multiRelease = true)))
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in active.processEffects)
+
+        val future = SbobGenerator.analyze(FatJarUniverse.open(buildMrApp(tmp.resolve("mr99.jar"), overlayVersion = 99, multiRelease = true)))
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in future.processEffects)
+
+        val plain = SbobGenerator.analyze(FatJarUniverse.open(buildMrApp(tmp.resolve("plain.jar"), overlayVersion = 21, multiRelease = false)))
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in plain.processEffects)
+    }
+
+    @Test
+    fun `canonical content hash is computed over the archive and not the resolved multi-release view`(
+        @TempDir tmp: Path,
+    ) {
+        val jar = buildMrApp(tmp.resolve("mr-hash.jar"), overlayVersion = 21, multiRelease = true)
+        val universe = FatJarUniverse.open(jar)
+        val expected = universe.canonicalContentSha256
+        val res = SbobGenerator.analyze(universe)
+        assertEquals(expected, res.canonicalContentSha256)
+        assertEquals(expected, SbobGenerator.analyze(FatJarUniverse.open(jar)).canonicalContentSha256)
+    }
+
+    @Test
+    fun `overlay-only class in a multi-release jar is analyzed`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("mr-only.jar")) {
+                libEntry("mr.jar", "META-INF/MANIFEST.MF", mrManifest)
+                libEntry(
+                    "mr.jar",
+                    "META-INF/versions/17/com/mr/OnlyNew.class",
+                    SyntheticSpringJarBuilder.buildClass("com/mr/OnlyNew", 61) { cb ->
+                        SyntheticSpringJarBuilder.addVoidMethod(cb, "run") { code ->
+                            emitProcessStart(code)
+                            code.return_()
+                        }
+                    },
+                )
+                mainCalling("com/mr/OnlyNew")
+            }
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in res.processEffects)
+    }
+
+    @Test
+    fun `only Linux shared objects count as bundled native libraries`(
+        @TempDir tmp: Path,
+    ) {
+        val foreignOnly =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("foreign.jar")) {
+                libEntry("sqlite.jar", "org/sqlite/native/Windows/x86_64/sqlitejdbc.dll", "MZ".encodeToByteArray())
+                libEntry("sqlite.jar", "org/sqlite/native/Mac/aarch64/libsqlitejdbc.dylib", "MACHO".encodeToByteArray())
+            }
+        val foreignRes = SbobGenerator.analyze(FatJarUniverse.open(foreignOnly))
+        assertFalse(foreignRes.jvmProfile.nativeLibraries.startupScratchUnpack)
+
+        val withLinux =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("linux.jar")) {
+                libEntry("sqlite.jar", "org/sqlite/native/Windows/x86_64/sqlitejdbc.dll", "MZ".encodeToByteArray())
+                libEntry("sqlite.jar", "org/sqlite/native/Linux/x86_64/libsqlitejdbc.so", "ELF".encodeToByteArray())
+            }
+        val linuxRes = SbobGenerator.analyze(FatJarUniverse.open(withLinux))
+        assertTrue(linuxRes.jvmProfile.nativeLibraries.startupScratchUnpack)
+        assertTrue(
+            linuxRes.jvmProfile.nativeLibraries.bundledLoadAllowed
+            .none { it.toString().contains(".dll") },
+        )
+    }
+
+    @Test
+    fun `shared library and versioned entry name parsing`() {
+        assertTrue(UniverseScanner.isLinuxSharedLibrary("lib/libx.so"))
+        assertTrue(UniverseScanner.isLinuxSharedLibrary("lib/libx.so.1.2"))
+        assertTrue(UniverseScanner.isLinuxSharedLibrary("LIB/LIBX.SO"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/x.dll"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.dylib"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.so.bak"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.sox"))
+
+        assertEquals(21 to "com/a/B", UniverseScanner.parseVersionedClassEntry("META-INF/versions/21/com/a/B.class"))
+        assertNull(UniverseScanner.parseVersionedClassEntry("META-INF/versions/21/module-info.class"))
+        assertNull(UniverseScanner.parseVersionedClassEntry("META-INF/versions/x/com/a/B.class"))
+        assertNull(UniverseScanner.parseVersionedClassEntry("com/a/B.class"))
+    }
+
+    @Test
+    fun `RandomAccessFile read-only mode is FS_READ while write or unknown modes add FS_WRITE_MUTATE`(
+        @TempDir tmp: Path,
+    ) {
+        val readOnly = analyzeMain(tmp.resolve("raf-r.jar")) { code -> emitRandomAccessFile(code) { SyntheticSpringJarBuilder.ldcString(it, "r") } }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in readOnly)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in readOnly)
+
+        val readWrite = analyzeMain(tmp.resolve("raf-rw.jar")) { code -> emitRandomAccessFile(code) { SyntheticSpringJarBuilder.ldcString(it, "rw") } }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in readWrite)
+
+        val dynamic =
+            analyzeMain(tmp.resolve("raf-dyn.jar")) { code ->
+                emitRandomAccessFile(code) {
+                    it.aload(0)
+                    it.iconst_0()
+                    it.aaload()
+                }
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in dynamic)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in dynamic)
+    }
+
+    @Test
+    fun `inherited JDK sink declared on a supertype resolves through the static receiver type`(
+        @TempDir tmp: Path,
+    ) {
+        val effects =
+            analyzeMain(tmp.resolve("ssl.jar")) { code ->
+                code.aconst_null()
+                SyntheticSpringJarBuilder.ldcString(code, "db.internal")
+                code.iconst_1()
+                code.invokevirtual(
+                    ClassDesc.ofInternalName("javax/net/ssl/SSLSocketFactory"),
+                    "createSocket",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;I)Ljava/net/Socket;"),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects)
+    }
+
+    @Test
+    fun `new FileWriter sink reports FS_WRITE_MUTATE`(
+        @TempDir tmp: Path,
+    ) {
+        val effects =
+            analyzeMain(tmp.resolve("fw.jar")) { code ->
+                code.new_(ClassDesc.ofInternalName("java/io/FileWriter"))
+                code.dup()
+                SyntheticSpringJarBuilder.ldcString(code, "/tmp/out")
+                code.invokespecial(
+                    ClassDesc.ofInternalName("java/io/FileWriter"),
+                    "<init>",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects)
+    }
+
+    private fun analyzeMain(
+        path: Path,
+        body: (CodeBuilder) -> Unit,
+    ): Set<JvmEffect> {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(path) {
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        body(code)
+                        code.return_()
+                    }
+                }
+            }
+        return SbobGenerator.analyze(FatJarUniverse.open(jar)).processEffects
+    }
+
+    private fun emitRandomAccessFile(
+        code: CodeBuilder,
+        pushMode: (CodeBuilder) -> Unit,
+    ) {
+        code.new_(ClassDesc.ofInternalName("java/io/RandomAccessFile"))
+        code.dup()
+        SyntheticSpringJarBuilder.ldcString(code, "/data/db.bin")
+        pushMode(code)
+        code.invokespecial(
+            ClassDesc.ofInternalName("java/io/RandomAccessFile"),
+            "<init>",
+            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;Ljava/lang/String;)V"),
+        )
+        code.pop()
+    }
+
+    private fun buildMrApp(
+        path: Path,
+        overlayVersion: Int,
+        multiRelease: Boolean,
+    ): Path =
+        SyntheticSpringJarBuilder.buildFatJar(path) {
+            if (multiRelease) {
+                libEntry("mr.jar", "META-INF/MANIFEST.MF", mrManifest)
+            }
+            libClass("mr.jar", helper, majorVersion = 52) { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "run") { code -> code.return_() }
+            }
+            libEntry(
+                "mr.jar",
+                "META-INF/versions/$overlayVersion/$helper.class",
+                SyntheticSpringJarBuilder.buildClass(helper, 65) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "run") { code ->
+                        emitProcessStart(code)
+                        code.return_()
+                    }
+                },
+            )
+            mainCalling(helper)
+        }
+
+    private fun SyntheticSpringJarBuilder.Spec.mainCalling(owner: String) {
+        appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+            SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V", flags = ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.invokestatic(ClassDesc.ofInternalName(owner), "run", MethodTypeDesc.ofDescriptor("()V"))
+                code.return_()
+            }
+        }
+    }
+
+    private fun emitProcessStart(code: CodeBuilder) {
+        code.aconst_null()
+        code.invokevirtual(
+            ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+            "start",
+            MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
+        )
+        code.pop()
+    }
+}
