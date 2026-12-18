@@ -228,9 +228,17 @@ internal class LiveInstallationLifetime(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds endpoint revocation failures into the lifetime failure without losing primary causes.
+    @Suppress("TooGenericExceptionCaught")
     fun fail(cause: Throwable) {
         stopped.set(true)
-        val cleanup = runCatching { endpoint?.revoke() }.exceptionOrNull()
+        val cleanup =
+            try {
+                endpoint?.revoke()
+                null
+            } catch (thrown: Throwable) {
+                thrown
+            }
         if (cleanup is InterruptedException) Thread.currentThread().interrupt()
         val retained = if (cleanup == null) cause else CleanupFailures.merge(cause, cleanup)
         synchronized(this) { failure = CleanupFailures.merge(failure, retained) }

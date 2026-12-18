@@ -30,8 +30,13 @@ configure<DetektExtension> {
     buildUponDefaultConfig = false
     allRules = false
     val sharedConfig = file("$rootDir/config/detekt/detekt.yml")
+    val zone0Config = file("$rootDir/config/detekt/detekt-zone0.yml")
     if (sharedConfig.isFile) {
-        config.setFrom(files(sharedConfig))
+        if (project.path in setOf(":platform", ":enforcer") && zone0Config.isFile) {
+            config.setFrom(files(sharedConfig, zone0Config))
+        } else {
+            config.setFrom(files(sharedConfig))
+        }
     }
     val moduleBaseline = file("$rootDir/config/detekt/${project.name}-baseline.xml")
     if (moduleBaseline.isFile) {

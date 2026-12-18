@@ -534,6 +534,8 @@ internal class SocketHelperPool private constructor(
             }
         }
 
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Retains any suppressed startup-retirement slot before rethrowing exact helper spawn failure.
+        @Suppress("TooGenericExceptionCaught")
         private fun acquireHelper(): SocketHelper {
             val thread = Thread.currentThread()
             helpers[thread]?.let { return it }

@@ -77,7 +77,11 @@ internal object SeqpacketSocket {
             try {
                 inherited.close(engine.fileSystem)
             } catch (closeFailure: Throwable) {
-                runCatching { dup.close(engine.fileSystem) }.exceptionOrNull()?.let(closeFailure::addSuppressed)
+                try {
+                    dup.close(engine.fileSystem)
+                } catch (cleanupFailure: Throwable) {
+                    closeFailure.addSuppressed(cleanupFailure)
+                }
                 throw closeFailure
             }
             return dup

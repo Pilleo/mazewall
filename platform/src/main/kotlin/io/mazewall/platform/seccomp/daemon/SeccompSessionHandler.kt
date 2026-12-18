@@ -352,6 +352,8 @@ internal class SeccompSessionHandler(
         closeControlSocket()
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Terminal notification denial must still finish metrics and close work in finally.
+    @Suppress("TooGenericExceptionCaught")
     private fun denyAndTerminate(
         current: PendingNotification,
         expired: Boolean = false,
@@ -378,6 +380,8 @@ internal class SeccompSessionHandler(
         return LoopAction.Break
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves reply failure telemetry while rethrowing the exact reply exception.
+    @Suppress("TooGenericExceptionCaught")
     private fun recordReply(
         current: PendingNotification,
         reply: () -> UserNotifReplyResult,
@@ -394,6 +398,8 @@ internal class SeccompSessionHandler(
         return outcome
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Best-effort terminal denial attaches secondary failure as suppressed and rethrows primary failure.
+    @Suppress("TooGenericExceptionCaught")
     private fun terminateAfterFailure(
         current: PendingNotification,
         failure: Throwable,

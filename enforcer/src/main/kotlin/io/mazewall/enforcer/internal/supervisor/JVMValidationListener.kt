@@ -321,6 +321,8 @@ internal class JVMValidationListener(
         return raw?.let(::canonicalizeExecPath)
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Tracee exec pathname read across /proc/mem/FFM fails closed to null before fallback resolution.
+    @Suppress("TooGenericExceptionCaught")
     private fun readExecPathFromTracee(
         nr: Int,
         argsList: List<Any>,

@@ -111,9 +111,23 @@ internal class SupervisorDaemonEngine(
         closeHelpersAfter { delegate.triggerGlobalShutdown(source) }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds helper-pool close failures into primary action failure via CleanupFailures.merge.
+    @Suppress("TooGenericExceptionCaught")
     private fun closeHelpersAfter(action: () -> Unit) {
-        val failure = runCatching(action).exceptionOrNull()
-        val cleanup = runCatching(socketHelpers::close).exceptionOrNull()
+        val failure =
+            try {
+                action()
+                null
+            } catch (thrown: Throwable) {
+                thrown
+            }
+        val cleanup =
+            try {
+                socketHelpers.close()
+                null
+            } catch (thrown: Throwable) {
+                thrown
+            }
         if (cleanup != null) throw CleanupFailures.merge(failure, cleanup)
         if (failure != null) throw failure
     }

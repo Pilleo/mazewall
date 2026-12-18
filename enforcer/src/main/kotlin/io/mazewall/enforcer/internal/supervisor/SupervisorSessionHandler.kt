@@ -92,6 +92,8 @@ internal class SupervisorSessionHandler internal constructor(
             }
         }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Prepare/execute exceptions trigger fail-closed notification denial instead of leaving tracee wedged.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun processLiveNotification(
         notification: SeccompNotification,
@@ -181,6 +183,8 @@ internal class SupervisorSessionHandler internal constructor(
         return false
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Records terminal failure state before rethrowing exception/Error from terminal reply.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun finish(
         effect: SupervisorReplyEffect,
@@ -207,6 +211,8 @@ internal class SupervisorSessionHandler internal constructor(
         return state == SupervisorSessionState.Replied
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Logs close failure on supervisor control socket after closing notifications and cancelling routes.
+    @Suppress("TooGenericExceptionCaught")
     private fun recycle() {
         synchronized(replyGate) {
             if (!terminated.compareAndSet(false, true)) return

@@ -48,6 +48,8 @@ internal class OwnedProcFdReopen(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes reopened descriptor if post-open identity check fails and preserves primary failure.
+    @Suppress("TooGenericExceptionCaught")
     fun reopenRegular(
         pinned: SupervisorOwnedFd,
         proc: SupervisorOwnedFd,

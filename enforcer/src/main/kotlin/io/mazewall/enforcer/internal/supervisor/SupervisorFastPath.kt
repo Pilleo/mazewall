@@ -32,6 +32,8 @@ internal object SupervisorFastPath {
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Logs unexpected procfs base-directory resolution failures before rethrowing fail-closed.
+    @Suppress("TooGenericExceptionCaught")
     private fun resolveRelativePath(
         pid: Int,
         dirfd: TraceeDirFd,

@@ -385,6 +385,7 @@ internal class SupervisorDaemonManager
      * (issue-20260823-172000). Sleep-based waiting is replaced by a liveness poll so shutdown
      * success is observable and fast daemons are not delayed by a fixed 100ms.
      */
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Shutdown signal delivery failures are logged at FINE so daemon process exit is still awaited.
     private fun triggerDaemonShutdown(
         socketPath: String,
         process: Process,

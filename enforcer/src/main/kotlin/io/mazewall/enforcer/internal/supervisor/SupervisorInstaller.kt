@@ -22,6 +22,8 @@ internal object SupervisorInstaller {
     private const val EXEC_REWRITE_REQUEST_WORDS = 6
     private val logger = Logger.getLogger(SupervisorInstaller::class.java.name)
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Always deny exec register rewrite ack even if reading/acknowledging parent stream fails.
+    @Suppress("TooGenericExceptionCaught")
     internal fun completeParentExecRewrite(
         dis: DataInputStream,
         channel: SupervisorValidationChannel,
@@ -173,6 +175,8 @@ internal object SupervisorInstaller {
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back or marks applied installation lifetime/session before rethrowing Exception or Error.
+    @Suppress("TooGenericExceptionCaught")
     internal fun installCapturedSupervisedFilterForThread(
         policy: PolicyDefinition<*>,
         capturedScoping: CapturedScopingPolicy,

@@ -84,6 +84,7 @@ public object MazewallEvents {
      * Emits [event] to every listener. Listener exceptions are isolated unless
      * [failOnListenerError] was enabled by the operator (test seam). Errors always propagate.
      */
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate listener callback exceptions unless failOnListenerError is enabled; Errors always propagate.
     public fun emit(event: Event) {
         for (listener in listeners) {
             try {

@@ -185,7 +185,7 @@ internal object LayoutValidator {
         ) {
             val actualOffset = try {
                 layout.byteOffset(MemoryLayout.PathElement.groupElement(fieldName))
-            } catch (expectedFieldLookupFailure: Exception) {
+            } catch (expectedFieldLookupFailure: IllegalArgumentException) {
                 throw IllegalStateException("Field '$fieldName' not found in layout", expectedFieldLookupFailure)
             }
             check(actualOffset == expectedOffset) {

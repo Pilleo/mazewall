@@ -96,6 +96,8 @@ internal class SocketHelperProcess internal constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Confined helper ancestry and procfs verification failures reject fail-closed via ConfinedHelperRejection.
+    @Suppress("TooGenericExceptionCaught")
     private fun validateConfinedSetup(manifest: ConfinedManifest) {
         val startup = requireNotNull(confined)
         try {

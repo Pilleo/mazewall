@@ -272,6 +272,8 @@ internal class OwnedDomain(
             null
         }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain all domain teardown step failures, preserve interrupt flag, and promote fatal Errors.
+    @Suppress("TooGenericExceptionCaught")
     fun fail(problem: Throwable) {
         var hasActiveLiveTask = false
         val first = synchronized(lock) {
@@ -292,17 +294,23 @@ internal class OwnedDomain(
         var cleanup: Throwable? = null
         var interrupted = false
 
-        fun retain(failure: Throwable?) {
-            if (failure != null) {
+        fun retain(block: () -> Unit) {
+            try {
+                block()
+            } catch (failure: Throwable) {
                 interrupted = interrupted || failure.wasInterrupted()
                 cleanup = CleanupFailures.merge(cleanup, failure)
             }
         }
 
-        retain(runCatching { invalidateLiveAdmission() }.exceptionOrNull())
-        retain(runCatching { executor.shutdownNow() }.exceptionOrNull())
-        retain(runCatching { retirement?.request() }.exceptionOrNull())
-        retain(runCatching { pending.toList().forEach { task -> retain(runCatching { task.generationFailed(first) }.exceptionOrNull()) } }.exceptionOrNull())
+        retain(::invalidateLiveAdmission)
+        retain { executor.shutdownNow() }
+        retain { retirement?.request() }
+        retain {
+            pending.toList().forEach { task ->
+                retain { task.generationFailed(first) }
+            }
+        }
         val failure = cleanup
         try {
             if (failure != null) recordCleanupFailure(cleanupFailure, failure)
