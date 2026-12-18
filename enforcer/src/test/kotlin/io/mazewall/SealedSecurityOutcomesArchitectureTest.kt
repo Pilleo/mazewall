@@ -369,8 +369,15 @@ class SealedSecurityOutcomesArchitectureTest {
             ),
             "io.mazewall.enforcer.api.ProcessNetworkPolicy" to setOf(
                 "io.mazewall.enforcer.api.ProcessNetworkPolicy\$DenyAll",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy\$SocketPair",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy\$UnixSocket",
                 "io.mazewall.enforcer.api.ProcessNetworkPolicy\$AllowTcpConnect",
                 "io.mazewall.enforcer.api.ProcessNetworkPolicy\$Unrestricted",
+            ),
+            "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy" to setOf(
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy\$SocketPair",
+                "io.mazewall.enforcer.api.ProcessNetworkPolicy\$PreConnectedProxy\$UnixSocket",
             ),
             "io.mazewall.enforcer.api.TcpPortPolicy" to setOf(
                 "io.mazewall.enforcer.api.TcpPortPolicy\$Unrestricted",

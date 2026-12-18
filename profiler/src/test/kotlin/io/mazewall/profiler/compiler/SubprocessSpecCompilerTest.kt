@@ -196,6 +196,32 @@ class SubprocessSpecCompilerTest {
         val symBob = BillOfBehavior(fsWritePaths = setOf(symlinkLeaf.toString()))
         val symCompiled = SubprocessSpecCompiler.compile(symBob, completeCov.withTestBound(symBob), base)
         assertEquals(setOf(tempDir.toRealPath()), symCompiled.spec.readWritePaths)
+
+        // PreConnectedProxy must never be silently downgraded to DenyAll; raw TCP/UDP connects must fail closed.
+        val socketPairBase =
+            MazewallProcess
+                .builder(fakeBin)
+                .workingDir(tempDir)
+                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+                .buildSpec()
+        val preservedPair = SubprocessSpecCompiler.compile(BillOfBehavior(), completeCov.withTestBound(BillOfBehavior()), socketPairBase)
+        assertEquals(ProcessNetworkPolicy.PreConnectedProxy.SocketPair, preservedPair.spec.networkPolicy)
+        assertTrue(preservedPair.toDsl().contains("ProcessNetworkPolicy.PreConnectedProxy.SocketPair"))
+
+        val unixProxyBase =
+            MazewallProcess
+                .builder(fakeBin)
+                .workingDir(tempDir)
+                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(tempDir.resolve("envoy.sock")))
+                .buildSpec()
+        val preservedUnix = SubprocessSpecCompiler.compile(BillOfBehavior(), completeCov.withTestBound(BillOfBehavior()), unixProxyBase)
+        assertEquals(unixProxyBase.networkPolicy, preservedUnix.spec.networkPolicy)
+        assertTrue(preservedUnix.toDsl().contains("ProcessNetworkPolicy.PreConnectedProxy.UnixSocket("))
+
+        val tcpAttemptBob = BillOfBehavior(connects = setOf(NetworkEndpoint("127.0.0.1", 443)))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(tcpAttemptBob, completeCov.withTestBound(tcpAttemptBob), socketPairBase, allowUnrestrictedNetworkFallback = false)
+        }
     }
 
     private fun ProfilingCoverage.withTestBound(bob: BillOfBehavior): ProfilingCoverage =

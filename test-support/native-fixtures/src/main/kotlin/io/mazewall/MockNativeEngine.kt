@@ -94,11 +94,17 @@ internal open class MockNativeEngine(
         arg: Long,
     ) = fd.ebadfUnlessLive() ?: onIoctl(fd, request, ManagedSegment.NULL) // Simplified for long args
 
+    public var onFcntl: ((fd: FileDescriptor<*, FdState.Open, FdOwnership>, cmd: Int, arg: Long) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
+
     override fun fcntl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         cmd: Int,
         arg: Long,
-    ) = fd.ebadfUnlessLive() ?: if (cmd == NativeConstants.F_DUPFD || cmd == NativeConstants.F_DUPFD_CLOEXEC) fcntlResult.testAcquisition() else fcntlResult
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        fd.ebadfUnlessLive() ?: run {
+            val res = onFcntl?.invoke(fd, cmd, arg) ?: fcntlResult
+            if (cmd == NativeConstants.F_DUPFD || cmd == NativeConstants.F_DUPFD_CLOEXEC) res.testAcquisition() else res
+        }
 
     override fun poll(
         fds: ManagedSegment,
@@ -188,20 +194,38 @@ internal open class MockNativeNetworking : NativeNetworking {
     public var sendmsgResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var recvmsgResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var recvResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
+    public var shutdownResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
+    public var getsockoptResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
 
+    public var onSocketpair: (domain: Int, type: Int, protocol: Int, sv: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, sv ->
+        sv.writeInt(0L, 112)
+        sv.writeInt(Int.SIZE_BYTES.toLong(), 113)
+        socketpairResult
+    }
     public var onSocket: (domain: Int, type: Int, protocol: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> socketResult }
     public var onConnect: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> connectResult }
     public var onAccept: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> acceptResult }
     public var onAccept4: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: ManagedSegment, flags: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _ -> acceptResult }
     public var onBind: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> bindResult }
     public var onListen: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, backlog: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> listenResult }
+    public var onShutdown: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, how: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> shutdownResult }
+    public var onGetsockopt: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, level: Int, optname: Int, optval: ManagedSegment, optlen: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _, _ -> getsockoptResult }
 
     override fun socketpair(
         domain: Int,
         type: Int,
         protocol: Int,
         sv: ManagedSegment,
-    ) = socketpairResult
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        val result = onSocketpair(domain, type, protocol, sv)
+        if (result is LinuxNative.SyscallResult.Success) {
+            result.descriptorReceipts = listOf(
+                NativeDescriptorReceipt.acquired(sv.readInt(0L)),
+                NativeDescriptorReceipt.acquired(sv.readInt(Int.SIZE_BYTES.toLong())),
+            )
+        }
+        return result
+    }
 
     override fun socket(
         domain: Int,
@@ -257,6 +281,19 @@ internal open class MockNativeNetworking : NativeNetworking {
         len: Long,
         flags: Int,
     ) = sockfd.ebadfUnlessLive() ?: recvResult
+
+    override fun getsockopt(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        level: Int,
+        optname: Int,
+        optval: ManagedSegment,
+        optlen: ManagedSegment,
+    ) = sockfd.ebadfUnlessLive() ?: onGetsockopt(sockfd, level, optname, optval, optlen)
+
+    override fun shutdown(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        how: Int,
+    ) = sockfd.ebadfUnlessLive() ?: onShutdown(sockfd, how)
 }
 
 internal open class MockNativeProcess : NativeProcess {

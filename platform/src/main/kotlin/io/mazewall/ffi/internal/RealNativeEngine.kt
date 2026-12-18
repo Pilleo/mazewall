@@ -479,6 +479,16 @@ internal object RealNativeNetworking : NativeNetworking {
             ),
             Linker.Option.captureCallState("errno"),
         )
+    private val SHUTDOWN: MethodHandle =
+        RealNativeHelper.downcall(
+            "shutdown",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
 
     override fun socketpair(
         domain: Int,
@@ -597,5 +607,13 @@ internal object RealNativeNetworking : NativeNetworking {
         NativeTransfer.socketAddress(optval, optlen)
         sockfd.ebadfUnlessLive()?.let { return it }
         return SubprocessSyscallInvoker.getsockopt(GETSOCKOPT, sockfd.value, level, optname, optval.native, optlen.native)
+    }
+
+    override fun shutdown(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        how: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        sockfd.ebadfUnlessLive()?.let { return it }
+        return SubprocessSyscallInvoker.shutdown(SHUTDOWN, sockfd.value, how)
     }
 }

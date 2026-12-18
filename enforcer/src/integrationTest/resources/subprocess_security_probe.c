@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #ifndef SOCK_CLOEXEC
@@ -285,6 +286,115 @@ static int run_t02_group(void) {
     return 0;
 }
 
+static int send_all_sendto(int fd, const char *buf, size_t len) {
+    size_t offset = 0;
+    while (offset < len) {
+        errno = 0;
+        ssize_t n = sendto(fd, buf + offset, len - offset, 0, NULL, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        offset += (size_t)n;
+    }
+    return 0;
+}
+
+static int run_t12_proxy(void) {
+    const int proxy_fd = 3;
+    int fd_flags = fcntl(proxy_fd, F_GETFD);
+    int fl_flags = fcntl(proxy_fd, F_GETFL);
+    int fd3_cloexec = (fd_flags < 0) ? -1 : ((fd_flags & FD_CLOEXEC) != 0 ? 1 : 0);
+    int fd3_nonblock = (fl_flags < 0) ? -1 : ((fl_flags & O_NONBLOCK) != 0 ? 1 : 0);
+
+    char req[1024];
+    size_t total = 0;
+    while (total + 1 < sizeof(req)) {
+        ssize_t n = read(proxy_fd, req + total, sizeof(req) - 1 - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        total += (size_t)n;
+    }
+    req[total] = '\0';
+
+    errno = 0;
+    int su = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int sock_unix = (su >= 0) ? 0 : errno;
+    if (su >= 0) close(su);
+
+    errno = 0;
+    int si = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int sock_inet = (si >= 0) ? 0 : errno;
+    if (si >= 0) close(si);
+
+    errno = 0;
+    int si6 = socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int sock_inet6 = (si6 >= 0) ? 0 : errno;
+    if (si6 >= 0) close(si6);
+
+    int sv[2] = {-1, -1};
+    errno = 0;
+    int pd = socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sv);
+    int pair_dgram = (pd == 0) ? 0 : errno;
+    if (pd == 0) { close(sv[0]); close(sv[1]); }
+
+    errno = 0;
+    int pr = socketpair(AF_UNIX, SOCK_RAW | SOCK_CLOEXEC, 0, sv);
+    int pair_raw = (pr == 0) ? 0 : errno;
+    if (pr == 0) { close(sv[0]); close(sv[1]); }
+
+    errno = 0;
+    int ps = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv);
+    int pair_stream = (ps == 0) ? 0 : errno;
+    if (ps == 0) { close(sv[0]); close(sv[1]); }
+
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "/tmp/blocked.sock");
+
+    errno = 0;
+    int conn_err = probe_errno(syscall(SYS_connect, proxy_fd, &sa, sizeof(sa)));
+    errno = 0;
+    int bind_err = probe_errno(syscall(SYS_bind, proxy_fd, &sa, sizeof(sa)));
+    errno = 0;
+    int listen_err = probe_errno(syscall(SYS_listen, proxy_fd, 1));
+    errno = 0;
+    int accept4_err = probe_errno(syscall(SYS_accept4, proxy_fd, NULL, NULL, 0));
+
+    struct iovec iov = { .iov_base = "x", .iov_len = 1 };
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    errno = 0;
+    int sendmsg_err = probe_errno(syscall(SYS_sendmsg, proxy_fd, &msg, 0));
+
+    errno = 0;
+    int sendto_addr_err = probe_errno(syscall(SYS_sendto, proxy_fd, "x", 1, 0, &sa, sizeof(sa)));
+
+    char out[2048];
+    int out_len = snprintf(
+        out,
+        sizeof(out),
+        "fd3_cloexec=%d\nfd3_nonblock=%d\nsock_unix=%d\nsock_inet=%d\nsock_inet6=%d\n"
+        "pair_dgram=%d\npair_raw=%d\npair_stream=%d\n"
+        "connect_res=%d\nbind_res=%d\nlisten_res=%d\naccept4_res=%d\nsendmsg_res=%d\nsendto_addr=%d\n"
+        "echo=%s\n",
+        fd3_cloexec, fd3_nonblock, sock_unix, sock_inet, sock_inet6,
+        pair_dgram, pair_raw, pair_stream,
+        conn_err, bind_err, listen_err, accept4_err, sendmsg_err, sendto_addr_err,
+        req
+    );
+    if (out_len <= 0 || (size_t)out_len >= sizeof(out)) return 4;
+    if (send_all_sendto(proxy_fd, out, (size_t)out_len) != 0) return 5;
+    close(proxy_fd);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     const char *mode = argv[1];
@@ -295,5 +405,6 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "t07-unrestricted") == 0) return run_t07_unrestricted();
     if (strcmp(mode, "t08") == 0) return run_t08();
     if (strcmp(mode, "t02-group") == 0) return run_t02_group();
+    if (strcmp(mode, "t12-proxy") == 0) return run_t12_proxy();
     return 3;
 }

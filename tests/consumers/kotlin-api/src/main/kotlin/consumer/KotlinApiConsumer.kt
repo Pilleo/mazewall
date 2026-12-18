@@ -60,5 +60,12 @@ fun main() {
     check(!mappings.build().allowMmapExec)
     val subprocessSpec = buildSubprocessSpecExample()
     check(subprocessSpec.command == listOf("/bin/true"))
+    val proxySpec =
+        MazewallProcess
+            .builder(Path.of("/bin/true"))
+            .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+            .buildSpec()
+    check(proxySpec.networkPolicy == ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+    check(ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD == 3)
     println("Packaged Kotlin policy construction passed.")
 }

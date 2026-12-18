@@ -1,15 +1,68 @@
 package io.mazewall.enforcer.api
 
 import org.jetbrains.annotations.ApiStatus
+import java.nio.file.Path
 
 /** Network policy enforced on a [MazewallProcess] subprocess. */
 @ApiStatus.Experimental
 @MazewallExperimental
 public sealed interface ProcessNetworkPolicy {
-    /** Blocks AF_INET/AF_INET6 and non-UNIX socket families. Default. */
+    /**
+     * Blocks `AF_INET`/`AF_INET6` and all new `socket()` creations (`EPERM`), allowing only internal
+     * `socketpair(AF_UNIX, SOCK_STREAM|SOCK_SEQPACKET)` IPC. Default.
+     */
     @ApiStatus.Experimental
     @MazewallExperimental
     public data object DenyAll : ProcessNetworkPolicy
+
+    /**
+     * Blocks all new socket creation (`socket()`), connections (`connect()`), binds (`bind()`),
+     * listeners (`listen()`/`accept()`), and control-message FD passing (`sendmsg()`/`sendmmsg()`)
+     * across all Landlock ABIs while providing the child one already-connected blocking `AF_UNIX`
+     * `SOCK_STREAM` descriptor inherited at FD [CHILD_FD] (`3`, with `FD_CLOEXEC` cleared).
+     *
+     * Intended for cooperative children or multiplexers: no environment variable is injected
+     * automatically, and a single pre-connected stream cannot reconnect once closed by the peer.
+     */
+    @ApiStatus.Experimental
+    @MazewallExperimental
+    public sealed interface PreConnectedProxy : ProcessNetworkPolicy {
+        /**
+         * Host-mediated bidirectional `socketpair(AF_UNIX, SOCK_STREAM)` exposed on
+         * [SandboxedProcess.proxyChannel] in the host JVM and inherited at FD [CHILD_FD] (`3`).
+         */
+        @ApiStatus.Experimental
+        @MazewallExperimental
+        public data object SocketPair : PreConnectedProxy
+
+        /**
+         * Pre-connected stream client to an external Unix domain socket at [socketPath].
+         *
+         * The host JVM opens [socketPath] with `O_PATH | O_NOFOLLOW` and connects via `/proc/self/fd`
+         * before `posix_spawn`; therefore `SO_PEERCRED` observed by the external daemon reflects the
+         * host JVM PID/credentials rather than the spawned child, and `SandboxedProcess.proxyChannel`
+         * is `null`.
+         */
+        @ApiStatus.Experimental
+        @MazewallExperimental
+        public data class UnixSocket(
+            public val socketPath: Path,
+        ) : PreConnectedProxy {
+            init {
+                val raw = socketPath.toString()
+                require(raw.indexOf('\u0000') < 0) { "socketPath must not contain NUL bytes" }
+                require(socketPath.isAbsolute) { "socketPath must be an absolute path: $socketPath" }
+            }
+        }
+
+        /** Well-known descriptor slot inherited by the sandboxed child under [PreConnectedProxy]. */
+        @ApiStatus.Experimental
+        @MazewallExperimental
+        public companion object {
+            /** Inherited child file descriptor index (`3`). */
+            public const val CHILD_FD: Int = 3
+        }
+    }
 
     /**
      * Allows outbound IPv4/IPv6 TCP connections strictly to [ports] (Landlock ABI v4+ required).
@@ -46,6 +99,12 @@ public sealed interface ProcessNetworkPolicy {
     public companion object {
         @JvmStatic
         public fun denyAll(): ProcessNetworkPolicy = DenyAll
+
+        @JvmStatic
+        public fun preConnectedSocketPair(): PreConnectedProxy.SocketPair = PreConnectedProxy.SocketPair
+
+        @JvmStatic
+        public fun preConnectedUnixSocket(socketPath: Path): PreConnectedProxy.UnixSocket = PreConnectedProxy.UnixSocket(socketPath)
 
         @JvmStatic
         public fun allowTcpConnect(ports: Set<Int>): ProcessNetworkPolicy = AllowTcpConnect(ports.toSet())

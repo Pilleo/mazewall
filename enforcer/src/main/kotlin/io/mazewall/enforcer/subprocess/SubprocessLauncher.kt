@@ -38,6 +38,7 @@ import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import io.mazewall.platform.subprocess.SubprocessPipeInputStream
 import io.mazewall.platform.subprocess.SubprocessPipeOutputStream
 import io.mazewall.platform.subprocess.SubprocessReaper
+import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
 import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
@@ -97,8 +98,9 @@ internal data class PreparedStdio(
     val parentStdinFd: OwnedPipeFd?,
     val parentStdoutFd: OwnedPipeFd?,
     val parentStderrFd: OwnedPipeFd?,
+    val parentProxyFd: OwnedUnixSocketFd? = null,
 ) {
-    fun parentOwnedFds(): List<OwnedPipeFd> = listOfNotNull(parentStdinFd, parentStdoutFd, parentStderrFd)
+    fun parentOwnedFds(): List<OwnedAnyFd> = listOfNotNull(parentStdinFd, parentStdoutFd, parentStderrFd, parentProxyFd)
 
     fun allOwnedFds(): List<OwnedAnyFd> = childOwnedFds + parentOwnedFds()
 }
@@ -204,11 +206,11 @@ internal object SubprocessLauncher {
                         parentTgid = hostPid,
                         parentPgid = parentPgid,
                         networkPolicy = spec.networkPolicy,
-                        landlockAbi = landlockAbi,
                         degradedPolicy = spec.degradedPolicy,
                     )
-                val stdio = prepareStdio(spec, engine)
-                val closeStrategy = buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir)
+                val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
+                val stdio = prepareStdio(spec, engine, minUnreservedFd)
+                val closeStrategy = buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir, minUnreservedFd)
                 val inputs =
                     SpawnExecutionInputs(
                         engine = engine,
@@ -217,7 +219,7 @@ internal object SubprocessLauncher {
                         resolvedExecutable = resolvedExecutable,
                         argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
                         envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                        fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy),
+                        fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
                         landlock = landlock,
                         bpfProgram = bpfProgram,
                         stdio = stdio,
@@ -277,18 +279,20 @@ internal object SubprocessLauncher {
         useExplicitFallback: Boolean,
         stdio: PreparedStdio,
         procFdDir: Path,
+        minUnreservedFd: Int = MIN_SAFE_CHILD_FD,
     ): ChildCloseStrategy {
         if (!useExplicitFallback) {
-            return ChildCloseStrategy.CloseFrom(MIN_SAFE_CHILD_FD)
+            return ChildCloseStrategy.CloseFrom(minUnreservedFd)
         }
         val childSourceFds = stdio.bindings.map { it.sourceFd }.toSet()
-        return ChildCloseStrategy.ExplicitCloses(scanOpenNonCloexecFds(engine, childSourceFds, procFdDir))
+        return ChildCloseStrategy.ExplicitCloses(scanOpenNonCloexecFds(engine, childSourceFds, procFdDir, minUnreservedFd))
     }
 
     internal fun scanOpenNonCloexecFds(
         engine: NativeEngine,
         excludedChildFds: Set<Int>,
         procFdDir: Path = PROC_SELF_FD,
+        minUnreservedFd: Int = MIN_SAFE_CHILD_FD,
     ): List<Int> {
         if (!Files.isDirectory(procFdDir)) return emptyList()
         val candidateFds =
@@ -302,7 +306,7 @@ internal object SubprocessLauncher {
                             .fileName
                             .toString()
                             .toIntOrNull()
-                    if (fdNum != null && fdNum >= MIN_SAFE_CHILD_FD && fdNum !in excludedChildFds) {
+                    if (fdNum != null && fdNum >= minUnreservedFd && fdNum !in excludedChildFds) {
                         result.add(fdNum)
                     }
                 }
@@ -316,16 +320,19 @@ internal object SubprocessLauncher {
     internal fun prepareStdio(
         spec: ProcessSandboxSpec,
         engine: NativeEngine,
+        minSafeFd: Int = MIN_SAFE_CHILD_FD,
     ): PreparedStdio {
+        val hostStdioOpen = BooleanArray(MIN_SAFE_CHILD_FD) { fdNum -> isHostFdOpen(engine, fdNum) }
         val childOwned = mutableListOf<OwnedAnyFd>()
         val bindings = mutableListOf<Dup2Binding>()
         var parentStdin: OwnedPipeFd? = null
         var parentStdout: OwnedPipeFd? = null
         var parentStderr: OwnedPipeFd? = null
+        var parentProxy: OwnedUnixSocketFd? = null
 
         return ResourceRetirement.runWithRollback(
             action = {
-                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings)?.let { parentStdin = it }
+                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd)?.let { parentStdin = it }
                 val stdoutSourceFd =
                     prepareOutputRedirect(
                         redirect = spec.stdoutRedirect,
@@ -333,9 +340,11 @@ internal object SubprocessLauncher {
                         engine = engine,
                         childOwned = childOwned,
                         bindings = bindings,
+                        hostTargetOpen = hostStdioOpen[STDOUT_FD],
+                        minSafeFd = minSafeFd,
                     ) { parentStdout = it }
                 if (spec.redirectErrorStream) {
-                    bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings)
+                    bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings, minSafeFd)
                 } else {
                     prepareOutputRedirect(
                         redirect = spec.stderrRedirect,
@@ -343,7 +352,14 @@ internal object SubprocessLauncher {
                         engine = engine,
                         childOwned = childOwned,
                         bindings = bindings,
+                        hostTargetOpen = hostStdioOpen[STDERR_FD],
+                        minSafeFd = minSafeFd,
                     ) { parentStderr = it }
+                }
+                prepareProxy(spec.networkPolicy, engine, minSafeFd)?.let { proxy ->
+                    childOwned.add(proxy.childProxyFd)
+                    bindings.add(proxy.binding)
+                    parentProxy = proxy.parentProxyFd
                 }
                 PreparedStdio(
                     bindings = bindings,
@@ -351,10 +367,11 @@ internal object SubprocessLauncher {
                     parentStdinFd = parentStdin,
                     parentStdoutFd = parentStdout,
                     parentStderrFd = parentStderr,
+                    parentProxyFd = parentProxy,
                 )
             },
             rollback = {
-                closeDescriptorsQuietly(engine, listOfNotNull(parentStdin, parentStdout, parentStderr) + childOwned)
+                closeDescriptorsQuietly(engine, listOfNotNull(parentStdin, parentStdout, parentStderr, parentProxy) + childOwned)
             },
         )
     }
@@ -364,20 +381,22 @@ internal object SubprocessLauncher {
         engine: NativeEngine,
         childOwned: MutableList<OwnedAnyFd>,
         bindings: MutableList<Dup2Binding>,
+        hostStdinOpen: Boolean,
+        minSafeFd: Int,
     ): OwnedPipeFd? =
         when (redirect.type()) {
             Redirect.Type.PIPE -> {
                 val (readEnd, writeEnd) = createPipePair(engine)
                 configurePipeNonBlocking(engine, writeEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, readEnd, extraClose = writeEnd)
+                val normalizedChild = normalizeOrRollback(engine, readEnd, extraClose = writeEnd, minSafeFd = minSafeFd)
                 childOwned.add(normalizedChild)
                 bindings.add(Dup2Binding(normalizedChild.value, STDIN_FD))
                 writeEnd
             }
             Redirect.Type.INHERIT -> {
-                if (!isHostFdOpen(engine, STDIN_FD)) {
+                if (!hostStdinOpen) {
                     val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic)
+                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
                     childOwned.add(normalized)
                     bindings.add(Dup2Binding(normalized.value, STDIN_FD))
                 }
@@ -386,7 +405,7 @@ internal object SubprocessLauncher {
             Redirect.Type.READ -> {
                 val file = requireNotNull(redirect.file()) { "Redirect.Type.READ requires a non-null file" }
                 val fileFd = openRedirectFile(engine, file.path, NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic)
+                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
                 childOwned.add(normalized)
                 bindings.add(Dup2Binding(normalized.value, STDIN_FD))
                 null
@@ -400,11 +419,13 @@ internal object SubprocessLauncher {
         engine: NativeEngine,
         childOwned: MutableList<OwnedAnyFd>,
         bindings: MutableList<Dup2Binding>,
+        hostTargetOpen: Boolean,
+        minSafeFd: Int,
         onParentPipe: (OwnedPipeFd) -> Unit,
     ): Int? {
         if (redirect == Redirect.DISCARD) {
             val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-            val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic)
+            val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
             childOwned.add(normalized)
             bindings.add(Dup2Binding(normalized.value, targetFd))
             return normalized.value
@@ -414,18 +435,18 @@ internal object SubprocessLauncher {
             Redirect.Type.PIPE -> {
                 val (readEnd, writeEnd) = createPipePair(engine)
                 configurePipeNonBlocking(engine, readEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, writeEnd, extraClose = readEnd)
+                val normalizedChild = normalizeOrRollback(engine, writeEnd, extraClose = readEnd, minSafeFd = minSafeFd)
                 childOwned.add(normalizedChild)
                 bindings.add(Dup2Binding(normalizedChild.value, targetFd))
                 onParentPipe(readEnd)
                 normalizedChild.value
             }
             Redirect.Type.INHERIT -> {
-                if (isHostFdOpen(engine, targetFd)) {
+                if (hostTargetOpen) {
                     null
                 } else {
                     val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic)
+                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
                     childOwned.add(normalized)
                     bindings.add(Dup2Binding(normalized.value, targetFd))
                     normalized.value
@@ -436,7 +457,7 @@ internal object SubprocessLauncher {
                 val modeFlag = if (redirect.type() == Redirect.Type.APPEND) NativeConstants.O_APPEND else NativeConstants.O_TRUNC
                 val flags = NativeConstants.O_WRONLY or NativeConstants.O_CREAT or modeFlag or NativeConstants.O_CLOEXEC
                 val fileFd = openRedirectFile(engine, file.path, flags, NativeConstants.DEFAULT_FILE_CREATE_MODE)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic)
+                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
                 childOwned.add(normalized)
                 bindings.add(Dup2Binding(normalized.value, targetFd))
                 normalized.value
@@ -450,25 +471,25 @@ internal object SubprocessLauncher {
         engine: NativeEngine,
         childOwned: MutableList<OwnedAnyFd>,
         bindings: MutableList<Dup2Binding>,
+        minSafeFd: Int,
     ) {
         if (stdoutSourceFd != null) {
             bindings.add(Dup2Binding(stdoutSourceFd, STDERR_FD))
             return
         }
-        val duped = dupHostStdoutToSafeFd(engine)
+        val duped = duplicateHostFdToSafeSlot(engine, STDOUT_FD, minSafeFd)
         childOwned.add(duped)
         bindings.add(Dup2Binding(duped.value, STDERR_FD))
     }
-
-    private fun dupHostStdoutToSafeFd(engine: NativeEngine): OwnedGenericFd = duplicateHostFdToSafeSlot(engine, STDOUT_FD)
 
     private fun normalizeOrRollback(
         engine: NativeEngine,
         childPipe: OwnedPipeFd,
         extraClose: OwnedPipeFd,
+        minSafeFd: Int,
     ): OwnedPipeFd =
         ResourceRetirement.runWithRollback(
-            action = { normalizeChildStdioFd(engine, childPipe, FileDescriptorRole.Pipe) },
+            action = { normalizeChildStdioFd(engine, childPipe, FileDescriptorRole.Pipe, minSafeFd) },
             rollback = { closeDescriptorsQuietly(engine, listOf(extraClose)) },
         )
 
@@ -694,7 +715,9 @@ internal object SubprocessLauncher {
         val stderrStream: InputStream =
             stdio.parentStderrFd?.let { SubprocessPipeInputStream(engine, poller, it) }
                 ?: InputStream.nullInputStream()
-        return RealSandboxedProcess(reaper, stdinStream, stdoutStream, stderrStream)
+        val proxyChannel =
+            stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
+        return RealSandboxedProcess(reaper, stdinStream, stdoutStream, stderrStream, proxyChannel)
     }
 
     private fun attachAndWrapProcess(

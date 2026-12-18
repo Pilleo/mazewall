@@ -5,6 +5,7 @@ package io.mazewall.enforcer.subprocess
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.SandboxedProcess
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
@@ -242,13 +243,18 @@ internal object SubprocessObservedLauncher {
             if (!isLinux) {
                 throw UnsupportedPlatformException("MazewallProfiler.profileProcess requires Linux.")
             }
+            require(spec.networkPolicy !is ProcessNetworkPolicy.PreConnectedProxy.SocketPair) {
+                "MazewallProfiler.profileProcess does not support ProcessNetworkPolicy.PreConnectedProxy.SocketPair " +
+                    "(no host caller is active to service the socketpair during profiling); use PreConnectedProxy.UnixSocket instead."
+            }
             ContainmentChildLaunch.requireUnfiltered("MazewallProfiler.profileProcess")
 
             val useExplicitCloseFallback = SubprocessLauncher.verifySpawnCapabilities(engine, spec.degradedPolicy)
             val resolvedWorkingDir = SubprocessLauncher.resolveWorkingDirectory(spec.workingDir)
             val resolvedExecutable = Path.of(spec.command.first()).toRealPath()
-            val stdio = SubprocessLauncher.prepareStdio(spec, engine)
-            val closeStrategy = SubprocessLauncher.buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir)
+            val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
+            val stdio = SubprocessLauncher.prepareStdio(spec, engine, minUnreservedFd)
+            val closeStrategy = SubprocessLauncher.buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir, minUnreservedFd)
             val inputs =
                 ObservedSpawnInputs(
                     engine = engine,
@@ -257,7 +263,7 @@ internal object SubprocessObservedLauncher {
                     resolvedExecutable = resolvedExecutable,
                     argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
                     envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                    fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy),
+                    fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
                     bpfProgram = filterProgram,
                     stdio = stdio,
                     listenerSlot = listenerSlot,

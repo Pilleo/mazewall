@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 
-private object SubprocessPipeCleaner {
+internal object SubprocessPipeCleaner {
     val CLEANER: Cleaner = Cleaner.create()
 }
 

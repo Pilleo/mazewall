@@ -16,6 +16,12 @@ import java.util.concurrent.TimeoutException
 @ApiStatus.Experimental
 @MazewallExperimental
 public abstract class SandboxedProcess internal constructor() : Process() {
+    /**
+     * Host endpoint for [ProcessNetworkPolicy.PreConnectedProxy.SocketPair], or `null` for all
+     * other network policies (including [ProcessNetworkPolicy.PreConnectedProxy.UnixSocket]).
+     */
+    public abstract val proxyChannel: SubprocessChannel?
+
     /** Waits up to [timeout]; on expiry, terminates the process group/subtree and throws [TimeoutException]. */
     @Throws(TimeoutException::class, InterruptedException::class)
     public abstract fun runAndWait(timeout: Duration): Int

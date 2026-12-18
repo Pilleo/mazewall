@@ -345,4 +345,17 @@ class MazewallJavaApiTest {
                         .allMatch(method -> method.getReturnType().equals(InstallationReceipt.class))
         );
     }
+
+    @Test
+    void testJavaPreConnectedProxyFactories() {
+        ProcessSandboxSpec socketPairSpec = MazewallProcess.builder(Path.of("/bin/true"))
+                .networkPolicy(ProcessNetworkPolicy.preConnectedSocketPair())
+                .buildSpec();
+        ProcessSandboxSpec unixSocketSpec = MazewallProcess.builder(Path.of("/bin/true"))
+                .networkPolicy(ProcessNetworkPolicy.preConnectedUnixSocket(Path.of("/tmp/proxy.sock")))
+                .buildSpec();
+        assertSame(ProcessNetworkPolicy.PreConnectedProxy.SocketPair.INSTANCE, socketPairSpec.getNetworkPolicy());
+        assertInstanceOf(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket.class, unixSocketSpec.getNetworkPolicy());
+        assertEquals(3, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD);
+    }
 }

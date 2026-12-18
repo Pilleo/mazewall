@@ -5,6 +5,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.engine.isSuccess
@@ -14,22 +16,25 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 
 internal const val MIN_SAFE_CHILD_FD: Int = 3
 internal const val STDERR_FD: Int = 2
 
-/** Mapping of a normalized child descriptor (`sourceFd >= 3`) to stdio slot `0`, `1`, or `2`. */
+/** Mapping of a normalized child descriptor (`sourceFd >= MIN_SAFE_CHILD_FD`) to a lower child slot (`< minUnreservedFd`). */
 internal data class Dup2Binding(
     val sourceFd: Int,
     val targetFd: Int,
 ) {
     init {
-        require(targetFd in 0..STDERR_FD) { "targetFd must be in 0..2: $targetFd" }
+        require(targetFd >= 0) { "targetFd must be >= 0: $targetFd" }
         require(sourceFd >= MIN_SAFE_CHILD_FD) {
             "sourceFd must be >= $MIN_SAFE_CHILD_FD to avoid stdio clobber/FD_CLOEXEC hazard: $sourceFd"
         }
+        require(sourceFd != targetFd) { "sourceFd ($sourceFd) must differ from targetFd ($targetFd)" }
     }
 }
 
@@ -56,13 +61,43 @@ internal sealed interface ChildCloseStrategy {
  * Ordered `posix_spawn_file_actions_t` plan.
  *
  * Guarantees `addchdir_np` and every `adddup2` action are registered **before**
- * `addclosefrom_np` or explicit `addclose` actions.
+ * `addclosefrom_np` or explicit `addclose` actions, and all temporary source FDs sit at
+ * `>= minUnreservedFd` so child target slots `0 until minUnreservedFd` are never clobbered.
  */
 internal data class SubprocessFileActionsPlan(
     val workingDir: String,
     val dup2Bindings: List<Dup2Binding>,
     val closeStrategy: ChildCloseStrategy,
+    val minUnreservedFd: Int = MIN_SAFE_CHILD_FD,
 ) {
+    init {
+        require(minUnreservedFd >= MIN_SAFE_CHILD_FD) {
+            "minUnreservedFd must be >= $MIN_SAFE_CHILD_FD: $minUnreservedFd"
+        }
+        val seenTargets = HashSet<Int>(dup2Bindings.size)
+        for (binding in dup2Bindings) {
+            require(binding.targetFd in 0 until minUnreservedFd) {
+                "targetFd (${binding.targetFd}) must be in 0 until $minUnreservedFd"
+            }
+            require(seenTargets.add(binding.targetFd)) {
+                "duplicate targetFd in Dup2Binding list: ${binding.targetFd}"
+            }
+            require(binding.sourceFd >= minUnreservedFd) {
+                "sourceFd (${binding.sourceFd}) must be >= minUnreservedFd ($minUnreservedFd)"
+            }
+        }
+        when (closeStrategy) {
+            is ChildCloseStrategy.CloseFrom ->
+                require(closeStrategy.lowFd >= minUnreservedFd) {
+                    "CloseFrom lowFd (${closeStrategy.lowFd}) must be >= minUnreservedFd ($minUnreservedFd)"
+                }
+            is ChildCloseStrategy.ExplicitCloses ->
+                require(closeStrategy.fds.all { it >= minUnreservedFd }) {
+                    "Explicit close FDs must be >= minUnreservedFd ($minUnreservedFd)"
+                }
+        }
+    }
+
     fun applyTo(
         engine: NativeEngine,
         arena: NativeArena,
@@ -94,7 +129,7 @@ internal data class SubprocessFileActionsPlan(
 }
 
 /**
- * Normalizes a child stdio descriptor so its numeric FD is `>= 3`, preventing stdio-slot
+ * Normalizes a child descriptor so its numeric FD is `>= minSafeFd`, preventing target-slot
  * clobbering across multiple `adddup2` calls and guaranteeing `oldfd != newfd` (so `dup2`
  * clears `FD_CLOEXEC`).
  */
@@ -102,10 +137,11 @@ internal fun <R : FileDescriptorRole> normalizeChildStdioFd(
     engine: NativeEngine,
     fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
     role: R,
+    minSafeFd: Int = MIN_SAFE_CHILD_FD,
 ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
-    if (fd.value >= MIN_SAFE_CHILD_FD) return fd
+    if (fd.value >= minSafeFd) return fd
     val duplicated = engine.raw
-        .fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, MIN_SAFE_CHILD_FD.toLong())
+        .fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, minSafeFd.toLong())
         .getFdOrThrow("fcntl(F_DUPFD_CLOEXEC)", role)
     return closeOriginalAfterDup(engine, fd, duplicated)
 }
@@ -139,24 +175,119 @@ internal fun isFdMissingCloseOnExec(
         (res.value and NativeConstants.FD_CLOEXEC.toLong()) == 0L
 }
 
-/** Duplicates [hostFd] into an owned descriptor with `FD_CLOEXEC` at slot `>= MIN_SAFE_CHILD_FD`. */
+/** Duplicates [hostFd] into an owned descriptor with `FD_CLOEXEC` at slot `>= minSafeFd`. */
 internal fun duplicateHostFdToSafeSlot(
     engine: NativeEngine,
     hostFd: Int,
+    minSafeFd: Int = MIN_SAFE_CHILD_FD,
 ): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
     engine.raw
-        .fcntl(FileDescriptor.generic(hostFd), NativeConstants.F_DUPFD_CLOEXEC, MIN_SAFE_CHILD_FD.toLong())
+        .fcntl(FileDescriptor.generic(hostFd), NativeConstants.F_DUPFD_CLOEXEC, minSafeFd.toLong())
         .getFdOrThrow("fcntl($hostFd, F_DUPFD_CLOEXEC)", FileDescriptorRole.Generic)
+
+/** Marks a descriptor `O_NONBLOCK` for Loom-safe `epoll` I/O. */
+internal fun <R : FileDescriptorRole> configureNonBlockingFd(
+    engine: NativeEngine,
+    fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
+) {
+    val flags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
+    engine.raw
+        .fcntl(fd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK)
+        .getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+}
+
+/** Clears `O_NONBLOCK` on a descriptor handed to a child expecting standard blocking I/O. */
+internal fun <R : FileDescriptorRole> clearNonBlockingFd(
+    engine: NativeEngine,
+    fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
+) {
+    val flags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
+    if ((flags and NativeConstants.O_NONBLOCK) != 0L) {
+        engine.raw
+            .fcntl(fd, NativeConstants.F_SETFL, flags and NativeConstants.O_NONBLOCK.inv())
+            .getOrThrow("fcntl(F_SETFL, ~O_NONBLOCK)")
+    }
+}
 
 /** Marks a parent pipe end `O_NONBLOCK` for Loom-safe `epoll` I/O. */
 internal fun configureNonBlockingPipeFd(
     engine: NativeEngine,
     pipeFd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,
 ) {
-    val flags = engine.raw.fcntl(pipeFd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
-    engine.raw
-        .fcntl(pipeFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK)
-        .getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+    configureNonBlockingFd(engine, pipeFd)
+}
+
+/**
+ * Connects a fresh blocking-ready `AF_UNIX` `SOCK_STREAM` descriptor to [socketPath] without
+ * following leaf symlinks (`O_PATH | O_NOFOLLOW`) or truncating long paths over 107 bytes.
+ *
+ * Uses `SOCK_NONBLOCK` during `connect()` (retrying `EINTR` only) so an unresponsive listener
+ * fails fast instead of pinning a Virtual Thread carrier, then clears `O_NONBLOCK` before
+ * child handoff.
+ */
+internal fun connectUnixSocketNoFollow(
+    engine: NativeEngine,
+    socketPath: String,
+): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+    val opathFd = openUnixSocketPathNoFollow(engine, socketPath)
+    return opathFd.use(engine.fileSystem) { pinned ->
+        val procFdPath = "/proc/self/fd/${pinned.value}"
+        val sockFlags = NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC or NativeConstants.SOCK_NONBLOCK
+        val clientFd =
+            engine.networking
+                .socket(NativeConstants.AF_UNIX, sockFlags, 0)
+                .getFdOrThrow("socket(AF_UNIX)", FileDescriptorRole.UnixSocket)
+        ResourceRetirement.runWithRollback(
+            action = {
+                connectOnceViaProcFd(engine, clientFd, procFdPath, socketPath)
+                clearNonBlockingFd(engine, clientFd)
+                clientFd
+            },
+            rollback = {
+                if (clientFd.isLiveForIo()) {
+                    clientFd.close(engine.fileSystem)
+                }
+            },
+        )
+    }
+}
+
+private fun openUnixSocketPathNoFollow(
+    engine: NativeEngine,
+    socketPath: String,
+): FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned> {
+    val flags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_NOFOLLOW or NativeConstants.O_CLOEXEC)
+    return NativeArena.ofConfined().use { arena ->
+        val pathSeg = arena.allocateFrom(socketPath)
+        when (val res = engine.fileSystem.open(pathSeg, flags, 0)) {
+            is LinuxNative.SyscallResult.Success -> res.takeDescriptorReceipt().consume(FileDescriptorRole.OPath)
+            is LinuxNative.SyscallResult.Error -> {
+                val symbol = ErrnoMapping.getSymbolicName(res.errno)?.let { " ($it)" }.orEmpty()
+                throw IOException("Failed to open Unix proxy socket path '$socketPath': errno=${res.errno}$symbol")
+            }
+        }
+    }
+}
+
+private fun connectOnceViaProcFd(
+    engine: NativeEngine,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    procFdPath: String,
+    displayPath: String,
+) {
+    NativeArena.ofConfined().use { arena ->
+        val sockaddr = SupervisorSocketUtils.setupSockAddrUn(arena, procFdPath)
+        while (true) {
+            when (val res = engine.networking.connect(clientFd, sockaddr.managed, SupervisorSocketUtils.SOCKADDR_UN_SIZE)) {
+                is LinuxNative.SyscallResult.Success -> return
+                is LinuxNative.SyscallResult.Error -> {
+                    if (res.errno == NativeConstants.EINTR) continue
+                    val symbol = ErrnoMapping.getSymbolicName(res.errno)?.let { " ($it)" }.orEmpty()
+                    throw IOException("connect($displayPath) failed with errno=${res.errno}$symbol")
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -253,7 +384,9 @@ internal object SubprocessSpawnHelper {
 
                 beforeSpawn(
                     ExtraChildCloseSink { fd ->
-                        if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.ExplicitCloses && fd >= MIN_SAFE_CHILD_FD) {
+                        if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.ExplicitCloses &&
+                            fd >= request.fileActionsPlan.minUnreservedFd
+                        ) {
                             subprocess
                                 .posixSpawnFileActionsAddClose(actions, fd)
                                 .getOrThrow("posix_spawn_file_actions_addclose")
