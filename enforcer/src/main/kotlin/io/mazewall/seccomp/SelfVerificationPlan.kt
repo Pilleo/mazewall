@@ -161,24 +161,13 @@ internal data class SelfVerificationPlan(
                 it is BpfInstruction.Jmp && it.code == JEQ_OPCODE && it.k == nr
             }
             if (index < 0) return false
-            for (instruction in instructions.drop(index + 1)) {
-                when (instruction) {
-                    is BpfInstruction.Ret -> return false
-                    is BpfInstruction.Ld -> {
-                        if (instruction.k in BpfSimulator.SECCOMP_DATA_ARGS_OFFSET until
-                            BpfSimulator.SECCOMP_DATA_ARGS_OFFSET + SECCOMP_ARGUMENT_BYTES
-                        ) {
-                            return true
-                        }
-                    }
-
-                    is BpfInstruction.Alu,
-                    is BpfInstruction.Jmp,
-                    is BpfInstruction.Ja,
-                    -> Unit
-                }
-            }
-            return false
+            val argRange =
+                BpfSimulator.SECCOMP_DATA_ARGS_OFFSET until
+                    (BpfSimulator.SECCOMP_DATA_ARGS_OFFSET + SECCOMP_ARGUMENT_BYTES)
+            return instructions
+                .drop(index + 1)
+                .takeWhile { it !is BpfInstruction.Ret }
+                .any { it is BpfInstruction.Ld && it.k in argRange }
         }
     }
 }

@@ -85,7 +85,7 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
     public val customViolationRegexes: List<Regex> get() = definition.customViolationRegexes
 
     internal val compiledFilters: List<BpfInstruction>
-        get() = compiledFiltersField ?: throw IllegalStateException("Policy is not compiled yet")
+        get() = checkNotNull(compiledFiltersField) { "Policy is not compiled yet" }
 
     /** Returns true if the given [syscall] is unconditionally allowed by this policy. */
     public fun isSyscallAllowed(syscall: Syscall): Boolean = definition.isSyscallAllowed(syscall)
@@ -149,10 +149,8 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
 
         @JvmStatic
         @JvmName("combineProcessWide")
-        public fun combine(vararg policies: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): Policy<PolicyScope.ProcessWideSafe, Uncompiled> {
-            val defs = policies.map { it.definition }.toTypedArray()
-            return Policy(PolicyDefinition.combine(*defs))
-        }
+        public fun combine(vararg policies: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
+            Policy(PolicyDefinition.combineAllClaimingScope(policies.map { it.definition }))
 
         /**
          * Named intersection of process-wide policies. Same algebra as [combine]:
@@ -160,16 +158,11 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
          * Does not expand permissions already installed in the kernel.
          */
         @JvmStatic
-        public fun <S : PolicyScope> restrictFurtherWith(vararg policies: Policy<out S, Uncompiled>): Policy<S, Uncompiled> {
-            val defs = policies.map { it.definition }.toTypedArray()
-            return Policy(PolicyDefinition.combine(*defs))
-        }
+        public fun <S : PolicyScope> restrictFurtherWith(vararg policies: Policy<out S, Uncompiled>): Policy<S, Uncompiled> =
+            Policy(PolicyDefinition.combineAllClaimingScope(policies.map { it.definition }))
 
         @JvmStatic
-        public fun combine(vararg policies: Policy<*, Uncompiled>): Policy<*, Uncompiled> {
-            val defs = policies.map { it.definition }.toTypedArray()
-            return Policy(PolicyDefinition.combine(*defs))
-        }
+        public fun combine(vararg policies: Policy<*, Uncompiled>): Policy<*, Uncompiled> = Policy(PolicyDefinition.combineAllClaimingScope(policies.map { it.definition }))
 
         internal fun <S : PolicyScope> compile(
             policy: Policy<S, Uncompiled>,

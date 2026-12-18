@@ -41,12 +41,10 @@ public fun requirePlatformThread(thread: Thread = Thread.currentThread()) {
     contract {
         returns()
     }
-    if (isVirtualOrCarrierThread(thread)) {
-        throw IllegalStateException(
-            "Cannot install seccomp from a virtual thread: the filter would permanently contaminate " +
-                "its carrier and affect unrelated virtual tasks. Use a platform thread, " +
-                "ManagedRuntime owned preparation, installOnProcess, or a portal worker.",
-        )
+    check(!isVirtualOrCarrierThread(thread)) {
+        "Cannot install seccomp from a virtual thread: the filter would permanently contaminate " +
+            "its carrier and affect unrelated virtual tasks. Use a platform thread, " +
+            "ManagedRuntime owned preparation, installOnProcess, or a portal worker."
     }
 }
 

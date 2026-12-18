@@ -86,24 +86,34 @@ private class NativePlatformProvider(
     }
 
     override fun getYamaPtraceScope(): YamaPtraceScope {
-        if (!getOsName().equals("Linux", ignoreCase = true)) return YamaPtraceScope.Unavailable
-        val file = File(yamaPath())
-        if (!file.exists()) return YamaPtraceScope.Unavailable
-        return try {
-            val content = file.readText().trim()
-            val intVal = content.toIntOrNull() ?: return YamaPtraceScope.Unavailable
-            when (intVal) {
-                0 -> YamaPtraceScope.Classic
-                1 -> YamaPtraceScope.Restricted
-                2 -> YamaPtraceScope.AdminOnly
-                3 -> YamaPtraceScope.Disabled
-                else -> YamaPtraceScope.Unknown(intVal)
-            }
-        } catch (_: java.io.IOException) {
-            YamaPtraceScope.Unavailable
-        } catch (_: SecurityException) {
-            YamaPtraceScope.Unavailable
+        val intVal = readYamaScopeValue() ?: return YamaPtraceScope.Unavailable
+        return when (intVal) {
+            YAMA_SCOPE_CLASSIC -> YamaPtraceScope.Classic
+            YAMA_SCOPE_RESTRICTED -> YamaPtraceScope.Restricted
+            YAMA_SCOPE_ADMIN_ONLY -> YamaPtraceScope.AdminOnly
+            YAMA_SCOPE_DISABLED -> YamaPtraceScope.Disabled
+            else -> YamaPtraceScope.Unknown(intVal)
         }
+    }
+
+    private fun readYamaScopeValue(): Int? {
+        if (!getOsName().equals("Linux", ignoreCase = true)) return null
+        val file = File(yamaPath())
+        if (!file.exists()) return null
+        return try {
+            file.readText().trim().toIntOrNull()
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    private companion object {
+        private const val YAMA_SCOPE_CLASSIC = 0
+        private const val YAMA_SCOPE_RESTRICTED = 1
+        private const val YAMA_SCOPE_ADMIN_ONLY = 2
+        private const val YAMA_SCOPE_DISABLED = 3
     }
 
     override fun getLandlockCapability(): KernelCapability<Int> =

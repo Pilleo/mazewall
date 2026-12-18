@@ -122,14 +122,7 @@ internal object BpfFilter {
         profilingMode: Boolean = false,
     ): BpfProgram<BpfStatus.Unverified> {
         if (!profilingMode) {
-            require(defaultAction != SeccompAction.ACT_NOTIFY) {
-                "Default ACT_NOTIFY has no supervisor handler for unknown syscalls; supervise supported syscalls explicitly"
-            }
-            syscallActions.forEach { (nr, action) ->
-                require(action != SeccompAction.ACT_NOTIFY || isSupervisableSyscall(nr, arch)) {
-                    "ACT_NOTIFY syscall $nr on ${arch.name} has no supervisor handler"
-                }
-            }
+            validateNotifyActions(arch, syscallActions, defaultAction)
         }
         val effectiveSyscallActions = syscallActions.toMutableMap()
 
@@ -141,26 +134,7 @@ internal object BpfFilter {
         // To enforce stacktrace scoping on execve/execveat, we must first capture the
         // parent thread's stack trace during the spawn entry (fork/vfork/clone).
         // If execve is supervised, we automatically upgrade spawn syscalls to ACT_NOTIFY.
-        val execveNr = arch.execve
-        val execveatNr = arch.execveat
-        val isExecSupervised = effectiveSyscallActions[execveNr] == SeccompAction.ACT_NOTIFY ||
-            effectiveSyscallActions[execveatNr] == SeccompAction.ACT_NOTIFY
-
-        if (isExecSupervised) {
-            val spawnSyscalls = listOf(arch.fork, arch.vfork, arch.clone).filter { it >= 0 }
-            validateSpawnComposition(defaultAction, effectiveSyscallActions, spawnSyscalls, profilingMode)
-            for (nr in spawnSyscalls) {
-                // Only upgrade if not already explicitly set to something else by the user
-                val existing = effectiveSyscallActions[nr]
-                val inheritedDenial = when (defaultAction) {
-                    SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, is SeccompAction.ACT_ERRNO -> true
-                    SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY, SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE -> false
-                }
-                if (existing == SeccompAction.ACT_ALLOW || (existing == null && (profilingMode || !inheritedDenial))) {
-                    effectiveSyscallActions[nr] = SeccompAction.ACT_NOTIFY
-                }
-            }
-        }
+        upgradeSpawnSyscallsForExecSupervision(arch, defaultAction, effectiveSyscallActions, profilingMode)
 
         val defaultNativeAction = resolveAction(defaultAction, profilingMode)
 
@@ -417,6 +391,47 @@ internal object BpfFilter {
         }
     }
 
+    private fun validateNotifyActions(
+        arch: Arch,
+        syscallActions: Map<Int, SeccompAction>,
+        defaultAction: SeccompAction,
+    ) {
+        require(defaultAction != SeccompAction.ACT_NOTIFY) {
+            "Default ACT_NOTIFY has no supervisor handler for unknown syscalls; supervise supported syscalls explicitly"
+        }
+        syscallActions.forEach { (nr, action) ->
+            require(action != SeccompAction.ACT_NOTIFY || isSupervisableSyscall(nr, arch)) {
+                "ACT_NOTIFY syscall $nr on ${arch.name} has no supervisor handler"
+            }
+        }
+    }
+
+    private fun upgradeSpawnSyscallsForExecSupervision(
+        arch: Arch,
+        defaultAction: SeccompAction,
+        effectiveSyscallActions: MutableMap<Int, SeccompAction>,
+        profilingMode: Boolean,
+    ) {
+        val isExecSupervised = effectiveSyscallActions[arch.execve] == SeccompAction.ACT_NOTIFY ||
+            effectiveSyscallActions[arch.execveat] == SeccompAction.ACT_NOTIFY
+        if (!isExecSupervised) return
+
+        val spawnSyscalls = listOf(arch.fork, arch.vfork, arch.clone).filter { it >= 0 }
+        validateSpawnComposition(defaultAction, effectiveSyscallActions, spawnSyscalls, profilingMode)
+        val inheritedDenial =
+            when (defaultAction) {
+                SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, is SeccompAction.ACT_ERRNO -> true
+                SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY, SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE -> false
+            }
+        for (nr in spawnSyscalls) {
+            // Only upgrade if not already explicitly set to something else by the user
+            val existing = effectiveSyscallActions[nr]
+            if (existing == SeccompAction.ACT_ALLOW || (existing == null && (profilingMode || !inheritedDenial))) {
+                effectiveSyscallActions[nr] = SeccompAction.ACT_NOTIFY
+            }
+        }
+    }
+
     private fun emitBst(
         builder: BpfBuilder.Active,
         actionsToEmit: List<Pair<Int, SeccompAction>>,
@@ -428,7 +443,7 @@ internal object BpfFilter {
 
         if (low == high) {
             val (nr, action) = actionsToEmit[low]
-            val label = actionLabels[action] ?: throw IllegalStateException("Missing label for action $action")
+            val label = checkNotNull(actionLabels[action]) { "Missing label for action $action" }
             builder.jumpIfEqual(nr, jt = label)
             return
         }
@@ -436,7 +451,7 @@ internal object BpfFilter {
         val mid = (low + high) ushr 1
         val (midNr, midAction) = actionsToEmit[mid]
 
-        val matchLabel = actionLabels[midAction] ?: throw IllegalStateException("Missing label for action $midAction")
+        val matchLabel = checkNotNull(actionLabels[midAction]) { "Missing label for action $midAction" }
         builder.jumpIfEqual(midNr, jt = matchLabel)
 
         if (low <= mid - 1 && mid + 1 <= high) {

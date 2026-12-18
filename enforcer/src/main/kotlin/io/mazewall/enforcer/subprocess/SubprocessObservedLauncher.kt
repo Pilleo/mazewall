@@ -377,28 +377,36 @@ internal object SubprocessObservedLauncher {
         handoff: AtomicReference<ObservedHandoffState>,
         outcome: ObservedSpawnOutcome?,
     ) {
-        if (outcome == null) {
-            if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
-                inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome = null) }
-            }
-        } else {
-            var settled = false
-            while (!settled) {
-                val currentState: ObservedHandoffState = handoff.get()
-                when (currentState) {
-                    ObservedHandoffState.Pending ->
-                        if (handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.Completed(outcome))) {
-                            future.complete(outcome)
-                            settled = true
-                        }
-                    ObservedHandoffState.CallerAbandoned ->
-                        if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
-                            inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
-                            future.complete(outcome)
-                            settled = true
-                        }
-                    is ObservedHandoffState.Completed, ObservedHandoffState.Consumed -> settled = true
-                }
+        if (outcome != null) {
+            deliverOutcome(inputs, future, handoff, outcome)
+            return
+        }
+        if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
+            inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome = null) }
+        }
+    }
+
+    private fun deliverOutcome(
+        inputs: ObservedSpawnInputs,
+        future: CompletableFuture<ObservedSpawnOutcome>,
+        handoff: AtomicReference<ObservedHandoffState>,
+        outcome: ObservedSpawnOutcome,
+    ) {
+        var settled = false
+        while (!settled) {
+            when (handoff.get()) {
+                ObservedHandoffState.Pending ->
+                    if (handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.Completed(outcome))) {
+                        future.complete(outcome)
+                        settled = true
+                    }
+                ObservedHandoffState.CallerAbandoned ->
+                    if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
+                        inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
+                        future.complete(outcome)
+                        settled = true
+                    }
+                is ObservedHandoffState.Completed, ObservedHandoffState.Consumed -> settled = true
             }
         }
     }

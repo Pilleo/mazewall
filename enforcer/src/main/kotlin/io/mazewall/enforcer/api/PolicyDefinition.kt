@@ -296,8 +296,10 @@ public class PolicyDefinition<out S : PolicyScope>(
          * Composes multiple policies into a single one.
          * Prefer [intersection] when the intent is "strictest wins".
          */
-        public fun <S : PolicyScope> combine(vararg policies: PolicyDefinition<out S>): PolicyDefinition<S> {
-            val combined = combineAll(policies.asList())
+        public fun <S : PolicyScope> combine(vararg policies: PolicyDefinition<out S>): PolicyDefinition<S> = combineAllClaimingScope(policies.asList())
+
+        internal fun <S : PolicyScope> combineAllClaimingScope(policies: List<PolicyDefinition<S>>): PolicyDefinition<S> {
+            val combined: PolicyDefinition<S> = combineDefinitions(policies)
             if (policies.all { it.isProcessClaimed() }) combined.claimProcessScope()
             return combined
         }

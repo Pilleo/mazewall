@@ -142,8 +142,8 @@ internal object FilterInstallationPlanner {
     }
 
     fun verifyFilterDepth(currentDepth: Int) {
-        if (currentDepth >= MAX_SECCOMP_FILTERS) {
-            throw IllegalStateException("Cannot install more than $MAX_SECCOMP_FILTERS seccomp filters.")
+        check(currentDepth < MAX_SECCOMP_FILTERS) {
+            "Cannot install more than $MAX_SECCOMP_FILTERS seccomp filters."
         }
         if (currentDepth > WARN_FILTERS_THRESHOLD) {
             logger.warning("Thread ${Thread.currentThread().name} has $currentDepth seccomp filters.")

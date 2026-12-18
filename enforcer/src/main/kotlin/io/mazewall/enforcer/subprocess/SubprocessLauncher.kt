@@ -590,30 +590,38 @@ internal object SubprocessLauncher {
         handoff: AtomicReference<HandoffState>,
         outcome: SpawnThreadOutcome?,
     ) {
-        if (outcome == null) {
-            if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
-                inputs.poller.enqueueUnrestrictedTask {
-                    cleanupAbandonedSpawn(inputs, outcome = null)
-                }
+        if (outcome != null) {
+            deliverOutcome(inputs, future, handoff, outcome)
+            return
+        }
+        if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
+            inputs.poller.enqueueUnrestrictedTask {
+                cleanupAbandonedSpawn(inputs, outcome = null)
             }
-        } else {
-            var settled = false
-            while (!settled) {
-                val currentState: HandoffState = handoff.get()
-                when (currentState) {
-                    HandoffState.Pending ->
-                        if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
-                            future.complete(outcome)
-                            settled = true
-                        }
-                    HandoffState.CallerAbandoned ->
-                        if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
-                            inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
-                            future.complete(outcome)
-                            settled = true
-                        }
-                    is HandoffState.Completed, HandoffState.Consumed -> settled = true
-                }
+        }
+    }
+
+    private fun deliverOutcome(
+        inputs: SpawnExecutionInputs,
+        future: CompletableFuture<SpawnThreadOutcome>,
+        handoff: AtomicReference<HandoffState>,
+        outcome: SpawnThreadOutcome,
+    ) {
+        var settled = false
+        while (!settled) {
+            when (handoff.get()) {
+                HandoffState.Pending ->
+                    if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
+                        future.complete(outcome)
+                        settled = true
+                    }
+                HandoffState.CallerAbandoned ->
+                    if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
+                        inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
+                        future.complete(outcome)
+                        settled = true
+                    }
+                is HandoffState.Completed, HandoffState.Consumed -> settled = true
             }
         }
     }

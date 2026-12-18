@@ -24,8 +24,7 @@ bypasses the configured `ForbiddenSuppress` rule.
 
 Compatibility shims use narrowly reviewed `UnusedParameter` annotations because removing the
 parameters would break linkage, while using them would fabricate descriptor ownership. Their
-adjacent rationale remains with the declarations. One pre-installation vararg composition
-retains the established policy API and its scoped `SpreadOperator` annotation.
+adjacent rationale remains with the declarations.
 
 The obsolete file/line approval audit was retired with operator approval on 2026-10-14.
 Suppression enforcement remains with configured Detekt rules and the existing warning ratchet;

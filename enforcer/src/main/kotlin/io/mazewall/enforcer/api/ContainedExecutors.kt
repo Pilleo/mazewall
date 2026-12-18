@@ -115,7 +115,7 @@ public object ContainedExecutors {
      * Installs the given policies onto the current thread immediately.
      */
     public fun installOnCurrentThread(vararg policies: Policy<*, Uncompiled>): io.mazewall.enforcer.api.InstallationReceipt {
-        val combined = PolicyDefinition.combine(*policies.map { it.definition }.toTypedArray())
+        val combined = PolicyDefinition.combineAllClaimingScope(policies.map { it.definition })
         return installOnCurrentThread(combined)
     }
 
@@ -193,8 +193,6 @@ public object ContainedExecutors {
     @io.mazewall.platform.lifecycle.MazewallInternal
     public fun installOnDedicatedProcess(vararg policies: Policy<*, Uncompiled>): InstallationReceipt = installDedicatedProcess(policies, LandlockIpcScope.NONE)
 
-    // SUPPRESSION-RATIONALE: One defensive vararg composition precedes the irreversible child baseline; preserving the existing PolicyDefinition API avoids semantic changes.
-    @Suppress("SpreadOperator")
     internal fun installDedicatedProcess(
         policies: Array<out Policy<*, Uncompiled>>,
         ipcScope: LandlockIpcScope,
@@ -205,7 +203,7 @@ public object ContainedExecutors {
         val environment = InstallationEnvironment.capture()
         check(environment.platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(environment.fallback == Platform.FallbackBehavior.FAIL) { "Dedicated process containment forbids fallback" }
-        val combined = PolicyDefinition.combine(*policies.map { it.definition }.toTypedArray())
+        val combined = PolicyDefinition.combineAllClaimingScope(policies.map { it.definition })
         check(ipcScope == LandlockIpcScope.NONE || combined.enforceLandlock) {
             "Dedicated process signal scoping requires a Landlock filesystem policy"
         }
@@ -245,15 +243,6 @@ public object ContainedExecutors {
      *   supervision is rejected before daemon startup. Thread-scoped supervision spawns its
      *   daemon before acquiring the monitor for filter installation.
      */
-    private sealed interface InstallationScoping {
-        class Legacy(
-            val captured: io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy,
-        ) : InstallationScoping
-
-        class Live(
-            val receipt: io.mazewall.enforcer.internal.execution.LiveValidationTransport,
-        ) : InstallationScoping
-    }
 
     @Suppress("TooGenericExceptionCaught") // Installation preserves fatal identity and records irreversible progress.
     private fun installInternal(
@@ -493,73 +482,27 @@ public object ContainedExecutors {
         // FAST PATH: Check if the current thread state already satisfies the policy without locking
         val fastState = installationState(processWide)
         val fastDecision = FilterInstallationPlanner.plan(combinedPolicy, fastState)
-        if (fastDecision is FilterInstallationPlanner.PlanDecision.AlreadySatisfied && scopingPolicy is InstallationScoping.Live) {
-            error("Live supervision requires a new listener")
-        }
-        if (fastDecision is FilterInstallationPlanner.PlanDecision.AlreadySatisfied && (!combinedPolicy.hasSupervisedSyscalls || processWide)) {
-            return io.mazewall.enforcer.api.InstallationReceipt.installed(
-                processWide = processWide,
-                requestedPolicy = combinedPolicy,
-                landlockApplied = landlockApplied,
-                fallback = attempt.fallback,
-                progress = attempt.snapshot(),
-                cetOutcome = attempt.cetOutcome,
-                landlockScope = attempt.appliedLandlockScope,
-            )
-        }
-
-        ContainmentStateRegistry.withProcessWriteLock {
-            val state = installationState(processWide)
-            val session =
-                when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {
-                    is FilterInstallationPlanner.PlanDecision.AlreadySatisfied -> {
-                        if (scopingPolicy is InstallationScoping.Live) error("Live supervision requires a new listener")
-                        null
-                    }
-                    is FilterInstallationPlanner.PlanDecision.Install -> {
-                        // Kernel depth belongs to this thread's complete filter tree, even
-                        // though process policy coverage is planned from processState only.
-                        FilterInstallationPlanner.verifyFilterDepth(ContainerState.resolveCurrentState().filterDepth)
-                        applyBpfFilter(
-                            processWide,
-                            decision.fragment,
-                            scopingPolicy,
-                            attempt,
-                            warnOnUnsafePrctl = combinedPolicy.allowUnsafePrctl,
-                        )
-                    }
-                }
-
-            if (!processWide && combinedPolicy.hasSupervisedSyscalls) {
-                val supervisorRegistration =
-                    if (session is io.mazewall.enforcer.internal.supervisor.SupervisorSession) {
-                        session
-                    } else {
-                        when (scopingPolicy) {
-                            is InstallationScoping.Legacy ->
-                                io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
-                                .acquireCapturedTaskSession(scopingPolicy.captured, attempt.native)
-                            is InstallationScoping.Live -> error("Live supervision requires its original listener")
-                        }
-                    }
-                return io.mazewall.enforcer.api.InstallationReceipt.installed(
-                    processWide = processWide,
-                    requestedPolicy = combinedPolicy,
-                    landlockApplied = landlockApplied,
-                    fallback = attempt.fallback,
-                    progress = attempt.snapshot(),
-                    cetOutcome = attempt.cetOutcome,
-                    supervisorRegistration = supervisorRegistration,
-                )
+        if (fastDecision is FilterInstallationPlanner.PlanDecision.AlreadySatisfied) {
+            check(scopingPolicy !is InstallationScoping.Live) { "Live supervision requires a new listener" }
+            if (!combinedPolicy.hasSupervisedSyscalls || processWide) {
+                return ContainedExecutorSeccompInstaller.installedReceipt(processWide, combinedPolicy, landlockApplied, attempt)
             }
-            return io.mazewall.enforcer.api.InstallationReceipt.installed(
+        }
+
+        return ContainmentStateRegistry.withProcessWriteLock {
+            val session = ContainedExecutorSeccompInstaller.installPlannedFilter(processWide, combinedPolicy, scopingPolicy, attempt)
+            val supervisorRegistration =
+                if (!processWide && combinedPolicy.hasSupervisedSyscalls) {
+                    ContainedExecutorSeccompInstaller.resolveSupervisorRegistration(session, scopingPolicy, attempt.native)
+                } else {
+                    null
+                }
+            ContainedExecutorSeccompInstaller.installedReceipt(
                 processWide = processWide,
-                requestedPolicy = combinedPolicy,
+                combinedPolicy = combinedPolicy,
                 landlockApplied = landlockApplied,
-                fallback = attempt.fallback,
-                progress = attempt.snapshot(),
-                cetOutcome = attempt.cetOutcome,
-                landlockScope = attempt.appliedLandlockScope,
+                attempt = attempt,
+                supervisorRegistration = supervisorRegistration,
             )
         }
     }
@@ -581,17 +524,17 @@ public object ContainedExecutors {
     ): LandlockStep {
         if (!policy.enforceLandlock) return LandlockStep.Unchanged
 
-        ContainmentStateRegistry.withProcessWriteLock {
+        return ContainmentStateRegistry.withProcessWriteLock {
             val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
             val landlockPolicy = state.landlockPolicy
 
-            if (landlockPolicy != null && !isLandlockPolicySubset(landlockPolicy, policy, ::isPathSubset)) {
-                throw IllegalStateException("Cannot expand Landlock filesystem permissions on an already restricted thread.")
+            check(landlockPolicy == null || isLandlockPolicySubset(landlockPolicy, policy, ::isPathSubset)) {
+                "Cannot expand Landlock filesystem permissions on an already restricted thread."
             }
 
-            val isDifferent = isLandlockPolicyDifferent(landlockPolicy, policy)
-
-            if (isDifferent) {
+            if (!isLandlockPolicyDifferent(landlockPolicy, policy)) {
+                LandlockStep.Unchanged
+            } else {
                 val publish = ContainmentRegistryEffectInterpreter.prepare(
                     ContainmentRegistryEffect.LandlockApplied(processWide, policy),
                 )
@@ -618,15 +561,15 @@ public object ContainedExecutors {
                                 abiVersion = capabilities.matrix.landlockAbiVersion,
                             ),
                         )
-                        return LandlockStep.Applied
+                        LandlockStep.Applied
                     }
-                    is io.mazewall.landlock.LandlockApplyResult.Bypassed -> {
-                        return LandlockStep.Bypassed(applied.toFailure())
+                    is io.mazewall.landlock.LandlockApplyResult.Bypassed -> LandlockStep.Bypassed(applied.toFailure())
+                    is io.mazewall.landlock.LandlockApplyResult.Rejected -> {
+                        applied.orThrow()
+                        error("Landlock rejection did not throw")
                     }
-                    is io.mazewall.landlock.LandlockApplyResult.Rejected -> applied.orThrow()
                 }
             }
-            return LandlockStep.Unchanged
         }
     }
 
@@ -686,87 +629,6 @@ public object ContainedExecutors {
         if (status !is KernelCapability.Available) throw Platform.cetStatusFailure(status)
         check((status.value and io.mazewall.ffi.NativeConstants.ARCH_SHSTK_SHSTK) != 0L) {
             "Shadow stack is inactive $phase. A compatible runtime/loader must enable SHSTK before library entry; late FFM enablement is unsupported."
-        }
-    }
-
-    private fun applyBpfFilter(
-        processWide: Boolean,
-        toInstall: PolicyDefinition<*>,
-        scopingPolicy: InstallationScoping,
-        attempt: InstallationAttempt,
-        warnOnUnsafePrctl: Boolean = toInstall.allowUnsafePrctl,
-    ): AutoCloseable? {
-        val arch = io.mazewall.platform.syscall.Arch
-            .current()
-        if (toInstall.hasSupervisedSyscalls) {
-            if (processWide) {
-                throw UnsupportedOperationException("Process-wide supervised filters are not supported. Use thread-scoped supervision instead.")
-            }
-            val publish = ContainmentRegistryEffectInterpreter.prepare(
-                    ContainmentRegistryEffect.SeccompInstalled(
-                        processWide = false,
-                        policy = toInstall,
-                    ),
-                )
-            val onApplied = {
-                attempt.seccompApplied = true
-                publish()
-            }
-            val session = when (scopingPolicy) {
-                is InstallationScoping.Legacy -> io.mazewall.enforcer.internal.supervisor.SupervisorInstaller.installCapturedSupervisedFilterForThread(
-                    toInstall,
-                    scopingPolicy.captured,
-                    onApplied,
-                    attempt.native,
-                    attempt.platform.capabilities.matrix.seccompUserNotifSupported,
-                )
-                is InstallationScoping.Live -> io.mazewall.enforcer.internal.supervisor.SupervisorInstaller.installLiveSupervisedFilterForThread(
-                    toInstall,
-                    scopingPolicy.receipt,
-                    onApplied,
-                    attempt.native,
-                    attempt.platform.capabilities.matrix.seccompUserNotifSupported,
-                )
-            }
-            return session
-        } else {
-            val compiledSandbox = io.mazewall.enforcer.api.PolicyCompilationCache
-                .getOrCompile(toInstall, arch, warnOnUnsafePrctl = warnOnUnsafePrctl)
-            val currentState = ContainerState.resolveCurrentState()
-            val priorFilterDepth = currentState.filterDepth
-
-            // Compute merged state for union-aware self-verification (issue-20260824-011900)
-            val mergedState = currentState.withAppliedFilter(toInstall)
-
-            val publish = ContainmentRegistryEffectInterpreter.prepare(
-                ContainmentRegistryEffect.SeccompInstalled(
-                    processWide,
-                    toInstall,
-                ),
-            )
-            PureJavaBpfEngine.installWithPublication(
-                compiledSandbox,
-                processWide,
-                native = attempt.native,
-                isLinux = attempt.platform.isLinux,
-                tsyncSupported = if (processWide) attempt.platform.capabilities.matrix.seccompTsyncSupported else false,
-            ) {
-                attempt.seccompApplied = true
-                publish()
-            }
-            // Runtime self-verification uses the attempt's captured setting and backend.
-            // Default-ON for the real engine; the property can explicitly opt in/out.
-            // Union-aware verification (issue-20260824-011900): passes merged state for stacked filters
-            io.mazewall.seccomp.InstallSelfVerifier.verify(
-                compiledSandbox.program,
-                arch,
-                priorFilterDepth,
-                mergedState,
-                attempt.native,
-                attempt.selfVerificationEnabled,
-            )
-            // No supervisor lease: linking a no-op callback here can require executable memory after installation.
-            return null
         }
     }
 }

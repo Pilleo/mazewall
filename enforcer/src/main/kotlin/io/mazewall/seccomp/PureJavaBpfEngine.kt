@@ -158,7 +158,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     private fun getErrno(e: Throwable): Int {
         return when {
             e.message?.contains("errno") == true -> {
-                val match = Regex("errno\\s*=?\\s*(-?\\d+)").find(e.message ?: "")
+                val match = Regex("errno\\s*=?\\s*(-?\\d+)").find(e.message.orEmpty())
                 match?.groupValues?.get(1)?.toIntOrNull() ?: -1
             }
             else -> -1
@@ -270,10 +270,8 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         seccompErrno: Int,
         native: NativeEngine,
     ): SeccompInstallationState.FilterApplied {
-        if (useTsync) {
-            throw IllegalStateException(
-                "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}",
-            )
+        check(!useTsync) {
+            "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}"
         }
         while (true) {
             val result = native.process.prctl(
@@ -284,9 +282,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
                 )
             if (result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EINTR) continue
             if (result is LinuxNative.SyscallResult.Error) {
-                throw IllegalStateException(
-                    "seccomp installation failed: seccomp(2) errno=$seccompErrno, prctl errno=${result.errno}",
-                )
+                error("seccomp installation failed: seccomp(2) errno=$seccompErrno, prctl errno=${result.errno}")
             }
             return SeccompInstallationState.FallbackPrctlApplied
         }
@@ -296,10 +292,8 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         result: Long,
         useTsync: Boolean,
     ): SeccompInstallationState.FilterApplied {
-        if (useTsync && result > 0L) {
-            throw IllegalStateException(
-                "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(errno = null, offendingTid = result)}",
-            )
+        check(!useTsync || result <= 0L) {
+            "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(errno = null, offendingTid = result)}"
         }
         return SeccompInstallationState.SystemCallApplied
     }
@@ -352,10 +346,6 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             verifyResult = native.process.prctl(PrctlCommand.GetSeccomp)
         } while (verifyResult is LinuxNative.SyscallResult.Error && verifyResult.errno == NativeConstants.EINTR)
         val mode = verifyResult.getOrThrow("prctl(PR_GET_SECCOMP)")
-        if (mode != 2L) {
-            throw IllegalStateException(
-                "Seccomp filter verification failed: expected mode 2, got $mode",
-            )
-        }
+        check(mode == 2L) { "Seccomp filter verification failed: expected mode 2, got $mode" }
     }
 }

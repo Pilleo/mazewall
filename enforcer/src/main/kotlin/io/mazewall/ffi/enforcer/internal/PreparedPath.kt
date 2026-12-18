@@ -53,11 +53,23 @@ internal class PreparedPath private constructor(
         private val native: NativeEngine,
         private val path: Path,
     ) {
-        private enum class CloseState { NotAttempted, Dispatched, Complete, Unknown }
+        private sealed interface SlotState {
+            data object NotOpened : SlotState
 
-        private var descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>? = null
-        private var state = CloseState.NotAttempted
-        private var failure: Throwable? = null
+            class Open(
+                val descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
+            ) : SlotState
+
+            data object Dispatched : SlotState
+
+            data object Complete : SlotState
+
+            class Unknown(
+                val cause: Throwable,
+            ) : SlotState
+        }
+
+        private var state: SlotState = SlotState.NotOpened
 
         internal data class CloseFailure(
             val cause: Throwable,
@@ -66,37 +78,39 @@ internal class PreparedPath private constructor(
 
         fun open(): PreparedPath {
             check(capture.permits(this, native, cleanup = false)) { "Foreign helper support slot" }
-            check(descriptor == null && state == CloseState.NotAttempted)
+            check(state === SlotState.NotOpened)
             val requested = path.toAbsolutePath().normalize()
             val resolved = requested.toRealPath()
             val before = Files.readAttributes(resolved, BasicFileAttributes::class.java)
             require(before.isDirectory || before.isRegularFile) { "Prepared resource must be a regular file or directory: $requested" }
             val identity = checkNotNull(before.fileKey()) { "Filesystem has no stable object identity: $requested" }
-            NativeArena.ofConfined().use { arena ->
-                descriptor = native.fileSystem
-                    .open(arena.allocateFrom(resolved.toString()), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW))
-                    .getFdOrThrow("open prepared resource $requested", FileDescriptorRole.OPath)
-            }
-            return PreparedPath(requested, resolved, checkNotNull(descriptor), before.isDirectory, identity, native).also { it.validate() }
+            val opened =
+                NativeArena.ofConfined().use { arena ->
+                    native.fileSystem
+                        .open(arena.allocateFrom(resolved.toString()), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW))
+                        .getFdOrThrow("open prepared resource $requested", FileDescriptorRole.OPath)
+                }
+            state = SlotState.Open(opened)
+            return PreparedPath(requested, resolved, opened, before.isDirectory, identity, native).also { it.validate() }
         }
 
         @Suppress("TooGenericExceptionCaught") // Retain Unknown and original fatal identity after close dispatch.
         fun closeOwned(): CloseFailure? {
             check(capture.permits(this, native, cleanup = true)) { "Foreign helper support cleanup" }
-            return when (state) {
-                CloseState.Complete -> null
-                CloseState.Unknown -> CloseFailure(checkNotNull(failure), false)
-                CloseState.Dispatched -> error("Helper support close is in progress")
-                CloseState.NotAttempted -> descriptor?.let { owned ->
-                    state = CloseState.Dispatched
+            return when (val current = state) {
+                SlotState.NotOpened -> null
+                SlotState.Complete -> null
+                is SlotState.Unknown -> CloseFailure(current.cause, false)
+                SlotState.Dispatched -> error("Helper support close is in progress")
+                is SlotState.Open -> {
+                    state = SlotState.Dispatched
                     try {
-                        native.fileSystem.close(owned).getOrThrow("close helper support $path")
-                        owned.markClosed()
-                        state = CloseState.Complete
+                        native.fileSystem.close(current.descriptor).getOrThrow("close helper support $path")
+                        current.descriptor.markClosed()
+                        state = SlotState.Complete
                         null
                     } catch (problem: Throwable) {
-                        failure = problem
-                        state = CloseState.Unknown
+                        state = SlotState.Unknown(problem)
                         CloseFailure(problem, true)
                     }
                 }
