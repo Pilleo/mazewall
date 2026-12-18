@@ -19,7 +19,7 @@ enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorListenerHealt
 enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 374
 enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt = 15
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 96
-enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 197
+enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 38
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingBootstrapTest.kt = 14
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedAccessTest.kt = 6
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 23
