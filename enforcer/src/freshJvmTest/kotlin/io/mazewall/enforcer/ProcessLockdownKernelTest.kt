@@ -111,6 +111,11 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val poolSum = ForkJoinPool.commonPool().submit<Int> { 40 + 2 }.get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertEquals(42, poolSum)
 
+            if (preset == ProcessLockdown.Preset.MAZEWALL_STRICT) {
+                assertCloneDenied(SIGCHLD_SIGNAL, "clone(SIGCHLD)")
+                assertCloneDenied(CLONE_THREAD or CLONE_NEWUSER, "clone(CLONE_THREAD | CLONE_NEWUSER)")
+            }
+
             var accumulator = 0L
             for (i in 1..JIT_WARMUP_ITERATIONS) {
                 accumulator += mixHash(i.toLong())
@@ -144,6 +149,28 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
                 thrown.message.orEmpty().contains("Operation not permitted") || thrown.message.orEmpty().contains("error=1"),
                 "Expected EPERM on $context, got: ${thrown.message}",
             )
+        }
+
+        private fun assertCloneDenied(
+            flags: Long,
+            label: String,
+        ) {
+            val arch = Arch.current()
+            val result =
+                LinuxNative.raw.syscall(
+                    arch.clone.toLong(),
+                    NativeArg.LongArg(flags),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                )
+            if (result is LinuxNative.SyscallResult.Success<Long, *> && result.value == 0L) {
+                Runtime.getRuntime().halt(99)
+            }
+            val err = assertIs<LinuxNative.SyscallResult.Error<*>>(result, "$label must fail with EPERM")
+            assertEquals(NativeConstants.EPERM, err.errno, "$label errno mismatch")
         }
 
         private fun mixHash(value: Long): Long = (value * 0x9E3779B97F4A7C15UL.toLong()) ushr 16
@@ -278,6 +305,9 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
     private companion object {
         const val WAIT_SECONDS = 5L
         const val JIT_WARMUP_ITERATIONS = 20_000
+        const val SIGCHLD_SIGNAL = 17L
+        const val CLONE_THREAD = 0x00010000L
+        const val CLONE_NEWUSER = 0x10000000L
         val ERRNO_EPERM_PATTERN = Regex("""\b(?:error|errno)[=:]\s*1\b""")
 
         data class SeccompStatus(

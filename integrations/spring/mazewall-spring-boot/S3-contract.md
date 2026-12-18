@@ -24,6 +24,16 @@ and cooperative cancellation. Nested same-domain calls retain the supported upst
 context semantics on that same worker. No connections, servlet requests or arbitrary
 ThreadLocals are transferred. Authentication cannot widen the fixed kernel policy.
 
+Bridges compose with `InvocationContextBridge.andThen(next)`: both bridges capture on
+the caller thread (platform or virtual) before dispatch, enter the owned platform worker
+from outer (`this`) to inner (`next`), and clean up in LIFO order. To compose with
+`micrometer-context-propagation` without forcing a runtime dependency, register only
+explicit allowlisted `ThreadLocalAccessor`s on a dedicated `ContextRegistry`, capture via
+`ContextSnapshotFactory.builder().contextRegistry(allowlistedRegistry).build().captureAll()`,
+and return `() -> { try (var scope = snapshot.setThreadLocals()) { return invocation.call(); } }`
+composed after or before `new SpringSecurityContextBridge()` — never copying arbitrary
+global `ThreadLocal`s or JDBC transaction state.
+
 Supported facilities capture a context reference, not a deep immutable authentication
 snapshot. Trusted callers must not mutate captured contexts/authentication during an
 invocation; configuration/collaborators remain stable. Context metadata is not heap,

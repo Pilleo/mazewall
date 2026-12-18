@@ -136,8 +136,8 @@ internal class ThreadCloneInspector : SyscallInspector {
             SyscallInspection(
                 syscallNumber = nr,
                 argument = SyscallArgument.FIRST,
-                check = ArgCheck.MaskEquals(CLONE_THREAD, CLONE_THREAD),
-                ifMatched = SeccompAction.ACT_ALLOW, // Bypass supervisor for JVM threads
+                check = ArgCheck.MaskEquals(CLONE_THREAD or CLONE_NEW_MASK, CLONE_THREAD),
+                ifMatched = SeccompAction.ACT_ALLOW, // Bypass supervisor for JVM threads without CLONE_NEW_*
                 ifNotMatched = effectiveAction,
             ),
         )
@@ -145,6 +145,7 @@ internal class ThreadCloneInspector : SyscallInspector {
 
     private companion object {
         private const val CLONE_THREAD = 0x00010000L
+        private const val CLONE_NEW_MASK = NativeConstants.CLONE_NEW_MASK.toLong()
     }
 }
 

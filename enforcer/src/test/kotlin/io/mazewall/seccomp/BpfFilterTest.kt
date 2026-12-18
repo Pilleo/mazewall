@@ -871,21 +871,25 @@ class BpfFilterTest {
         )
     }
 
-    @ParameterizedTest(name = "ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked ({0})")
+    @ParameterizedTest(name = "ThreadCloneInspector enforces CLONE_THREAD and rejects CLONE_NEW_* on default-ALLOW when clone is blocked ({0})")
     @MethodSource("targetArchitectures")
     fun `ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked`(targetArch: Arch) {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
         val cloneNr = targetArch.clone
-        assertEquals(
-            NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
-        )
-        assertEquals(
-            eperm,
-            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-        )
+        for (allowed in listOf(0x00010000L, 0x003D0F00L)) {
+            assertEquals(
+                NativeConstants.SECCOMP_RET_ALLOW,
+                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(allowed)),
+            )
+        }
+        for (denied in listOf(0L, 17L, 0x00004100L, 0x10010000L, 0x40010000L, 0x00030000L)) {
+            assertEquals(
+                eperm,
+                BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(denied)),
+            )
+        }
     }
 
     @ParameterizedTest(name = "ThreadCloneInspector preserves CLONE_THREAD allow on default-DENY even when allowNonThreadClone is true ({0})")

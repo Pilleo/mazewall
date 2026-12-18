@@ -159,4 +159,42 @@ class DomainLifecycleTest {
         assertThrows(IllegalStateException.class, lifecycle::dispatcher);
         assertEquals(1, drains.get());
     }
+
+    @Test void dispatcherDoesNotBlockWhileDrainHoldsMonitor() throws Exception {
+        var drainEntered = new CountDownLatch(1);
+        var drainRelease = new CountDownLatch(1);
+        var lifecycle = DomainLifecycle.forTrustedHostCharacterization(() -> body -> body.proceed(),
+                timeout -> {
+                    drainEntered.countDown();
+                    try {
+                        if (!drainRelease.await(10, TimeUnit.SECONDS)) throw new AssertionError("held drain not released");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(interrupted);
+                    }
+                    return DrainReport.Complete.INSTANCE;
+                }, Duration.ofSeconds(5));
+        lifecycle.start();
+        var stopper = Thread.ofPlatform().unstarted(lifecycle::stop);
+        try {
+            stopper.start();
+            assertTrue(drainEntered.await(5, TimeUnit.SECONDS));
+            var failure = new CompletableFuture<Throwable>();
+            var vthread = Thread.ofVirtual().start(() -> {
+                try {
+                    lifecycle.dispatcher();
+                    failure.complete(new AssertionError("expected InactiveDomainException"));
+                } catch (Throwable thrown) {
+                    failure.complete(thrown);
+                }
+            });
+            assertInstanceOf(DomainLifecycle.InactiveDomainException.class, failure.get(5, TimeUnit.SECONDS));
+            vthread.join(5_000);
+            assertFalse(vthread.isAlive());
+        } finally {
+            drainRelease.countDown();
+            stopper.join(5_000);
+            assertFalse(stopper.isAlive());
+        }
+    }
 }

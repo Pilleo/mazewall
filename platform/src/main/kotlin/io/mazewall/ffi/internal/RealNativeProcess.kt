@@ -127,6 +127,12 @@ internal object RealNativeProcess : NativeProcess {
             FunctionDescriptor.of(ValueLayout.JAVA_INT),
             Linker.Option.captureCallState("errno"),
         )
+    private val GETPPID: MethodHandle =
+        RealNativeHelper.downcall(
+            "getppid",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT),
+            Linker.Option.captureCallState("errno"),
+        )
 
     override fun gettid(): Tid = SyscallInvoker.gettid(GETTID)
 
@@ -216,6 +222,8 @@ internal object RealNativeProcess : NativeProcess {
     override fun getpgid(pid: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPGID.invokeExact(captured, pid) as Int }
 
     override fun getpgrp(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPGRP.invokeExact(captured) as Int }
+
+    override fun getppid(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPPID.invokeExact(captured) as Int }
 
     /** A malformed optional libc binding is represented as the kernel's unsupported-operation result. */
     private fun optionalDowncall(

@@ -7,11 +7,14 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.enforcer.subprocess.SealedSpawnerRegistry
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.SandboxedPath
+import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
@@ -133,7 +136,9 @@ class ProcessFilterInstallerTest {
             ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS,
         )
         assertEquals(
-            ProcessFilterInstaller.OPENSEARCH_BLOCKED_SYSCALLS + ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS,
+            ProcessFilterInstaller.OPENSEARCH_BLOCKED_SYSCALLS +
+                ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS +
+                Syscall.CLONE,
             ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
         )
 
@@ -283,5 +288,54 @@ class ProcessFilterInstallerTest {
             ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
         }
         assertNotNull(ContainmentStateRegistry.processState.installationFailure)
+    }
+
+    @Test
+    fun `ProcessFilterInstaller snapshots SealedSpawnerRegistry open channel state`() {
+        SealedSpawnerRegistry.resetForTests()
+        try {
+            val policy = ProcessFilterInstaller.denyProcessCreationDefinition(allowExecutableMappings = true)
+            val closedResult = ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
+            assertFalse(closedResult.spawnerChannelOpen)
+
+            ContainmentStateRegistry.processState = ContainerState()
+            SealedSpawnerRegistry.registerOpen()
+            val openResult = ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
+            assertTrue(openResult.spawnerChannelOpen)
+        } finally {
+            SealedSpawnerRegistry.resetForTests()
+        }
+    }
+
+    @Test
+    fun `MAZEWALL_STRICT enforces CLONE_THREAD and rejects non-thread and namespace clone on AMD64 and AARCH64`() {
+        for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
+            val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
+            val enosys = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS
+            for (allowExecutableMappings in listOf(true, false)) {
+                val definition =
+                    ProcessFilterInstaller.policyDefinition(
+                        ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
+                        allowExecutableMappings = allowExecutableMappings,
+                    )
+                val filter = BpfFilter.build(targetArch, definition).instructions
+                for (allowed in listOf(0x00010000L, 0x003D0F00L)) {
+                    assertEquals(
+                        NativeConstants.SECCOMP_RET_ALLOW,
+                        BpfSimulator.simulate(filter, targetArch.clone, targetArch.audit, longArrayOf(allowed)),
+                    )
+                }
+                assertEquals(
+                    enosys,
+                    BpfSimulator.simulate(filter, targetArch.clone3, targetArch.audit, longArrayOf(0L, 0L)),
+                )
+                for (denied in listOf(17L, 0x00004100L, 0x10010000L, 0x40010000L)) {
+                    assertEquals(
+                        eperm,
+                        BpfSimulator.simulate(filter, targetArch.clone, targetArch.audit, longArrayOf(denied)),
+                    )
+                }
+            }
+        }
     }
 }

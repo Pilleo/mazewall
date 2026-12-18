@@ -126,7 +126,12 @@ and rejected drift/order/topology/resource cases. Declared `IOException` and a
 specific `LinkageError` retain original identity through the actual adapter's
 Callable bridge executed by the host worker; Spring's default checked-exception
 commit and Error rollback are asserted independently. A virtual **caller** can
-offload to the platform worker; separate top-level and nested virtual **worker**
+offload to the platform worker without pinning carriers (`ManagedRuntimeDispatcherTest`
+records zero `jdk.VirtualThreadPinned` JFR events across 32 concurrent virtual-thread
+callers, and `DomainLifecycle.dispatcher()` reads `volatile` readiness lock-free so
+dispatch checks never block on a concurrent `drain`); `InvocationContextBridge.andThen(...)`
+composes multiple explicit bridges (e.g., Spring Security + allowlisted Micrometer
+`ContextSnapshot`) in LIFO cleanup order. Separate top-level and nested virtual **worker**
 cases reject before their transaction/body chains. These tests are **not kernel
 protection proof**, actual JDBC effect evidence, or Spring Security integration.
 

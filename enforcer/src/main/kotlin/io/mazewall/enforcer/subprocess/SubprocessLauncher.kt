@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.enforcer.subprocess
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
@@ -9,8 +11,6 @@ import io.mazewall.enforcer.api.SandboxedProcess
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.enforcer.state.ContainmentStateRegistry
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.landlock.Landlock
 import io.mazewall.landlock.LandlockApplyResult
 import io.mazewall.landlock.LandlockRestrictOutcome
@@ -37,6 +37,7 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
+import io.mazewall.seccomp.ProtectedProcessTarget
 import io.mazewall.seccomp.PureJavaBpfEngine
 import io.mazewall.seccomp.SeccompInstallationState
 import io.mazewall.seccomp.SubprocessSeccompComposer
@@ -58,6 +59,37 @@ internal data class PreExecLandlockOutcome(
     val landlockAbi: Int,
     val signalScopedByLandlock: Boolean,
 )
+
+internal data class StartedSealedHelper(
+    val reaper: SubprocessReaper,
+    val controlSocket: OwnedUnixSocketFd,
+    val stderrDrain: BoundedHelperStderrDrain,
+)
+
+internal data class HelperSpawnedChild(
+    val childPid: Int,
+    val reaper: SubprocessReaper,
+    val parentStdinFd: OwnedPipeFd?,
+    val parentStdoutFd: OwnedPipeFd?,
+    val parentStderrFd: OwnedPipeFd?,
+    val parentProxyFd: OwnedUnixSocketFd?,
+)
+
+internal data class SealedHelperLaunchRequest(
+    val javaExecutable: Path,
+    val javaHome: Path,
+    val helperClasspath: List<Path>,
+    val catalogSpecs: List<ProcessSandboxSpec>,
+    val linkages: Map<Path, ElfLinkage>,
+)
+
+internal sealed interface SpawnSecurityMode {
+    data class UnfilteredHost(
+        val ownerLabel: String,
+    ) : SpawnSecurityMode
+
+    data object SealedHelperChild : SpawnSecurityMode
+}
 
 private sealed interface SpawnThreadOutcome {
     data class Spawned(
@@ -81,7 +113,7 @@ private sealed interface HandoffState {
     data object Consumed : HandoffState
 }
 
-private data class SpawnExecutionInputs(
+internal data class SpawnExecutionInputs(
     val engine: NativeEngine,
     val poller: SubprocessEpollPoller,
     val arch: Arch,
@@ -92,7 +124,7 @@ private data class SpawnExecutionInputs(
     val landlock: SubprocessLandlockRuleset,
     val bpfProgram: BpfProgram<BpfStatus.Verified>?,
     val stdio: PreparedStdio,
-    val ownerLabel: String = "MazewallProcess",
+    val securityMode: SpawnSecurityMode = SpawnSecurityMode.UnfilteredHost("MazewallProcess"),
     val logNewExec: Boolean = false,
 )
 
@@ -132,6 +164,10 @@ internal object SubprocessLauncher {
                 SubprocessLandlockRuleset.Skipped,
                 SubprocessLandlockRuleset.Prepared::class.java,
                 SubprocessSeccompComposer,
+                SealedSpawnerHelperState,
+                ProtectedProcessTarget::class.java,
+                SpawnSecurityMode.SealedHelperChild,
+                SpawnSecurityMode.UnfilteredHost::class.java,
                 SubprocessSpawnHelper,
                 SubprocessSpawnRequest::class.java,
                 ErrnoMapping,
@@ -251,7 +287,7 @@ internal object SubprocessLauncher {
                             landlock = landlock,
                             bpfProgram = null,
                             stdio = stdio,
-                            ownerLabel = "Portal worker",
+                            securityMode = SpawnSecurityMode.UnfilteredHost("Portal worker"),
                             logNewExec = logNewExec,
                         )
                     launchAndAwait(inputs)
@@ -315,7 +351,7 @@ internal object SubprocessLauncher {
         return resolved
     }
 
-    private fun parseExecutableLinkages(spec: ProcessSandboxSpec): LinkedHashMap<Path, ElfLinkage> {
+    internal fun parseExecutableLinkages(spec: ProcessSandboxSpec): LinkedHashMap<Path, ElfLinkage> {
         val linkages = LinkedHashMap<Path, ElfLinkage>()
         val mainExecutable = Path.of(spec.command.first()).toRealPath()
         linkages[mainExecutable] = ElfInterpreterParser.parse(mainExecutable)
@@ -377,7 +413,9 @@ internal object SubprocessLauncher {
         minSafeFd: Int = MIN_SAFE_CHILD_FD,
     ): PreparedStdio = SubprocessStdioPreparation.prepareStdio(spec, engine, minSafeFd)
 
-    private fun launchAndAwait(inputs: SpawnExecutionInputs): SandboxedProcess {
+    private fun launchAndAwait(inputs: SpawnExecutionInputs): SandboxedProcess = wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, launchRawSpawn(inputs))
+
+    internal fun launchRawSpawn(inputs: SpawnExecutionInputs): Int {
         val future = CompletableFuture<SpawnThreadOutcome>()
         val handoff = AtomicReference<HandoffState>(HandoffState.Pending)
         val spawnId = spawnCounter.incrementAndGet()
@@ -426,13 +464,19 @@ internal object SubprocessLauncher {
                 closeDescriptorsQuietly(inputs.engine, inputs.stdio.parentOwnedFds())
                 rethrowSpawnFailure(outcome.failure)
             }
-            is SpawnThreadOutcome.Spawned -> attachAndWrapProcess(inputs, outcome.pid)
+            is SpawnThreadOutcome.Spawned -> outcome.pid
         }
     }
 
     private fun executeEphemeralSpawnStages(inputs: SpawnExecutionInputs): Int =
         ContainmentStateRegistry.withProcessReadLock {
-            ContainmentChildLaunch.requireUnfiltered(inputs.ownerLabel)
+            when (val mode = inputs.securityMode) {
+                is SpawnSecurityMode.UnfilteredHost -> ContainmentChildLaunch.requireUnfiltered(mode.ownerLabel)
+                SpawnSecurityMode.SealedHelperChild ->
+                    check(SealedSpawnerHelperState.isHelperSealed()) {
+                        "Sealed helper ceiling must be installed before spawning catalog children"
+                    }
+            }
             val request =
                 SubprocessSpawnRequest(
                     engine = inputs.engine,
@@ -583,11 +627,6 @@ internal object SubprocessLauncher {
             stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
         return RealSandboxedProcess(reaper, stdinStream, stdoutStream, stderrStream, proxyChannel)
     }
-
-    private fun attachAndWrapProcess(
-        inputs: SpawnExecutionInputs,
-        childPid: Int,
-    ): SandboxedProcess = wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, childPid)
 
     private fun closeChildAndRulesetQuietly(inputs: SpawnExecutionInputs) {
         val actions =

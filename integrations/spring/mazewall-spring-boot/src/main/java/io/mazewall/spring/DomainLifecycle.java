@@ -460,9 +460,12 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
         return new ExecutionDiagnostics(phase, owned.getGeneration(), owned.getInvocations(), live, pending, retired);
     }
 
-    synchronized InvocationDispatcher dispatcher() {
-        if (state != State.READY) throw new InactiveDomainException(state.name());
-        return dispatcher;
+    InvocationDispatcher dispatcher() {
+        State current = state;
+        if (current != State.READY) throw new InactiveDomainException(current.name());
+        InvocationDispatcher resolved = dispatcher;
+        if (resolved == null) throw new InactiveDomainException(state.name());
+        return resolved;
     }
     ReviewedOperationArtifact artifact() { return artifact; }
     PreparedOperationResources resources() { return Objects.requireNonNull(resources, "Production requires actual prepared resources"); }
