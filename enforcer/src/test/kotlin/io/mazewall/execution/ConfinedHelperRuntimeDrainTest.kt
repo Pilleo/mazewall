@@ -273,6 +273,12 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             .getDeclaredMethod("prepareScoping", Policy::class.java, DomainLimits::class.java, PreparedStackScoping::class.java, ScopingTestEffects::class.java)
             .apply { isAccessible = true }
 
+    private fun invocationTaskEnd(invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<*>): Any? =
+        io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+            .getDeclaredField("taskEnd")
+            .apply { isAccessible = true }
+            .get(invocation)
+
     private fun awaitHelperSweepMethod(): Method =
         ManagedRuntime::class.java
             .getDeclaredMethod("awaitHelperSweep", RuntimeLegacyControl::class.java, Deadline::class.java)
@@ -392,24 +398,18 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             directory: Path,
             mode: String,
         ) {
-            val fixture = ConfinedHelperRuntimeDrainTest()
-            fixture.directory = directory
-            fixture.nativeBoundary()
-            try {
-                when {
-                    mode == "receiver_retirement" -> fixture.receiverRetirementProbe()
-                    mode == "b6_unprepared_receiver" || mode.startsWith("b6_handshake_frame_") -> fixture.standaloneTransportProbe(mode)
-                    mode.startsWith("task_begin") -> fixture.liveInvocationBeginProbe(mode)
-                    mode.startsWith("b6_handshake") -> fixture.liveHandshakeProbe(mode)
-                    mode == "history_only" -> fixture.historyOnlyProbe()
-                    mode == "worker_refused" -> fixture.refusedWorkerRegistrationProbe(false)
-                    mode == "worker_wrong_identity" -> fixture.refusedWorkerRegistrationProbe(true)
-                    mode.startsWith("worker_retire_") -> fixture.workerRetirementIncompleteProbe(mode)
-                    mode.startsWith("live_session") -> fixture.liveSessionRetirementProbe(mode)
-                    else -> fixture.failedSupportCloseProbe(mode)
-                }
-            } finally {
-                fixture.resetNative()
+            when {
+                mode == "worker_refused" -> LiveWorkerLifecycleAndSupportCloseTest().run { runAsProbe(directory) { refusedWorkerRegistrationProbe(false) } }
+                mode == "worker_wrong_identity" -> LiveWorkerLifecycleAndSupportCloseTest().run { runAsProbe(directory) { refusedWorkerRegistrationProbe(true) } }
+                mode.startsWith("worker_retire_") -> LiveWorkerLifecycleAndSupportCloseTest().run { runAsProbe(directory) { workerRetirementIncompleteProbe(mode) } }
+                mode == "receiver_retirement" -> ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { receiverRetirementProbe() } }
+                mode == "b6_unprepared_receiver" || mode.startsWith("b6_handshake_frame_") ->
+                    ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { standaloneTransportProbe(mode) } }
+                mode.startsWith("task_begin") -> ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { liveInvocationBeginProbe(mode) } }
+                mode.startsWith("b6_handshake") -> ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { liveHandshakeProbe(mode) } }
+                mode == "history_only" -> ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { historyOnlyProbe() } }
+                mode.startsWith("live_session") -> ConfinedHelperRuntimeDrainTest().run { runAsProbe(directory) { liveSessionRetirementProbe(mode) } }
+                else -> LiveWorkerLifecycleAndSupportCloseTest().run { runAsProbe(directory) { failedSupportCloseProbe(mode) } }
             }
         }
 
@@ -440,6 +440,223 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
     }
 
     // The socket and task are genuine component authorities. This does not exercise a kernel notification.
+    private fun withTransferredLiveListener(
+        fixture: RuntimeFixture,
+        receipt: LiveValidationTransport,
+        body: (
+            live: ConfinedHelperControlTest.RelayFixture.Connection,
+            received: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+            admission: ConfinedHelperControl.LiveAdmission,
+        ) -> Unit,
+    ) {
+        fixture.relay.connect(holdClose = true).use { live ->
+            val socket = live.parentSocket
+            NativeArena.ofConfined().use { arena ->
+                val listener = fixture.relay.native.fileSystem
+                    .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
+                    .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
+                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
+                    assertTrue(
+                        SupervisorSeccompNotifInstaller.transferLiveListener(
+                            fixture.relay.native,
+                            socket,
+                            listener,
+                            receipt,
+                            SeccompInstallHandshake({}),
+                        ),
+                    )
+                    val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
+                    val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
+                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
+                        val admission = assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission)
+                        admission.attach(live.accepted)
+                        body(live, received, admission)
+                    }
+                }
+            }
+        }
+    }
+
+    private class ReceiverRetirementState {
+        val domainReady = CompletableFuture<OwnedDomain>()
+        val receiptReady = CompletableFuture<LiveValidationTransport>()
+        val invocationReady = CompletableFuture<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
+        val lifetimeReady = CompletableFuture<LiveInstallationLifetime>()
+        val closeFailure = CompletableFuture<Throwable>()
+        val copyEntered = CountDownLatch(1)
+        val copyRelease = CountDownLatch(1)
+        val taskEntered = CountDownLatch(1)
+        val taskRelease = CountDownLatch(1)
+        val callerResult = CompletableFuture<Throwable?>()
+    }
+
+    private fun startReceiverRetirementCaller(
+        fixture: RuntimeFixture,
+        ready: PreparedStackScoping,
+        preparation: ScopingPreparation,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        state: ReceiverRetirementState,
+    ): Thread =
+        Thread.ofPlatform().start {
+            state.callerResult.complete(
+                runCatching {
+                    scopingMethod().invoke(
+                        fixture.runtime,
+                        (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
+                        DomainLimits(1, 1),
+                        ready,
+                        scopingEffects(afterDomainCommit = {
+                            runCommittedReceiverWorker(fixture, preparation, frozen, state)
+                        }),
+                    )
+                }.exceptionOrNull(),
+            )
+        }
+
+    private fun runCommittedReceiverWorker(
+        fixture: RuntimeFixture,
+        preparation: ScopingPreparation,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        state: ReceiverRetirementState,
+    ): Nothing {
+        val domain = assertIs<ScopingPreparation.State.DomainOwned>(preparation.state).domain
+        val plan = domainHelperPlan(domain)
+        val helperSetup = SupervisorInstaller.prepareConfinedHelper(
+            plan,
+            fixture.endpoint.context,
+            fixture.resources.native,
+            ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
+            retain = { session -> setDomainHelperSession(domain, session) },
+            observations = observations(parent = true),
+        )
+        if (helperSetup is ConfinedHelperPreparation.Rejected) {
+            throw AssertionError("Original committed helper setup rejected", helperSetup.cause)
+        }
+        assertIs<ConfinedHelperPreparation.Ready>(helperSetup)
+        val slots = domainLiveWorkers(domain)
+        val slot = slots.slot(0)
+        val worker = startLiveValidationWorkerThread(domain, frozen, slots, slot, state)
+        domainThreads(domain).add(worker)
+        slot.thread = worker
+        worker.start()
+        state.domainReady.complete(domain)
+        val failure = state.closeFailure.get(20, TimeUnit.SECONDS)
+        worker.join(5000)
+        check(!worker.isAlive)
+        throw failure
+    }
+
+    private fun startLiveValidationWorkerThread(
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        slots: LiveWorkers,
+        slot: LiveWorkerSlot,
+        state: ReceiverRetirementState,
+    ): Thread =
+        Thread.ofPlatform().unstarted {
+            try {
+                val registered = slots.register(slot, frozen)
+                RuntimeWorkerContext.enter(domain, frozen)
+                RuntimeWorkerContext.bindLiveWorker(registered)
+                try {
+                    state.receiptReady.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
+                    state.invocationReady.get(15, TimeUnit.SECONDS).run()
+                    val lifetime = state.lifetimeReady.get(15, TimeUnit.SECONDS)
+                    val failure = assertFails { lifetime.closeAndAwait() }
+                    state.closeFailure.complete((failure as? InvocationTargetException)?.targetException ?: failure)
+                } finally {
+                    RuntimeWorkerContext.exit()
+                }
+            } catch (failure: Throwable) {
+                state.receiptReady.completeExceptionally(failure)
+                state.closeFailure.completeExceptionally(failure)
+            }
+        }
+
+    private fun driveBlockedReceiverObservation(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        originalPlan: PreparedHelperReadPlan,
+        recording: RecordingCapture,
+        invalidations: AtomicInteger,
+        lifetime: LiveInstallationLifetime,
+        channel: io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel,
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        caller: Thread,
+        state: ReceiverRetirementState,
+    ) {
+        val receiverReady = CountDownLatch(1)
+        try {
+            lifetime.start()
+            lifetime.attach(socket, receiverReady)
+            val deadline = ConfinedDeadline.mint(fixture.relay.native) { 30_000_000_000 }
+            channel.send(byteArrayOf(0xac.toByte()), deadline)
+            check(receiverReady.await(5, TimeUnit.SECONDS))
+            setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+            val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
+                domain,
+                Callable {
+                    state.taskEntered.countDown()
+                    check(state.taskRelease.await(15, TimeUnit.SECONDS))
+                    42
+                },
+                domainCancellationPermit(domain),
+            )
+            domainAdmission(domain).acquire()
+            check(domainPending(domain).add(invocation))
+            state.lifetimeReady.complete(lifetime)
+            state.invocationReady.complete(invocation)
+            check(state.taskEntered.await(5, TimeUnit.SECONDS))
+            channel.send(buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value), deadline)
+            check(state.copyEntered.await(5, TimeUnit.SECONDS))
+            state.taskRelease.countDown()
+            assertEquals("Socket helper cleanup timed out", state.closeFailure.get(8, TimeUnit.SECONDS).message)
+            caller.join(5000)
+            check(!caller.isAlive)
+            assertNotNull(state.callerResult.get(1, TimeUnit.SECONDS))
+            val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(500)))
+            assertNotNull(report.cleanupFailure)
+            assertTrue(checkNotNull(lifetimeReactor(lifetime)).isAlive)
+            org.junit.jupiter.api.Assertions.assertAll(
+                "original resources remain owned while receiver is alive",
+                { assertFalse(isPlanClosed(originalPlan), "original helper plan closed") },
+                { assertEquals(0, recording.workerRetireCalls.get(), "original worker retired") },
+                { assertFalse(domain.retired(), "original domain retired") },
+                { assertEquals(0, recording.lifecycle.count { it == "installation" }, "installation retired") },
+                { assertEquals(0, fixture.relay.reaps.get(), "original helper reaped") },
+                { fixture.resources.validate() },
+            )
+        } finally {
+            state.copyRelease.countDown()
+            state.taskRelease.countDown()
+            val receiver = lifetimeReactor(lifetime)
+            receiver?.join(10000)
+            check(receiver == null || !receiver.isAlive)
+        }
+        assertReceiverRetirementSettled(fixture, frozen, originalPlan, recording, invalidations)
+    }
+
+    private fun assertReceiverRetirementSettled(
+        fixture: RuntimeFixture,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        originalPlan: PreparedHelperReadPlan,
+        recording: RecordingCapture,
+        invalidations: AtomicInteger,
+    ) {
+        val settled = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
+        assertNotNull(settled.cleanupFailure)
+        assertEquals(1, recording.copyCalls.get())
+        assertEquals(1, recording.workerRetireCalls.get())
+        assertEquals(1, invalidations.get())
+        assertEquals(1, recording.lifecycle.count { it == "installation" })
+        assertEquals(2, recording.retireCalls.get())
+        assertSame(frozen.bootstrap.staging, recording.retiredOwner.get())
+        assertEquals(1, fixture.relay.reaps.get())
+        assertTrue(isPlanClosed(originalPlan))
+        assertFails { fixture.resources.validate() }
+    }
+
     private fun receiverRetirementProbe() =
         withRuntime { fixture ->
             skipFixtureResourceClose = true
@@ -451,183 +668,147 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             )
             val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
-            val domainReady = CompletableFuture<OwnedDomain>()
-            val receiptReady = CompletableFuture<LiveValidationTransport>()
-            val invocationReady = CompletableFuture<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
-            val lifetimeReady = CompletableFuture<LiveInstallationLifetime>()
-            val closeFailure = CompletableFuture<Throwable>()
-            val copyEntered = CountDownLatch(1)
-            val copyRelease = CountDownLatch(1)
-            val taskEntered = CountDownLatch(1)
-            val taskRelease = CountDownLatch(1)
-            val callerResult = CompletableFuture<Throwable?>()
+            val state = ReceiverRetirementState()
             recording.copyResult = { _, _ ->
-                copyEntered.countDown()
-                while (copyRelease.count != 0L) {
-                    try {
-                        copyRelease.await()
-                    } catch (_: InterruptedException) {
-                        // Preserve the blocked physical receiver until its test owner releases it.
-                    }
+                state.copyEntered.countDown()
+                while (state.copyRelease.count != 0L) {
+                    runCatching { state.copyRelease.await() }
                 }
                 LiveRead.Absent(LiveAbsentReason.NoTask)
             }
-            val caller = Thread.ofPlatform().start {
-                callerResult.complete(
-                    runCatching {
-                        scopingMethod().invoke(
-                            fixture.runtime,
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                            scopingEffects(afterDomainCommit = {
-                                val domain = assertIs<ScopingPreparation.State.DomainOwned>(preparation.state).domain
-                                val plan = domainHelperPlan(domain)
-                                val helperSetup = SupervisorInstaller.prepareConfinedHelper(
-                                    plan,
-                                    fixture.endpoint.context,
-                                    fixture.resources.native,
-                                    ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
-                                    retain = { session -> setDomainHelperSession(domain, session) },
-                                    observations = observations(parent = true),
-                                )
-                                if (helperSetup is ConfinedHelperPreparation.Rejected) {
-                                    throw AssertionError("Original committed helper setup rejected", helperSetup.cause)
-                                }
-                                assertIs<ConfinedHelperPreparation.Ready>(helperSetup)
-                                val slots = domainLiveWorkers(domain)
-                                val slot = slots.slot(0)
-                                val worker = Thread.ofPlatform().unstarted {
-                                    try {
-                                        val registered = slots.register(slot, frozen)
-                                        RuntimeWorkerContext.enter(domain, frozen)
-                                        RuntimeWorkerContext.bindLiveWorker(registered)
-                                        try {
-                                            receiptReady.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
-                                            invocationReady.get(15, TimeUnit.SECONDS).run()
-                                            val lifetime = lifetimeReady.get(15, TimeUnit.SECONDS)
-                                            val failure = assertFails { lifetime.closeAndAwait() }
-                                            closeFailure.complete((failure as? InvocationTargetException)?.targetException ?: failure)
-                                        } finally {
-                                            RuntimeWorkerContext.exit()
-                                        }
-                                    } catch (failure: Throwable) {
-                                        receiptReady.completeExceptionally(failure)
-                                        closeFailure.completeExceptionally(failure)
-                                    }
-                                }
-                                domainThreads(domain).add(worker)
-                                slot.thread = worker
-                                worker.start()
-                                domainReady.complete(domain)
-                                val failure = closeFailure.get(20, TimeUnit.SECONDS)
-                                worker.join(5000)
-                                check(!worker.isAlive)
-                                throw failure
-                            }),
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
+            val caller = startReceiverRetirementCaller(fixture, ready.value, preparation, frozen, state)
             try {
                 try {
                     completeLiveRelaySetup(fixture)
                 } catch (failure: Throwable) {
-                    val setupFailure = callerResult.get(1, TimeUnit.SECONDS)
+                    val setupFailure = state.callerResult.get(1, TimeUnit.SECONDS)
                     throw AssertionError("Committed domain setup failed before relay setup", setupFailure ?: failure)
                 }
-                val domain = domainReady.get(5, TimeUnit.SECONDS)
+                val domain = state.domainReady.get(5, TimeUnit.SECONDS)
                 val originalPlan = domainHelperPlan(domain)
                 assertFalse(isPlanClosed(originalPlan))
-                val receipt = receiptReady.get(5, TimeUnit.SECONDS)
-                fixture.relay.connect(holdClose = true).use { live ->
-                    val socket = live.parentSocket
-                    NativeArena.ofConfined().use { arena ->
-                        val listener = fixture.relay.native.fileSystem
-                            .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
-                            .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
-                        SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
-                            assertTrue(SupervisorSeccompNotifInstaller.transferLiveListener(fixture.relay.native, socket, listener, receipt, SeccompInstallHandshake({})))
-                            val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
-                            val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
-                            SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
-                                assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission).attach(live.accepted)
-                                val worker = checkNotNull(recording.workerThread.get())
-                                val lifetime = LiveInstallationLifetime(worker, fixture.relay.native, receipt)
-                                val receiverReady = CountDownLatch(1)
-                                val channel = io.mazewall.ffi.enforcer.networking
-                                    .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
-                                try {
-                                    lifetime.start()
-                                    lifetime.attach(socket, receiverReady)
-                                    val deadline = ConfinedDeadline.mint(fixture.relay.native) { 30_000_000_000 }
-                                    channel.send(byteArrayOf(0xac.toByte()), deadline)
-                                    check(receiverReady.await(5, TimeUnit.SECONDS))
-                                    setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                                    val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
-                                        domain,
-                                        Callable {
-                                            taskEntered.countDown()
-                                            check(taskRelease.await(15, TimeUnit.SECONDS))
-                                            42
-                                        },
-                                        domainCancellationPermit(domain),
-                                    )
-                                    domainAdmission(domain).acquire()
-                                    check(domainPending(domain).add(invocation))
-                                    lifetimeReady.complete(lifetime)
-                                    invocationReady.complete(invocation)
-                                    check(taskEntered.await(5, TimeUnit.SECONDS))
-                                    val request = buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
-                                    channel.send(request, deadline)
-                                    check(copyEntered.await(5, TimeUnit.SECONDS))
-                                    taskRelease.countDown()
-                                    val timeoutFailure = closeFailure.get(8, TimeUnit.SECONDS)
-                                    assertEquals("Socket helper cleanup timed out", timeoutFailure.message)
-                                    caller.join(5000)
-                                    check(!caller.isAlive)
-                                    assertNotNull(callerResult.get(1, TimeUnit.SECONDS))
-                                    val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(500)))
-                                    assertNotNull(report.cleanupFailure)
-                                    assertTrue(checkNotNull(lifetimeReactor(lifetime)).isAlive)
-                                    org.junit.jupiter.api.Assertions.assertAll(
-                                        "original resources remain owned while receiver is alive",
-                                        { assertFalse(isPlanClosed(originalPlan), "original helper plan closed") },
-                                        { assertEquals(0, recording.workerRetireCalls.get(), "original worker retired") },
-                                        { assertFalse(domain.retired(), "original domain retired") },
-                                        { assertEquals(0, recording.lifecycle.count { it == "installation" }, "installation retired") },
-                                        { assertEquals(0, fixture.relay.reaps.get(), "original helper reaped") },
-                                        { fixture.resources.validate() },
-                                    )
-                                } finally {
-                                    copyRelease.countDown()
-                                    taskRelease.countDown()
-                                    val receiver = lifetimeReactor(lifetime)
-                                    receiver?.join(10000)
-                                    check(receiver == null || !receiver.isAlive)
-                                }
-                                val settled = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-                                assertNotNull(settled.cleanupFailure)
-                                assertEquals(1, recording.copyCalls.get())
-                                assertEquals(1, recording.workerRetireCalls.get())
-                                assertEquals(1, invalidations.get())
-                                assertEquals(1, recording.lifecycle.count { it == "installation" })
-                                assertEquals(2, recording.retireCalls.get())
-                                assertSame(frozen.bootstrap.staging, recording.retiredOwner.get())
-                                assertEquals(1, fixture.relay.reaps.get())
-                                assertTrue(isPlanClosed(originalPlan))
-                                assertFails { fixture.resources.validate() }
-                            }
-                        }
-                    }
+                val receipt = state.receiptReady.get(5, TimeUnit.SECONDS)
+                withTransferredLiveListener(fixture, receipt) { live, _, _ ->
+                    val worker = checkNotNull(recording.workerThread.get())
+                    val lifetime = LiveInstallationLifetime(worker, fixture.relay.native, receipt)
+                    val channel = io.mazewall.ffi.enforcer.networking
+                        .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
+                    driveBlockedReceiverObservation(fixture, domain, frozen, originalPlan, recording, invalidations, lifetime, channel, live.parentSocket, caller, state)
                 }
             } finally {
-                copyRelease.countDown()
-                taskRelease.countDown()
+                state.copyRelease.countDown()
+                state.taskRelease.countDown()
                 caller.join(10000)
                 check(!caller.isAlive)
             }
         }
+
+    private fun prepareStandaloneDomainSession(fixture: RuntimeFixture): ConfinedHelperSession {
+        val session = CompletableFuture<ConfinedHelperSession>()
+        val setup = CompletableFuture<ConfinedHelperPreparation>()
+        val setupThread = Thread.ofPlatform().start {
+            runCatching {
+                SupervisorInstaller.prepareConfinedHelper(
+                    fixture.relay.plan,
+                    fixture.endpoint.context,
+                    fixture.relay.native,
+                    ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
+                    { session.complete(it) },
+                    observations = fixture.relay.observations,
+                )
+            }.onSuccess(setup::complete).onFailure(setup::completeExceptionally)
+        }
+        try {
+            completeLiveRelaySetup(fixture)
+        } catch (failure: Throwable) {
+            val outcome = runCatching { setup.get(1, TimeUnit.SECONDS) }.getOrElse { setupFailure ->
+                throw AssertionError("Original helper setup failed before relay setup", setupFailure)
+            }
+            if (outcome is ConfinedHelperPreparation.Rejected) {
+                throw AssertionError("Original helper setup rejected before relay setup", outcome.cause)
+            }
+            throw failure
+        }
+        assertIs<ConfinedHelperPreparation.Ready>(setup.get(5, TimeUnit.SECONDS))
+        setupThread.join(5000)
+        check(!setupThread.isAlive)
+        return session.get(1, TimeUnit.SECONDS).also {
+            check(it.matchesOriginal(fixture.relay.plan, fixture.endpoint.context))
+        }
+    }
+
+    private fun startStandaloneValidationWorker(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        originalSession: ConfinedHelperSession,
+        recording: RecordingCapture,
+        receipt: CompletableFuture<LiveValidationTransport>,
+        release: CountDownLatch,
+    ): Thread {
+        val slots = domainLiveWorkers(domain)
+        val slot = slots.slot(0)
+        val worker = Thread.ofPlatform().unstarted {
+            try {
+                val owner = frozen.bootstrap.sealed
+                val registration = recording.contexts.prepareWorkerReceipt(owner)
+                slot.receipt = registration
+                slot.registrationAttempted = true
+                val registered = assertIs<LiveSetup.Ready<WorkerOwner>>(recording.contexts.registerCurrent(owner, registration)).value
+                slot.tid = registered.tid
+                slot.worker = registered
+                slot.registrationReserved = true
+                RuntimeWorkerContext.enter(domain, frozen)
+                RuntimeWorkerContext.bindLiveWorker(registered)
+                try {
+                    val copiedContext = fixture.endpoint.context.copy()
+                    check(copiedContext == fixture.endpoint.context && copiedContext !== fixture.endpoint.context)
+                    val foreignSession = ConfinedHelperSession(fixture.relay.plan, copiedContext, fixture.relay.native, { false }, fixture.relay.observations)
+                    setDomainHelperSession(domain, foreignSession)
+                    val failure = assertFailsWith<IllegalStateException> { domain.liveWorkerAdmission.reserveLiveValidation(slot) }
+                    assertEquals("Live validation original binding differs", failure.message)
+                    setDomainHelperSession(domain, originalSession)
+                    receipt.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
+                    check(release.await(10, TimeUnit.SECONDS))
+                } finally {
+                    RuntimeWorkerContext.exit()
+                }
+            } catch (failure: Throwable) {
+                receipt.completeExceptionally(failure)
+            }
+        }
+        domainThreads(domain).add(worker)
+        slot.thread = worker
+        worker.start()
+        return worker
+    }
+
+    private fun assertUnpreparedReceiverRefused(
+        relayNative: NativeEngine,
+        worker: Thread,
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        originalReceipt: LiveValidationTransport,
+    ) {
+        val closes = AtomicInteger()
+        val native = object : NativeEngine by relayNative {
+            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by relayNative.fileSystem {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (fd === socket) closes.incrementAndGet()
+                    return relayNative.fileSystem.close(fd)
+                }
+            }
+        }
+        val lifetime = LiveInstallationLifetime(worker, native, originalReceipt)
+        val ready = CountDownLatch(1)
+        val failure = assertFailsWith<IllegalStateException> { lifetime.attach(socket, ready) }
+        assertEquals("Live receiver has no current retirement owner", failure.message)
+        assertEquals(0L, ready.count)
+        assertEquals(1, closes.get())
+        assertNull(lifetimeReactor(lifetime))
+        val closeFailure = assertFailsWith<IllegalStateException> { lifetime.closeAndAwait() }
+        assertSame(failure, closeFailure)
+        assertEquals(1, closes.get())
+    }
 
     private fun standaloneTransportProbe(mode: String) {
         val shared = HelperSecurityObservation()
@@ -637,170 +818,38 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             assertSame(shared, fixture.relay.observations)
             assertSame(shared, fixture.relay.controlObservationsUsed)
             val ownerBinding = fixture.relay.manifest.binding.owner
-            val observed = shared.observeAncestry(
-                ownerBinding.ownerPid,
-                Tid(ownerBinding.ownerPid.value),
-                HelperSecurityObservation.Lineage.Bootstrap,
-            )
+            val observed = shared.observeAncestry(ownerBinding.ownerPid, Tid(ownerBinding.ownerPid.value), HelperSecurityObservation.Lineage.Bootstrap)
             assertEquals(ownerBinding.ownerStartTicks, observed.identity.startTimeTicks)
             assertEquals(fixture.relay.manifest.ancestry.canonical, observed.ancestry.canonical)
             val recording = RecordingCapture(completeCapture = true)
             val prepared = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
+                captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
             val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
-            val policy = fixture.relay.policy
             val domain = OwnedDomain(
                 fixture.relay.manifest.binding.owner.domainGeneration,
                 DomainLimits(1, 1),
-                policy.policy.definition,
+                fixture.relay.policy.policy.definition,
                 preparation.environment,
                 null,
                 null,
                 "synthetic-b6-handshake-",
                 frozen,
             )
-            val session = CompletableFuture<ConfinedHelperSession>()
-            val setup = CompletableFuture<ConfinedHelperPreparation>()
-            val setupThread = Thread.ofPlatform().start {
-                try {
-                    setup.complete(
-                        SupervisorInstaller.prepareConfinedHelper(
-                            fixture.relay.plan,
-                            fixture.endpoint.context,
-                            fixture.relay.native,
-                            ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
-                            { session.complete(it) },
-                            observations = fixture.relay.observations,
-                        ),
-                    )
-                } catch (failure: Throwable) {
-                    setup.completeExceptionally(failure)
-                }
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-            } catch (failure: Throwable) {
-                val outcome = try {
-                    setup.get(1, TimeUnit.SECONDS)
-                } catch (setupFailure: Throwable) {
-                    throw AssertionError("Original helper setup failed before relay setup", setupFailure)
-                }
-                if (outcome is ConfinedHelperPreparation.Rejected) {
-                    throw AssertionError("Original helper setup rejected before relay setup", outcome.cause)
-                }
-                throw failure
-            }
-            assertIs<ConfinedHelperPreparation.Ready>(setup.get(5, TimeUnit.SECONDS))
-            setupThread.join(5000)
-            check(!setupThread.isAlive)
-            val originalSession = session.get(1, TimeUnit.SECONDS)
-            check(originalSession.matchesOriginal(fixture.relay.plan, fixture.endpoint.context))
+            val originalSession = prepareStandaloneDomainSession(fixture)
             setDomainHelperPlan(domain, fixture.relay.plan)
             setDomainHelperSession(domain, originalSession)
-            val slots = domainLiveWorkers(domain)
-            val slot = slots.slot(0)
             val receipt = CompletableFuture<LiveValidationTransport>()
             val release = CountDownLatch(1)
-            val worker = Thread.ofPlatform().unstarted {
-                try {
-                    val owner = frozen.bootstrap.sealed
-                    val registration = recording.contexts.prepareWorkerReceipt(owner)
-                    slot.receipt = registration
-                    slot.registrationAttempted = true
-                    val registered = assertIs<LiveSetup.Ready<WorkerOwner>>(
-                        recording.contexts.registerCurrent(owner, registration),
-                    ).value
-                    slot.tid = registered.tid
-                    slot.worker = registered
-                    slot.registrationReserved = true
-                    RuntimeWorkerContext.enter(domain, frozen)
-                    RuntimeWorkerContext.bindLiveWorker(registered)
-                    try {
-                        val copiedContext = fixture.endpoint.context.copy()
-                        check(copiedContext == fixture.endpoint.context && copiedContext !== fixture.endpoint.context)
-                        val foreignSession = ConfinedHelperSession(
-                            fixture.relay.plan,
-                            copiedContext,
-                            fixture.relay.native,
-                            { false },
-                            fixture.relay.observations,
-                        )
-                        setDomainHelperSession(domain, foreignSession)
-                        val failure = assertFailsWith<IllegalStateException> { domain.liveWorkerAdmission.reserveLiveValidation(slot) }
-                        assertEquals("Live validation original binding differs", failure.message)
-                        setDomainHelperSession(domain, originalSession)
-                        receipt.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
-                        check(release.await(10, TimeUnit.SECONDS))
-                    } finally {
-                        RuntimeWorkerContext.exit()
-                    }
-                } catch (failure: Throwable) {
-                    receipt.completeExceptionally(failure)
-                }
-            }
-            domainThreads(domain).add(worker)
-            slot.thread = worker
-            worker.start()
+            val worker = startStandaloneValidationWorker(fixture, domain, frozen, originalSession, recording, receipt, release)
             try {
                 val originalReceipt = receipt.get(5, TimeUnit.SECONDS)
-                fixture.relay.connect(holdClose = true).use { live ->
-                    val socket = live.parentSocket
-                    NativeArena.ofConfined().use { arena ->
-                        val listener = fixture.relay.native.fileSystem
-                            .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
-                            .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
-                        SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
-                            assertTrue(
-                                SupervisorSeccompNotifInstaller.transferLiveListener(
-                                    fixture.relay.native,
-                                    socket,
-                                    listener,
-                                    originalReceipt,
-                                    SeccompInstallHandshake({}),
-                                ),
-                            )
-                            val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
-                            val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
-                            SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
-                                assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission).attach(live.accepted)
-                                if (mode.startsWith("b6_handshake_frame_")) {
-                                    runUnboundFrameProbe(mode, worker, socket, live.accepted, fixture.relay.native, recording)
-                                    return@withRuntime
-                                }
-                                val closes = AtomicInteger()
-                                val native = object : NativeEngine by fixture.relay.native {
-                                    override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by fixture.relay.native.fileSystem {
-                                        override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                                            if (fd === socket) closes.incrementAndGet()
-                                            return fixture.relay.native.fileSystem
-                                                .close(fd)
-                                        }
-                                    }
-                                }
-                                val lifetime = LiveInstallationLifetime(worker, native, originalReceipt)
-                                val ready = CountDownLatch(1)
-                                val failure = assertFailsWith<IllegalStateException> {
-                                    lifetime.attach(socket, ready)
-                                }
-                                assertEquals("Live receiver has no current retirement owner", failure.message)
-                                assertEquals(0L, ready.count)
-                                assertEquals(1, closes.get())
-                                assertNull(lifetimeReactor(lifetime))
-                                val closeFailure = assertFailsWith<IllegalStateException> {
-                                    lifetime.closeAndAwait()
-                                }
-                                assertSame(failure, closeFailure)
-                                assertEquals(1, closes.get())
-                            }
-                        }
+                withTransferredLiveListener(fixture, originalReceipt) { live, _, _ ->
+                    if (mode.startsWith("b6_handshake_frame_")) {
+                        runUnboundFrameProbe(mode, worker, live.parentSocket, live.accepted, fixture.relay.native, recording)
+                    } else {
+                        assertUnpreparedReceiverRefused(fixture.relay.native, worker, live.parentSocket, originalReceipt)
                     }
                 }
             } finally {
@@ -956,18 +1005,53 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         }
 
     // Component composition only: the committed domain owns the plan, session, worker and retirement actor.
-    private fun runCommittedHandshake(
-        fixture: RuntimeFixture,
-        domain: OwnedDomain,
-        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
-        plan: PreparedHelperReadPlan,
-        recording: RecordingCapture,
-        mode: String,
-        syntheticCorridor: List<Any>,
-    ) {
+    private class HandshakeLatches {
+        val release = CountDownLatch(1)
+        val taskBody = CountDownLatch(1)
+        val taskRelease = CountDownLatch(1)
+        val copyEntered = CountDownLatch(1)
+        val copyRelease = CountDownLatch(1)
+        val copyResumed = CountDownLatch(1)
+        val beginEntered = CountDownLatch(1)
+        val beginRelease = CountDownLatch(1)
+        val endEntered = CountDownLatch(1)
+        val endRelease = CountDownLatch(1)
+        val workerExit = CountDownLatch(1)
+        val observationTask = AtomicReference<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
         val validationSocket = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
         val drainedAfterCredentials = AtomicBoolean()
         val sentBytes = AtomicLong()
+
+        fun releaseAll() {
+            workerExit.countDown()
+            endRelease.countDown()
+            beginRelease.countDown()
+            copyRelease.countDown()
+            taskRelease.countDown()
+            release.countDown()
+        }
+    }
+
+    private fun isRevokeAfterCredentialsSyscall(
+        mode: String,
+        nr: Long,
+        a1: NativeArg,
+        a2: NativeArg,
+        a3: NativeArg,
+        targetSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+        result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+    ): Boolean {
+        if (mode != "b6_handshake_after_auth" || result !is LinuxNative.SyscallResult.Success) return false
+        if (nr != Arch.current().getsockopt.toLong() || a1 !is NativeArg.FdArg) return false
+        return a1.fd === targetSocket && a2.asLong == 1L && a3.asLong == 17L
+    }
+
+    private fun buildHandshakeSessionNative(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        mode: String,
+        latches: HandshakeLatches,
+    ): NativeEngine {
         val raw = object : RawSyscallOperations by fixture.relay.native.raw {
             override fun syscall(
                 nr: Long,
@@ -980,15 +1064,8 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 val result = fixture.relay.native.raw
                     .syscall(nr, a1, a2, a3, a4, a5, a6)
-                if (mode == "b6_handshake_after_auth" &&
-                    nr == Arch.current().getsockopt.toLong() &&
-                    a1 is NativeArg.FdArg &&
-                    a1.fd === validationSocket.get() &&
-                    a2.asLong == 1L &&
-                    a3.asLong == 17L &&
-                    result is LinuxNative.SyscallResult.Success
-                ) {
-                    drainedAfterCredentials.set(true)
+                if (isRevokeAfterCredentialsSyscall(mode, nr, a1, a2, a3, latches.validationSocket.get(), result)) {
+                    latches.drainedAfterCredentials.set(true)
                     domain.beginDrain()
                 }
                 return result
@@ -1002,21 +1079,25 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 val result = fixture.relay.native.networking
                     .sendmsg(sockfd, msg, flags)
-                if (mode == "b6_handshake_after_write" &&
-                    sockfd === validationSocket.get() &&
-                    result is LinuxNative.SyscallResult.Success &&
-                    result.value > 0 &&
-                    sentBytes.addAndGet(result.value) == 149L
-                ) {
-                    domain.beginDrain()
+                if (mode == "b6_handshake_after_write" && sockfd === latches.validationSocket.get() && result is LinuxNative.SyscallResult.Success) {
+                    if (result.value > 0 && latches.sentBytes.addAndGet(result.value) == 149L) {
+                        domain.beginDrain()
+                    }
                 }
                 return result
             }
         }
-        val sessionNative = object : NativeEngine by fixture.relay.native {
+        return object : NativeEngine by fixture.relay.native {
             override val raw = raw
             override val networking = networking
         }
+    }
+
+    private fun prepareHandshakeSession(
+        fixture: RuntimeFixture,
+        plan: PreparedHelperReadPlan,
+        sessionNative: NativeEngine,
+    ): ConfinedHelperSession {
         val session = CompletableFuture<ConfinedHelperSession>()
         val setup = SupervisorInstaller.prepareConfinedHelper(
             plan,
@@ -1030,24 +1111,23 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             throw AssertionError("Original committed helper setup rejected", setup.cause)
         }
         assertIs<ConfinedHelperPreparation.Ready>(setup)
-        val originalSession = session.get(1, TimeUnit.SECONDS)
-        check(originalSession.matchesOriginal(plan, fixture.endpoint.context))
-        setDomainHelperSession(domain, originalSession)
+        return session.get(1, TimeUnit.SECONDS).also {
+            check(it.matchesOriginal(plan, fixture.endpoint.context))
+        }
+    }
+
+    private fun startHandshakeWorker(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        plan: PreparedHelperReadPlan,
+        originalSession: ConfinedHelperSession,
+        mode: String,
+        receipt: CompletableFuture<LiveValidationTransport>,
+        latches: HandshakeLatches,
+    ): Thread {
         val slots = domainLiveWorkers(domain)
         val slot = slots.slot(0)
-        val receipt = CompletableFuture<LiveValidationTransport>()
-        val release = CountDownLatch(1)
-        val taskBody = CountDownLatch(1)
-        val taskRelease = CountDownLatch(1)
-        val copyEntered = CountDownLatch(1)
-        val copyRelease = CountDownLatch(1)
-        val copyResumed = CountDownLatch(1)
-        val beginEntered = CountDownLatch(1)
-        val beginRelease = CountDownLatch(1)
-        val endEntered = CountDownLatch(1)
-        val endRelease = CountDownLatch(1)
-        val workerExit = CountDownLatch(1)
-        val observationTask = AtomicReference<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
         val worker = Thread.ofPlatform().unstarted {
             try {
                 val registered = slots.register(slot, frozen)
@@ -1056,28 +1136,18 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 try {
                     val copiedContext = fixture.endpoint.context.copy()
                     check(copiedContext == fixture.endpoint.context && copiedContext !== fixture.endpoint.context)
-                    val foreignSession = ConfinedHelperSession(
-                        plan,
-                        copiedContext,
-                        fixture.relay.native,
-                        { false },
-                        fixture.relay.observations,
-                    )
+                    val foreignSession = ConfinedHelperSession(plan, copiedContext, fixture.relay.native, { false }, fixture.relay.observations)
                     setDomainHelperSession(domain, foreignSession)
                     val failure = assertFailsWith<IllegalStateException> { domain.liveWorkerAdmission.reserveLiveValidation(slot) }
                     assertEquals("Live validation original binding differs", failure.message)
                     setDomainHelperSession(domain, originalSession)
                     receipt.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
-                    check(release.await(10, TimeUnit.SECONDS))
+                    check(latches.release.await(10, TimeUnit.SECONDS))
                     if (mode.startsWith("b6_handshake_observe_task")) {
-                        checkNotNull(observationTask.get()).run()
+                        checkNotNull(latches.observationTask.get()).run()
                         if (mode.startsWith("b6_handshake_observe_task_copy_")) {
-                            while (workerExit.count != 0L) {
-                                try {
-                                    workerExit.await()
-                                } catch (_: InterruptedException) {
-                                    // Keep the original socket owner alive until the observation finishes.
-                                }
+                            while (latches.workerExit.count != 0L) {
+                                runCatching { latches.workerExit.await() }
                             }
                         }
                     }
@@ -1091,430 +1161,558 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         domainThreads(domain).add(worker)
         slot.thread = worker
         worker.start()
+        return worker
+    }
+
+    private fun assertUnsupportedLiveInstallRefused(originalReceipt: LiveValidationTransport) {
+        val unsupportedNative = MockNativeEngine().apply {
+            onSyscall = { _, _, _, _, _, _, _ -> error("unsupported Live install invoked a syscall") }
+        }
+        val filter = BpfFilter.build(
+            Arch.current(),
+            ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
+        )
+        assertFailsWith<UnsupportedKernelFeatureException> {
+            SupervisorSeccompNotifInstaller.installLiveOwned(
+                native = unsupportedNative,
+                userNotifSupported = false,
+                socketPath = originalReceipt.socketPath,
+                filter = filter,
+                receipt = originalReceipt,
+                onFilterApplied = { error("unsupported Live install applied a filter") },
+                installationGate = SeccompInstallationGate.Direct,
+                onSocketConnected = { _, _ -> error("unsupported Live install connected a socket") },
+            )
+        }
+    }
+
+    private fun runRevokedDuringHandoffProbe(
+        fixture: RuntimeFixture,
+        mode: String,
+        originalReceipt: LiveValidationTransport,
+        latches: HandshakeLatches,
+        worker: Thread,
+    ) {
+        fixture.relay.connect(holdClose = true).use { live ->
+            val ownedSocket = live.parentSocket
+            latches.validationSocket.set(ownedSocket)
+            val failure = assertFailsWith<IllegalStateException> {
+                originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
+            }
+            if (mode == "b6_handshake_after_auth") {
+                assertEquals("Live validation was revoked during authentication", failure.message)
+                assertTrue(latches.drainedAfterCredentials.get())
+            } else {
+                assertEquals("Live validation was revoked during handoff", failure.message)
+                assertEquals(149L, latches.sentBytes.get())
+                assertFailsWith<IllegalStateException> {
+                    originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
+                }
+            }
+            assertTrue(worker.isAlive)
+        }
+    }
+
+    private fun runPreHandoffRevocationProbe(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        mode: String,
+        originalReceipt: LiveValidationTransport,
+        latches: HandshakeLatches,
+        worker: Thread,
+    ) {
+        if (mode == "b6_handshake_drained") {
+            domain.beginDrain()
+            assertTrue(worker.isAlive)
+        } else {
+            latches.release.countDown()
+            worker.join(10000)
+            check(!worker.isAlive)
+        }
+        assertFailsWith<IllegalStateException> { originalReceipt.socketPath }
+        fixture.relay.connect(holdClose = true).use { live ->
+            val ownedSocket = live.parentSocket
+            assertFailsWith<IllegalStateException> {
+                originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
+            }
+            assertFalse(live.loopEnded.isDone)
+        }
+    }
+
+    private fun withStartedLiveLifetime(
+        fixture: RuntimeFixture,
+        worker: Thread,
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        accepted: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        receipt: LiveValidationTransport,
+        latches: HandshakeLatches,
+        attachReceipt: Boolean,
+        body: (LiveInstallationLifetime, io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel, ConfinedDeadline) -> Unit,
+    ) {
+        val lifetime = if (attachReceipt) {
+            LiveInstallationLifetime(worker, fixture.relay.native, receipt)
+        } else {
+            LiveInstallationLifetime(worker, fixture.relay.native)
+        }
+        val ready = CountDownLatch(1)
+        val channel = io.mazewall.ffi.enforcer.networking
+            .ConfinedHelperChannel(fixture.relay.native, accepted, { false }, { true })
+        try {
+            lifetime.start()
+            lifetime.attach(socket, ready)
+            val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
+            channel.send(byteArrayOf(0xac.toByte()), deadline)
+            check(ready.await(5, TimeUnit.SECONDS))
+            body(lifetime, channel, deadline)
+        } finally {
+            try {
+                lifetime.closeAndAwait()
+            } finally {
+                latches.copyRelease.countDown()
+                val reactor = lifetimeReactor(lifetime)
+                reactor?.join(5000)
+                check(reactor == null || !reactor.isAlive) { "Original receiver did not physically exit" }
+            }
+        }
+    }
+
+    private fun runEndpointLossProbe(
+        domain: OwnedDomain,
+        lifetime: LiveInstallationLifetime,
+    ) {
+        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+        val bodyEntries = AtomicInteger()
+        val queued = io.mazewall.enforcer.internal.execution.OwnedInvocation(
+            domain,
+            Callable { bodyEntries.incrementAndGet() },
+            domainCancellationPermit(domain),
+        )
+        domainAdmission(domain).acquire()
+        check(domainPending(domain).add(queued))
+        lifetime.close()
+        assertIs<ExecutionEnd.NotStarted>(queued.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+        assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(domainPhase(domain))
+        assertEquals(0, bodyEntries.get())
+    }
+
+    private fun runEmptyObservationProbe(
+        channel: io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel,
+        deadline: ConfinedDeadline,
+        recording: RecordingCapture,
+        lifetime: LiveInstallationLifetime,
+    ) {
+        repeat(2) { index ->
+            // Frozen v1 observation vector: header, sequence, notification,
+            // absolute monotonic deadline, TID, raw nr/arch, reserved and six args.
+            val request = buildDrainObservationFrame(index.toLong() + 1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
+            channel.send(request, deadline)
+            val response = channel.receive(108, deadline)
+            kotlin.test.assertContentEquals(request, response.copyOfRange(0, 104))
+            assertEquals(
+                0,
+                java.nio.ByteBuffer
+                .wrap(response, 104, 4)
+                .int,
+            )
+        }
+        assertEquals(0, recording.copyCalls.get())
+        lifetime.requireReusable()
+    }
+
+    private fun configureTaskObservationCapture(
+        recording: RecordingCapture,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        mode: String,
+        syntheticCorridor: List<Any>,
+        latches: HandshakeLatches,
+    ) {
+        val actualBinding = io.mazewall.platform.engine.LiveBinding.Open0
+        val binding = if (mode == "b6_handshake_observe_task_wrong_binding") {
+            io.mazewall.platform.engine.LiveBinding.Openat0
+        } else {
+            actualBinding
+        }
+        val frames = syntheticCorridor.map { method ->
+            io.mazewall.platform.engine
+                .LiveFrame(
+                    frozen.bootstrap.enrollment.methods
+                    .single { it.identity == method }
+                    .token,
+                    0,
+                )
+        }
+        recording.copyResult = { lease, expected ->
+            if ((mode == "b6_handshake_observe_task_timeout" || mode.startsWith("b6_handshake_observe_task_copy_")) && expected == null) {
+                latches.copyEntered.countDown()
+                check(latches.copyRelease.await(5, TimeUnit.SECONDS))
+                latches.copyResumed.countDown()
+            }
+            check(expected == null || expected == InvocationId(1))
+            unavailableTaskReadForMode(mode) ?: io.mazewall.platform.engine.LiveRead.Available(
+                io.mazewall.platform.engine.LiveSnapshot(
+                    if (mode == "b6_handshake_observe_task_foreign") TaskLease(lease.worker, TaskId(lease.task.value + 1)) else lease,
+                    InvocationId(if (expected != null && mode == "b6_handshake_observe_task_changed_invocation") 2 else 1),
+                    PublicationId(if (expected != null && mode == "b6_handshake_observe_task_changed_publication") 2 else 1),
+                    binding,
+                    if (expected != null && mode == "b6_handshake_observe_task_changed_frame") frames.map { it.copy(location = it.location + 1) } else frames,
+                ),
+            )
+        }
+    }
+
+    private fun unavailableTaskReadForMode(mode: String): LiveRead? =
+        when (mode) {
+            "b6_handshake_observe_task_busy" -> LiveRead.Busy
+            "b6_handshake_observe_task_absent" -> LiveRead.Absent(LiveAbsentReason.NoTask)
+            "b6_handshake_observe_task_incomplete" -> LiveRead.Incomplete(LiveIncompleteReason.CaptureFailed)
+            "b6_handshake_observe_task_stale" -> LiveRead.Stale(LiveStaleReason.IdentityMismatch)
+            "b6_handshake_observe_task_unsupported" -> LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
+            else -> null
+        }
+
+    private fun configureTaskObservationLifecycleHooks(
+        recording: RecordingCapture,
+        mode: String,
+        latches: HandshakeLatches,
+    ) {
+        if (mode == "b6_handshake_observe_task_recovered_end") {
+            recording.taskBeginFailure.set(IllegalStateException("controlled Begin failure"))
+        }
+        if (mode == "b6_handshake_observe_task_pending_end") {
+            recording.taskEndResult.set(recording.pendingRetireOutcome)
+        }
+        if (mode == "b6_handshake_observe_task_recovered_end" || mode == "b6_handshake_observe_task_pending_end") {
+            recording.duringTaskEnd = {
+                latches.endEntered.countDown()
+                check(latches.endRelease.await(5, TimeUnit.SECONDS))
+            }
+        }
+        if (mode == "b6_handshake_observe_task_loss_begin") {
+            recording.afterTaskBegin = {
+                latches.beginEntered.countDown()
+                while (latches.beginRelease.count != 0L) {
+                    runCatching { latches.beginRelease.await() }
+                }
+            }
+        }
+    }
+
+    private fun runTaskEndUnobservableProbe(
+        channel: io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel,
+        deadline: ConfinedDeadline,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        latches: HandshakeLatches,
+    ) {
+        check(latches.endEntered.await(5, TimeUnit.SECONDS))
+        val request = buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
+        channel.send(request, deadline)
+        val reply = channel.receive(108, deadline)
+        kotlin.test.assertContentEquals(request, reply.copyOfRange(0, 104))
+        assertEquals(
+            0,
+            java.nio.ByteBuffer
+            .wrap(reply, 104, 4)
+            .int,
+        )
+        assertEquals(0, recording.copyCalls.get())
+        latches.endRelease.countDown()
+        invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertEquals(1, recording.endCalls.get())
+    }
+
+    private fun runTaskLossDuringBeginProbe(
+        lifetime: LiveInstallationLifetime,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        recording: RecordingCapture,
+        latches: HandshakeLatches,
+    ) {
+        check(latches.beginEntered.await(5, TimeUnit.SECONDS))
+        lifetime.close()
+        latches.beginRelease.countDown()
+        invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertEquals(1L, latches.taskBody.count)
+        assertEquals(1, recording.endCalls.get())
+        assertEquals(0, recording.copyCalls.get())
+    }
+
+    private fun driveReactorForTaskObservation(
+        arena: NativeArena,
+        reactor: SeccompSessionHandler,
+        poll: ManagedSegment,
+        mode: String,
+        sends: AtomicInteger,
+        lifetime: LiveInstallationLifetime,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        latches: HandshakeLatches,
+    ): Boolean {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+        val blockCopy = mode == "b6_handshake_observe_task_timeout" || mode.startsWith("b6_handshake_observe_task_copy_")
+        while (sends.get() == 0 && System.nanoTime() < end && (!blockCopy || latches.copyEntered.count != 0L)) {
+            with(arena) { reactor.handleActiveListener(poll) }
+            Thread.yield()
+        }
+        return blockCopy
+    }
+
+    private fun advanceBlockedCopyObservation(
+        arena: NativeArena,
+        reactor: SeccompSessionHandler,
+        poll: ManagedSegment,
+        mode: String,
+        sends: AtomicInteger,
+        lifetime: LiveInstallationLifetime,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        latches: HandshakeLatches,
+        advanceClock: () -> Unit,
+    ) {
+        assertEquals(0L, latches.copyEntered.count)
+        if (mode == "b6_handshake_observe_task_timeout") {
+            advanceClock()
+            with(arena) { reactor.handleActiveListener(poll) }
+            latches.copyRelease.countDown()
+            check(latches.copyResumed.await(5, TimeUnit.SECONDS))
+            with(arena) { reactor.handleActiveListener(poll) }
+            return
+        }
+        when (mode) {
+            "b6_handshake_observe_task_copy_end" -> {
+                latches.taskRelease.countDown()
+                invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+            }
+            "b6_handshake_observe_task_copy_cancel" -> invocation.requestCancellation()
+            "b6_handshake_observe_task_copy_loss" -> lifetime.close()
+        }
+        latches.copyRelease.countDown()
+        check(latches.copyResumed.await(5, TimeUnit.SECONDS))
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+        while (sends.get() == 0 && System.nanoTime() < end) {
+            try {
+                with(arena) { reactor.handleActiveListener(poll) }
+            } catch (_: Exception) {
+                check(sends.get() == 1) { "Transport failed before terminal denial" }
+            }
+            Thread.yield()
+        }
+    }
+
+    private fun assertTaskObservationOutcome(
+        mode: String,
+        capturedWork: AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>,
+        recording: RecordingCapture,
+    ) {
+        val work = checkNotNull(capturedWork.get())
+        val observation = work.javaClass
+            .getDeclaredField("observation")
+            .apply { isAccessible = true }
+            .get(work)
+        val expected = if (mode == "b6_handshake_observe_task" || mode == "b6_handshake_observe_task_input_mutation") {
+            "ObservationMatched"
+        } else {
+            "ObservationDenied"
+        }
+        if (mode == "b6_handshake_observe_task_copy_loss") {
+            assertTrue(observation?.toString() != "ObservationMatched")
+        } else {
+            assertEquals(expected, observation.toString())
+        }
+        val expectedCopies = when (mode) {
+            "b6_handshake_observe_task_wrong_tid", "b6_handshake_observe_task_notinstalled" -> 0
+            "b6_handshake_observe_task_wrong_binding", "b6_handshake_observe_task_busy", "b6_handshake_observe_task_absent",
+            "b6_handshake_observe_task_incomplete", "b6_handshake_observe_task_stale", "b6_handshake_observe_task_unsupported",
+            "b6_handshake_observe_task_foreign",
+            -> 1
+            "b6_handshake_observe_task_copy_loss" -> null
+            else -> 2
+        }
+        expectedCopies?.let { assertEquals(it, recording.copyCalls.get()) }
+    }
+
+    private fun driveLiveListenerNotification(
+        fixture: RuntimeFixture,
+        live: ConfinedHelperControlTest.RelayFixture.Connection,
+        received: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+        liveAdmission: ConfinedHelperControl.LiveAdmission,
+        recording: RecordingCapture,
+        mode: String,
+        lifetime: LiveInstallationLifetime,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        latches: HandshakeLatches,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val sends = AtomicInteger()
+            val errors = CopyOnWriteArrayList<Int>()
+            val raw = object : RawSyscallOperations by fixture.relay.native.raw {
+                override fun <Req, Res> ioctl(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    command: io.mazewall.ffi.IoctlCommand<Req, Res>,
+                    arg: Req,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    assertSame(received, fd)
+                    val buffer = (arg as io.mazewall.ffi.TypedSegment<*>).segment
+                    if (command.code == io.mazewall.ffi.IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code) {
+                        buffer.writeLong(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ID_OFFSET, 77L)
+                        val tid = checkNotNull(recording.workerOwner.get()).tid.value
+                        buffer.writeInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, if (mode == "b6_handshake_observe_task_wrong_tid") tid + 1 else tid)
+                    } else {
+                        assertEquals(io.mazewall.ffi.IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code, command.code)
+                        errors.add(buffer.readInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
+                        sends.incrementAndGet()
+                    }
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+            val native = object : NativeEngine by fixture.relay.native {
+                override val raw = raw
+            }
+            val replies = SupervisorReplyInterpreter(native, received, SupervisorExecRewriteExchange(native, live.accepted), TraceeDescriptorImporter(native))
+            val actual = LiveListenerHandler(received, replies, native, liveAdmission)
+            val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
+            val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {
+                context(scope: NativeArena)
+                override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: io.mazewall.platform.lifecycle.Deadline,
+                ): io.mazewall.platform.seccomp.daemon.NotificationWork =
+                    actual.beginNotification(notif, resp, listenerFd, socketFd, deadline).also {
+                        capturedWork.set(it)
+                        if (mode == "b6_handshake_observe_task_input_mutation") notif.writeInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, 1)
+                    }
+            }
+            var now = System.nanoTime()
+            SeccompSessionHandler(live.accepted, received, handler, engine = native, nanoTime = { now }).use { reactor ->
+                val poll = arena.allocate(io.mazewall.ffi.Layouts.POLLFD, 2)
+                PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
+                with(arena) { reactor.handleActiveListener(poll) }
+                val blockedCopy = driveReactorForTaskObservation(arena, reactor, poll, mode, sends, lifetime, invocation, latches)
+                if (blockedCopy) {
+                    advanceBlockedCopyObservation(arena, reactor, poll, mode, sends, lifetime, invocation, latches) { now += TimeUnit.SECONDS.toNanos(31) }
+                }
+                if (mode != "b6_handshake_observe_task_timeout") {
+                    assertTaskObservationOutcome(mode, capturedWork, recording)
+                }
+                assertEquals(listOf(-NativeConstants.EPERM), errors)
+                assertEquals(1, sends.get())
+            }
+        }
+    }
+
+    private fun runCommittedTaskObservationProbe(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        recording: RecordingCapture,
+        mode: String,
+        syntheticCorridor: List<Any>,
+        live: ConfinedHelperControlTest.RelayFixture.Connection,
+        received: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+        liveAdmission: ConfinedHelperControl.LiveAdmission,
+        lifetime: LiveInstallationLifetime,
+        channel: io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel,
+        deadline: ConfinedDeadline,
+        latches: HandshakeLatches,
+    ) {
+        configureTaskObservationCapture(recording, frozen, mode, syntheticCorridor, latches)
+        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+        val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
+            domain,
+            Callable {
+                latches.taskBody.countDown()
+                if (mode != "b6_handshake_observe_task_pending_end") check(latches.taskRelease.await(5, TimeUnit.SECONDS))
+                42
+            },
+            domainCancellationPermit(domain),
+        )
+        domainAdmission(domain).acquire()
+        check(domainPending(domain).add(invocation))
+        latches.observationTask.set(invocation)
+        configureTaskObservationLifecycleHooks(recording, mode, latches)
+        latches.release.countDown()
+        when (mode) {
+            "b6_handshake_observe_task_recovered_end", "b6_handshake_observe_task_pending_end" ->
+                runTaskEndUnobservableProbe(channel, deadline, recording, invocation, latches)
+            "b6_handshake_observe_task_loss_begin" ->
+                runTaskLossDuringBeginProbe(lifetime, invocation, recording, latches)
+            else -> {
+                check(latches.taskBody.await(5, TimeUnit.SECONDS))
+                driveLiveListenerNotification(fixture, live, received, liveAdmission, recording, mode, lifetime, invocation, latches)
+            }
+        }
+    }
+
+    private fun runCommittedHandshake(
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        plan: PreparedHelperReadPlan,
+        recording: RecordingCapture,
+        mode: String,
+        syntheticCorridor: List<Any>,
+    ) {
+        val latches = HandshakeLatches()
+        val originalSession = prepareHandshakeSession(fixture, plan, buildHandshakeSessionNative(fixture, domain, mode, latches))
+        setDomainHelperSession(domain, originalSession)
+        val receipt = CompletableFuture<LiveValidationTransport>()
+        val worker = startHandshakeWorker(fixture, domain, frozen, plan, originalSession, mode, receipt, latches)
         try {
             val originalReceipt = receipt.get(5, TimeUnit.SECONDS)
             assertEquals(fixture.endpoint.context.socketPath, originalReceipt.socketPath)
             assertFailsWith<IllegalStateException> { originalReceipt.requireCurrent() }
-            val unsupportedNative = MockNativeEngine().apply {
-                onSyscall = { _, _, _, _, _, _, _ -> error("unsupported Live install invoked a syscall") }
-            }
-            val filter = BpfFilter.build(
-                Arch.current(),
-                ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
-            )
-            assertFailsWith<UnsupportedKernelFeatureException> {
-                SupervisorSeccompNotifInstaller.installLiveOwned(
-                    native = unsupportedNative,
-                    userNotifSupported = false,
-                    socketPath = originalReceipt.socketPath,
-                    filter = filter,
-                    receipt = originalReceipt,
-                    onFilterApplied = { error("unsupported Live install applied a filter") },
-                    installationGate = SeccompInstallationGate.Direct,
-                    onSocketConnected = { _, _ -> error("unsupported Live install connected a socket") },
-                )
-            }
-            if (mode == "b6_handshake_after_auth" || mode == "b6_handshake_after_write") {
-                fixture.relay.connect(holdClose = true).use { live ->
-                    val ownedSocket = live.parentSocket
-                    validationSocket.set(ownedSocket)
-                    val failure = assertFailsWith<IllegalStateException> {
-                        originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
-                    }
-                    if (mode == "b6_handshake_after_auth") {
-                        assertEquals("Live validation was revoked during authentication", failure.message)
-                        assertTrue(drainedAfterCredentials.get())
-                    } else {
-                        assertEquals("Live validation was revoked during handoff", failure.message)
-                        assertEquals(149L, sentBytes.get())
-                        assertFailsWith<IllegalStateException> {
-                            originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
-                        }
-                    }
-                    assertTrue(worker.isAlive)
-                }
-                return
-            }
-            if (mode != "b6_handshake" &&
-                mode != "b6_handshake_observe_empty" &&
-                !mode.startsWith("b6_handshake_observe_task") &&
-                mode != "b6_handshake_endpoint_loss" &&
-                mode != "b6_handshake_ack_worker_exit"
-            ) {
-                if (mode == "b6_handshake_drained") {
-                    domain.beginDrain()
-                    assertTrue(worker.isAlive)
-                } else {
-                    release.countDown()
-                    worker.join(10000)
-                    check(!worker.isAlive)
-                }
-                assertFailsWith<IllegalStateException> { originalReceipt.socketPath }
-                fixture.relay.connect(holdClose = true).use { live ->
-                    val ownedSocket = live.parentSocket
-                    assertFailsWith<IllegalStateException> {
-                        originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
-                    }
-                    assertFalse(live.loopEnded.isDone)
-                }
-                return
-            }
-            fixture.relay.connect(holdClose = true).use { live ->
-                val ownedSocket = live.parentSocket
-                NativeArena.ofConfined().use { arena ->
-                    val listener = fixture.relay.native.fileSystem
-                        .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
-                        .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
-                    // A real owned regular FD is an SCM transport surrogate, not a seccomp listener.
-                    SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
-                        assertTrue(
-                            SupervisorSeccompNotifInstaller.transferLiveListener(
-                                fixture.relay.native,
-                                ownedSocket,
-                                listener,
-                                originalReceipt,
-                                SeccompInstallHandshake({}),
-                            ),
-                        )
-                        val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
-                        val manager = RealSocketManager.capture(fixture.relay.native)
-                        val received = checkNotNull(manager.recvDescriptor(live.accepted))
-                        SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
-                            val liveAdmission = assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission)
-                            liveAdmission.attach(live.accepted)
-                            if (mode == "b6_handshake_observe_empty" ||
-                                mode.startsWith("b6_handshake_observe_task") ||
-                                mode == "b6_handshake_endpoint_loss" ||
-                                mode == "b6_handshake_ack_worker_exit"
-                            ) {
-                                if (mode == "b6_handshake_ack_worker_exit") {
-                                    release.countDown()
-                                    worker.join(10000)
-                                    check(!worker.isAlive)
-                                    assertFails { originalReceipt.install(ownedSocket) }
-                                    return
-                                }
-                                val lifetime = if (mode != "b6_handshake_observe_empty" && mode != "b6_handshake_observe_task_notinstalled") {
-                                    LiveInstallationLifetime(worker, fixture.relay.native, originalReceipt)
-                                } else {
-                                    LiveInstallationLifetime(worker, fixture.relay.native)
-                                }
-                                val ready = CountDownLatch(1)
-                                val channel = io.mazewall.ffi.enforcer.networking
-                                    .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
-                                AutoCloseable {
-                                    try {
-                                        lifetime.closeAndAwait()
-                                    } finally {
-                                        copyRelease.countDown()
-                                        val reactor = lifetimeReactor(lifetime)
-                                        reactor?.join(5000)
-                                        check(reactor == null || !reactor.isAlive) { "Original receiver did not physically exit" }
-                                    }
-                                }.use {
-                                    lifetime.start()
-                                    lifetime.attach(ownedSocket, ready)
-                                    val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
-                                    channel.send(byteArrayOf(0xac.toByte()), deadline)
-                                    check(ready.await(5, TimeUnit.SECONDS))
-                                    if (mode == "b6_handshake_endpoint_loss") {
-                                        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                                        val bodyEntries = AtomicInteger()
-                                        val queued = io.mazewall.enforcer.internal.execution.OwnedInvocation(
+            assertUnsupportedLiveInstallRefused(originalReceipt)
+            when {
+                mode == "b6_handshake_after_auth" || mode == "b6_handshake_after_write" ->
+                    runRevokedDuringHandoffProbe(fixture, mode, originalReceipt, latches, worker)
+                mode == "b6_handshake_drained" || mode == "b6_handshake_worker_exit" ->
+                    runPreHandoffRevocationProbe(fixture, domain, mode, originalReceipt, latches, worker)
+                else -> {
+                    withTransferredLiveListener(fixture, originalReceipt) { live, received, liveAdmission ->
+                        if (mode == "b6_handshake_ack_worker_exit") {
+                            latches.release.countDown()
+                            worker.join(10000)
+                            check(!worker.isAlive)
+                            assertFails { originalReceipt.install(live.parentSocket) }
+                        } else {
+                            val attachReceipt = mode != "b6_handshake_observe_empty" && mode != "b6_handshake_observe_task_notinstalled"
+                            withStartedLiveLifetime(fixture, worker, live.parentSocket, live.accepted, originalReceipt, latches, attachReceipt) { lifetime, channel, deadline ->
+                                when {
+                                    mode == "b6_handshake_endpoint_loss" -> runEndpointLossProbe(domain, lifetime)
+                                    mode.startsWith("b6_handshake_observe_task") ->
+                                        runCommittedTaskObservationProbe(
+                                            fixture,
                                             domain,
-                                            Callable { bodyEntries.incrementAndGet() },
-                                            domainCancellationPermit(domain),
+                                            frozen,
+                                            recording,
+                                            mode,
+                                            syntheticCorridor,
+                                            live,
+                                            received,
+                                            liveAdmission,
+                                            lifetime,
+                                            channel,
+                                            deadline,
+                                            latches,
                                         )
-                                        domainAdmission(domain).acquire()
-                                        check(domainPending(domain).add(queued))
-                                        lifetime.close()
-                                        assertIs<ExecutionEnd.NotStarted>(
-                                            queued.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS),
-                                        )
-                                        assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(domainPhase(domain))
-                                        assertEquals(0, bodyEntries.get())
-                                        return@use
-                                    }
-                                    if (mode.startsWith("b6_handshake_observe_task")) {
-                                        val corridor = syntheticCorridor
-                                        val actualBinding = io.mazewall.platform.engine.LiveBinding.Open0
-                                        val binding = if (mode == "b6_handshake_observe_task_wrong_binding") {
-                                            when (actualBinding) {
-                                                io.mazewall.platform.engine.LiveBinding.Open0 -> io.mazewall.platform.engine.LiveBinding.Openat0
-                                                io.mazewall.platform.engine.LiveBinding.Openat0 -> io.mazewall.platform.engine.LiveBinding.Open0
-                                            }
-                                        } else {
-                                            actualBinding
-                                        }
-                                        val frames = corridor.map { method ->
-                                            io.mazewall.platform.engine.LiveFrame(
-                                                frozen.bootstrap.enrollment.methods
-                                                    .single { it.identity == method }
-                                                    .token,
-                                                0,
-                                            )
-                                        }
-                                        recording.copyResult = { lease, expected ->
-                                            if ((mode == "b6_handshake_observe_task_timeout" || mode.startsWith("b6_handshake_observe_task_copy_")) && expected == null) {
-                                                copyEntered.countDown()
-                                                check(copyRelease.await(5, TimeUnit.SECONDS))
-                                                copyResumed.countDown()
-                                            }
-                                            check(expected == null || expected == InvocationId(1))
-                                            val unavailable = when (mode) {
-                                                "b6_handshake_observe_task_busy" -> LiveRead.Busy
-                                                "b6_handshake_observe_task_absent" -> LiveRead.Absent(LiveAbsentReason.NoTask)
-                                                "b6_handshake_observe_task_incomplete" -> LiveRead.Incomplete(LiveIncompleteReason.CaptureFailed)
-                                                "b6_handshake_observe_task_stale" -> LiveRead.Stale(LiveStaleReason.IdentityMismatch)
-                                                "b6_handshake_observe_task_unsupported" -> LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
-                                                else -> null
-                                            }
-                                            unavailable ?: io.mazewall.platform.engine.LiveRead.Available(
-                                                io.mazewall.platform.engine.LiveSnapshot(
-                                                    if (mode == "b6_handshake_observe_task_foreign") TaskLease(lease.worker, TaskId(lease.task.value + 1)) else lease,
-                                                    InvocationId(if (expected != null && mode == "b6_handshake_observe_task_changed_invocation") 2 else 1),
-                                                    PublicationId(if (expected != null && mode == "b6_handshake_observe_task_changed_publication") 2 else 1),
-                                                    binding,
-                                                    if (expected != null && mode == "b6_handshake_observe_task_changed_frame") frames.map { it.copy(location = it.location + 1) } else frames,
-                                                ),
-                                            )
-                                        }
-                                        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                                        val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
-                                            domain,
-                                            Callable {
-                                                taskBody.countDown()
-                                                if (mode != "b6_handshake_observe_task_pending_end") check(taskRelease.await(5, TimeUnit.SECONDS))
-                                                42
-                                            },
-                                            domainCancellationPermit(domain),
-                                        )
-                                        domainAdmission(domain).acquire()
-                                        check(domainPending(domain).add(invocation))
-                                        observationTask.set(invocation)
-                                        if (mode == "b6_handshake_observe_task_recovered_end" || mode == "b6_handshake_observe_task_pending_end") {
-                                            if (mode == "b6_handshake_observe_task_recovered_end") recording.taskBeginFailure.set(IllegalStateException("controlled Begin failure"))
-                                            if (mode == "b6_handshake_observe_task_pending_end") recording.taskEndResult.set(recording.pendingRetireOutcome)
-                                            recording.duringTaskEnd = {
-                                                endEntered.countDown()
-                                                check(endRelease.await(5, TimeUnit.SECONDS))
-                                            }
-                                        }
-                                        if (mode == "b6_handshake_observe_task_loss_begin") {
-                                            recording.afterTaskBegin = {
-                                                beginEntered.countDown()
-                                                while (beginRelease.count != 0L) {
-                                                    try {
-                                                        beginRelease.await()
-                                                    } catch (_: InterruptedException) {
-                                                        // The domain may interrupt the worker while physical Begin remains owned.
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        release.countDown()
-                                        if (mode == "b6_handshake_observe_task_recovered_end" || mode == "b6_handshake_observe_task_pending_end") {
-                                            check(endEntered.await(5, TimeUnit.SECONDS))
-                                            val request = buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
-                                            channel.send(request, deadline)
-                                            val reply = channel.receive(108, deadline)
-                                            kotlin.test.assertContentEquals(request, reply.copyOfRange(0, 104))
-                                            assertEquals(
-                                                0,
-                                                java.nio.ByteBuffer
-                                                    .wrap(reply, 104, 4)
-                                                    .int,
-                                            )
-                                            assertEquals(0, recording.copyCalls.get())
-                                            endRelease.countDown()
-                                            invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                                            assertEquals(1, recording.endCalls.get())
-                                            return@use
-                                        }
-                                        if (mode == "b6_handshake_observe_task_loss_begin") {
-                                            check(beginEntered.await(5, TimeUnit.SECONDS))
-                                            lifetime.close()
-                                            beginRelease.countDown()
-                                            invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                                            assertEquals(1L, taskBody.count)
-                                            assertEquals(1, recording.endCalls.get())
-                                            assertEquals(0, recording.copyCalls.get())
-                                            return@use
-                                        }
-                                        check(taskBody.await(5, TimeUnit.SECONDS))
-                                        NativeArena.ofConfined().use { arena ->
-                                            val sends = AtomicInteger()
-                                            val errors = CopyOnWriteArrayList<Int>()
-                                            val raw = object : RawSyscallOperations by fixture.relay.native.raw {
-                                                override fun <Req, Res> ioctl(
-                                                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                                                    command: io.mazewall.ffi.IoctlCommand<Req, Res>,
-                                                    arg: Req,
-                                                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                                                    assertSame(received, fd)
-                                                    val buffer = (arg as io.mazewall.ffi.TypedSegment<*>).segment
-                                                    if (command.code == io.mazewall.ffi.IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code) {
-                                                        buffer.writeLong(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ID_OFFSET, 77L)
-                                                        val tid = checkNotNull(recording.workerOwner.get()).tid.value
-                                                        buffer.writeInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, if (mode == "b6_handshake_observe_task_wrong_tid") tid + 1 else tid)
-                                                    } else {
-                                                        assertEquals(io.mazewall.ffi.IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code, command.code)
-                                                        errors.add(buffer.readInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
-                                                        sends.incrementAndGet()
-                                                    }
-                                                    return LinuxNative.SyscallResult.Success(0L)
-                                                }
-                                            }
-                                            val native = object : NativeEngine by fixture.relay.native {
-                                                override val raw = raw
-                                            }
-                                            val replies = SupervisorReplyInterpreter(
-                                                native,
-                                                received,
-                                                SupervisorExecRewriteExchange(native, live.accepted),
-                                                TraceeDescriptorImporter(native),
-                                            )
-                                            val actual = LiveListenerHandler(received, replies, native, liveAdmission)
-                                            val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
-                                            val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {
-                                                context(scope: NativeArena)
-                                                override fun beginNotification(
-                                                    notif: ManagedSegment,
-                                                    resp: ManagedSegment,
-                                                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-                                                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-                                                    deadline: io.mazewall.platform.lifecycle.Deadline,
-                                                ): io.mazewall.platform.seccomp.daemon.NotificationWork =
-                                                    actual
-                                                        .beginNotification(notif, resp, listenerFd, socketFd, deadline)
-                                                        .also {
-                                                            capturedWork.set(it)
-                                                            if (mode == "b6_handshake_observe_task_input_mutation") {
-                                                                notif.writeInt(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, 1)
-                                                            }
-                                                        }
-                                            }
-                                            var now = System.nanoTime()
-                                            SeccompSessionHandler(
-                                                live.accepted,
-                                                received,
-                                                handler,
-                                                engine = native,
-                                                nanoTime = { now },
-                                            ).use { reactor ->
-                                                val poll = arena.allocate(io.mazewall.ffi.Layouts.POLLFD, 2)
-                                                PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
-                                                with(arena) { reactor.handleActiveListener(poll) }
-                                                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-                                                val blockCopy = mode == "b6_handshake_observe_task_timeout" || mode.startsWith("b6_handshake_observe_task_copy_")
-                                                while (sends.get() == 0 && System.nanoTime() < end && (!blockCopy || copyEntered.count != 0L)) {
-                                                    with(arena) { reactor.handleActiveListener(poll) }
-                                                    Thread.yield()
-                                                }
-                                                if (mode == "b6_handshake_observe_task_timeout") {
-                                                    assertEquals(0L, copyEntered.count)
-                                                    now += TimeUnit.SECONDS.toNanos(31)
-                                                    with(arena) { reactor.handleActiveListener(poll) }
-                                                    copyRelease.countDown()
-                                                    check(copyResumed.await(5, TimeUnit.SECONDS))
-                                                    with(arena) { reactor.handleActiveListener(poll) }
-                                                } else {
-                                                    if (mode.startsWith("b6_handshake_observe_task_copy_")) {
-                                                        assertEquals(0L, copyEntered.count)
-                                                        when (mode) {
-                                                            "b6_handshake_observe_task_copy_end" -> {
-                                                                taskRelease.countDown()
-                                                                invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                                                            }
-                                                            "b6_handshake_observe_task_copy_cancel" -> invocation.requestCancellation()
-                                                            "b6_handshake_observe_task_copy_loss" -> lifetime.close()
-                                                        }
-                                                        copyRelease.countDown()
-                                                        check(copyResumed.await(5, TimeUnit.SECONDS))
-                                                        while (sends.get() == 0 && System.nanoTime() < end) {
-                                                            try {
-                                                                with(arena) { reactor.handleActiveListener(poll) }
-                                                            } catch (expected: Exception) {
-                                                                check(sends.get() == 1) { "Transport failed before terminal denial" }
-                                                            }
-                                                            Thread.yield()
-                                                        }
-                                                    }
-                                                    val work = checkNotNull(capturedWork.get())
-                                                    val observation = work.javaClass
-                                                        .getDeclaredField("observation")
-                                                        .apply { isAccessible = true }
-                                                        .get(work)
-                                                    val expected = if (mode == "b6_handshake_observe_task" || mode == "b6_handshake_observe_task_input_mutation") {
-                                                        "ObservationMatched"
-                                                    } else {
-                                                        "ObservationDenied"
-                                                    }
-                                                    if (mode == "b6_handshake_observe_task_copy_loss") {
-                                                        assertTrue(observation?.toString() != "ObservationMatched")
-                                                    } else {
-                                                        assertEquals(expected, observation.toString())
-                                                    }
-                                                    val expectedCopies = when (mode) {
-                                                        "b6_handshake_observe_task_wrong_tid", "b6_handshake_observe_task_notinstalled" -> 0
-                                                        "b6_handshake_observe_task_wrong_binding", "b6_handshake_observe_task_busy", "b6_handshake_observe_task_absent",
-                                                        "b6_handshake_observe_task_incomplete", "b6_handshake_observe_task_stale", "b6_handshake_observe_task_unsupported",
-                                                        "b6_handshake_observe_task_foreign",
-                                                        -> 1
-                                                        "b6_handshake_observe_task_copy_loss" -> null
-                                                        else -> 2
-                                                    }
-                                                    expectedCopies?.let { assertEquals(it, recording.copyCalls.get()) }
-                                                }
-                                                assertEquals(listOf(-NativeConstants.EPERM), errors)
-                                                assertEquals(1, sends.get())
-                                            }
-                                        }
-                                        return@use
-                                    }
-                                    repeat(2) { index ->
-                                        // Frozen v1 observation vector: header, sequence, notification,
-                                        // absolute monotonic deadline, TID, raw nr/arch, reserved and six args.
-                                        val request = buildDrainObservationFrame(index.toLong() + 1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
-                                        channel.send(request, deadline)
-                                        val response = channel.receive(108, deadline)
-                                        kotlin.test.assertContentEquals(request, response.copyOfRange(0, 104))
-                                        assertEquals(
-                                            0,
-                                            java.nio.ByteBuffer
-                                                .wrap(response, 104, 4)
-                                                .int,
-                                        )
-                                    }
-                                    assertEquals(0, recording.copyCalls.get())
-                                    lifetime.requireReusable()
+                                    else -> runEmptyObservationProbe(channel, deadline, recording, lifetime)
                                 }
                             }
+                            if (mode == "b6_handshake") {
+                                originalReceipt.requireCurrent()
+                                assertFailsWith<IllegalStateException> { originalReceipt.socketPath }
+                                assertFails { originalReceipt.send(live.parentSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 }) }
+                                latches.release.countDown()
+                                worker.join(10000)
+                                check(!worker.isAlive)
+                                assertFailsWith<IllegalStateException> { originalReceipt.requireCurrent() }
+                            }
                         }
-                        if (mode == "b6_handshake_observe_empty" ||
-                            mode.startsWith("b6_handshake_observe_task") ||
-                            mode == "b6_handshake_endpoint_loss" ||
-                            mode == "b6_handshake_ack_worker_exit"
-                        ) {
-                            return
-                        }
-                        originalReceipt.requireCurrent()
-                        assertFailsWith<IllegalStateException> { originalReceipt.socketPath }
-                        assertFails { originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 }) }
-                        release.countDown()
-                        worker.join(10000)
-                        check(!worker.isAlive)
-                        assertFailsWith<IllegalStateException> { originalReceipt.requireCurrent() }
                     }
                 }
             }
         } finally {
-            workerExit.countDown()
-            endRelease.countDown()
-            beginRelease.countDown()
-            copyRelease.countDown()
-            taskRelease.countDown()
-            release.countDown()
+            latches.releaseAll()
             worker.join(10000)
             check(!worker.isAlive)
         }
@@ -1607,49 +1805,583 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             }
         }
 
-    private fun liveInvocationBeginProbe(mode: String) =
-        withRuntime(retainOnExit = mode != "task_begin") { fixture ->
-            // Test-only already-installed domain: this is not a successful Live preparation or native qualification.
-            val recording = RecordingCapture(completeCapture = true)
-            val beginFailure = if (mode == "task_begin_fatal") {
+    private class TaskBeginProbeState(
+        mode: String,
+    ) {
+        val beginFailure: Throwable =
+            if (mode == "task_begin_fatal") {
                 AssertionError("controlled fatal Begin failure")
             } else {
                 IllegalStateException("controlled attached Begin failure")
             }
-            val contextFailure = if (mode == "task_begin_fatal_pending") {
+        val contextFailure: Throwable =
+            if (mode == "task_begin_fatal_pending") {
                 LinkageError("controlled fatal context failure")
             } else {
                 IllegalStateException("controlled callback context failure")
             }
-            val endFailure = LinkageError("controlled fatal End failure")
-            val refusalCause = IllegalArgumentException("controlled Begin refusal")
-            val recoveryFailure = LinkageError("controlled task recovery fatal")
-            val invalidationFailure = IllegalStateException("controlled pending End invalidation failure")
-            if (mode == "task_begin_throw" || mode == "task_begin_fatal" || mode == "task_begin_foreign_recovered") recording.taskBeginFailure.set(beginFailure)
-            if (mode == "task_begin_foreign" || mode == "task_begin_foreign_recovered") recording.foreignTaskWorker.set(true)
-            if (mode == "task_begin_pending" || mode == "task_begin_pending_throw") recording.taskEndResult.set(recording.pendingRetireOutcome)
-            if (mode == "task_begin_pending_throw") recording.beforeInvalidate = { throw invalidationFailure }
-            if (mode == "task_begin_refused") recording.taskEndResult.set(recording.refusedOutcome)
-            if (mode == "task_begin_late_refused") recording.taskEndResult.set(recording.refusedOutcome)
-            if (mode == "task_begin_fatal_pending") recording.taskEndResult.set(recording.pendingRetireOutcome)
-            if (mode == "task_begin_late_fatal_end") recording.taskEndFailure.set(endFailure)
-            if (mode == "task_begin_refused_recovery") {
-                recording.taskBeginRefusal.set(
-                    LiveFailure(LiveFailureStatus.Stale, LiveFailureReason.IdentityMismatch, refusalCause),
-                )
-                recording.taskRecoveryFailure.set(recoveryFailure)
+        val endFailure = LinkageError("controlled fatal End failure")
+        val refusalCause = IllegalArgumentException("controlled Begin refusal")
+        val recoveryFailure = LinkageError("controlled task recovery fatal")
+        val invalidationFailure = IllegalStateException("controlled pending End invalidation failure")
+        val bodyEntries = AtomicInteger()
+        val firstLease = AtomicReference<TaskLease>()
+        val secondLease = AtomicReference<TaskLease>()
+        val callbackCalls = AtomicInteger()
+        val callbackEntered = CountDownLatch(1)
+        val releaseCallback = CountDownLatch(1)
+        val bodyEntered = CountDownLatch(1)
+        val releaseBody = CountDownLatch(1)
+        val beforeRun = CountDownLatch(1)
+        val releaseRun = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val error = AtomicReference<Throwable?>()
+    }
+
+    private fun configureTaskBeginRecording(
+        mode: String,
+        recording: RecordingCapture,
+        state: TaskBeginProbeState,
+    ) {
+        when (mode) {
+            "task_begin_throw", "task_begin_fatal" -> recording.taskBeginFailure.set(state.beginFailure)
+            "task_begin_foreign" -> recording.foreignTaskWorker.set(true)
+            "task_begin_foreign_recovered" -> {
+                recording.taskBeginFailure.set(state.beginFailure)
+                recording.foreignTaskWorker.set(true)
             }
+            "task_begin_pending", "task_begin_fatal_pending" -> recording.taskEndResult.set(recording.pendingRetireOutcome)
+            "task_begin_pending_throw" -> {
+                recording.taskEndResult.set(recording.pendingRetireOutcome)
+                recording.beforeInvalidate = { throw state.invalidationFailure }
+            }
+            "task_begin_refused", "task_begin_late_refused" -> recording.taskEndResult.set(recording.refusedOutcome)
+            "task_begin_late_fatal_end" -> recording.taskEndFailure.set(state.endFailure)
+            "task_begin_refused_recovery" -> {
+                recording.taskBeginRefusal.set(LiveFailure(LiveFailureStatus.Stale, LiveFailureReason.IdentityMismatch, state.refusalCause))
+                recording.taskRecoveryFailure.set(state.recoveryFailure)
+            }
+        }
+    }
+
+    private fun exerciseLiveTaskRevocationMode(
+        mode: String,
+        domain: OwnedDomain,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        current: TaskLease,
+        recording: RecordingCapture,
+    ) {
+        val slot = domainLiveWorkers(domain).slot(0)
+        if (mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
+            // Synthetic state frontier: model a retained lease before slot record publication.
+            val gate = checkNotNull(
+                LiveWorkerSlot::class.java
+                .getDeclaredField("gate")
+                .apply { isAccessible = true }
+                .get(slot),
+            )
+            synchronized(gate) {
+                LiveWorkerSlot::class.java
+                    .getDeclaredField("publication")
+                    .apply { isAccessible = true }
+                    .set(slot, null)
+                if (mode == "task_begin_retained_slot") slot.retainCleanup(invocation, current)
+            }
+            domain.liveTaskAdmission.revokeLiveTask(slot, invocation, current)
+            assertEquals(0, recording.copyCalls.get())
+            return
+        }
+        domain.liveTaskAdmission.revokeLiveTask(slot, invocation, current)
+        val foreign = TaskLease(current.worker, TaskId(current.task.value + 1))
+        assertFailsWith<IllegalStateException> { domain.liveTaskAdmission.revokeLiveTask(slot, invocation, foreign) }
+    }
+
+    private fun buildPrimaryTaskInvocation(
+        mode: String,
+        fixture: RuntimeFixture,
+        domain: OwnedDomain,
+        recording: RecordingCapture,
+        cancellationPermit: Any,
+        state: TaskBeginProbeState,
+    ): io.mazewall.enforcer.internal.execution.OwnedInvocation<Int> {
+        lateinit var invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>
+        invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
+            domain,
+            Callable {
+                val current = checkNotNull(RuntimeWorkerContext.liveTask)
+                assertSame(recording.workerOwner.get(), current.worker)
+                state.firstLease.set(current)
+                state.bodyEntries.incrementAndGet()
+                if (mode == "task_begin_tombstone" || mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
+                    exerciseLiveTaskRevocationMode(mode, domain, invocation, current, recording)
+                }
+                if (mode == "task_begin_context_inline") {
+                    val snapshot = InvocationContextSnapshot(emptyMap()) {
+                        assertSame(current, RuntimeWorkerContext.liveTask)
+                        AutoCloseable { assertSame(current, RuntimeWorkerContext.liveTask) }
+                    }
+                    invocation.withContext(
+                        snapshot,
+                        Callable {
+                            val inline = fixture.runtime.javaClass
+                                .getDeclaredMethod("callInline", Callable::class.java)
+                                .apply { isAccessible = true }
+                            inline.invoke(fixture.runtime, Callable { assertSame(current, RuntimeWorkerContext.liveTask) })
+                        },
+                    )
+                }
+                if (mode == "task_begin_cancel_running" || mode == "task_begin_fail_running") {
+                    state.bodyEntered.countDown()
+                    while (state.releaseBody.count != 0L) {
+                        runCatching { state.releaseBody.await() }
+                    }
+                }
+                42
+            },
+            cancellationPermit,
+        )
+        return invocation
+    }
+
+    private fun attachTaskBeginCallback(
+        mode: String,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ): java.util.concurrent.CompletionStage<Void> =
+        invocation.result().thenRun {
+            assertSame(invocation, RuntimeWorkerContext.invocation)
+            assertSame(state.firstLease.get(), RuntimeWorkerContext.liveTask)
+            assertEquals(1, recording.beginCalls.get())
+            assertEquals(0, recording.endCalls.get())
+            if (mode in setOf("task_begin_late", "task_begin_late_refused", "task_begin_late_fatal_end", "task_begin_fatal_pending")) {
+                val snapshot = InvocationContextSnapshot(emptyMap()) {
+                    if (mode == "task_begin_fatal_pending") AutoCloseable { throw state.contextFailure } else throw state.contextFailure
+                }
+                val observed = assertFailsWith<Throwable> { invocation.withContext(snapshot, Callable { 1 }) }
+                assertSame(state.contextFailure, observed)
+            }
+            state.callbackCalls.incrementAndGet()
+            if (mode == "task_begin_callback_blocked") {
+                state.callbackEntered.countDown()
+                check(state.releaseCallback.await(5, TimeUnit.SECONDS))
+            }
+        }
+
+    private fun startTaskBeginWorker(
+        mode: String,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        recording: RecordingCapture,
+        admission: java.util.concurrent.Semaphore,
+        pending: MutableSet<Any>,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ): Thread =
+        Thread.ofPlatform().unstarted {
+            try {
+                val owner = frozen.bootstrap.sealed
+                val receipt = recording.contexts.prepareWorkerReceipt(owner)
+                val registered = assertIs<LiveSetup.Ready<WorkerOwner>>(recording.contexts.registerCurrent(owner, receipt)).value
+                val slot = domainLiveWorkers(domain).slot(0)
+                slot.thread = Thread.currentThread()
+                slot.tid = registered.tid
+                slot.worker = registered
+                slot.registrationReserved = true
+                RuntimeWorkerContext.enter(domain, frozen)
+                RuntimeWorkerContext.bindLiveWorker(registered)
+                try {
+                    if (mode == "task_begin_cancel_before_run" || mode == "task_begin_fail_before_run") {
+                        state.beforeRun.countDown()
+                        check(state.releaseRun.await(5, TimeUnit.SECONDS))
+                    }
+                    invocation.run()
+                    if (mode == "task_begin" || mode == "task_begin_stale") {
+                        admission.acquire()
+                        check(pending.add(second))
+                        second.run()
+                    }
+                } finally {
+                    RuntimeWorkerContext.exit()
+                }
+            } catch (problem: Throwable) {
+                state.error.set(problem)
+            }
+        }
+
+    private fun runTaskBeginCancelIdentity(
+        fixture: RuntimeFixture,
+        preparation: ScopingPreparation,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        cancellationPermit: Any,
+    ) {
+        val foreign = OwnedDomain(
+            2,
+            DomainLimits(1, 1),
+            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition,
+            preparation.environment,
+            null,
+            null,
+            "synthetic-foreign-live-",
+            frozen,
+        )
+        setDomainPhase(foreign, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+        val foreignPermit = domainCancellationPermit(foreign)
+        val unregistered = io.mazewall.enforcer.internal.execution
+            .OwnedInvocation(domain, Callable { 7 }, cancellationPermit)
+        assertFailsWith<IllegalStateException> { invocation.markLiveCancellation(Any()) }
+        assertFailsWith<IllegalStateException> { domain.cancelLiveInvocation(invocation, Any()) }
+        assertFailsWith<IllegalStateException> { foreign.cancelLiveInvocation(invocation, foreignPermit) }
+        assertEquals(io.mazewall.enforcer.internal.execution.OwnedInvocation.LiveCancellation.Ended, domain.cancelLiveInvocation(unregistered, cancellationPermit))
+        assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(domain))
+        assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(foreign))
+        assertEquals(0, recording.retireCalls.get())
+        assertEquals(0, recording.beginCalls.get())
+    }
+
+    private fun runTaskBeginCancelConcurrent(
+        recording: RecordingCapture,
+        admission: java.util.concurrent.Semaphore,
+        pending: MutableSet<Any>,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+    ) {
+        admission.acquire()
+        check(pending.add(second))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val entries = AtomicInteger()
+        recording.beforeInvalidate = {
+            entries.incrementAndGet()
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val firstCancellation = AtomicReference<CancellationDisposition>()
+        val canceller = Thread.ofPlatform().start { firstCancellation.set(invocation.requestCancellation()) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertEquals(CancellationDisposition.REQUESTED, second.requestCancellation())
+            assertEquals(1, entries.get())
+        } finally {
+            release.countDown()
+            canceller.join(6000)
+        }
+        assertFalse(canceller.isAlive)
+        assertEquals(CancellationDisposition.REQUESTED, firstCancellation.get())
+        assertEquals(1, recording.retireCalls.get())
+        assertEquals(0, recording.beginCalls.get())
+    }
+
+    private fun runPreWorkerTaskBeginMode(
+        mode: String,
+        fixture: RuntimeFixture,
+        preparation: ScopingPreparation,
+        domain: OwnedDomain,
+        frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
+        recording: RecordingCapture,
+        admission: java.util.concurrent.Semaphore,
+        pending: MutableSet<Any>,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        cancellationPermit: Any,
+    ): Boolean {
+        when (mode) {
+            "task_begin_cancel_identity" ->
+                runTaskBeginCancelIdentity(fixture, preparation, domain, frozen, recording, invocation, cancellationPermit)
+            "task_begin_cancel_concurrent" ->
+                runTaskBeginCancelConcurrent(recording, admission, pending, invocation, second)
+            "task_begin_cancel" -> {
+                val cancellationContext = AtomicReference<Any?>()
+                invocation.result().whenComplete { _, _ -> cancellationContext.set(RuntimeWorkerContext.liveTask) }
+                assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
+                assertEquals(CancellationDisposition.ALREADY_ENDED, invocation.requestCancellation())
+                assertNull(cancellationContext.get())
+                assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertEquals(0, recording.beginCalls.get())
+                assertEquals(1, recording.retireCalls.get())
+            }
+            "task_begin_cancel_throw" -> {
+                val failure = IllegalStateException("controlled invalidation failure")
+                val attempts = AtomicInteger()
+                recording.beforeInvalidate = {
+                    attempts.incrementAndGet()
+                    throw failure
+                }
+                assertSame(failure, assertFailsWith<IllegalStateException> { invocation.requestCancellation() })
+                assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertEquals(CancellationDisposition.ALREADY_ENDED, invocation.requestCancellation())
+                assertEquals(1, attempts.get())
+                assertEquals(0, recording.beginCalls.get())
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun runConcurrentTaskBeginInterference(
+        mode: String,
+        domain: OwnedDomain,
+        recording: RecordingCapture,
+        admission: java.util.concurrent.Semaphore,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ) {
+        when (mode) {
+            "task_begin_stale" -> {
+                try {
+                    assertTrue(state.secondEntered.await(5, TimeUnit.SECONDS))
+                    val slot = domainLiveWorkers(domain).slot(0)
+                    val staleEnd = invocation.javaClass.declaredMethods
+                        .single { it.name == "endLiveTask" }
+                        .apply { isAccessible = true }
+                    assertFailsWith<InvocationTargetException> { staleEnd.invoke(invocation, slot, state.firstLease.get()) }
+                    assertSame(second, slot.activeTask)
+                    assertEquals(1, recording.endCalls.get())
+                } finally {
+                    state.releaseSecond.countDown()
+                }
+            }
+            "task_begin_cancel_before_run", "task_begin_fail_before_run" -> {
+                try {
+                    assertTrue(state.beforeRun.await(5, TimeUnit.SECONDS))
+                    if (mode == "task_begin_fail_before_run") {
+                        domain.fail(IllegalStateException("controlled pre-claim failure"))
+                        assertEquals(0, recording.retireCalls.get())
+                    } else {
+                        assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
+                    }
+                    assertEquals(0, recording.beginCalls.get())
+                } finally {
+                    state.releaseRun.countDown()
+                }
+            }
+            "task_begin_cancel_running" -> {
+                try {
+                    assertTrue(state.bodyEntered.await(5, TimeUnit.SECONDS))
+                    val callbackContext = AtomicReference<Pair<Any?, Any?>>()
+                    invocation.result().whenComplete { _, _ -> callbackContext.set(RuntimeWorkerContext.invocation to RuntimeWorkerContext.liveTask) }
+                    assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
+                    assertNull(callbackContext.get().first)
+                    assertNull(callbackContext.get().second)
+                    assertEquals(1, recording.retireCalls.get())
+                    assertEquals(0, recording.endCalls.get())
+                    assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+                    assertEquals(0, admission.availablePermits())
+                } finally {
+                    state.releaseBody.countDown()
+                }
+            }
+            "task_begin_fail_running" -> {
+                try {
+                    assertTrue(state.bodyEntered.await(5, TimeUnit.SECONDS))
+                    domain.fail(IllegalStateException("controlled active-task failure"))
+                    assertEquals(1, recording.retireCalls.get())
+                    assertEquals(0, recording.endCalls.get())
+                    assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+                } finally {
+                    state.releaseBody.countDown()
+                }
+            }
+            "task_begin_callback_blocked" -> {
+                try {
+                    assertTrue(state.callbackEntered.await(5, TimeUnit.SECONDS))
+                    assertEquals(0, recording.endCalls.get())
+                    assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
+                    assertEquals(0, admission.availablePermits())
+                } finally {
+                    state.releaseCallback.countDown()
+                }
+            }
+        }
+    }
+
+    private fun assertTaskBeginRefusedRecoveryOutcome(
+        domain: OwnedDomain,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ) {
+        val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
+        assertSame(state.recoveryFailure, failure.cause)
+        assertTrue(state.recoveryFailure.suppressed.any { it.cause === state.refusalCause })
+        assertEquals(1, recording.beginCalls.get())
+        assertEquals(1, recording.taskRecoveryCalls.get())
+        assertEquals(0, recording.endCalls.get())
+        assertEquals(0, state.bodyEntries.get())
+        val taskReceipt = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+            .getDeclaredField("taskReceipt")
+            .apply { isAccessible = true }
+            .get(invocation)
+        assertNotNull(taskReceipt)
+        assertNull(state.firstLease.get())
+        assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
+        val invalidations = recording.retireCalls.get()
+        domain.fail(state.recoveryFailure)
+        assertEquals(invalidations, recording.retireCalls.get())
+        assertEquals(1, recording.beginCalls.get())
+        assertEquals(1, recording.taskRecoveryCalls.get())
+        assertEquals(0, recording.endCalls.get())
+    }
+
+    private fun assertTaskBeginLateFailureOutcome(
+        mode: String,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ) {
+        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+        val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+        val expected = if (mode == "task_begin_late_fatal_end") state.endFailure else state.contextFailure
+        assertSame(expected, end.failure)
+        when (mode) {
+            "task_begin_late_fatal_end" -> assertTrue(expected.suppressed.any { it === state.contextFailure })
+            "task_begin_late_refused" -> {
+                assertSame(recording.refusedOutcome, invocationTaskEnd(invocation))
+                assertTrue(expected.suppressed.any { it.message?.startsWith("Live task end refused:") == true })
+            }
+            else -> {
+                assertSame(recording.pendingRetireOutcome, invocationTaskEnd(invocation))
+                assertTrue(expected.suppressed.any { it.javaClass.simpleName == "LiveTaskEndPending" })
+            }
+        }
+        assertEquals(1, recording.endCalls.get())
+    }
+
+    private fun assertTaskBeginPendingOrRefusedOutcome(
+        mode: String,
+        domain: OwnedDomain,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ) {
+        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+        assertEquals(1, recording.beginCalls.get())
+        assertEquals(1, recording.endCalls.get())
+        val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+        assertNotNull(end.failure)
+        if (mode == "task_begin_pending_throw") {
+            assertSame(state.invalidationFailure, end.failure)
+            assertSame(recording.pendingRetireOutcome, invocationTaskEnd(invocation))
+        }
+        val slot = domainLiveWorkers(domain).slot(0)
+        assertSame(invocation, slot.activeTask)
+        assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
+    }
+
+    private fun assertTaskBeginWorkerError(
+        mode: String,
+        state: TaskBeginProbeState,
+    ) {
+        when (mode) {
+            "task_begin_fatal" -> assertSame(state.beginFailure, state.error.get())
+            "task_begin_late_fatal_end" -> assertSame(state.endFailure, state.error.get())
+            "task_begin_fatal_pending" -> assertSame(state.contextFailure, state.error.get())
+            "task_begin_refused_recovery" -> assertSame(state.recoveryFailure, state.error.get())
+            else -> state.error.get()?.let { throw it }
+        }
+    }
+
+    private fun assertTaskBeginOutcome(
+        mode: String,
+        domain: OwnedDomain,
+        recording: RecordingCapture,
+        invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        callback: java.util.concurrent.CompletionStage<Void>,
+        dependent: java.util.concurrent.CompletionStage<Int>,
+        second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
+        state: TaskBeginProbeState,
+    ) {
+        when (mode) {
+            "task_begin_cancel_before_run", "task_begin_fail_before_run" -> {
+                assertEquals(0, recording.beginCalls.get())
+                assertEquals(0, state.bodyEntries.get())
+                assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+            }
+            "task_begin" -> {
+                assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
+                assertEquals(43, second.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertEquals(2, state.bodyEntries.get())
+                assertEquals(2, recording.beginCalls.get())
+                assertEquals(2, recording.endCalls.get())
+                assertEquals(1, state.callbackCalls.get())
+                assertTrue(state.firstLease.get() !== state.secondLease.get())
+            }
+            "task_begin_throw", "task_begin_fatal" -> {
+                val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
+                assertSame(state.beginFailure, failure.cause)
+                assertEquals(0, state.bodyEntries.get())
+                assertEquals(1, recording.beginCalls.get())
+                assertEquals(1, recording.endCalls.get())
+            }
+            "task_begin_cancel_running", "task_begin_fail_running" -> {
+                assertEquals(1, recording.beginCalls.get())
+                assertEquals(1, recording.endCalls.get())
+                assertEquals(1, recording.retireCalls.get())
+                assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+            }
+            "task_begin_callback_blocked" -> {
+                assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
+                assertEquals(1, recording.beginCalls.get())
+                assertEquals(1, recording.endCalls.get())
+                assertEquals(1, state.callbackCalls.get())
+            }
+            "task_begin_foreign", "task_begin_foreign_recovered" -> {
+                val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
+                if (mode == "task_begin_foreign_recovered") assertSame(state.beginFailure, failure.cause)
+                assertEquals(0, state.bodyEntries.get())
+                assertEquals(1, recording.beginCalls.get())
+                assertEquals(0, recording.endCalls.get())
+                assertNull(state.firstLease.get())
+            }
+            "task_begin_refused_recovery" -> assertTaskBeginRefusedRecoveryOutcome(domain, recording, invocation, state)
+            "task_begin_late" -> {
+                assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
+                val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertSame(state.contextFailure, end.failure)
+                assertSame(state.contextFailure, invocation.evidence().observedFailure)
+                assertEquals(1, recording.beginCalls.get())
+                assertEquals(1, recording.endCalls.get())
+                assertEquals(1, state.callbackCalls.get())
+            }
+            "task_begin_late_refused", "task_begin_late_fatal_end", "task_begin_fatal_pending" ->
+                assertTaskBeginLateFailureOutcome(mode, recording, invocation, state)
+            "task_begin_dependent", "task_begin_context_inline", "task_begin_tombstone", "task_begin_retained_frontier", "task_begin_retained_slot" -> {
+                assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertFailsWith<ExecutionException> { dependent.toCompletableFuture().get(1, TimeUnit.SECONDS) }
+                assertNull(assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS)).failure)
+                assertEquals(1, recording.endCalls.get())
+            }
+            "task_begin_stale" -> {
+                assertEquals(43, second.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
+                assertEquals(2, recording.beginCalls.get())
+                assertEquals(2, recording.endCalls.get())
+            }
+            "task_begin_pending", "task_begin_pending_throw", "task_begin_refused" ->
+                assertTaskBeginPendingOrRefusedOutcome(mode, domain, recording, invocation, state)
+            else -> error("Unexpected task test mode")
+        }
+    }
+
+    private fun liveInvocationBeginProbe(mode: String) =
+        withRuntime(retainOnExit = mode != "task_begin") { fixture ->
+            // Test-only already-installed domain: this is not a successful Live preparation or native qualification.
+            val recording = RecordingCapture(completeCapture = true)
+            val state = TaskBeginProbeState(mode)
+            configureTaskBeginRecording(mode, recording, state)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
+                captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
             val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
-            val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(preparation.state).frozen
+            val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val domain = OwnedDomain(
                 1,
                 DomainLimits(1, if (mode == "task_begin_cancel_concurrent") 2 else 1),
@@ -1662,772 +2394,43 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             )
             setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
             val cancellationPermit = domainCancellationPermit(domain)
-            val bodyEntries = AtomicInteger()
-            val firstLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
-            val secondLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
-            val callbackCalls = AtomicInteger()
-            val callbackEntered = CountDownLatch(1)
-            val releaseCallback = CountDownLatch(1)
-            val bodyEntered = CountDownLatch(1)
-            val releaseBody = CountDownLatch(1)
-            val beforeRun = CountDownLatch(1)
-            val releaseRun = CountDownLatch(1)
-            val secondEntered = CountDownLatch(1)
-            val releaseSecond = CountDownLatch(1)
-            lateinit var invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>
-            invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
-                domain,
-                Callable {
-                    val current = checkNotNull(io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask)
-                    assertSame(recording.workerOwner.get(), current.worker)
-                    firstLease.set(current)
-                    bodyEntries.incrementAndGet()
-                    if (mode == "task_begin_tombstone" || mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
-                        val slot = domainLiveWorkers(domain).slot(0)
-                        if (mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
-                            // Synthetic state frontier: model a retained lease before slot record publication.
-                            val gate = checkNotNull(
-                                LiveWorkerSlot::class.java
-                                    .getDeclaredField("gate")
-                                    .apply { isAccessible = true }
-                                    .get(slot),
-                            )
-                            synchronized(gate) {
-                                LiveWorkerSlot::class.java
-                                    .getDeclaredField("publication")
-                                    .apply { isAccessible = true }
-                                    .set(slot, null)
-                                if (mode == "task_begin_retained_slot") slot.retainCleanup(invocation, current)
-                            }
-                            domain.liveTaskAdmission.revokeLiveTask(slot, invocation, current)
-                            assertEquals(0, recording.copyCalls.get())
-                        } else {
-                            domain.liveTaskAdmission.revokeLiveTask(slot, invocation, current)
-                            val foreign = TaskLease(current.worker, TaskId(current.task.value + 1))
-                            assertFailsWith<IllegalStateException> { domain.liveTaskAdmission.revokeLiveTask(slot, invocation, foreign) }
-                        }
-                    }
-                    if (mode == "task_begin_context_inline") {
-                        val snapshot = InvocationContextSnapshot(emptyMap()) {
-                            assertSame(current, io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask)
-                            AutoCloseable { assertSame(current, io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask) }
-                        }
-                        invocation.withContext(
-                            snapshot,
-                            Callable {
-                                val inline = fixture.runtime.javaClass
-                                    .getDeclaredMethod("callInline", Callable::class.java)
-                                    .apply { isAccessible = true }
-                                inline.invoke(
-                                    fixture.runtime,
-                                    Callable { assertSame(current, io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask) },
-                                )
-                            },
-                        )
-                    }
-                    if (mode == "task_begin_cancel_running" || mode == "task_begin_fail_running") {
-                        bodyEntered.countDown()
-                        while (releaseBody.count != 0L) {
-                            try {
-                                releaseBody.await()
-                            } catch (_: InterruptedException) {
-                                // Cancellation is not physical completion.
-                            }
-                        }
-                    }
-                    42
-                },
-                cancellationPermit,
-            )
-            val callback = invocation.result().thenRun {
-                assertSame(invocation, io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.invocation)
-                assertSame(firstLease.get(), io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask)
-                assertEquals(1, recording.beginCalls.get())
-                assertEquals(0, recording.endCalls.get())
-                if (mode in setOf("task_begin_late", "task_begin_late_refused", "task_begin_late_fatal_end", "task_begin_fatal_pending")) {
-                    val snapshot = InvocationContextSnapshot(emptyMap()) {
-                        if (mode == "task_begin_fatal_pending") AutoCloseable { throw contextFailure } else throw contextFailure
-                    }
-                    val observed = assertFailsWith<Throwable> { invocation.withContext(snapshot, Callable { 1 }) }
-                    assertSame(contextFailure, observed)
-                }
-                callbackCalls.incrementAndGet()
-                if (mode == "task_begin_callback_blocked") {
-                    callbackEntered.countDown()
-                    check(releaseCallback.await(5, TimeUnit.SECONDS))
-                }
-            }
+            val invocation = buildPrimaryTaskInvocation(mode, fixture, domain, recording, cancellationPermit, state)
+            val callback = attachTaskBeginCallback(mode, recording, invocation, state)
             val dependent = invocation.result().thenApply<Int> { throw IllegalStateException("dependent stage only") }
             val second = io.mazewall.enforcer.internal.execution.OwnedInvocation(
                 domain,
                 Callable {
-                    secondLease.set(checkNotNull(io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask))
-                    bodyEntries.incrementAndGet()
+                    state.secondLease.set(checkNotNull(RuntimeWorkerContext.liveTask))
+                    state.bodyEntries.incrementAndGet()
                     if (mode == "task_begin_stale") {
-                        secondEntered.countDown()
-                        check(releaseSecond.await(5, TimeUnit.SECONDS))
+                        state.secondEntered.countDown()
+                        check(state.releaseSecond.await(5, TimeUnit.SECONDS))
                     }
                     43
                 },
                 cancellationPermit,
             )
-
             val admission = domainAdmission(domain)
             admission.acquire()
             val pending = domainPending(domain)
             check(pending.add(invocation))
-            val error = AtomicReference<Throwable?>()
-            val worker = Thread.ofPlatform().unstarted {
-                try {
-                    val owner = frozen.bootstrap.sealed
-                    val receipt = recording.contexts.prepareWorkerReceipt(owner)
-                    val registered = assertIs<LiveSetup.Ready<io.mazewall.platform.engine.WorkerOwner>>(
-                        recording.contexts.registerCurrent(owner, receipt),
-                    ).value
-                    val slot = domainLiveWorkers(domain).slot(0)
-                    slot.thread = Thread.currentThread()
-                    slot.tid = registered.tid
-                    slot.worker = registered
-                    slot.registrationReserved = true
-                    io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-                        .enter(domain, frozen)
-                    io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-                        .bindLiveWorker(registered)
-                    try {
-                        if (mode == "task_begin_cancel_before_run" || mode == "task_begin_fail_before_run") {
-                            beforeRun.countDown()
-                            check(releaseRun.await(5, TimeUnit.SECONDS))
-                        }
-                        invocation.run()
-                        if (mode == "task_begin" || mode == "task_begin_stale") {
-                            admission.acquire()
-                            check(pending.add(second))
-                            second.run()
-                        }
-                    } finally {
-                        io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-                            .exit()
-                    }
-                } catch (problem: Throwable) {
-                    error.set(problem)
-                }
-            }
+            val worker = startTaskBeginWorker(mode, domain, frozen, recording, admission, pending, invocation, second, state)
             try {
-                if (mode == "task_begin_cancel_identity") {
-                    val foreign = io.mazewall.enforcer.internal.execution.OwnedDomain(
-                        2,
-                        DomainLimits(1, 1),
-                        (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition,
-                        preparation.environment,
-                        null,
-                        null,
-                        "synthetic-foreign-live-",
-                        frozen,
-                    )
-                    setDomainPhase(foreign, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                    val foreignPermit = domainCancellationPermit(foreign)
-                    val unregistered = io.mazewall.enforcer.internal.execution
-                        .OwnedInvocation(domain, Callable { 7 }, cancellationPermit)
-                    assertFailsWith<IllegalStateException> { invocation.markLiveCancellation(Any()) }
-                    assertFailsWith<IllegalStateException> { domain.cancelLiveInvocation(invocation, Any()) }
-                    assertFailsWith<IllegalStateException> { foreign.cancelLiveInvocation(invocation, foreignPermit) }
-                    assertEquals(
-                        io.mazewall.enforcer.internal.execution.OwnedInvocation.LiveCancellation.Ended,
-                        domain.cancelLiveInvocation(unregistered, cancellationPermit),
-                    )
-                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(domain))
-                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(foreign))
-                    assertEquals(0, recording.retireCalls.get())
-                    assertEquals(0, recording.beginCalls.get())
-                    return@withRuntime
-                }
-                if (mode == "task_begin_cancel_concurrent") {
-                    admission.acquire()
-                    check(pending.add(second))
-                    val entered = CountDownLatch(1)
-                    val release = CountDownLatch(1)
-                    val entries = AtomicInteger()
-                    recording.beforeInvalidate = {
-                        entries.incrementAndGet()
-                        entered.countDown()
-                        check(release.await(5, TimeUnit.SECONDS))
-                    }
-                    val firstCancellation = AtomicReference<CancellationDisposition>()
-                    val canceller = Thread.ofPlatform().start { firstCancellation.set(invocation.requestCancellation()) }
-                    try {
-                        assertTrue(entered.await(5, TimeUnit.SECONDS))
-                        assertEquals(CancellationDisposition.REQUESTED, second.requestCancellation())
-                        assertEquals(1, entries.get())
-                    } finally {
-                        release.countDown()
-                        canceller.join(6000)
-                    }
-                    assertFalse(canceller.isAlive)
-                    assertEquals(CancellationDisposition.REQUESTED, firstCancellation.get())
-                    assertEquals(1, recording.retireCalls.get())
-                    assertEquals(0, recording.beginCalls.get())
-                    return@withRuntime
-                }
-                if (mode == "task_begin_cancel") {
-                    val cancellationContext = AtomicReference<Any?>()
-                    invocation.result().whenComplete { _, _ ->
-                        cancellationContext.set(io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask)
-                    }
-                    assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
-                    assertEquals(CancellationDisposition.ALREADY_ENDED, invocation.requestCancellation())
-                    assertNull(cancellationContext.get())
-                    assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                    assertEquals(0, recording.beginCalls.get())
-                    assertEquals(1, recording.retireCalls.get())
-                    return@withRuntime
-                }
-                if (mode == "task_begin_cancel_throw") {
-                    val failure = IllegalStateException("controlled invalidation failure")
-                    val attempts = AtomicInteger()
-                    recording.beforeInvalidate = {
-                        attempts.incrementAndGet()
-                        throw failure
-                    }
-                    assertSame(failure, assertFailsWith<IllegalStateException> { invocation.requestCancellation() })
-                    assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                    assertEquals(CancellationDisposition.ALREADY_ENDED, invocation.requestCancellation())
-                    assertEquals(1, attempts.get())
-                    assertEquals(0, recording.beginCalls.get())
+                if (runPreWorkerTaskBeginMode(mode, fixture, preparation, domain, frozen, recording, admission, pending, invocation, second, cancellationPermit)) {
                     return@withRuntime
                 }
                 worker.start()
-                if (mode == "task_begin_stale") {
-                    try {
-                        assertTrue(secondEntered.await(5, TimeUnit.SECONDS))
-                        val slot = domainLiveWorkers(domain).slot(0)
-                        val staleEnd = invocation.javaClass.declaredMethods
-                            .single { it.name == "endLiveTask" }
-                            .apply { isAccessible = true }
-                        assertFailsWith<InvocationTargetException> { staleEnd.invoke(invocation, slot, firstLease.get()) }
-                        assertSame(second, slot.activeTask)
-                        assertEquals(1, recording.endCalls.get())
-                    } finally {
-                        releaseSecond.countDown()
-                    }
-                }
-                if (mode == "task_begin_cancel_before_run" || mode == "task_begin_fail_before_run") {
-                    try {
-                        assertTrue(beforeRun.await(5, TimeUnit.SECONDS))
-                        if (mode == "task_begin_fail_before_run") {
-                            domain.fail(IllegalStateException("controlled pre-claim failure"))
-                            assertEquals(0, recording.retireCalls.get())
-                        } else {
-                            assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
-                        }
-                        assertEquals(0, recording.beginCalls.get())
-                    } finally {
-                        releaseRun.countDown()
-                    }
-                }
-                if (mode == "task_begin_cancel_running") {
-                    try {
-                        assertTrue(bodyEntered.await(5, TimeUnit.SECONDS))
-                        val callbackContext = AtomicReference<Pair<Any?, Any?>>()
-                        invocation.result().whenComplete { _, _ ->
-                            callbackContext.set(
-                                io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.invocation to
-                                    io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.liveTask,
-                            )
-                        }
-                        assertEquals(CancellationDisposition.REQUESTED, invocation.requestCancellation())
-                        assertNull(callbackContext.get().first)
-                        assertNull(callbackContext.get().second)
-                        assertEquals(1, recording.retireCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                        assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
-                        assertEquals(0, admission.availablePermits())
-                    } finally {
-                        releaseBody.countDown()
-                    }
-                }
-                if (mode == "task_begin_fail_running") {
-                    try {
-                        assertTrue(bodyEntered.await(5, TimeUnit.SECONDS))
-                        domain.fail(IllegalStateException("controlled active-task failure"))
-                        assertEquals(1, recording.retireCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                        assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
-                    } finally {
-                        releaseBody.countDown()
-                    }
-                }
-                if (mode == "task_begin_callback_blocked") {
-                    try {
-                        assertTrue(callbackEntered.await(5, TimeUnit.SECONDS))
-                        assertEquals(0, recording.endCalls.get())
-                        assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
-                        assertEquals(0, admission.availablePermits())
-                    } finally {
-                        releaseCallback.countDown()
-                    }
-                }
+                runConcurrentTaskBeginInterference(mode, domain, recording, admission, invocation, second, state)
                 worker.join(6000)
                 assertFalse(worker.isAlive)
-                when (mode) {
-                    "task_begin_fatal" -> assertSame(beginFailure, error.get())
-                    "task_begin_late_fatal_end" -> assertSame(endFailure, error.get())
-                    "task_begin_fatal_pending" -> assertSame(contextFailure, error.get())
-                    "task_begin_refused_recovery" -> assertSame(recoveryFailure, error.get())
-                    else -> error.get()?.let { throw it }
-                }
-                when (mode) {
-                    "task_begin_cancel_before_run", "task_begin_fail_before_run" -> {
-                        assertEquals(0, recording.beginCalls.get())
-                        assertEquals(0, bodyEntries.get())
-                        assertIs<ExecutionEnd.NotStarted>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                    }
-                    "task_begin" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
-                        assertEquals(43, second.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertEquals(2, bodyEntries.get())
-                        assertEquals(2, recording.beginCalls.get())
-                        assertEquals(2, recording.endCalls.get())
-                        assertEquals(1, callbackCalls.get())
-                        assertTrue(firstLease.get() !== secondLease.get())
-                    }
-                    "task_begin_throw", "task_begin_fatal" -> {
-                        val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
-                        assertSame(beginFailure, failure.cause)
-                        assertEquals(0, bodyEntries.get())
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.endCalls.get())
-                    }
-                    "task_begin_cancel_running", "task_begin_fail_running" -> {
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.endCalls.get())
-                        assertEquals(1, recording.retireCalls.get())
-                        assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                    }
-                    "task_begin_callback_blocked" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.endCalls.get())
-                        assertEquals(1, callbackCalls.get())
-                    }
-                    "task_begin_foreign" -> {
-                        assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
-                        assertEquals(0, bodyEntries.get())
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                        assertNull(firstLease.get())
-                    }
-                    "task_begin_foreign_recovered" -> {
-                        val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
-                        assertSame(beginFailure, failure.cause)
-                        assertEquals(0, bodyEntries.get())
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                        assertNull(firstLease.get())
-                    }
-                    "task_begin_refused_recovery" -> {
-                        val failure = assertFailsWith<ExecutionException> { invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS) }
-                        assertSame(recoveryFailure, failure.cause)
-                        assertTrue(recoveryFailure.suppressed.any { it.cause === refusalCause })
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.taskRecoveryCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                        assertEquals(0, bodyEntries.get())
-                        val taskReceipt = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
-                            .getDeclaredField("taskReceipt")
-                            .apply { isAccessible = true }
-                            .get(invocation)
-                        assertNotNull(taskReceipt)
-                        assertNull(firstLease.get())
-                        assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
-                        val invalidations = recording.retireCalls.get()
-                        domain.fail(recoveryFailure)
-                        assertEquals(invalidations, recording.retireCalls.get())
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.taskRecoveryCalls.get())
-                        assertEquals(0, recording.endCalls.get())
-                    }
-                    "task_begin_late" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        callback.toCompletableFuture().get(1, TimeUnit.SECONDS)
-                        val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertSame(contextFailure, end.failure)
-                        assertSame(contextFailure, invocation.evidence().observedFailure)
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.endCalls.get())
-                        assertEquals(1, callbackCalls.get())
-                    }
-                    "task_begin_late_refused", "task_begin_late_fatal_end", "task_begin_fatal_pending" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        val expected = if (mode == "task_begin_late_fatal_end") endFailure else contextFailure
-                        assertSame(expected, end.failure)
-                        when (mode) {
-                            "task_begin_late_fatal_end" -> assertTrue(expected.suppressed.any { it === contextFailure })
-                            "task_begin_late_refused" -> {
-                                val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
-                                    .getDeclaredField("taskEnd")
-                                    .apply { isAccessible = true }
-                                    .get(invocation)
-                                assertSame(recording.refusedOutcome, taskEnd)
-                                assertTrue(expected.suppressed.any { it.message?.startsWith("Live task end refused:") == true })
-                            }
-                            else -> {
-                                val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
-                                    .getDeclaredField("taskEnd")
-                                    .apply { isAccessible = true }
-                                    .get(invocation)
-                                assertSame(recording.pendingRetireOutcome, taskEnd)
-                                assertTrue(expected.suppressed.any { it.javaClass.simpleName == "LiveTaskEndPending" })
-                            }
-                        }
-                        assertEquals(1, recording.endCalls.get())
-                    }
-                    "task_begin_dependent", "task_begin_context_inline", "task_begin_tombstone", "task_begin_retained_frontier", "task_begin_retained_slot" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertFailsWith<ExecutionException> { dependent.toCompletableFuture().get(1, TimeUnit.SECONDS) }
-                        assertNull(assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS)).failure)
-                        assertEquals(1, recording.endCalls.get())
-                    }
-                    "task_begin_stale" -> {
-                        assertEquals(43, second.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertEquals(2, recording.beginCalls.get())
-                        assertEquals(2, recording.endCalls.get())
-                    }
-                    "task_begin_pending", "task_begin_pending_throw", "task_begin_refused" -> {
-                        assertEquals(42, invocation.result().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertEquals(1, recording.beginCalls.get())
-                        assertEquals(1, recording.endCalls.get())
-                        val end = assertIs<ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
-                        assertNotNull(end.failure)
-                        if (mode == "task_begin_pending_throw") {
-                            assertSame(invalidationFailure, end.failure)
-                            val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
-                                .getDeclaredField("taskEnd")
-                                .apply { isAccessible = true }
-                                .get(invocation)
-                            assertSame(recording.pendingRetireOutcome, taskEnd)
-                        }
-                        val slot = domainLiveWorkers(domain).slot(0)
-                        assertSame(invocation, slot.activeTask)
-                        assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
-                    }
-                    else -> error("Unexpected task test mode")
-                }
+                assertTaskBeginWorkerError(mode, state)
+                assertTaskBeginOutcome(mode, domain, recording, invocation, callback, dependent, second, state)
             } finally {
                 worker.join()
                 if (mode == "task_begin") {
                     recording.workerOwner.get()?.let { recording.contexts.retireWorker(it) }
                     ready.value.close()
                 }
-            }
-        }
-
-    @Test
-    fun `reserved live registration remains counted across drain until worker joins`() =
-        withRuntime(canonical = true) { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            recording.beforeRegister = {
-                entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-            }
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                assertFalse(fixture.helperPhysicallyRetired())
-                assertEquals(1, recording.registerCalls.get())
-                assertEquals(0, recording.workerRetireCalls.get())
-                assertEquals(0, recording.retireCalls.get())
-                assertEquals(0, fixture.relay.reaps.get())
-                fixture.resources.validate()
-                assertEquals(1, installs.get())
-            } finally {
-                release.countDown()
-                caller.join(6000)
-            }
-            assertFalse(caller.isAlive)
-            assertNotNull(outcome.get(1, TimeUnit.SECONDS))
-            fixture.runtime.drain(timeout)
-            assertEquals(1, recording.workerRetireCalls.get())
-            assertFalse(recording.workerThread.get().isAlive)
-            assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
-            assertEquals(1, fixture.relay.reaps.get())
-        }
-
-    @Test
-    fun `drain before live worker prestart prevents registration`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val checks = AtomicInteger()
-            beforePeerCredentials = {
-                if (Thread.currentThread() === fixture.managerThread && checks.incrementAndGet() == 2) {
-                    entered.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                }
-            }
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                assertEquals(0, recording.registerCalls.get())
-                assertEquals(0, recording.retireCalls.get())
-                fixture.resources.validate()
-                assertEquals(1, installs.get())
-            } finally {
-                beforePeerCredentials = {}
-                release.countDown()
-                caller.join(6000)
-            }
-            assertFalse(caller.isAlive)
-            assertNotNull(outcome.get(1, TimeUnit.SECONDS))
-            fixture.runtime.drain(timeout)
-            assertEquals(0, recording.registerCalls.get())
-            assertEquals(0, recording.workerRetireCalls.get())
-            assertEquals(1, installs.get())
-        }
-
-    private fun refusedWorkerRegistrationProbe(wrongIdentity: Boolean) =
-        withRuntime { fixture ->
-            skipFixtureResourceClose = true
-            val recording = RecordingCapture(completeCapture = true)
-            recording.refuseRegister.set(!wrongIdentity)
-            recording.wrongWorkerTid.set(wrongIdentity)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-                assertNotNull(outcome.get(5, TimeUnit.SECONDS))
-                val first = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-                val failure = assertNotNull(first.cleanupFailure)
-                assertEquals(1, recording.registerCalls.get())
-                if (wrongIdentity) assertNotNull(recording.workerOwner.get()) else assertNull(recording.workerOwner.get())
-                assertEquals(1, recording.recoverWorkerCalls.get())
-                assertEquals(0, recording.workerRetireCalls.get())
-                assertFalse(recording.lifecycle.contains("installation"))
-                assertEquals(0, fixture.relay.reaps.get())
-                fixture.resources.validate()
-                val second = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-                assertSame(failure, second.cleanupFailure)
-                assertEquals(1, recording.registerCalls.get())
-                assertEquals(1, recording.recoverWorkerCalls.get())
-                assertEquals(0, recording.workerRetireCalls.get())
-                assertEquals(1, installs.get())
-            } finally {
-                caller.join(6000)
-                assertFalse(caller.isAlive)
-            }
-        }
-
-    private fun workerRetirementIncompleteProbe(mode: String) =
-        withRuntime(canonical = true) { fixture ->
-            skipFixtureResourceClose = true
-            val recording = RecordingCapture(completeCapture = true)
-            recording.workerRetirement.set(
-                if (mode == "worker_retire_pending") {
-                    io.mazewall.platform.engine.LiveCompletion
-                        .Pending(io.mazewall.platform.engine.LivePendingReason.NotPhysicallyRetired)
-                } else {
-                    recording.refusedOutcome
-                },
-            )
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-                assertIs<UnsupportedOperationException>(outcome.get(5, TimeUnit.SECONDS))
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-                assertFalse(fixture.helperPhysicallyRetired())
-                assertEquals(1, recording.registerCalls.get())
-                assertEquals(1, recording.workerRetireCalls.get())
-                assertFalse(recording.workerThread.get().isAlive)
-                assertFalse(recording.lifecycle.contains("installation"))
-                assertEquals(0, fixture.relay.reaps.get())
-                fixture.resources.validate()
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-                assertEquals(1, recording.workerRetireCalls.get())
-                assertEquals(0, fixture.relay.reaps.get())
-                fixture.resources.validate()
-            } finally {
-                caller.join(6000)
-                assertFalse(caller.isAlive)
-            }
-        }
-
-    @Test
-    fun `fatal live registration after attachment recovers exact worker after join`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val fatal = AssertionError("controlled post-attachment failure")
-            recording.afterRegisterFailure.set(fatal)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                completeLiveRelaySetup(fixture)
-                assertSame(fatal, outcome.get(5, TimeUnit.SECONDS))
-                fixture.runtime.drain(timeout)
-                assertEquals(1, recording.registerCalls.get())
-                assertNotNull(recording.workerOwner.get())
-                assertEquals(1, recording.recoverWorkerCalls.get())
-                assertEquals(1, recording.workerRetireCalls.get())
-                assertFalse(recording.workerThread.get().isAlive)
-                assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
-                assertEquals(1, fixture.relay.reaps.get())
-                assertEquals(1, installs.get())
-            } finally {
-                caller.join(6000)
-                assertFalse(caller.isAlive)
-            }
-        }
-
-    @Test
-    fun `transferred live plan rejects Ready for another binding before worker startup`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val outcome = CompletableFuture<Throwable?>()
-            val caller = Thread.ofPlatform().start {
-                outcome.complete(
-                    runCatching {
-                        fixture.runtime.prepare(
-                            (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
-                            DomainLimits(1, 1),
-                            ready.value,
-                        )
-                    }.exceptionOrNull(),
-                )
-            }
-            try {
-                val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
-                val helper = fixture.relay.helper
-                val setup = assertIs<Frame.Setup>(helper.receiveFrame(deadline).frame)
-                helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.SetupAccepted, setup.binding, setup.deadline))
-                setup.manifest.capabilities.forEachIndexed { index, capability ->
-                    assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), helper.receiveFrame(deadline).frame)
-                    helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-                    helper.receiveDescriptor(deadline).use { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
-                    helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
-                }
-                assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), helper.receiveFrame(deadline).frame)
-                val wrong = setup.binding.copy(manifestDigest = "0".repeat(64))
-                helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, wrong, setup.deadline))
-                assertIs<io.mazewall.enforcer.internal.supervisor.ConfinedHelperRejection>(outcome.get(5, TimeUnit.SECONDS))
-                assertEquals(1, installs.get(), "wrong Ready must not start a worker")
-            } finally {
-                caller.join(6000)
-                assertFalse(caller.isAlive)
             }
         }
 
@@ -2779,91 +2782,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             }
         }
 
-    private fun failedSupportCloseProbe(mode: String) =
-        withRuntime { f ->
-        skipFixtureResourceClose = true
-        val firstSupport = f.support
-            .single()
-            .path
-            .toRealPath()
-        val secondSupport = directory.resolve("operation.jar").toRealPath()
-        if (mode == "multiple" || mode == "live_multiple") {
-            otherSupportOpenPath.set(firstSupport.toString())
-            supportOpenPath.set(secondSupport.toString())
-        } else {
-            supportOpenPath.set(firstSupport.toString())
-        }
-        val thrown = when (mode) {
-            "error", "postcapture", "multiple", "live_multiple" -> null
-            "throw" -> IllegalStateException("controlled support close throw")
-            "fatal" -> LinkageError("controlled support close fatal")
-            "interrupt" -> InterruptedException("controlled support close interrupt")
-            else -> error("Unknown support close probe")
-        }
-        val domain = if (mode == "postcapture" || mode == "interrupt") {
-            f.startPreparation()
-            f.completeSetup().resource
-        } else {
-            null
-        }
-        if (thrown == null) injectSupportCloseError.set(true) else supportCloseThrow.set(thrown)
-        if (domain == null) {
-            val incorrect = if (mode == "multiple" || mode == "live_multiple") {
-                f.support + ReviewedHelperSupport(secondSupport, "0".repeat(64))
-            } else {
-                f.support.map { it.copy(sha256 = "0".repeat(64)) }
-            }
-            val failure = if (mode == "live_multiple") {
-                val recording = RecordingCapture(completeCapture = true)
-                val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSyntheticWithSupport(f.runtime, f.reviewed, f.resources, recording, helperSupport = incorrect) {})
-                assertFails {
-                    f.runtime.prepare((f.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
-                }
-            } else {
-                assertFails { f.prepare(incorrect) }
-            }
-            assertTrue(failure.message.orEmpty().contains("reviewed bytes"), failure.toString())
-        }
-        val first = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        assertFalse(injectSupportCloseError.get(), "target support close was not injected")
-        assertEquals(null, supportCloseThrow.get(), "target support throw was not injected")
-        assertEquals(1, supportCloseCalls.get())
-        if (mode == "multiple" || mode == "live_multiple") {
-            assertEquals(1, otherSupportCloseCalls.get())
-            assertTrue(otherSupportCloseSucceeded.get())
-            assertEquals(listOf("target", "other"), supportCloseOrder.toList())
-        }
-        val cleanup = assertNotNull(first.cleanupFailure)
-        if (thrown is Error) assertSame(thrown, cleanup)
-        assertTrue(cleanup.toString().contains("close") || cleanup.suppressed.any { it.toString().contains("close") }, cleanup.toString())
-        assertTrue(f.managerThread.isAlive, "unknown support close must keep its manager counted")
-        f.resources.validate()
-        if (mode == "interrupt") {
-            val actualDomain = checkNotNull(domain)
-            assertTrue(actualDomain.initialConfinedRetirementEnded())
-            val observation = CompletableFuture<Pair<Throwable?, Boolean>>()
-            val retry = Thread.ofPlatform().start {
-                val problem = runCatching {
-                    actualDomain.retryConfinedRetirement(ConfinedDeadline.mint(f.relay.native) { 5_000_000_000 })
-                }.exceptionOrNull()
-                observation.complete(problem to Thread.currentThread().isInterrupted)
-            }
-            retry.join(6000)
-            assertFalse(retry.isAlive)
-            val observed = observation.get(1, TimeUnit.SECONDS)
-            assertSame(thrown, observed.first)
-            assertFalse(observed.second, "historical interruption must not interrupt a later cleanup actor")
-        }
-        assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        assertEquals(1, supportCloseCalls.get())
-        if (mode == "multiple" || mode == "live_multiple") {
-            assertEquals(1, otherSupportCloseCalls.get())
-            assertTrue(otherSupportCloseSucceeded.get())
-            assertEquals(listOf("target", "other"), supportCloseOrder.toList())
-        }
-        f.resources.validate()
-        }
-
     @Test
     fun `foreign plan close leaves domain helper usable`() =
         withRuntime { f ->
@@ -2878,54 +2796,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             .toCompletableFuture()
             .get(2, TimeUnit.SECONDS)
         assertEquals(42, value)
-        }
-
-    @Test
-    fun `drain waits for in flight second support open before closing first owner`() =
-        withRuntime { f ->
-        val firstPath = f.support
-            .single()
-            .path
-            .toRealPath()
-        val secondPath = directory.resolve("operation.jar").toRealPath()
-        val secondDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(secondPath)))
-        val arrived = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val result = CompletableFuture<Throwable?>()
-        supportOpenPath.set(firstPath.toString())
-        beforeSupportOpen = { path ->
-            if (path == secondPath.toString()) {
-                arrived.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-            }
-        }
-        val caller = Thread.ofPlatform().start {
-            result.complete(runCatching { f.prepare(f.support + ReviewedHelperSupport(secondPath, secondDigest)) }.exceptionOrNull())
-        }
-        try {
-            assertTrue(arrived.await(5, TimeUnit.SECONDS))
-            assertTrue(supportFd.get() >= 0)
-            assertIs<DrainReport.Incomplete>(f.runtime.drain(Duration.ofMillis(100)))
-            assertEquals(0, supportCloseCalls.get())
-        } finally {
-            release.countDown()
-            caller.join(6000)
-            beforeSupportOpen = {}
-        }
-        assertFalse(caller.isAlive)
-        assertNotNull(result.get(1, TimeUnit.SECONDS))
-        f.runtime.drain(timeout)
-        assertEquals(1, supportCloseCalls.get())
-        assertEquals(1, installs.get())
-        }
-
-    @Test
-    fun `drainWinsBeforeAdmissionRejectsWithoutEffects`() =
-        withRuntime { fixture ->
-            assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
-            assertFailsWith<java.util.concurrent.RejectedExecutionException> {
-                captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources)
-            }
         }
 
     @Test
@@ -2959,20 +2829,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 assertFalse(caller.isAlive)
             }
             assertIs<LiveSetup.Refused>(finished.get(5, TimeUnit.SECONDS))
-            fixture.runtime.drain(timeout)
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            assertEquals(2, recording.retireCalls.get())
-        }
-
-    @Test
-    fun `throwingAfterReserveHookAttachesOwnerBeforeQuiescence`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture()
-            val original = OutOfMemoryError("controlled reserve boundary")
-            val failure = assertFailsWith<OutOfMemoryError> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) { throw original }
-            }
-            assertSame(original, failure)
             fixture.runtime.drain(timeout)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             assertEquals(2, recording.retireCalls.get())
@@ -3036,41 +2892,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             assertRetainedNativeOutcome(fixture, recording.pendingRetireOutcome)
             assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
             assertEquals(3, recording.retireCalls.get())
-        }
-
-    @Test
-    fun `drainWinsAfterReadyAllocationBeforePublicationKeepsOriginalsBorrowed`() =
-        withRuntime { fixture ->
-            val arrived = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val recording = RecordingCapture(completeCapture = true)
-            val finished = CompletableFuture<Any>()
-            val caller = Thread.ofPlatform().start {
-                try {
-                    finished.complete(
-                        captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording, {
-                        arrived.countDown()
-                        check(release.await(5, TimeUnit.SECONDS))
-                    }, {}),
-                    )
-                } catch (failure: Throwable) {
-                    finished.completeExceptionally(failure)
-                }
-            }
-            try {
-                assertTrue(arrived.await(5, TimeUnit.SECONDS), "pre-publication hook was not reached")
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                assertEquals(0, recording.retireCalls.get())
-            } finally {
-                release.countDown()
-                caller.join(6000)
-                assertFalse(caller.isAlive)
-            }
-            val failure = assertIs<LiveSetup.Refused>(finished.get(5, TimeUnit.SECONDS)).failure
-            assertEquals(LiveFailureReason.Shutdown, failure.reason)
-            fixture.runtime.drain(timeout)
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            fixture.resources.validate()
         }
 
     @Test
@@ -3180,70 +3001,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         }
 
     @Test
-    fun `selected log policy rejects before checked bootstrap`() = assertSelectedActionRejected(io.mazewall.platform.syscall.SeccompAction.ACT_LOG)
-
-    @Test
-    fun `selected notify policy rejects before checked bootstrap`() = assertSelectedActionRejected(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY)
-
-    @Test
-    fun `selected kill process policy rejects before checked bootstrap`() = assertSelectedActionRejected(io.mazewall.platform.syscall.SeccompAction.ACT_KILL_PROCESS)
-
-    @Test
-    fun `selected kill thread policy rejects before checked bootstrap`() = assertSelectedActionRejected(io.mazewall.platform.syscall.SeccompAction.ACT_KILL_THREAD)
-
-    @Test
-    fun `selected trap policy rejects before checked bootstrap`() = assertSelectedActionRejected(io.mazewall.platform.syscall.SeccompAction.ACT_TRAP)
-
-    @Test
-    fun `selected errno policy rejects before checked bootstrap`() =
-        assertSelectedActionRejected(
-        io.mazewall.platform.syscall.SeccompAction
-        .ACT_ERRNO(),
-    )
-
-    @Test
-    fun `selected trace policy rejects before checked bootstrap`() =
-        assertSelectedActionRejected(
-        io.mazewall.platform.syscall.SeccompAction
-        .ACT_TRACE(1),
-    )
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = ["kill", "trap", "errno", "trace", "log", "notify"])
-    fun `selected default action rejects before checked bootstrap`(kind: String) =
-        withRuntime { fixture ->
-        val action = when (kind) {
-            "kill" -> io.mazewall.platform.syscall.SeccompAction.ACT_KILL_PROCESS
-            "trap" -> io.mazewall.platform.syscall.SeccompAction.ACT_TRAP
-            "errno" ->
-                io.mazewall.platform.syscall.SeccompAction
-                .ACT_ERRNO()
-            "trace" ->
-                io.mazewall.platform.syscall.SeccompAction
-                .ACT_TRACE(1)
-            "log" -> io.mazewall.platform.syscall.SeccompAction.ACT_LOG
-            "notify" -> io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY
-            else -> error("unexpected action")
-        }
-        val base = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
-        val changed = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(base.copy(defaultAction = action, syscallActions = base.syscallActions - Syscall.OPEN))
-        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, changed), emptySet(), emptyMap())
-        val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
-        val calls = AtomicInteger()
-        val baselineInstalls = installs.get()
-        beforeNative = { calls.incrementAndGet() }
-        try {
-            val failure = assertFailsWith<IllegalArgumentException> { captureWithMissingAgent(fixture.runtime, reviewed, fixture.resources) }
-            assertTrue(failure.message.orEmpty().contains("Static policy"))
-            assertEquals(0, calls.get())
-            assertEquals(baselineInstalls, installs.get())
-            fixture.resources.validate()
-        } finally {
-            beforeNative = {}
-        }
-    }
-
-    @Test
     fun `direct result is refused before Live handler capture`() =
         withRuntime { fixture ->
             val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
@@ -3306,49 +3063,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 blocker.get(5, TimeUnit.SECONDS)
             }
         }
-
-    @Test
-    fun `selected explicit allow overrides denied default before checked bootstrap`() =
-        withRuntime { fixture ->
-        val base = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
-        val changed = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(
-            base.copy(
-            defaultAction = io.mazewall.platform.syscall.SeccompAction.ACT_KILL_PROCESS,
-            syscallActions = base.syscallActions + (Syscall.OPEN to io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW),
-        ),
-        )
-        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, changed), emptySet(), emptyMap())
-        val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
-        assertIs<LiveSetup.Refused>(captureWithMissingAgent(fixture.runtime, reviewed, fixture.resources))
-        fixture.resources.validate()
-    }
-
-    private fun assertSelectedActionRejected(action: io.mazewall.platform.syscall.SeccompAction) {
-            withRuntime { fixture ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).addAction(action, Syscall.OPEN).build()
-                val document = OperationPolicyDocument(
-                    fixture.reviewed.document.binding,
-                    CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy),
-                    emptySet(),
-                    emptyMap(),
-                )
-                val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
-                val calls = AtomicInteger()
-                val baselineInstalls = installs.get()
-                beforeNative = { calls.incrementAndGet() }
-                try {
-                    val failure = assertFailsWith<IllegalArgumentException> {
-                        captureWithMissingAgent(fixture.runtime, reviewed, fixture.resources)
-                    }
-                    assertTrue(failure.message.orEmpty().contains("Static policy"))
-                    assertEquals(0, calls.get())
-                    assertEquals(baselineInstalls, installs.get())
-                    fixture.resources.validate()
-                } finally {
-                    beforeNative = {}
-                }
-            }
-    }
 
     @Test
     fun `live planner notifies only selected open route and denies unused routes`() =
@@ -3418,52 +3132,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             } finally {
                 beforeNative = {}
                 ready.value.close()
-            }
-        }
-
-    @Test
-    fun `live planner 257 route notifies openat and denies open and openat2`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val (preparation, ready) = io.mazewall.ffi.internal
-                .captureSynthetic257(fixture.runtime, fixture.reviewed, fixture.resources, recording)
-            try {
-                val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(preparation.state).frozen
-                val original = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
-                val planned = ContainedExecutors.augmentForScoping(original, frozen)
-                val program = io.mazewall.enforcer.internal.seccomp.BpfFilter
-                    .build(Arch.AMD64, planned)
-                    .instructions
-
-                fun verdict(syscall: Syscall) =
-                    io.mazewall.platform.seccomp.BpfSimulator
-                    .simulate(program, syscall.numberFor(Arch.AMD64), Arch.AMD64)
-                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(Syscall.OPENAT))
-                assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, verdict(Syscall.OPEN))
-                assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, verdict(Syscall.OPENAT2))
-                assertEquals(original.argumentRules, planned.argumentRules)
-                val baseProgram = io.mazewall.enforcer.internal.seccomp.BpfFilter
-                    .build(Arch.AMD64, original)
-                    .instructions
-                for ((syscall, args) in listOf(
-                    Syscall.MMAP to longArrayOf(0, 0, 4, 0, 0, 0),
-                    Syscall.MPROTECT to longArrayOf(0, 0, 4, 0, 0, 0),
-                    Syscall.CLONE to longArrayOf(0x10000, 0, 0, 0, 0, 0),
-                    Syscall.CLONE to LongArray(6),
-                    Syscall.PRCTL to longArrayOf(15, 0, 0, 0, 0, 0),
-                    Syscall.PRCTL to longArrayOf(0x7fffffff, 0, 0, 0, 0, 0),
-                    Syscall.FUTEX to LongArray(6),
-                )) {
-                    val nr = syscall.numberFor(Arch.AMD64)
-                    assertEquals(
-                        io.mazewall.platform.seccomp.BpfSimulator
-                            .simulate(baseProgram, nr, Arch.AMD64.audit, args),
-                        io.mazewall.platform.seccomp.BpfSimulator
-                            .simulate(program, nr, Arch.AMD64.audit, args),
-                    )
-                }
-            } finally {
-                ready.close()
             }
         }
 
@@ -3567,60 +3235,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 beforeSupportOpen = {}
                 ready.value.close()
             }
-        }
-
-    @Test
-    fun `live carrier retains in flight support until drain can retire both pins`() =
-        withRuntime { fixture ->
-            val firstPath = fixture.support
-                .single()
-                .path
-                .toRealPath()
-            val secondPath = directory.resolve("operation.jar").toRealPath()
-            val secondDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(secondPath)))
-            val recording = RecordingCapture(completeCapture = true)
-            val support = fixture.support + ReviewedHelperSupport(secondPath, secondDigest)
-            val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperSupport = support) {})
-            val arrived = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val result = CompletableFuture<Throwable?>()
-            supportOpenPath.set(firstPath.toString())
-            otherSupportOpenPath.set(secondPath.toString())
-            beforeSupportOpen = { path ->
-                if (path == secondPath.toString()) {
-                    arrived.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                }
-            }
-            val caller = Thread.ofPlatform().start {
-                result.complete(
-                    runCatching {
-                    fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
-                }.exceptionOrNull(),
-                )
-            }
-            try {
-                assertTrue(arrived.await(5, TimeUnit.SECONDS))
-                assertTrue(supportFd.get() >= 0)
-                assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                assertEquals(0, supportCloseCalls.get())
-                assertEquals(0, otherSupportCloseCalls.get())
-                fixture.resources.validate()
-            } finally {
-                release.countDown()
-                caller.join(6000)
-                beforeSupportOpen = {}
-            }
-            assertFalse(caller.isAlive)
-            assertNotNull(result.get(1, TimeUnit.SECONDS))
-            val drained = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertNotNull(drained.cleanupFailure)
-            assertFalse(fixture.managerThread.isAlive)
-            assertFails { fixture.resources.validate() }
-            assertEquals(1, supportCloseCalls.get())
-            assertEquals(1, otherSupportCloseCalls.get())
-            assertTrue(otherSupportCloseSucceeded.get())
-            assertEquals(listOf("other", "target"), supportCloseOrder.toList())
         }
 
     @Test
@@ -5289,113 +4903,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         }
 
     @Test
-    fun `historySurvivesSettlementWithoutDoubleRelease`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture()
-            val original = OutOfMemoryError("controlled construction failure")
-            recording.pendingRetire.set(1)
-            assertSame(
-                original,
-                assertFailsWith<OutOfMemoryError> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) { throw original }
-            },
-            )
-            val first = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(original, first.cleanupFailure)
-            assertEquals(2, recording.retireCalls.get())
-            val second = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(original, second.cleanupFailure)
-            assertEquals(3, recording.retireCalls.get())
-            fixture.runtime.drain(timeout)
-            assertEquals(3, recording.retireCalls.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `captureFreezesIdentityRoutesCorridorsAndHandlersOnce`() =
-        withRuntime { fixture ->
-            assertActualCaptureFreezesInputs(fixture.reviewed, fixture.resources)
-        }
-
-    @Test
-    fun `staticDenyRefusesBeforeNativeBootstrap`() =
-        withRuntime { fixture ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.OPEN).build()
-            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
-            val denied = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), fixture.reviewed.binding)
-            assertFailsWith<IllegalArgumentException> {
-                captureWithMissingAgent(fixture.runtime, denied, fixture.resources)
-            }
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `emptyCorridorsRefuseBeforeNativeBootstrap`() =
-        withRuntime { fixture ->
-            assertFailsWith<IllegalArgumentException> {
-                captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources, omitCorridor = true)
-            }
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `capturedNonRealIgnoresAmbientReal`() =
-        withRuntime { fixture ->
-            val previous = LinuxNative.engineIdentity as NativeEngine
-            try {
-                LinuxNative.setEngine(RealNativeEngine)
-                val failure = assertIs<LiveSetup.Refused>(captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources)).failure
-                assertEquals(LiveFailureStatus.Unsupported, failure.status)
-                assertEquals(LiveFailureReason.RuntimeMismatch, failure.reason)
-            } finally {
-                LinuxNative.setEngine(previous)
-            }
-        }
-
-    @Test
-    fun `activeConstructionRejectsSecondAdmission`() =
-        withRuntime { fixture ->
-            val arrived = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val finished = CompletableFuture<Any>()
-            val recording = RecordingCapture()
-            val caller = Thread.ofPlatform().start {
-                try {
-                    finished.complete(
-                        captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {
-                        arrived.countDown()
-                        check(release.await(5, TimeUnit.SECONDS))
-                    },
-                    )
-                } catch (failure: Throwable) {
-                    finished.completeExceptionally(failure)
-                }
-            }
-            try {
-                assertTrue(arrived.await(5, TimeUnit.SECONDS))
-                assertFailsWith<java.util.concurrent.RejectedExecutionException> { captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources) }
-                assertEquals(0, recording.retireCalls.get())
-            } finally {
-                release.countDown()
-                caller.join(6000)
-                assertFalse(caller.isAlive)
-            }
-            assertIs<LiveSetup.Refused>(finished.get(5, TimeUnit.SECONDS))
-        }
-
-    @Test
-    fun `reviewedRuntimeMismatchRejectsBeforeNativeBootstrap`() =
-        withRuntime { fixture ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.NATIVE_IMAGE, policy), emptySet(), emptyMap())
-            val other = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), fixture.reviewed.binding)
-            assertFailsWith<IllegalArgumentException> {
-                captureWithMissingAgent(fixture.runtime, other, fixture.resources)
-            }
-            fixture.resources.validate()
-        }
-
-    @Test
     fun `queueFullCloseRetainsOwnerWithoutCallerRuns`() =
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
@@ -5488,19 +4995,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         }
 
     @Test
-    fun `reserveOwnerCapabilityMismatchIsRetainedAndRejected`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true, wrongOwner = true)
-            assertFailsWith<IllegalArgumentException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {}
-            }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            assertEquals(2, recording.retireCalls.get())
-            fixture.resources.validate()
-        }
-
-    @Test
     fun `drainDuringEnrollKeepsOwnerUntilConstructionEnds`() = drainDuringCapture(false)
 
     @Test
@@ -5541,32 +5035,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 fixture.resources.validate()
             }
     }
-
-    @Test
-    fun `reserveCapacityMismatchRetainsExactOwner`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true, wrongCapacity = true)
-            assertFailsWith<IllegalArgumentException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {}
-            }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            assertEquals(2, recording.retireCalls.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `foreignEnrollmentRetainsExactStagingOwner`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true, wrongEnrollment = true)
-            assertFailsWith<IllegalArgumentException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {}
-            }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            assertEquals(2, recording.retireCalls.get())
-            fixture.resources.validate()
-        }
 
     @Test
     fun `aggregateCloseFailureRemainsUnknownWithoutRepeat`() =
@@ -5624,45 +5092,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
             ready.value.close()
             assertEquals(2, recording.retireCalls.get())
             assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
-        }
-
-    @Test
-    fun `drainWaitsForConstructionQuiescenceWithinDeadline`() =
-        withRuntime { fixture ->
-            val arrived = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val recording = RecordingCapture()
-            val capture = CompletableFuture<Any>()
-            val caller = Thread.ofPlatform().start {
-                try {
-                    capture.complete(
-                        captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {
-                        arrived.countDown()
-                        check(release.await(5, TimeUnit.SECONDS))
-                    },
-                    )
-                } catch (failure: Throwable) {
-                    capture.completeExceptionally(failure)
-                }
-            }
-            val drain = CompletableFuture<DrainReport>()
-            var drainer: Thread? = null
-            try {
-                assertTrue(arrived.await(5, TimeUnit.SECONDS))
-                drainer = Thread.ofPlatform().start { drain.complete(fixture.runtime.drain(Duration.ofSeconds(4))) }
-                assertFailsWith<java.util.concurrent.TimeoutException> { drain.get(100, TimeUnit.MILLISECONDS) }
-                assertEquals(0, recording.retireCalls.get())
-                release.countDown()
-                assertIs<LiveSetup.Refused>(capture.get(5, TimeUnit.SECONDS))
-                assertIs<DrainReport.Complete>(drain.get(5, TimeUnit.SECONDS))
-                assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            } finally {
-                release.countDown()
-                caller.join(6000)
-                drainer?.join(6000)
-                assertFalse(caller.isAlive)
-                assertFalse(drainer?.isAlive == true)
-            }
         }
 
     @Test
@@ -6027,126 +5456,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
         }
 
     @Test
-    fun `singleRouteRejectsOppositeHandlerWithCompleteBindingMetadata`() =
-        withRuntime { fixture ->
-            val policy = object : StacktraceScopingPolicy {
-                override val handlers: Map<Syscall, ScopingHandler> = mapOf(Syscall.OPENAT to { _, _, _ -> true })
-            }
-            val failure = assertFailsWith<IllegalArgumentException> {
-                captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources, scopingPolicy = policy)
-            }
-            assertEquals("Handlers must be limited to reviewed routes", failure.message)
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `foreignEnrollmentMembershipRetainsOriginalOwner`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true, wrongMembership = true)
-            assertFailsWith<IllegalArgumentException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {}
-            }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `foreignSealedInstallationRetainsOriginalOwner`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true, wrongSealed = true)
-            assertFailsWith<IllegalArgumentException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {}
-            }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `settledCloseRethrowsOriginalConstructionHistory`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            recording.pendingRetire.set(1)
-            val original = OutOfMemoryError("controlled pre-publication error")
-            val wrapper = java.util.concurrent.atomic
-                .AtomicReference<PreparedStackScoping>()
-            assertSame(
-                original,
-                assertFailsWith<OutOfMemoryError> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording, {
-                    wrapper.set(assertIs<LiveSetup.Ready<PreparedStackScoping>>(it).value)
-                    throw original
-                }, {})
-            },
-            )
-            assertSame(original, assertFailsWith<IllegalStateException> { wrapper.get().close() }.cause)
-            assertSame(original, assertFailsWith<OutOfMemoryError> { wrapper.get().close() })
-            assertEquals(3, recording.retireCalls.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `interruptedClosePreservesPriorHistoryAndInterruptObservation`() =
-        withRuntime { fixture ->
-            val recording = RecordingCapture(completeCapture = true)
-            val original = IllegalStateException("controlled pre-publication history")
-            val wrapper = java.util.concurrent.atomic
-                .AtomicReference<PreparedStackScoping>()
-            assertSame(
-                original,
-                assertFailsWith<IllegalStateException> {
-                captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording, {
-                    wrapper.set(assertIs<LiveSetup.Ready<PreparedStackScoping>>(it).value)
-                    throw original
-                }, {})
-            },
-            )
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            recording.beforeInvalidate = {
-                entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-            }
-            val first = CompletableFuture<Throwable>()
-            val firstCaller = Thread.ofPlatform().start {
-                try {
-                    wrapper.get().close()
-                    first.complete(AssertionError("close unexpectedly succeeded"))
-                } catch (failure: Throwable) {
-                    first.complete(failure)
-                }
-            }
-            val interrupted = CompletableFuture<Pair<Throwable, Boolean>>()
-            var secondCaller: Thread? = null
-            try {
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
-                secondCaller = Thread.ofPlatform().start {
-                    Thread.currentThread().interrupt()
-                    try {
-                        wrapper.get().close()
-                        interrupted.complete(AssertionError("close unexpectedly succeeded") to false)
-                    } catch (
-                        failure: Throwable,
-                    ) {
-                        interrupted.complete(failure to Thread.currentThread().isInterrupted)
-                    }
-                }
-                val (failure, flag) = interrupted.get(5, TimeUnit.SECONDS)
-                assertTrue(flag)
-                assertSame(original, failure.cause)
-                assertTrue(original.suppressed.any { it is InterruptedException })
-            } finally {
-                release.countDown()
-                firstCaller.join(6000)
-                secondCaller?.join(6000)
-                assertFalse(firstCaller.isAlive || secondCaller?.isAlive == true)
-            }
-            assertSame(original, first.get(5, TimeUnit.SECONDS))
-            fixture.resources.validate()
-        }
-
-    @Test
     fun `fatalAggregateClosePropagatesAndRemainsUnknownWithoutRepeat`() =
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
@@ -6211,111 +5520,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
                 assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
-
-    private fun assertRejectedProvenance(recording: RecordingCapture) =
-        withRuntime { fixture ->
-            assertFailsWith<IllegalArgumentException> { captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {} }
-            assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertSame(recording.reserved.get(), recording.retiredOwner.get())
-            fixture.resources.validate()
-        }
-
-    @Test
-    fun `extraEnrollmentClassIsRejected`() = assertRejectedProvenance(RecordingCapture(completeCapture = true, extraClass = true))
-
-    @Test
-    fun `missingEnrollmentMethodIsRejected`() = assertRejectedProvenance(RecordingCapture(completeCapture = true, missingMethod = true))
-
-    @Test
-    fun `foreignSealedProcessIsRejected`() = assertRejectedProvenance(RecordingCapture(completeCapture = true, wrongSealedProcess = true))
-
-    @Test
-    fun `foreignSealedCapacityIsRejected`() = assertRejectedProvenance(RecordingCapture(completeCapture = true, wrongSealedCapacity = true))
-
-    @Test
-    fun `secondAndSpentAdmissionRejectWithoutEffects`() =
-        withRuntime { fixture ->
-            assertIs<LiveSetup.Refused>(captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources))
-            assertFailsWith<java.util.concurrent.RejectedExecutionException> {
-                captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources)
-            }
-        }
-
-    @Test
-    fun `actualProducerNonRealRefusesBeforeJniPathAndReserve`() =
-        withRuntime { fixture ->
-            val result = captureWithMissingAgent(fixture.runtime, fixture.reviewed, fixture.resources)
-            val failure = assertIs<LiveSetup.Refused>(result).failure
-            assertEquals(LiveFailureStatus.Unsupported, failure.status)
-            assertEquals(LiveFailureReason.RuntimeMismatch, failure.reason)
-        }
-
-    @Test
-    fun `terminal accepted socket close failure permits later runtime retirement without native reclose`() =
-        withRuntime { f ->
-        val terminal = NativeCloseFailure("controlled terminal accepted close")
-        val closes = AtomicInteger()
-        f.endpoint.afterSocketClose = { fd ->
-            if (fd === f.endpoint.firstAccepted.getNow(null)) {
-                closes.incrementAndGet()
-                throw terminal
-            }
-        }
-        f.startPreparation()
-        val cap = ConfinedDeadline.mint(f.relay.native) { 5_000_000_000 }
-        val helper = f.relay.helper
-        val setup = assertIs<Frame.Setup>(helper.receiveFrame(cap).frame)
-        helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, setup.binding, setup.deadline))
-        assertFailsWith<ExecutionException> { f.prepared.get(3, TimeUnit.SECONDS) }
-        val disposed = assertIs<SeccompCleanupOutcome.Incomplete>(f.endpoint.firstCleanup.get(2, TimeUnit.SECONDS))
-        assertEquals(emptyList(), disposed.retryableOwnership)
-        assertSame(terminal, disposed.failures.single())
-        val first = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        val failure = assertNotNull(first.cleanupFailure)
-        assertTrue(f.managerThread.isAlive)
-        f.resources.validate()
-        val second = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        assertSame(failure, second.cleanupFailure)
-        assertEquals(0, second.liveWorkers)
-        assertFalse(f.managerThread.isAlive)
-        assertFails { f.resources.validate() }
-        assertEquals(1, closes.get())
-        assertEquals(second, f.runtime.drain(timeout))
-        assertEquals(1, closes.get())
-        assertEquals(1, installs.get())
-    }
-
-    @Test
-    fun `actual drain retains failed helper retirement then retries on the same manager and retains original failure`() =
-        withRuntime { f ->
-        f.startPreparation()
-        val domain = f.completeSetup()
-        val worker = f.runtime
-            .submit(domain, Callable { Thread.currentThread() })
-            .result()
-            .toCompletableFuture()
-            .get(2, TimeUnit.SECONDS)
-        val initial = Thread.getAllStackTraces().keys.single { it.name.endsWith("resource-retirement") && it.isAlive }
-        f.relay.failReap.set(true)
-        val first = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        val firstFailure = assertNotNull(first.cleanupFailure)
-        assertFalse(worker.isAlive)
-        assertFalse(initial.isAlive)
-        assertTrue(f.managerThread.isAlive)
-        f.resources.validate()
-        val grants = f.resources.resources.grants
-        assertTrue(grants.all { it.path.descriptor.isLiveForIo() })
-        f.relay.failReap.set(false)
-        val second = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
-        assertSame(firstFailure, second.cleanupFailure)
-        assertEquals(0, second.liveWorkers)
-        assertFalse(f.managerThread.isAlive)
-        assertFails { f.resources.validate() }
-        val reaps = f.relay.reaps.get()
-        assertEquals(second, f.runtime.drain(timeout))
-        assertEquals(reaps, f.relay.reaps.get())
-        assertFalse(worker.isAlive || initial.isAlive || f.managerThread.isAlive)
-    }
 
     @Test
     fun `interrupted drain retains fatal retry sweep failure and original retirement failure`() =
