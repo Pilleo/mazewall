@@ -42,6 +42,8 @@ internal class ConfinedHelperRelay(
     val operationDeadline: ConfinedDeadline? get() = localDeadline
     val terminal: Boolean get() = state is ConfinedHelperState.Terminal
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Relay failure tears down owned helper resources before rethrowing primary or cleanup failure.
+    @Suppress("TooGenericExceptionCaught")
     fun accept(event: ConfinedRelayEvent) {
         try {
             if (event !is ConfinedRelayEvent.Cancel) localDeadline?.let(channel::checkDeadline)

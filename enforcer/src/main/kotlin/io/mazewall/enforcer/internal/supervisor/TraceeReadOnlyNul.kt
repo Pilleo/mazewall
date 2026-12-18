@@ -27,7 +27,9 @@ internal object TraceeReadOnlyNul {
         if (!maps.isFile) return null
         return try {
             maps.readLines()
-        } catch (_: Exception) {
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
             null
         }
     }
@@ -44,6 +46,8 @@ internal object TraceeReadOnlyNul {
             }
         }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Remote /proc/pid/mem read can fail with FFM, IO, or ContainmentViolationException; fail closed by returning null.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun firstNulAddress(
         tid: Tid,

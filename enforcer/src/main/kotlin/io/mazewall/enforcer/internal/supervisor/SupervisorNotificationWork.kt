@@ -86,6 +86,8 @@ internal class SupervisorNotificationWork(
         )
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Reports uncaught late CompletableFuture effect disposal failures explicitly.
+    @Suppress("TooGenericExceptionCaught")
     override fun close() {
         if (closed) return
         closed = true

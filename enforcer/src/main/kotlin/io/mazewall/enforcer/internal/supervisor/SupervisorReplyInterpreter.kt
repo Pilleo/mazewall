@@ -82,6 +82,8 @@ internal class SupervisorReplyInterpreter(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Native reply execution errors transition fail-closed to ReplyFailed.unconfirmed.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     fun execute(
         effect: SupervisorReplyEffect,

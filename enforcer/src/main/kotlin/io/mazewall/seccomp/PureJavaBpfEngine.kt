@@ -71,6 +71,8 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         return LoadedEngine(this)
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Records seccomp installation Failed state and logs fatal Errors before rethrowing exact cause.
+    @Suppress("TooGenericExceptionCaught")
     private fun installInternal(
         policy: CompiledSandbox<*>,
         useTsync: Boolean,

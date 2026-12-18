@@ -420,6 +420,8 @@ internal data class ConfinedDeadline(
             if (remaining <= 0) throw TimeoutException("Helper preparation budget exhausted during clock observation")
         }
 
+        // SUPPRESSION-RATIONALE: [host-boundary] Helper monotonic clock read failures classify fail-closed as RuntimeClosure.
+        @Suppress("TooGenericExceptionCaught")
         fun now(native: NativeEngine): Long =
             try {
             NativeArena.ofConfined().use { arena ->

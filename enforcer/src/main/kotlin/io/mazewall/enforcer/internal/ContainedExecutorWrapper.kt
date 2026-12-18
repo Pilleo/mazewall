@@ -60,7 +60,14 @@ internal class ContainedExecutorWrapper(
         }
     }
 
-    private fun <T> runTask(task: () -> T): T = runCatching(task).getOrElse { throw containmentFailureForCaller(it) }
+    // SUPPRESSION-RATIONALE: [host-boundary] Translate contained task throwables through caller fail-closed wrapper.
+    @Suppress("TooGenericExceptionCaught")
+    private fun <T> runTask(task: () -> T): T =
+        try {
+            task()
+        } catch (failure: Throwable) {
+            throw containmentFailureForCaller(failure)
+        }
 
     override fun execute(command: Runnable) {
         delegate.execute(wrapRunnable(command))

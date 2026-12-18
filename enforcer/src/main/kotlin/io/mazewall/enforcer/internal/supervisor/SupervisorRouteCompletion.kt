@@ -26,6 +26,8 @@ internal class SupervisorRouteCompletion(
         return completion.getNow(true)
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolates future completion failures, records terminal reply failure, and propagates fatal Errors.
+    @Suppress("TooGenericExceptionCaught")
     private fun handleOutcome(
         id: Long,
         effect: SupervisorReplyEffect?,
@@ -75,6 +77,8 @@ internal class SupervisorRouteCompletion(
             }
         }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Attaches secondary reply-recording failure as suppressed onto primary failure.
+    @Suppress("TooGenericExceptionCaught")
     fun recordTerminalFailure(
         id: Long,
         failure: Throwable,
@@ -86,6 +90,8 @@ internal class SupervisorRouteCompletion(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Matches JVM uncaughtExceptionHandler isolation while retaining handler throwables as suppressed.
+    @Suppress("TooGenericExceptionCaught")
     fun reportUncaught(failure: Throwable) {
         val worker = Thread.currentThread()
         try {

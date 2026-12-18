@@ -54,6 +54,8 @@ internal class ResourceRetirement {
     private var interrupted = Thread.interrupted()
     private var failure: Throwable? = null
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds every retirement step failure so fatal Errors override non-fatal cleanup failures.
+    @Suppress("TooGenericExceptionCaught")
     fun attempt(action: () -> Unit) {
         try {
             action()

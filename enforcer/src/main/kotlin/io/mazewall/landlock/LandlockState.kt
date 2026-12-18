@@ -332,6 +332,8 @@ internal class LandlockSession(
         return attached
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Translates Landlock install exceptions and Errors into fail-closed Rejected state.
+    @Suppress("TooGenericExceptionCaught")
     fun tryApplyRuleset(): LandlockApplyResult {
         try {
             return when (val capability = capabilities.landlockCapability) {

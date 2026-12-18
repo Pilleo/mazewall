@@ -1,12 +1,14 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
+import java.nio.file.FileSystemNotFoundException
 import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -91,6 +93,8 @@ internal object BypassPaths {
         return resolved.normalize()
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Startup bypass-path discovery must degrade safely without taking down daemon initialization.
+    @Suppress("TooGenericExceptionCaught")
     public val safeBypassPaths: List<Path> = mutableListOf<Path>().apply {
         fun addPathAndReal(path: Path) {
             val abs = path.toAbsolutePath().normalize()
@@ -126,7 +130,9 @@ internal object BypassPaths {
                             }
                         } catch (_: InvalidPathException) {
                             // Normal
-                        } catch (expectedClasspathFailure: Exception) {
+                        } catch (expectedClasspathFailure: IOException) {
+                            logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message ?: expectedClasspathFailure.javaClass.simpleName}" }
+                        } catch (expectedClasspathFailure: SecurityException) {
                             logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message ?: expectedClasspathFailure.javaClass.simpleName}" }
                         }
                     }
@@ -143,7 +149,9 @@ internal object BypassPaths {
                             addPathAndReal(Paths.get(agentPath))
                         } catch (_: InvalidPathException) {
                             // Normal
-                        } catch (expectedAgentPathFailure: Exception) {
+                        } catch (expectedAgentPathFailure: IOException) {
+                            logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message ?: expectedAgentPathFailure.javaClass.simpleName}" }
+                        } catch (expectedAgentPathFailure: SecurityException) {
                             logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message ?: expectedAgentPathFailure.javaClass.simpleName}" }
                         }
                     }
@@ -156,7 +164,9 @@ internal object BypassPaths {
                 addPathAndReal(Paths.get(".gradle"))
             } catch (_: InvalidPathException) {
                 // Normal
-            } catch (expectedBuildPathFailure: Exception) {
+            } catch (expectedBuildPathFailure: IOException) {
+                logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message ?: expectedBuildPathFailure.javaClass.simpleName}" }
+            } catch (expectedBuildPathFailure: SecurityException) {
                 logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message ?: expectedBuildPathFailure.javaClass.simpleName}" }
             }
 
@@ -168,7 +178,9 @@ internal object BypassPaths {
                 }
             } catch (_: InvalidPathException) {
                 // Normal
-            } catch (expectedGradleHomeFailure: Exception) {
+            } catch (expectedGradleHomeFailure: IOException) {
+                logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message ?: expectedGradleHomeFailure.javaClass.simpleName}" }
+            } catch (expectedGradleHomeFailure: SecurityException) {
                 logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message ?: expectedGradleHomeFailure.javaClass.simpleName}" }
             }
 
@@ -187,7 +199,10 @@ internal object BypassPaths {
             }
         } catch (_: FileNotFoundException) {
             emptyList()
-        } catch (expectedManifestFailure: Exception) {
+        } catch (expectedManifestFailure: IOException) {
+            logger.warning { "Failed to process manifest Class-Path for $jarPath: ${expectedManifestFailure.message ?: expectedManifestFailure.javaClass.simpleName}" }
+            emptyList()
+        } catch (expectedManifestFailure: SecurityException) {
             logger.warning { "Failed to process manifest Class-Path for $jarPath: ${expectedManifestFailure.message ?: expectedManifestFailure.javaClass.simpleName}" }
             emptyList()
         }
@@ -203,7 +218,13 @@ internal object BypassPaths {
             if (uri.isAbsolute) Paths.get(uri) else parentDir.resolve(uri.path).normalize()
         } catch (_: URISyntaxException) {
             null
-        } catch (expectedManifestEntryFailure: Exception) {
+        } catch (expectedManifestEntryFailure: FileSystemNotFoundException) {
+            logger.warning { "Failed to parse manifest entry $entry in $jarPath: ${expectedManifestEntryFailure.message ?: expectedManifestEntryFailure.javaClass.simpleName}" }
+            null
+        } catch (expectedManifestEntryFailure: IllegalArgumentException) {
+            logger.warning { "Failed to parse manifest entry $entry in $jarPath: ${expectedManifestEntryFailure.message ?: expectedManifestEntryFailure.javaClass.simpleName}" }
+            null
+        } catch (expectedManifestEntryFailure: SecurityException) {
             logger.warning { "Failed to parse manifest entry $entry in $jarPath: ${expectedManifestEntryFailure.message ?: expectedManifestEntryFailure.javaClass.simpleName}" }
             null
         }

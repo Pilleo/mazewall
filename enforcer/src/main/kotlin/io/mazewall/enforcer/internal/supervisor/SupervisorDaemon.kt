@@ -54,8 +54,9 @@ internal object SupervisorDaemon {
             for (handler in rootLogger.handlers) {
                 handler.level = java.util.logging.Level.ALL
             }
-        } catch (ignored: Exception) {
-            }
+        } catch (failure: SecurityException) {
+            System.err.println("[SUPERVISOR-DAEMON] Unable to configure JUL root logger levels: ${failure.message ?: failure.javaClass.simpleName}")
+        }
 
         val mode = provisioning(args)
         val socketPath = args[0]

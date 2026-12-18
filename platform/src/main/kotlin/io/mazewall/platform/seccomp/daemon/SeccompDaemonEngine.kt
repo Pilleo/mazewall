@@ -255,6 +255,8 @@ internal class SeccompDaemonEngine(
         return curr is UnixListenDaemonState.ShuttingDown || curr is UnixListenDaemonState.Terminated
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retires bound client descriptor when accept/executor submission fails before handoff.
+    @Suppress("TooGenericExceptionCaught")
     public fun handleNewConnection(serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         val record = reserveAdmission() ?: return
         var submitted = false
@@ -389,12 +391,7 @@ internal class SeccompDaemonEngine(
         val outcome = pair.second.retireCompletion()
         val stop = synchronized(admissionGate) {
             val running = pair.first.state as? SeccompAdmissionState.Running
-            check(
-                admissions.any { it === pair.first } &&
-                    running != null &&
-                    running.session === pair.second &&
-                    running.retirement is SessionRetirement.Pending,
-            )
+            check(admissions.any { it === pair.first } && running != null && running.session === pair.second && running.retirement is SessionRetirement.Pending)
             pair.first.state = running.copy(retirement = outcome, advancing = false)
             if (outcome is SessionRetirement.Unknown) {
                 admissionClosed = true
@@ -515,6 +512,8 @@ internal class SeccompDaemonEngine(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Always runs cleanupConnection in finally while isolating connection-worker failures.
+    @Suppress("TooGenericExceptionCaught")
     private fun handleOwnedConnection(
         record: SeccompAdmissionRecord,
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -754,13 +753,7 @@ internal class SeccompDaemonEngine(
         val retirement = checkNotNull(session.completionRetirementSnapshot())
         val stop = synchronized(admissionGate) {
             val running = record.state as? SeccompAdmissionState.Running
-            check(
-                admissions.any { it === record } &&
-                    running != null &&
-                    running.current === connection &&
-                    running.session === session &&
-                    running.reactor === Thread.currentThread(),
-            )
+            check(admissions.any { it === record } && running != null && running.current === connection && running.session === session && running.reactor === Thread.currentThread())
             record.state = running.copy(retirement = retirement)
             if (retirement is SessionRetirement.Unknown) {
                 admissionClosed = true

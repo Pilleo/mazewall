@@ -28,14 +28,14 @@ internal object ProcFsInspector {
 
     /** Preserves whether `/proc` supplied a pid instead of collapsing failure into zero. */
     fun readPpid(pid: Int): PidObservation {
-        try {
+        return try {
             val statFile = java.io.File("/proc/$pid/stat")
-            if (statFile.exists()) {
-                return parsePpid(statFile.readText())
-            }
-        } catch (ignored: Exception) {
+            if (statFile.exists()) parsePpid(statFile.readText()) else PidObservation.Unavailable
+        } catch (_: java.io.IOException) {
+            PidObservation.Unavailable
+        } catch (_: SecurityException) {
+            PidObservation.Unavailable
         }
-        return PidObservation.Unavailable
     }
 
     internal fun parsePpid(content: String): PidObservation {
@@ -56,7 +56,9 @@ internal object ProcFsInspector {
                 .takeIf(java.io.File::exists)
                 ?.bufferedReader()
                 ?.useLines { lines -> lines.firstOrNull { it.startsWith(prefix) } }
-        } catch (_: Exception) {
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
             null
         }
 }
