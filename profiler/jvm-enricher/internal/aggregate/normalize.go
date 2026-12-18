@@ -65,6 +65,12 @@ func NormalizePath(raw string, dirFD int32) string {
 		return cleaned
 	}
 	segs := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
+	if len(segs) >= 2 && segs[0] == "proc" && isAllDigits(segs[1]) {
+		segs[1] = "<num>"
+		if len(segs) >= 4 && segs[2] == "task" && isAllDigits(segs[3]) {
+			segs[3] = "<num>"
+		}
+	}
 	for i, seg := range segs {
 		segs[i] = normalizeSegment(seg)
 	}
@@ -80,6 +86,18 @@ func normalizeRelativeSegments(rel string) string {
 		segs[i] = normalizeSegment(seg)
 	}
 	return strings.Join(segs, "/")
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeSegment(seg string) string {

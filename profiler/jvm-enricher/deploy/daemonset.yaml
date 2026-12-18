@@ -60,12 +60,15 @@ spec:
           port: 9091
   # Note: reader uses hostPID only (no hostNetwork); keep egress strictly restricted to kube-apiserver / DNS
   # used by the unprivileged merger container. The reader opens zero sockets and bundles zero CA certs.
+  # Include both 6443 (upstream/k3s) and 16443 (MicroK8s) for post-DNAT CNI egress evaluation.
   egress:
     - ports:
         - protocol: TCP
           port: 443
         - protocol: TCP
           port: 6443
+        - protocol: TCP
+          port: 16443
         - protocol: UDP
           port: 53
         - protocol: TCP
@@ -111,23 +114,25 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            - name: GOMEMLIMIT
+              value: "200MiB"
           securityContext:
             privileged: true
             readOnlyRootFilesystem: true
           ports:
-            - name: metrics
+            - name: reader-metrics
               containerPort: 9090
               protocol: TCP
           livenessProbe:
             httpGet:
               path: /healthz
-              port: metrics
+              port: reader-metrics
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /readyz
-              port: metrics
+              port: reader-metrics
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -165,6 +170,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            - name: GOMEMLIMIT
+              value: "180MiB"
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -177,19 +184,19 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           ports:
-            - name: metrics
+            - name: merger-metrics
               containerPort: 9091
               protocol: TCP
           livenessProbe:
             httpGet:
               path: /healthz
-              port: metrics
+              port: merger-metrics
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /readyz
-              port: metrics
+              port: merger-metrics
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -198,7 +205,7 @@ spec:
               memory: 32Mi
             limits:
               cpu: 200m
-              memory: 128Mi
+              memory: 256Mi
           volumeMounts:
             - name: mw-deltas
               mountPath: /var/run/mw-deltas

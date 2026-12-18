@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -34,16 +35,20 @@ type kubescapeProfileSpec struct {
 	Opens               []kubescapeOpen      `yaml:"opens,omitempty" json:"opens,omitempty"`
 	Execs               []kubescapeExec      `yaml:"execs,omitempty" json:"execs,omitempty"`
 	Syscalls            []string             `yaml:"syscalls,omitempty" json:"syscalls,omitempty"`
+	Egress              []kubescapeNetRule   `yaml:"egress,omitempty" json:"egress,omitempty"`
+	Ingress             []kubescapeNetRule   `yaml:"ingress,omitempty" json:"ingress,omitempty"`
 	Containers          []kubescapeContainer `yaml:"containers,omitempty" json:"containers,omitempty"`
 	InitContainers      []kubescapeContainer `yaml:"initContainers,omitempty" json:"initContainers,omitempty"`
 	EphemeralContainers []kubescapeContainer `yaml:"ephemeralContainers,omitempty" json:"ephemeralContainers,omitempty"`
 }
 
 type kubescapeContainer struct {
-	Name     string          `yaml:"name" json:"name"`
-	Opens    []kubescapeOpen `yaml:"opens,omitempty" json:"opens,omitempty"`
-	Execs    []kubescapeExec `yaml:"execs,omitempty" json:"execs,omitempty"`
-	Syscalls []string        `yaml:"syscalls,omitempty" json:"syscalls,omitempty"`
+	Name     string             `yaml:"name" json:"name"`
+	Opens    []kubescapeOpen    `yaml:"opens,omitempty" json:"opens,omitempty"`
+	Execs    []kubescapeExec    `yaml:"execs,omitempty" json:"execs,omitempty"`
+	Syscalls []string           `yaml:"syscalls,omitempty" json:"syscalls,omitempty"`
+	Egress   []kubescapeNetRule `yaml:"egress,omitempty" json:"egress,omitempty"`
+	Ingress  []kubescapeNetRule `yaml:"ingress,omitempty" json:"ingress,omitempty"`
 }
 
 type kubescapeOpen struct {
@@ -95,14 +100,15 @@ type kubescapeNetPort struct {
 
 // EnrichmentDocument is the idempotent joined output tying Java call stacks onto Kubescape targets.
 type EnrichmentDocument struct {
-	SchemaVersion           int                  `json:"schema_version" yaml:"schema_version"`
-	PolicyEligibility       bool                 `json:"policy_eligibility" yaml:"policy_eligibility"`
-	CoverageComplete        bool                 `json:"coverage_complete" yaml:"coverage_complete"`
-	ProfileRef              string               `json:"profile_ref,omitempty" yaml:"profile_ref,omitempty"`
-	NetworkNeighborhoodRef  string               `json:"network_neighborhood_ref,omitempty" yaml:"network_neighborhood_ref,omitempty"`
-	ProcessedDeltaFiles     []string             `json:"processed_delta_files" yaml:"processed_delta_files"`
-	Workloads               []WorkloadEnrichment `json:"workloads" yaml:"workloads"`
-	SBOBProfilesEmitted     int                  `json:"-" yaml:"-"`
+	SchemaVersion          int                        `json:"schema_version" yaml:"schema_version"`
+	PolicyEligibility      bool                       `json:"policy_eligibility" yaml:"policy_eligibility"`
+	CoverageComplete       bool                       `json:"coverage_complete" yaml:"coverage_complete"`
+	ProfileRef             string                     `json:"profile_ref,omitempty" yaml:"profile_ref,omitempty"`
+	NetworkNeighborhoodRef string                     `json:"network_neighborhood_ref,omitempty" yaml:"network_neighborhood_ref,omitempty"`
+	ProcessedDeltaFiles    []string                   `json:"processed_delta_files" yaml:"processed_delta_files"`
+	UnpinnedRejections     []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty" yaml:"unpinned_rejections,omitempty"`
+	Workloads              []WorkloadEnrichment       `json:"workloads" yaml:"workloads"`
+	SBOBProfilesEmitted    int                        `json:"-" yaml:"-"`
 }
 
 // WorkloadEnrichment captures matched and unmatched JVM call-stack observations for one container partition.
@@ -146,13 +152,15 @@ func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
 		return nil, fmt.Errorf("unexpected Kubescape profile kind %q (expected ContainerProfile or ApplicationProfile)", prof.Kind)
 	}
 	prof.Containers = make(map[string]kubescapeContainer)
-	if len(prof.Spec.Opens) > 0 || len(prof.Spec.Execs) > 0 || len(prof.Spec.Syscalls) > 0 {
-		name := prof.Spec.ContainersNameOrDefault(prof.Metadata.Name)
+	if len(prof.Spec.Opens) > 0 || len(prof.Spec.Execs) > 0 || len(prof.Spec.Syscalls) > 0 || len(prof.Spec.Egress) > 0 || len(prof.Spec.Ingress) > 0 {
+		name := kubescapeTopLevelContainerName(prof.Metadata)
 		prof.Containers[name] = kubescapeContainer{
 			Name:     name,
 			Opens:    prof.Spec.Opens,
 			Execs:    prof.Spec.Execs,
 			Syscalls: prof.Spec.Syscalls,
+			Egress:   prof.Spec.Egress,
+			Ingress:  prof.Spec.Ingress,
 		}
 	}
 	for _, list := range [][]kubescapeContainer{prof.Spec.Containers, prof.Spec.InitContainers, prof.Spec.EphemeralContainers} {
@@ -163,14 +171,17 @@ func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
 	return &prof, nil
 }
 
-func (s kubescapeProfileSpec) ContainersNameOrDefault(fallback string) string {
-	if fallback != "" {
-		return fallback
+func kubescapeTopLevelContainerName(meta kubescapeMeta) string {
+	if name := strings.TrimSpace(meta.Labels["kubescape.io/workload-container-name"]); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(meta.Name); name != "" {
+		return name
 	}
 	return "default"
 }
 
-// LoadNetworkNeighborhood parses a Kubescape NetworkNeighborhood YAML/JSON file.
+// LoadNetworkNeighborhood parses a Kubescape NetworkNeighborhood or unified ContainerProfile YAML/JSON file.
 func LoadNetworkNeighborhood(path string) (*KubescapeNetworkNeighborhood, error) {
 	if path == "" {
 		return nil, nil
@@ -183,15 +194,12 @@ func LoadNetworkNeighborhood(path string) (*KubescapeNetworkNeighborhood, error)
 	if err := yaml.Unmarshal(raw, &nn); err != nil {
 		return nil, fmt.Errorf("parse kubescape network neighborhood %s: %w", path, err)
 	}
-	if nn.Kind != "" && nn.Kind != "NetworkNeighborhood" {
-		return nil, fmt.Errorf("unexpected Kubescape kind %q (expected NetworkNeighborhood)", nn.Kind)
+	if nn.Kind != "" && nn.Kind != "NetworkNeighborhood" && nn.Kind != "ContainerProfile" {
+		return nil, fmt.Errorf("unexpected Kubescape kind %q (expected NetworkNeighborhood or ContainerProfile)", nn.Kind)
 	}
 	nn.Containers = make(map[string]kubescapeNetCtr)
 	if len(nn.Spec.Egress) > 0 || len(nn.Spec.Ingress) > 0 {
-		name := nn.Metadata.Name
-		if name == "" {
-			name = "default"
-		}
+		name := kubescapeTopLevelContainerName(nn.Metadata)
 		nn.Containers[name] = kubescapeNetCtr{
 			Name:    name,
 			Egress:  nn.Spec.Egress,
@@ -216,6 +224,13 @@ func JoinContainerObservations(
 ) (matched []JoinedObservation, unmatched []schema.DeltaObservation) {
 	ctr := selectProfileContainer(prof, containerName)
 	netCtr := selectNetContainer(nn, containerName)
+	if netCtr == nil && ctr != nil && (len(ctr.Egress) > 0 || len(ctr.Ingress) > 0) {
+		netCtr = &kubescapeNetCtr{
+			Name:    ctr.Name,
+			Egress:  ctr.Egress,
+			Ingress: ctr.Ingress,
+		}
+	}
 
 	for _, o := range obs {
 		switch o.Class {
@@ -321,9 +336,20 @@ func pathMatchesPattern(obsPath, pattern string) bool {
 	return true
 }
 
+var (
+	ksUUIDRe    = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	ksHexRe     = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+	ksLongNumRe = regexp.MustCompile(`^[0-9]{5,}$`)
+)
+
 func segmentMatchesPattern(obsSeg, patSeg string) bool {
 	if obsSeg == patSeg || patSeg == "*" || patSeg == sbobPathOneToken {
 		return true
+	}
+	if strings.Contains(obsSeg, "<uuid>") || strings.Contains(obsSeg, "<num>") || strings.Contains(obsSeg, "<hex>") {
+		if normalizeKubescapeSegmentForPlaceholders(patSeg, obsSeg) == obsSeg {
+			return true
+		}
 	}
 	if !strings.Contains(patSeg, sbobPathOneToken) {
 		return false
@@ -350,6 +376,40 @@ func segmentMatchesPattern(obsSeg, patSeg string) bool {
 	return true
 }
 
+func normalizeKubescapeSegmentForPlaceholders(patSeg, obsSeg string) string {
+	if patSeg == "" || patSeg == "." || patSeg == ".." {
+		return patSeg
+	}
+	s := patSeg
+	if strings.Contains(obsSeg, "<uuid>") {
+		s = ksUUIDRe.ReplaceAllString(s, "<uuid>")
+	}
+	if strings.Contains(obsSeg, "<num>") {
+		if obsSeg == "<num>" && isASCIIAllDigits(s) {
+			return "<num>"
+		}
+		if ksLongNumRe.MatchString(s) {
+			return "<num>"
+		}
+	}
+	if strings.Contains(obsSeg, "<hex>") {
+		s = ksHexRe.ReplaceAllString(s, "<hex>")
+	}
+	return s
+}
+
+func isASCIIAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func flagsShareAny(have, want []string) bool {
 	for _, h := range have {
 		if slices.Contains(want, h) {
@@ -363,8 +423,14 @@ func matchKubescapeExec(obs schema.DeltaObservation, ctr *kubescapeContainer) (s
 	if ctr == nil || obs.Path == "" || strings.HasPrefix(obs.Path, "relative:") {
 		return "", false
 	}
+	obsClean := path.Clean(obs.Path)
 	for _, ke := range ctr.Execs {
-		if path.Clean(ke.Path) == path.Clean(obs.Path) {
+		if path.Clean(ke.Path) == obsClean {
+			return ke.Path, true
+		}
+	}
+	for _, ke := range ctr.Execs {
+		if len(ke.Args) > 0 && strings.HasPrefix(ke.Args[0], "/") && path.Clean(ke.Args[0]) == obsClean {
 			return ke.Path, true
 		}
 	}

@@ -113,8 +113,9 @@ type DeltaDocument struct {
 	Seq               uint64           `json:"seq" yaml:"seq"`
 	WindowStartNS     uint64           `json:"window_start_ns" yaml:"window_start_ns"`
 	WindowEndNS       uint64           `json:"window_end_ns" yaml:"window_end_ns"`
-	PolicyEligibility bool             `json:"policy_eligibility" yaml:"policy_eligibility"`
-	CoverageComplete  bool             `json:"coverage_complete" yaml:"coverage_complete"`
-	GCEvictedFiles    uint64           `json:"gc_evicted_files,omitempty" yaml:"gc_evicted_files,omitempty"`
-	Containers        []ContainerDelta `json:"containers" yaml:"containers"`
+	PolicyEligibility  bool                `json:"policy_eligibility" yaml:"policy_eligibility"`
+	CoverageComplete   bool                `json:"coverage_complete" yaml:"coverage_complete"`
+	GCEvictedFiles     uint64              `json:"gc_evicted_files,omitempty" yaml:"gc_evicted_files,omitempty"`
+	UnpinnedRejections []UnpinnedRejection `json:"unpinned_rejections,omitempty" yaml:"unpinned_rejections,omitempty"`
+	Containers         []ContainerDelta    `json:"containers" yaml:"containers"`
 }

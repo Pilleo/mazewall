@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,8 +20,10 @@ import (
 )
 
 const (
-	mergerStateFileName        = ".merger-state.json"
-	DefaultMaxMergerPartitions = 256
+	mergerStateFileName           = ".merger-state.json"
+	DefaultMaxMergerPartitions    = 256
+	DefaultMaxPartitionObservations = 4096
+	DefaultMaxUnpinnedRejections  = 1024
 )
 
 type obsDedupKey struct {
@@ -45,23 +48,25 @@ type partitionAccum struct {
 }
 
 type mergerState struct {
-	SchemaVersion  int                        `json:"schema_version"`
-	NextOrder      uint64                     `json:"next_order,omitempty"`
-	ProcessedFiles map[string]bool            `json:"processed_files"`
-	Partitions     map[string]*partitionAccum `json:"partitions"`
+	SchemaVersion      int                        `json:"schema_version"`
+	NextOrder          uint64                     `json:"next_order,omitempty"`
+	ProcessedFiles     map[string]bool            `json:"processed_files"`
+	UnpinnedRejections []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty"`
+	Partitions         map[string]*partitionAccum `json:"partitions"`
 }
 
 // Config configures one unprivileged merge cycle.
 type Config struct {
-	DeltasDir               string
-	OutputDir               string
-	ProfilePath             string
-	NetworkNeighborhoodPath string
-	ContainerMapPath        string
-	K8sResolver             *K8sHTTPResolver
-	EmitSBOB                bool
-	Subject                 string
-	MaxPartitions           int
+	DeltasDir                 string
+	OutputDir                 string
+	ProfilePath               string
+	NetworkNeighborhoodPath   string
+	ContainerMapPath          string
+	K8sResolver               *K8sHTTPResolver
+	EmitSBOB                  bool
+	Subject                   string
+	MaxPartitions             int
+	MaxObservationsPerPartition int
 }
 
 // Validate checks required directories and SBOB subject options before reconciliation.
@@ -124,7 +129,7 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return EnrichmentDocument{}, fmt.Errorf("decode delta %s: %w", name, err)
 		}
-		ingestDeltaDocument(st, &doc)
+		ingestDeltaDocument(st, &doc, cfg.MaxObservationsPerPartition)
 		st.ProcessedFiles[name] = true
 	}
 
@@ -178,6 +183,7 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		ProfileRef:             filepath.Base(cfg.ProfilePath),
 		NetworkNeighborhoodRef: filepath.Base(cfg.NetworkNeighborhoodPath),
 		ProcessedDeltaFiles:    processedList,
+		UnpinnedRejections:     slices.Clone(st.UnpinnedRejections),
 		Workloads:              make([]WorkloadEnrichment, 0, len(partKeys)),
 	}
 	if cfg.ProfilePath == "" {
@@ -236,19 +242,11 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		})
 	}
 
-	jsonBytes, err := json.MarshalIndent(enrichDoc, "", "  ")
-	if err != nil {
-		return EnrichmentDocument{}, err
-	}
-	if err := atomicWriteFile(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json"), append(jsonBytes, '\n')); err != nil {
+	if err := atomicWriteJSON(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json"), enrichDoc, true); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
-	yamlBytes, err := yaml.Marshal(enrichDoc)
-	if err != nil {
-		return EnrichmentDocument{}, err
-	}
-	if err := atomicWriteFile(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml"), yamlBytes); err != nil {
+	if err := atomicWriteYAML(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml"), enrichDoc); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
@@ -263,11 +261,7 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		enrichDoc.SBOBProfilesEmitted = sbobCount
 	}
 
-	stateBytes, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return EnrichmentDocument{}, err
-	}
-	if err := atomicWriteFile(statePath, append(stateBytes, '\n')); err != nil {
+	if err := atomicWriteJSON(statePath, st, false); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
@@ -315,6 +309,9 @@ func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment
 	}
 	groupMap := make(map[string]*workloadGroup)
 	for _, w := range workloads {
+		if len(w.MatchedObservations) == 0 && len(w.UnmatchedObservations) == 0 && w.JVMLabel == "" && w.Identity.WorkloadName == "" {
+			continue
+		}
 		var key, sbobName, baseLabel string
 		if w.Identity.WorkloadName != "" {
 			key = strings.Join([]string{w.Identity.Namespace, w.Identity.WorkloadKind, w.Identity.WorkloadName, w.Identity.ContainerName}, "|")
@@ -480,8 +477,40 @@ func evictOldestPartitions(st *mergerState, maxPartitions int) {
 	}
 }
 
-func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {
+func appendUniqueRejections(dst, src []schema.UnpinnedRejection, limit int) []schema.UnpinnedRejection {
+	for _, rej := range src {
+		if limit > 0 && len(dst) >= limit {
+			break
+		}
+		if !slices.Contains(dst, rej) {
+			dst = append(dst, rej)
+		}
+	}
+	return dst
+}
+
+func isNodeRejectionOnlyContainer(c schema.ContainerDelta) bool {
+	return c.PodUID == "" &&
+		c.ContainerID == "" &&
+		c.CgroupID == 0 &&
+		c.HostPIDFallback == "" &&
+		c.JVMLabel == "" &&
+		len(c.Observations) == 0 &&
+		c.QualityCounts == (schema.QualityCounts{}) &&
+		len(c.TruncatedCategories) == 0
+}
+
+func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument, maxObsPerPartition int) {
+	if maxObsPerPartition <= 0 {
+		maxObsPerPartition = DefaultMaxPartitionObservations
+	}
+	st.UnpinnedRejections = appendUniqueRejections(st.UnpinnedRejections, doc.UnpinnedRejections, DefaultMaxUnpinnedRejections)
+
 	for _, c := range doc.Containers {
+		if isNodeRejectionOnlyContainer(c) {
+			st.UnpinnedRejections = appendUniqueRejections(st.UnpinnedRejections, c.UnpinnedRejections, DefaultMaxUnpinnedRejections)
+			continue
+		}
 		pk := partitionAccumKey(c)
 		pa := st.Partitions[pk]
 		if pa == nil {
@@ -510,11 +539,7 @@ func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {
 		for _, tc := range c.TruncatedCategories {
 			pa.TruncatedCategories[tc] = true
 		}
-		for _, rej := range c.UnpinnedRejections {
-			if !slices.Contains(pa.UnpinnedRejections, rej) {
-				pa.UnpinnedRejections = append(pa.UnpinnedRejections, rej)
-			}
-		}
+		pa.UnpinnedRejections = appendUniqueRejections(pa.UnpinnedRejections, c.UnpinnedRejections, DefaultMaxUnpinnedRejections)
 
 		for _, o := range c.Observations {
 			ok := o.BehaviorKey + "|" + o.NormalizedStackID
@@ -527,6 +552,15 @@ func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {
 					cur.LastSeenNS = o.LastSeenNS
 				}
 				pa.Observations[ok] = cur
+			} else if len(pa.Observations) >= maxObsPerPartition {
+				cnt := o.Count
+				if cnt == 0 {
+					cnt = 1
+				}
+				pa.QualityCounts.Dropped += cnt
+				if o.Class != "" {
+					pa.TruncatedCategories[o.Class] = true
+				}
 			} else {
 				pa.Observations[ok] = o
 			}
@@ -567,6 +601,57 @@ func loadMergerState(path string) (*mergerState, error) {
 		st.Partitions = make(map[string]*partitionAccum)
 	}
 	return &st, nil
+}
+
+func atomicWriteStream(targetPath string, writeFn func(bw *bufio.Writer) error) error {
+	tmp := targetPath + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriterSize(f, 64*1024)
+	if err := writeFn(bw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := bw.Flush(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, targetPath)
+}
+
+func atomicWriteJSON(targetPath string, value any, indent bool) error {
+	return atomicWriteStream(targetPath, func(bw *bufio.Writer) error {
+		enc := json.NewEncoder(bw)
+		enc.SetEscapeHTML(false)
+		if indent {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(value)
+	})
+}
+
+func atomicWriteYAML(targetPath string, value any) error {
+	return atomicWriteStream(targetPath, func(bw *bufio.Writer) error {
+		enc := yaml.NewEncoder(bw)
+		if err := enc.Encode(value); err != nil {
+			_ = enc.Close()
+			return err
+		}
+		return enc.Close()
+	})
 }
 
 func atomicWriteFile(targetPath string, data []byte) error {
