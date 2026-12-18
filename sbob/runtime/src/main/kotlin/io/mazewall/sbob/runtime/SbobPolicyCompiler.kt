@@ -281,9 +281,8 @@ public object SbobPolicyCompiler {
         if (JvmEffect.JVM_EFFECT_NET_ACCEPT in effects) {
             dest.addAll(listOf(Syscall.ACCEPT, Syscall.ACCEPT4))
         }
-        if (JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in effects) {
-            dest.add(Syscall.SOCKETPAIR)
-        }
+        // OpenJDK sun.nio.ch.UnixDispatcher requires anonymous socketpair(AF_UNIX, SOCK_STREAM, 0) for its
+        // internal preCloseFD sentinel; external Unix socket connections remain blocked by CONNECT/SOCKET.
         if (JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects &&
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in effects
         ) {

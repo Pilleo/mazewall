@@ -1,7 +1,9 @@
 package io.mazewall.sbob.agent
 
 import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.runtime.SbobKernelLockdown
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.Sha256
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,6 +16,8 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import javax.tools.DiagnosticCollector
+import javax.tools.JavaFileObject
 import javax.tools.ToolProvider
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -21,22 +25,43 @@ import kotlin.io.path.invariantSeparatorsPathString
 
 class SbobLiveKernelEnforcementIntegrationTest {
     @Test
+    fun `compiles seals and enforces live Seccomp Stage K0, Stage K1, native staging, and ScopedEntrypoint isolation`(
+        @TempDir tmp: Path,
+    ) {
+        verifyLiveEnforcement(tmp = tmp, requireLandlock = false)
+    }
+
+    @Test
     fun `enforces Stage K0 Landlock and Seccomp, native staging, Stage K1 ratchet, and ScopedEntrypoint isolation under live Linux kernel`(
         @TempDir tmp: Path,
     ) {
-        val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
-        Assumptions.assumeTrue(
-            caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported && caps.landlockSupported,
-            "Requires Linux with Seccomp TSYNC and Landlock support " +
-                "(detected: isLinux=${caps.isLinux}, seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
-        )
+        verifyLiveEnforcement(tmp = tmp, requireLandlock = true)
+    }
 
+    private fun verifyLiveEnforcement(
+        tmp: Path,
+        requireLandlock: Boolean,
+    ) {
         val agentJar = Path.of(requireNotNull(System.getProperty("sbob.agent.bundleJar")) { "Missing sbob.agent.bundleJar" })
         assertTrue(Files.isRegularFile(agentJar), "Missing built agent JAR: $agentJar")
 
         val nativeBytes = "SBOB-LIVE-KERNEL-DRIVER-V1".toByteArray(StandardCharsets.UTF_8)
         val expectedSha = Sha256.hex(nativeBytes)
         val sealedJar = buildAndSealLiveFixtureJar(tmp, agentJar, nativeBytes)
+        verifySealedContract(sealedJar, expectedSha)
+
+        val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
+        val kernelReady =
+            if (requireLandlock) {
+                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported && caps.landlockSupported
+            } else {
+                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported
+            }
+        Assumptions.assumeTrue(
+            kernelReady,
+            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
+                "seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
+        )
 
         val allowedDir = Files.createDirectories(tmp.resolve("allowed-io"))
         val deniedDir = Files.createDirectories(tmp.resolve("denied-io"))
@@ -60,24 +85,51 @@ class SbobLiveKernelEnforcementIntegrationTest {
                         authorizedSo.toString(),
                         tamperedSo.toString(),
                         expectedSha,
+                        requireLandlock.toString(),
                     ),
             )
         assertEquals(0, outcome.exitCode, "Enforced child JVM failed: stdout=${outcome.stdout}\nstderr=${outcome.stderr}")
+        assertExpectedMarkers(outcome, checkLandlock = requireLandlock)
+    }
 
+    private fun verifySealedContract(
+        sealedJar: Path,
+        expectedSha: String,
+    ) {
+        val verified = SealVerifier.loadVerifiedFatJar(sealedJar)
+        val profile = verified.jvmProfile
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in profile.processEffects.absentAndDenied)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in profile.processEffects.steadyStatePostStartupDrop)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in profile.processEffects.steadyStatePostStartupDrop)
+        assertTrue(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in profile.processEffects.steadyStatePostStartupDrop)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in profile.processEffects.required)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ !in profile.processEffects.steadyStatePostStartupDrop)
+        val enclave = profile.scopedEntrypoints.firstOrNull { it.id == "pure-compute-enclave" }
+        assertTrue(enclave != null && JvmEffect.JVM_EFFECT_FS_READ in enclave.deniedEffects)
+        assertTrue(profile.nativeLibraries.bundledLoadAllowed.any { it.sha256 == expectedSha })
+    }
+
+    private fun assertExpectedMarkers(
+        outcome: ChildOutcome,
+        checkLandlock: Boolean,
+    ) {
         val expectedMarkers =
-            listOf(
-                "K0_EXEC_BLOCKED",
-                "K0_ALLOWED_WRITE_OK",
-                "K0_DENIED_WRITE_BLOCKED",
-                "K0_READ_OK",
-                "K0_NATIVE_STAGED_OK",
-                "K0_NATIVE_TAMPER_BLOCKED",
-                "K1_RATCHET_OK",
-                "K1_NATIVE_LOAD_BLOCKED",
-                "K1_BIND_BLOCKED",
-                "K1_ENCLAVE_READ_BLOCKED",
-                "K1_CALLER_READ_STILL_OK",
-            )
+            buildList {
+                add("K0_EXEC_BLOCKED")
+                add("K0_ALLOWED_WRITE_OK")
+                if (checkLandlock) {
+                    add("K0_DENIED_WRITE_BLOCKED")
+                }
+                add("K0_READ_OK")
+                add("K0_NATIVE_STAGED_OK")
+                add("K0_NATIVE_TAMPER_BLOCKED")
+                add("K0_BIND_OK")
+                add("K1_RATCHET_OK")
+                add("K1_NATIVE_LOAD_BLOCKED")
+                add("K1_BIND_BLOCKED")
+                add("K1_ENCLAVE_READ_BLOCKED")
+                add("K1_CALLER_READ_STILL_OK")
+            }
         for (marker in expectedMarkers) {
             assertTrue(
                 marker in outcome.stdout,
@@ -154,19 +206,24 @@ class SbobLiveKernelEnforcementIntegrationTest {
         agentJar: Path,
         outDir: Path,
     ) {
+        val diagnostics = DiagnosticCollector<JavaFileObject>()
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK javac required" }
-        compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).use { fm ->
+        compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8).use { fm ->
             val ok =
                 compiler
                     .getTask(
                         null,
                         fm,
-                        null,
+                        diagnostics,
                         listOf("--release", "25", "-cp", agentJar.toString(), "-d", outDir.toString()),
                         null,
                         fm.getJavaFileObjectsFromPaths(sources),
                     ).call()
-            assertTrue(ok, "Failed to compile live kernel fixture sources")
+            val renderedDiagnostics =
+                diagnostics.diagnostics.joinToString("\n") { diag ->
+                    "${diag.kind}: ${diag.source?.name}:${diag.lineNumber}: ${diag.getMessage(null)}"
+                }
+            assertTrue(ok, "Failed to compile live kernel fixture sources:\n$renderedDiagnostics")
         }
     }
 
@@ -352,7 +409,6 @@ class SbobLiveKernelEnforcementIntegrationTest {
 
         import io.mazewall.sbob.agent.AgentRuntimeState;
         import io.mazewall.sbob.agent.SbobAgent;
-        import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor;
         import io.mazewall.sbob.runtime.SbobEnclaveRunner;
         import io.mazewall.sbob.runtime.SbobKernelLockdown;
         import io.mazewall.sbob.runtime.StageK1Request;
@@ -375,6 +431,7 @@ class SbobLiveKernelEnforcementIntegrationTest {
                 Path authorizedSo = Path.of(args[3]);
                 Path tamperedSo = Path.of(args[4]);
                 String expectedSha = args[5];
+                boolean checkLandlock = args.length > 6 && "true".equals(args[6]);
 
                 // Ensure EnclaveWorker and OrderController are loaded under C_AOT.
                 new EnclaveWorker().compute("warmup");
@@ -384,11 +441,13 @@ class SbobLiveKernelEnforcementIntegrationTest {
                 Files.writeString(allowedDir.resolve("allowed.txt"), "ok");
                 System.out.println("K0_ALLOWED_WRITE_OK");
 
-                try {
-                    Files.writeString(deniedDir.resolve("denied.txt"), "bad");
-                    throw new AssertionError("Denied write unexpectedly succeeded");
-                } catch (AccessDeniedException expected) {
-                    System.out.println("K0_DENIED_WRITE_BLOCKED");
+                if (checkLandlock) {
+                    try {
+                        Files.writeString(deniedDir.resolve("denied.txt"), "bad");
+                        throw new AssertionError("Denied write unexpectedly succeeded");
+                    } catch (AccessDeniedException expected) {
+                        System.out.println("K0_DENIED_WRITE_BLOCKED");
+                    }
                 }
 
                 String content = Files.readString(readableFile);
@@ -414,6 +473,13 @@ class SbobLiveKernelEnforcementIntegrationTest {
                     throw new AssertionError("Expected SecurityException for tampered .so");
                 } catch (SecurityException expected) {
                     System.out.println("K0_NATIVE_TAMPER_BLOCKED");
+                }
+
+                try (ServerSocket preK1 = new ServerSocket(0)) {
+                    if (preK1.getLocalPort() <= 0) {
+                        throw new AssertionError("Expected bound ephemeral port under Stage K0");
+                    }
+                    System.out.println("K0_BIND_OK");
                 }
 
                 // 3. Stage K1 live ratchet.
@@ -454,7 +520,10 @@ class SbobLiveKernelEnforcementIntegrationTest {
                 try {
                     runner.execute("pure-compute-enclave", new EnclaveWorker.ReadProbeCallable(readableFile));
                     throw new AssertionError("Enclave FS read unexpectedly succeeded");
-                } catch (IOException expected) {
+                } catch (Exception expected) {
+                    if (!(expected instanceof IOException)) {
+                        throw new AssertionError("Expected IOException from enclave FS read, got: " + expected, expected);
+                    }
                     System.out.println("K1_ENCLAVE_READ_BLOCKED");
                 }
 

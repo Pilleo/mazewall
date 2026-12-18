@@ -32,7 +32,7 @@ class SbobKernelLockdownTest {
         val profile =
             sampleProfile(
                 runtimeKind = RuntimeKind.HOTSPOT_AOT,
-                absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING),
+                absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING, JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET),
                 drops = listOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
                 preInit = listOf("io/netty/channel/epoll/Epoll"),
             )
@@ -62,6 +62,7 @@ class SbobKernelLockdownTest {
         assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), backend.events)
         assertTrue(k0.plan.seccompPolicy.allowMmapExec)
         assertFalse(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.EXECVE))
+        assertTrue(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.SOCKETPAIR))
         assertEquals(SeccompAction.ACT_ERRNO(38), k0.plan.seccompPolicy.syscallActions[Syscall.IO_URING_SETUP])
         assertTrue(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.MEMFD_CREATE))
         assertTrue(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.FTRUNCATE))
