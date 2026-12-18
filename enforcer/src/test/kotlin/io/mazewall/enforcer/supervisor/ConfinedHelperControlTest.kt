@@ -105,7 +105,7 @@ class ConfinedHelperControlTest {
             PreparedPath.open(Files.createDirectory(directory.resolve("application")), native),
             PreparedPath.open(Files.writeString(directory.resolve("support.jar"), "reviewed"), native),
         )
-        private val policy = CanonicalPolicyArtifact.worker(
+        val policy = CanonicalPolicyArtifact.worker(
             RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
                 .denyList(RuntimeProfile.HOTSPOT_JIT)
@@ -199,6 +199,7 @@ class ConfinedHelperControlTest {
         ) : AutoCloseable {
             private val sockets = pair()
             val accepted = sockets.first
+            val parentSocket = sockets.second
             val parent = ConfinedHelperChannel(native, sockets.second, { false }, { true })
             val closeAllowed = CountDownLatch(if (holdClose) 1 else 0)
             val loopEnded = CompletableFuture<PreludeOutcome>()
