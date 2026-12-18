@@ -131,22 +131,24 @@ internal class PreparedHelperReadPlan private constructor(
 
     @Synchronized
     fun resolveLiveRead(rawPath: String): LiveReadTarget? {
-        val candidate = parseAbsoluteNoDotPath(rawPath)
-        var target: LiveReadTarget? = null
-        if (!closed && candidate != null) {
-            if (candidate.startsWith(application.resolved) && candidate != application.resolved && resources.allowsExplicitDirectoryRead(candidate)) {
-                val suffix = application.resolved.relativize(candidate).toString()
-                val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
-                if (suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) {
-                    target = LiveReadTarget(HelperPurpose.Application, 0, suffix)
-                }
-            }
-            if (target == null) {
-                val supportIndex = support.indexOfFirst { (pin, _) -> pin.resolved == candidate || pin.requested == candidate }
-                if (supportIndex >= 0) target = LiveReadTarget(HelperPurpose.RuntimeSupport, supportIndex + 1, ".")
-            }
-        }
-        return target
+        if (closed) return null
+        val candidate = parseAbsoluteNoDotPath(rawPath) ?: return null
+        return resolveApplicationRead(candidate) ?: resolveSupportRead(candidate)
+    }
+
+    private fun resolveApplicationRead(candidate: Path): LiveReadTarget? {
+        if (!candidate.startsWith(application.resolved) || candidate == application.resolved) return null
+        if (!resources.allowsExplicitDirectoryRead(candidate)) return null
+        val suffix = application.resolved.relativize(candidate).toString()
+        val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
+        val validSuffix = suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES &&
+            suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }
+        return if (validSuffix) LiveReadTarget(HelperPurpose.Application, 0, suffix) else null
+    }
+
+    private fun resolveSupportRead(candidate: Path): LiveReadTarget? {
+        val supportIndex = support.indexOfFirst { (pin, _) -> pin.resolved == candidate || pin.requested == candidate }
+        return if (supportIndex >= 0) LiveReadTarget(HelperPurpose.RuntimeSupport, supportIndex + 1, ".") else null
     }
 
     private fun parseAbsoluteNoDotPath(rawPath: String): Path? {

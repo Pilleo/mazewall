@@ -8,6 +8,8 @@ import java.util.ServiceLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
 
+private const val FALLBACK_LOG_MESSAGE_LIMIT = 120
+
 /**
  * Strategy interface for identifying containment violations from exceptions.
  */
@@ -39,7 +41,7 @@ public class ContainmentViolationDetector
     private val initialCustomRegexes: List<Regex> = emptyList(),
 ) {
     private val logger = Logger.getLogger(ContainmentViolationDetector::class.java.name)
-    private val MATCHERS = CopyOnWriteArrayList<ViolationMatcher>()
+    private val matchers = CopyOnWriteArrayList<ViolationMatcher>()
     private val customPhrases = CopyOnWriteArrayList<String>()
     private val customRegexes = CopyOnWriteArrayList<Regex>()
 
@@ -79,7 +81,7 @@ public class ContainmentViolationDetector
     ) {
         logger.fine(
             "[VIOLATION-FALLBACK] strategy=$strategy type=${t.javaClass.name} " +
-                "msg='${t.message?.take(120) ?: t.javaClass.simpleName}' — prefer structured errno/syscallNr reporting " +
+                "msg='${t.message?.take(FALLBACK_LOG_MESSAGE_LIMIT) ?: t.javaClass.simpleName}' — prefer structured errno/syscallNr reporting " +
                 "(see issue-20260823-171958)",
         )
     }
@@ -113,7 +115,7 @@ public class ContainmentViolationDetector
      * Registers a custom violation matcher.
      */
     public fun registerMatcher(matcher: ViolationMatcher) {
-        MATCHERS.add(matcher)
+        matchers.add(matcher)
     }
 
     /**
@@ -150,7 +152,7 @@ public class ContainmentViolationDetector
         customRegexes.clear()
         customRegexes.addAll(initialCustomRegexes)
 
-        MATCHERS.clear()
+        matchers.clear()
 
         // PRECEDENCE 1 (issue-20260823-171958): structured violations — mazewall observed the
         // kernel decision itself; no message parsing involved. Registered unconditionally
@@ -243,7 +245,7 @@ public class ContainmentViolationDetector
     private fun identitySet(): MutableSet<Throwable> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
 
     private fun isDirectContainmentViolation(t: Throwable): Boolean {
-        return MATCHERS.any { it.matches(t) }
+        return matchers.any { it.matches(t) }
     }
 
     public companion object {

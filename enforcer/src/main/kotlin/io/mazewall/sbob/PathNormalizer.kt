@@ -48,10 +48,8 @@ public object PathNormalizer {
             .map { pathStr ->
             var p = Paths.get(pathStr)
             if (!p.isAbsolute) {
-                if (baseCwd == null) {
-                    throw IllegalArgumentException("SBoB contains relative path '$pathStr' but no baseCwd was provided.")
-                }
-                p = baseCwd.resolve(p)
+                val cwd = requireNotNull(baseCwd) { "SBoB contains relative path '$pathStr' but no baseCwd was provided." }
+                p = cwd.resolve(p)
             }
             val absP = p.toAbsolutePath().normalize()
             val hasSymlink = hasSymbolicLinkComponent(absP)

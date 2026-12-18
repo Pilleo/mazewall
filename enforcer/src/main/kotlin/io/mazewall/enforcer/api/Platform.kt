@@ -279,19 +279,17 @@ public object Platform {
      */
     @JvmStatic
     public fun isCpuCetSupported(): Boolean {
-        val override = isCpuCetSupportedOverride
-        if (override != null) return override
-
-        val cached = isCpuCetSupportedCached
-        if (cached != null) return cached
+        (isCpuCetSupportedOverride ?: isCpuCetSupportedCached)?.let { return it }
 
         // Delegate to the current provider's probe
         val capturedProvider = provider
         val capturedGeneration = providerGeneration
         val result = capturedProvider.probeCetSupported()
-        if (providerGeneration != capturedGeneration || provider !== capturedProvider) return isCpuCetSupported()
-        isCpuCetSupportedCached = result
-        return result
+        return if (providerGeneration != capturedGeneration || provider !== capturedProvider) {
+            isCpuCetSupported()
+        } else {
+            result.also { isCpuCetSupportedCached = it }
+        }
     }
 
     /**
