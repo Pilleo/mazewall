@@ -13,13 +13,13 @@ import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.UNIT
 import com.squareup.kotlinpoet.asClassName
 import io.mazewall.portal.PortalGeneratedNames
+import io.mazewall.portal.codegen.PortalCodecEmitter.containsRecord
+import io.mazewall.portal.codegen.PortalCodecEmitter.decode
+import io.mazewall.portal.codegen.PortalCodecEmitter.decodeDeferred
+import io.mazewall.portal.codegen.PortalCodecEmitter.writeEncoded
 import io.mazewall.portal.codegen.PortalStubGenerator.MethodKotlinTypes
-import io.mazewall.portal.codegen.PortalStubGenerator.containsRecord
-import io.mazewall.portal.codegen.PortalStubGenerator.decode
-import io.mazewall.portal.codegen.PortalStubGenerator.decodeDeferred
 import io.mazewall.portal.codegen.PortalStubGenerator.resolveMethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.typeName
-import io.mazewall.portal.codegen.PortalStubGenerator.writeEncoded
 
 @OptIn(com.squareup.kotlinpoet.DelicateKotlinPoetApi::class)
 internal object PortalOperationGenerator {

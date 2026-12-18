@@ -1,2 +1,0 @@
-portals/runtime/src/main/kotlin/io/mazewall/portal/PortalFrame.kt|<error severity="warning" message="This expression contains a magic number. Consider defining it to a well named constant." source="detekt.MagicNumber" />
-portals/runtime/src/main/kotlin/io/mazewall/portal/PortalFrame.kt|<error severity="warning" message="This expression contains a magic number. Consider defining it to a well named constant." source="detekt.MagicNumber" />
