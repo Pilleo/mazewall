@@ -119,10 +119,7 @@ class RealNativeStackContextsTest {
 
     @Test
     fun `JNI deployment tuple preserves uint64 bits and rejects malformed process identities`() {
-        val method = RealNativeStackContexts.Companion.javaClass.declaredMethods
-            .single { it.name == "deploymentProcess" }
-            .apply { isAccessible = true }
-        assertEquals(process, method.invoke(RealNativeStackContexts.Companion, longArrayOf(-1, Long.MIN_VALUE, 41)))
+        assertEquals(process, LiveStackProtocolCodec.deploymentProcess(longArrayOf(-1, Long.MIN_VALUE, 41)))
         for (tuple in listOf(
             longArrayOf(),
                 longArrayOf(1, 2),
@@ -137,7 +134,7 @@ class RealNativeStackContextsTest {
             Int.MAX_VALUE.toLong() + 1,
             ),
         )) {
-            assertThrows<InvocationTargetException> { method.invoke(RealNativeStackContexts.Companion, tuple) }
+            assertThrows<MalformedResult> { LiveStackProtocolCodec.deploymentProcess(tuple) }
         }
     }
 
@@ -184,18 +181,15 @@ class RealNativeStackContextsTest {
 
     @Test
     fun `bounded buffers reject short long and misaligned views without reading guards`() {
-        val header = RealNativeStackContexts.Companion.javaClass.declaredMethods
-            .single { it.name == "header" }
-            .apply { isAccessible = true }
         Arena.ofConfined().use { arena ->
             val guarded = arena.allocate(2168, 8).fill(0x5a)
             val view = guarded.asSlice(8, 2152)
             view.fill(0)
             view.set(JAVA_INT, 0, 1)
             view.set(JAVA_INT, 4, 2152)
-            assertEquals(0, header.invoke(RealNativeStackContexts.Companion, view, 2152, 0))
+            assertEquals(0, LiveStackProtocolCodec.header(view, 2152, 0))
             for (invalid in listOf(guarded.asSlice(8, 2151), guarded.asSlice(8, 2153), guarded.asSlice(9, 2152))) {
-                assertThrows<InvocationTargetException> { header.invoke(RealNativeStackContexts.Companion, invalid, 2152, 0) }
+                assertThrows<MalformedResult> { LiveStackProtocolCodec.header(invalid, 2152, 0) }
             }
             for (offset in (0L until 8) + (2160L until 2168)) assertEquals(0x5a.toByte(), guarded.get(java.lang.foreign.ValueLayout.JAVA_BYTE, offset))
         }
@@ -224,7 +218,7 @@ class RealNativeStackContextsTest {
             fixture.enrollmentTuple = tuple
             val contexts = adapter(fixture)
             val owner = task(contexts).worker.enrollment.owner
-            val result = contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getDeclaredMethod("length"))) as LiveSetup.Refused
+            val result = contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getMethod("length"))) as LiveSetup.Refused
             assertEquals(LiveFailureReason.Malformed, result.failure.reason)
             assertEquals(listOf(6), fixture.operations)
             assertEquals(LiveCompletion.Complete, contexts.retireInstallation(owner))
@@ -240,9 +234,9 @@ class RealNativeStackContextsTest {
             val contexts = adapter(fixture)
             val owner = task(contexts).worker.enrollment.owner
             if (failure is Error) {
-                assertSame(failure, assertThrows<OutOfMemoryError> { contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getDeclaredMethod("length"))) })
+                assertSame(failure, assertThrows<OutOfMemoryError> { contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getMethod("length"))) })
             } else {
-                val refused = contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getDeclaredMethod("length"))) as LiveSetup.Refused
+                val refused = contexts.enroll(owner, listOf(String::class.java), listOf(String::class.java.getMethod("length"))) as LiveSetup.Refused
                 assertSame(failure, refused.failure.cause)
                 assertEquals(LiveCompletion.Complete, contexts.retireInstallation(owner))
             }
@@ -400,13 +394,7 @@ class RealNativeStackContextsTest {
         val previous = LinuxNative.engineIdentity as NativeEngine
         try {
             LinuxNative.setEngine(MockNativeEngine())
-            val method = RealNativeStackContexts.Companion.javaClass.getDeclaredMethod(
-                "bootstrap",
-                Path::class.java,
-                LiveStackBootstrap.LiveDeploymentIdentity::class.java,
-            )
-            assertEquals(NativeStackContexts::class.java, method.returnType)
-            val contexts = method.invoke(RealNativeStackContexts.Companion, Path.of("/no-such-live-agent.so"), identity) as NativeStackContexts
+            val contexts: NativeStackContexts = RealNativeStackContexts.bootstrap(Path.of("/no-such-live-agent.so"), identity)
             val failure = (contexts.reserve(WorkerCapacity(1)) as LiveSetup.Refused).failure
             assertEquals(LiveFailureStatus.Unsupported, failure.status)
             assertEquals(LiveFailureReason.RuntimeMismatch, failure.reason)
@@ -485,7 +473,7 @@ class RealNativeStackContextsTest {
         val fixture = Transport()
         val adapter = adapter(fixture)
         val staging = (adapter.reserve(WorkerCapacity(1)) as LiveSetup.Ready).value
-        val method = String::class.java.getDeclaredMethod("length")
+        val method = String::class.java.getMethod("length")
         val classes = mutableListOf(String::class.java)
         val methods = mutableListOf<Executable>(method)
         val enrollment = (adapter.enroll(staging, classes, methods) as LiveSetup.Ready).value
@@ -513,7 +501,7 @@ class RealNativeStackContextsTest {
         assertTrue(second.beginCurrent(task.worker) is LiveSetup.Refused)
         assertTrue(second.endCurrent(task) is LiveCompletion.Refused)
         assertTrue(second.copy(task) is LiveRead.Stale)
-        assertTrue(second.enroll(task.worker.enrollment.owner, listOf(String::class.java), listOf(String::class.java.getDeclaredMethod("length"))) is LiveSetup.Refused)
+        assertTrue(second.enroll(task.worker.enrollment.owner, listOf(String::class.java), listOf(String::class.java.getMethod("length"))) is LiveSetup.Refused)
         assertTrue(fixture.operations.isEmpty())
         assertTrue(fixture.bridgeCalls.isEmpty())
     }
@@ -729,7 +717,7 @@ class RealNativeStackContextsTest {
 
         internal fun task(capability: NativeStackContexts): TaskLease {
             val staging = InstallationOwner(capability, process, InstallationId(2), WorkerCapacity(1))
-            val method = String::class.java.getDeclaredMethod("length")
+            val method = String::class.java.getMethod("length")
             val enrolled =
                 Enrollment(staging, CodeGeneration(3), listOf(EnrolledClass(ClassToken(6), String::class.java)), listOf(EnrolledMethod(MethodToken(7), method, "length", "()I", method.modifiers)))
             return TaskLease(WorkerOwner(staging.sealed(enrolled), WorkerId(4), Tid(42)), TaskId(5))

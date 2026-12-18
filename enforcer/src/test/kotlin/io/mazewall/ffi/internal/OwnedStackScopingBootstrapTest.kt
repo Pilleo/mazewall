@@ -12,6 +12,7 @@ import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.platform.engine.NativeStackContexts
+import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import org.junit.jupiter.api.Test
@@ -112,10 +113,7 @@ class OwnedStackScopingBootstrapTest {
                 }
             }
         }
-        val snapshot = io.mazewall.platform.engine.RuntimeSnapshot::class.java
-            .getDeclaredConstructor(io.mazewall.platform.engine.NativeEngine::class.java)
-            .apply { isAccessible = true }
-            .newInstance(stub)
+        val snapshot = RuntimeSnapshot(stub)
         val path = java.nio.file.Path
             .of("/not-opened/agent.so")
         val agent = LiveStackBootstrap.ArtifactIdentity("agent", path.toString(), "0".repeat(64), "00", "request")

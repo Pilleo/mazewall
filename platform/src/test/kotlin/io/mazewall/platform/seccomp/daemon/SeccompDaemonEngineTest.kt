@@ -154,17 +154,7 @@ class SeccompDaemonEngineTest {
             kotlin.test.assertIs<SeccompCleanupOutcome.Incomplete>(daemon.retryCleanup())
             assertEquals(1, originalCalls.get())
             assertEquals(1, acceptedCalls.get())
-            val records = SeccompDaemonEngine::class.java
-                .getDeclaredField("admissions")
-                .apply { isAccessible = true }
-                .get(daemon) as List<*>
-            val owners = records.map { record ->
-                checkNotNull(record)
-                .javaClass
-                .getDeclaredField("socket")
-                .apply { isAccessible = true }
-                .get(record)
-            }
+            val owners = daemon.admissionsSnapshot.map { it.socketOrNull }
             assertEquals(if (acceptedUnknown) 2 else 1, owners.size)
             assertTrue(owners.any { it === original })
             if (acceptedUnknown) assertTrue(owners.any { it === newer })
@@ -195,10 +185,7 @@ class SeccompDaemonEngineTest {
                 afterConnectionClosed = { _, _ -> callbacks.incrementAndGet() },
             ),
         )
-        val executor = SeccompDaemonEngine::class.java
-            .getDeclaredField("connectionExecutor")
-            .apply { isAccessible = true }
-            .get(daemon) as java.util.concurrent.ExecutorService
+        val executor = daemon.connectionExecutor
         val release = java.util.concurrent.CountDownLatch(1)
         try {
             executor.execute {
@@ -235,13 +222,9 @@ class SeccompDaemonEngineTest {
         val socket = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("actual socket", FileDescriptorRole.UnixSocket)
         val failure = AssertionError("public observation failure")
         val daemon = SeccompDaemonEngine("/unused/observation.sock", notifHandlerFactory = { _, _ -> error("unused") }, engine = native)
-        val field = SeccompDaemonEngine::class.java.getDeclaredField("clientSockets").apply { isAccessible = true }
-        field.set(
-            daemon,
-            object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
+        daemon.clientSockets = object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
             override fun add(element: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Boolean = throw failure
-        },
-        )
+        }
         try {
             kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<AssertionError> { daemon.handleConnection(socket) })
             kotlin.test.assertFalse(socket.isLiveForIo())
@@ -332,10 +315,7 @@ class SeccompDaemonEngineTest {
             error.set(failure)
         }
         }
-        val executor = SeccompDaemonEngine::class.java
-            .getDeclaredField("connectionExecutor")
-            .apply { isAccessible = true }
-            .get(daemon) as java.util.concurrent.ExecutorService
+        val executor = daemon.connectionExecutor
         try {
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             daemon.handleNewConnection(server)
@@ -385,22 +365,14 @@ class SeccompDaemonEngineTest {
         try {
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             daemon.handleConnection(socket)
-            val records = SeccompDaemonEngine::class.java
-                .getDeclaredField("admissions")
-                .apply { isAccessible = true }
-                .get(daemon) as List<*>
-            val record = checkNotNull(records.single())
-            val actionClass = Class.forName("io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine\$QueuedAction")
-            val action = actionClass.enumConstants.single { (it as Enum<*>).name == "RUN" }
-            val invoke = SeccompDaemonEngine::class.java.getDeclaredMethod("performQueuedAdmission", record.javaClass, FileDescriptor::class.java, actionClass).apply { isAccessible = true }
-            val forbidden = kotlin.test.assertFailsWith<java.lang.reflect.InvocationTargetException> { invoke.invoke(daemon, record, socket, action) }
-            kotlin.test.assertIs<IllegalStateException>(forbidden.cause)
-            val forged = record.javaClass
-                .getDeclaredConstructor()
-                .apply { isAccessible = true }
-                .newInstance()
-            val rejected = kotlin.test.assertFailsWith<java.lang.reflect.InvocationTargetException> { invoke.invoke(daemon, forged, socket, action) }
-            kotlin.test.assertIs<IllegalStateException>(rejected.cause)
+            val record = checkNotNull(daemon.admissionsSnapshot.single())
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                daemon.performQueuedAdmission(record, socket, SeccompDaemonEngine.QueuedAction.RUN)
+            }
+            val forged = SeccompAdmissionRecord()
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                daemon.performQueuedAdmission(forged, socket, SeccompDaemonEngine.QueuedAction.RUN)
+            }
             assertEquals(1, calls.get())
             assertTrue(socket.isLiveForIo())
         } finally {
@@ -464,19 +436,9 @@ class SeccompDaemonEngineTest {
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                     if (++polls <= 2) return LinuxNative.SyscallResult.Success(1L)
-                    val records = SeccompDaemonEngine::class.java
-                        .getDeclaredField("admissions")
-                        .apply { isAccessible = true }
-                        .get(daemon) as List<*>
-                    val record = checkNotNull(records.single())
-                    val session = record.javaClass
-                        .getDeclaredField("session")
-                        .apply { isAccessible = true }
-                        .get(record) as SeccompSessionHandler
-                    val wakeup = SeccompSessionHandler::class.java
-                        .getDeclaredField("completionWakeup")
-                        .apply { isAccessible = true }
-                        .get(session) as SessionCompletionWakeup
+                    val record = checkNotNull(daemon.admissionsSnapshot.single())
+                    val session = checkNotNull(record.sessionOrNull)
+                    val wakeup = session.completionWakeupForTest
                     worker = Thread.ofPlatform().start {
                         try {
                         wakeup.signal()
@@ -650,27 +612,8 @@ class SeccompDaemonEngineTest {
             assertTrue(accepted.isLiveForIo())
             assertEquals(1, acceptedAttempts.get())
             assertEquals(1, attempts.get())
-            val records = SeccompDaemonEngine::class.java
-                .getDeclaredField("admissions")
-                .apply { isAccessible = true }
-                .get(daemon) as List<*>
-            val record = checkNotNull(
-                records.firstOrNull { candidate ->
-                candidate != null &&
-                    candidate.javaClass
-                    .getDeclaredField("session")
-                    .apply { isAccessible = true }
-                    .get(candidate) != null
-            },
-            )
-            val session = record.javaClass
-                .getDeclaredField("session")
-                .apply { isAccessible = true }
-                .get(record) as SeccompSessionHandler
-            val oldWakeup = SeccompSessionHandler::class.java
-                .getDeclaredField("completionWakeup")
-                .apply { isAccessible = true }
-                .get(session) as SessionCompletionWakeup
+            val session = checkNotNull(daemon.admissionsSnapshot.firstNotNullOfOrNull { it.sessionOrNull })
+            val oldWakeup = session.completionWakeupForTest
             repeat(64) { if (replacements.none { it.pollFd == oldWakeup.pollFd }) replacements.add(EventFdCompletionWakeup.create(real)) }
             val replacement = checkNotNull(replacements.firstOrNull { it.pollFd == oldWakeup.pollFd })
             kotlin.test.assertSame(failure, kotlin.test.assertIs<SessionRetirement.Unknown>(session.retireCompletion()).failure)

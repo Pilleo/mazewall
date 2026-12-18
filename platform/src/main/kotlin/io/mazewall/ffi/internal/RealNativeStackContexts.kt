@@ -126,7 +126,10 @@ internal class RealNativeStackContexts private constructor(
 
             data object Unverified : ReceiptState
 
-            data object Validated : ReceiptState
+            data class Validated(
+                val tid: Tid,
+                val id: Long,
+            ) : ReceiptState
 
             data object Terminal : ReceiptState
 
@@ -145,8 +148,6 @@ internal class RealNativeStackContexts private constructor(
 
         @Volatile
         private var state: ReceiptState = ReceiptState.New
-        private var tidValue: Int = 0
-        private var validatedId: Long = 0L
 
         private fun validAdapter(): Boolean =
             adapter.matchesReceiptKey(key) &&
@@ -183,7 +184,6 @@ internal class RealNativeStackContexts private constructor(
             corruption.get()?.let { existing -> return LiveSetup.Refused(existing.failure) }
             return try {
                 val currentTid = resolveReceiptTid(operation)
-                tidValue = currentTid.value
                 executeReceiptOperation(operation, currentTid)
                 afterValidated(operation.wire)
                 finish()
@@ -232,8 +232,7 @@ internal class RealNativeStackContexts private constructor(
                     throw NativeRefusal(LiveStackProtocolCodec.failure(raw, reason))
                 }
                 LiveStackProtocolCodec.validateReceipt(output, operation, process, owner, worker, null, null, enrollment.generation, currentTid)
-                validatedId = rawId
-                state = ReceiptState.Validated
+                state = ReceiptState.Validated(currentTid, rawId)
             }
         }
 
@@ -242,8 +241,8 @@ internal class RealNativeStackContexts private constructor(
             require(worker == null && validAdapter() && (Thread.currentThread() === thread || (thread.state == Thread.State.TERMINATED && !thread.isAlive)))
             return when (val current = state) {
                 is ReceiptState.AttachedWorker -> current.result
-                ReceiptState.Validated -> {
-                    val ready = LiveSetup.Ready(WorkerOwner(owner, WorkerId(validatedId), Tid(tidValue)))
+                is ReceiptState.Validated -> {
+                    val ready = LiveSetup.Ready(WorkerOwner(owner, WorkerId(current.id), current.tid))
                     state = ReceiptState.AttachedWorker(ready)
                     ready
                 }
@@ -257,8 +256,8 @@ internal class RealNativeStackContexts private constructor(
             require(validAdapter() && Thread.currentThread() === thread)
             return when (val current = state) {
                 is ReceiptState.AttachedTask -> current.result
-                ReceiptState.Validated -> {
-                    val ready = LiveSetup.Ready(TaskLease(originalWorker, TaskId(validatedId)))
+                is ReceiptState.Validated -> {
+                    val ready = LiveSetup.Ready(TaskLease(originalWorker, TaskId(current.id)))
                     state = ReceiptState.AttachedTask(ready)
                     ready
                 }
