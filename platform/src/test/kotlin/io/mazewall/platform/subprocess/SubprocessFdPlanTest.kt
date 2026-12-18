@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 class SubprocessFdPlanTest {
     @Test
@@ -120,6 +121,45 @@ class SubprocessFdPlanTest {
         assertThrows<IllegalArgumentException> { Dup2Binding(3, 3) }
         assertThrows<IllegalArgumentException> { ChildCloseStrategy.CloseFrom(2) }
         assertThrows<IllegalArgumentException> { ChildCloseStrategy.ExplicitCloses(listOf(2)) }
+        assertThrows<IllegalArgumentException> {
+            SubprocessFileActionsPlan(
+                workingDir = "/work",
+                dup2Bindings = listOf(Dup2Binding(4, 3)),
+                closeStrategy = ChildCloseStrategy.CloseFrom(3),
+                minUnreservedFd = 4,
+            )
+        }
+        assertThrows<IllegalArgumentException> {
+            SubprocessFileActionsPlan(
+                workingDir = "/work",
+                dup2Bindings = listOf(Dup2Binding(3, 0)),
+                closeStrategy = ChildCloseStrategy.CloseFrom(4),
+                minUnreservedFd = 4,
+            )
+        }
+        assertThrows<IllegalArgumentException> {
+            SubprocessFileActionsPlan(
+                workingDir = "/work",
+                dup2Bindings = listOf(Dup2Binding(4, 3)),
+                closeStrategy = ChildCloseStrategy.ExplicitCloses(listOf(3, 5)),
+                minUnreservedFd = 4,
+            )
+        }
+
+        NativeArena.ofConfined().use { arena ->
+            val actions = arena.allocate(Layouts.POSIX_SPAWN_FILE_ACTIONS_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+            trace.clear()
+            SubprocessFileActionsPlan(
+                workingDir = "/proxy",
+                dup2Bindings = listOf(Dup2Binding(10, 0), Dup2Binding(11, 3)),
+                closeStrategy = ChildCloseStrategy.CloseFrom(4),
+                minUnreservedFd = 4,
+            ).applyTo(engine, arena, actions)
+            assertEquals(
+                listOf("chdir:/proxy", "dup2:10->0", "dup2:11->3", "closefrom:4"),
+                trace,
+            )
+        }
     }
 
     @Test
@@ -248,6 +288,28 @@ class SubprocessFdPlanTest {
         assertEquals(listOf(5, 9), extraClosed)
 
         extraClosed.clear()
+        val proxyExplicitReq =
+            SubprocessSpawnRequest(
+                engine = engine,
+                executablePath = "/bin/true",
+                argvStrings = listOf("/bin/true"),
+                envpStrings = emptyList(),
+                fileActionsPlan =
+                    SubprocessFileActionsPlan(
+                        workingDir = "/tmp",
+                        dup2Bindings = listOf(Dup2Binding(10, 3)),
+                        closeStrategy = ChildCloseStrategy.ExplicitCloses(listOf(5)),
+                        minUnreservedFd = 4,
+                    ),
+            )
+        SubprocessSpawnHelper.spawnWithCloseSink(proxyExplicitReq) { sink ->
+            // Slot 3 is the reserved inherited proxy FD; must NOT be emitted as an extra close.
+            sink.addExtraClose(3)
+            sink.addExtraClose(9)
+        }
+        assertEquals(listOf(5, 9), extraClosed)
+
+        extraClosed.clear()
         val closeFromReq =
             explicitReq.copy(
                 fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseFrom()),
@@ -256,6 +318,49 @@ class SubprocessFdPlanTest {
             sink.addExtraClose(9)
         }
         assertEquals(emptyList<Int>(), extraClosed)
+    }
+
+    @Test
+    fun `connectUnixSocketNoFollow opens O_PATH retries EINTR clears O_NONBLOCK and rolls back on failure`() {
+        val engine = MockNativeEngine()
+        val closed = mutableListOf<Int>()
+        val fcntls = mutableListOf<Pair<Int, Long>>()
+        val connectAttempts = AtomicInteger(0)
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(40L) }
+        engine.fileSystem.onClose = { fd ->
+            closed += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.networking.onSocket = { _, _, _ -> LinuxNative.SyscallResult.Success(41L) }
+        engine.networking.onConnect = { _, _, _ ->
+            if (connectAttempts.incrementAndGet() == 1) {
+                LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        engine.onFcntl = { _, cmd, arg ->
+            fcntls += cmd to arg
+            if (cmd == NativeConstants.F_GETFL) {
+                LinuxNative.SyscallResult.Success(NativeConstants.O_NONBLOCK)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        val connected = connectUnixSocketNoFollow(engine, "/tmp/test-proxy.sock")
+        assertEquals(41, connected.value)
+        assertEquals(listOf(40), closed)
+        assertEquals(listOf(NativeConstants.F_GETFL to 0L, NativeConstants.F_SETFL to 0L), fcntls)
+
+        // Rollback when connect fails with ECONNREFUSED: both client socket and O_PATH FD close cleanly.
+        closed.clear()
+        engine.networking.onConnect = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.ECONNREFUSED, -1L) }
+        assertThrows<IOException> {
+            connectUnixSocketNoFollow(engine, "/tmp/refused.sock")
+        }
+        assertTrue(41 in closed)
+        assertTrue(40 in closed)
     }
 
     @Test

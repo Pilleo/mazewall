@@ -3,6 +3,7 @@
 package io.mazewall.enforcer.subprocess
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
@@ -98,6 +99,21 @@ class SubprocessObservedLauncherTest {
                 listenerSlot = ListenerFdSlot(),
                 engine = engine,
                 isLinux = false,
+            )
+        }
+
+        val socketPairSpec =
+            MazewallProcess
+                .builder(Path.of("/bin/true"))
+                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+                .buildSpec()
+        assertThrows(IllegalArgumentException::class.java) {
+            SubprocessObservedLauncher.startWithUserNotif(
+                spec = socketPairSpec,
+                filterProgram = program,
+                listenerSlot = ListenerFdSlot(),
+                engine = engine,
+                isLinux = true,
             )
         }
 

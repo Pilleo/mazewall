@@ -128,6 +128,13 @@ internal class MazewallProcessUnitTest {
         assertEquals(ProcessNetworkPolicy.DenyAll, ProcessNetworkPolicy.denyAll())
         assertEquals(ProcessNetworkPolicy.Unrestricted, ProcessNetworkPolicy.unrestricted())
         assertEquals(ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), ProcessNetworkPolicy.allowTcpConnect(setOf(443)))
+        assertEquals(ProcessNetworkPolicy.PreConnectedProxy.SocketPair, ProcessNetworkPolicy.preConnectedSocketPair())
+        assertEquals(
+            ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(Path.of("/tmp/proxy.sock")),
+            ProcessNetworkPolicy.preConnectedUnixSocket(Path.of("/tmp/proxy.sock")),
+        )
+        assertThrows<IllegalArgumentException> { ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(Path.of("relative.sock")) }
+        assertThrows<IllegalArgumentException> { ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(Path.of("/tmp/bad\u0000.sock")) }
 
         val builder =
             MazewallProcess
@@ -332,6 +339,103 @@ internal class MazewallProcessUnitTest {
             }
         } finally {
             releaseSpawn.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `SubprocessLauncher wires PreConnectedProxy SocketPair and UnixSocket at FD 3 and rolls back FDs on error`(
+        @TempDir tempDir: Path,
+    ) {
+        val exec = minimalElf64(tempDir)
+        val engine = configuredMockEngine()
+        val closedFds = mutableListOf<Int>()
+        val dup2Bindings = mutableListOf<Pair<Int, Int>>()
+        val explicitCloses = mutableListOf<Int>()
+        engine.fileSystem.onClose = { fd ->
+            closedFds += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = false)
+        engine.subprocess.onPosixSpawnFileActionsAddDup2 = { _, src, dst ->
+            dup2Bindings += src to dst
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.subprocess.onPosixSpawnFileActionsAddClose = { _, fd ->
+            explicitCloses += fd
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        val procFdDir = Files.createDirectory(tempDir.resolve("procfd-proxy"))
+        Files.createFile(procFdDir.resolve("3"))
+        Files.createFile(procFdDir.resolve("55"))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            SubprocessEpollPoller(engine, executor).use { poller ->
+                val socketPairSpec =
+                    MazewallProcess
+                        .builder(exec)
+                        .workingDir(tempDir)
+                        .withoutSystemLibraries()
+                        .degradedPolicy(ProcessDegradedPolicy.BEST_EFFORT_LINUX)
+                        .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+                        .redirectInput(Redirect.from(Path.of("/dev/null").toFile()))
+                        .redirectOutput(Redirect.DISCARD)
+                        .redirectError(Redirect.DISCARD)
+                        .buildSpecWithHostEnv(emptyMap(), tempDir)
+
+                val proc =
+                    SubprocessLauncher.start(
+                        spec = socketPairSpec,
+                        engine = engine,
+                        pollerProvider = { poller },
+                        isLinux = true,
+                        landlockAbiProvider = { 6 },
+                        arch = Arch.current(),
+                        hostPid = 900,
+                        procFdDir = procFdDir,
+                    )
+                assertTrue((112 to ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD) in dup2Bindings)
+                assertEquals(listOf(55), explicitCloses)
+                assertTrue(112 in closedFds)
+                assertFalse(113 in closedFds)
+                proc.proxyChannel?.close()
+                assertTrue(113 in closedFds)
+
+                // UnixSocket path: fails closed cleanly when posix_spawn fails, closing both client and O_PATH FDs.
+                closedFds.clear()
+                dup2Bindings.clear()
+                engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
+                engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(201L) }
+                engine.networking.onSocket = { _, _, _ -> LinuxNative.SyscallResult.Success(202L) }
+                engine.subprocess.onPosixSpawn = { _, _, _, _, _, _ ->
+                    LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+                }
+                val unixSpec =
+                    MazewallProcess
+                        .builder(exec)
+                        .workingDir(tempDir)
+                        .withoutSystemLibraries()
+                        .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(tempDir.resolve("envoy.sock")))
+                        .redirectInput(Redirect.from(Path.of("/dev/null").toFile()))
+                        .redirectOutput(Redirect.DISCARD)
+                        .redirectError(Redirect.DISCARD)
+                        .buildSpecWithHostEnv(emptyMap(), tempDir)
+                assertThrows<IOException> {
+                    SubprocessLauncher.start(
+                        spec = unixSpec,
+                        engine = engine,
+                        pollerProvider = { poller },
+                        isLinux = true,
+                        landlockAbiProvider = { 6 },
+                        arch = Arch.current(),
+                        hostPid = 900,
+                    )
+                }
+                assertTrue(201 in closedFds)
+                assertTrue(202 in closedFds)
+            }
+        } finally {
             executor.shutdownNow()
         }
     }

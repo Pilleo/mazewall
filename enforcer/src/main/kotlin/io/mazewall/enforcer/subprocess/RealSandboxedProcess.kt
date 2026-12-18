@@ -2,13 +2,32 @@ package io.mazewall.enforcer.subprocess
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.SandboxedProcess
+import io.mazewall.enforcer.api.SubprocessChannel
 import io.mazewall.platform.subprocess.SubprocessReaper
+import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+
+@OptIn(MazewallExperimental::class)
+internal class RealSubprocessChannel(
+    private val delegate: SubprocessSocketChannel,
+) : SubprocessChannel {
+    override val inputStream: InputStream get() = delegate.inputStream
+
+    override val outputStream: OutputStream get() = delegate.outputStream
+
+    override fun shutdownOutput() {
+        delegate.shutdownOutput()
+    }
+
+    override fun close() {
+        delegate.close()
+    }
+}
 
 /** Concrete [SandboxedProcess] backed by `:platform`'s `pidfd`/`epoll` reaper and pipe streams. */
 @OptIn(MazewallExperimental::class)
@@ -17,6 +36,7 @@ internal class RealSandboxedProcess(
     private val stdinStream: OutputStream,
     private val stdoutStream: InputStream,
     private val stderrStream: InputStream,
+    override val proxyChannel: SubprocessChannel? = null,
 ) : SandboxedProcess() {
     override fun pid(): Long = reaper.pid
 

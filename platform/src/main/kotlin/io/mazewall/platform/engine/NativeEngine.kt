@@ -229,6 +229,12 @@ internal interface NativeNetworking {
         optlen: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun shutdown(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        how: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
 internal interface NativeProcess {

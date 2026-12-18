@@ -12,6 +12,7 @@ import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import java.nio.file.Path
 import java.util.stream.Stream
 
 internal class SubprocessSeccompComposerTest {
@@ -49,7 +50,6 @@ internal class SubprocessSeccompComposerTest {
                     parentTgid = parentTgid,
                     parentPgid = parentPgid,
                     networkPolicy = ProcessNetworkPolicy.DenyAll,
-                    landlockAbi = 6,
                     degradedPolicy = ProcessDegradedPolicy.STRICT,
                 ).instructions
 
@@ -96,7 +96,6 @@ internal class SubprocessSeccompComposerTest {
                     parentTgid = parentTgid,
                     parentPgid = parentPgid,
                     networkPolicy = ProcessNetworkPolicy.DenyAll,
-                    landlockAbi = 6,
                     degradedPolicy = ProcessDegradedPolicy.STRICT,
                 ).instructions
 
@@ -165,7 +164,6 @@ internal class SubprocessSeccompComposerTest {
                     parentTgid = parentTgid,
                     parentPgid = parentPgid,
                     networkPolicy = ProcessNetworkPolicy.DenyAll,
-                    landlockAbi = 6,
                     degradedPolicy = ProcessDegradedPolicy.STRICT,
                 ).instructions
 
@@ -203,43 +201,70 @@ internal class SubprocessSeccompComposerTest {
 
     @ParameterizedTest
     @MethodSource("arches")
-    fun `enforces socket family, type, and protocol across network policies and Landlock ABIs`(arch: Arch) {
-        val denyAbi5 =
-            SubprocessSeccompComposer
-                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.DenyAll, landlockAbi = 5, ProcessDegradedPolicy.STRICT)
-                .instructions
-        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
-        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(denyAbi5, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
-        assertEquals(eperm(), simulate(denyAbi5, arch, Syscall.SOCKETPAIR, NativeConstants.AF_INET.toLong(), 1L, 0L))
+    fun `enforces socket family, type, protocol, BIND_TCP, and PreConnectedProxy confinement`(arch: Arch) {
+        val strictPolicies =
+            listOf(
+                ProcessNetworkPolicy.DenyAll,
+                ProcessNetworkPolicy.PreConnectedProxy.SocketPair,
+                ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(Path.of("/tmp/proxy.sock")),
+            )
+        for (policy in strictPolicies) {
+            val insns =
+                SubprocessSeccompComposer
+                    .compile(arch, parentTgid, parentPgid, policy, ProcessDegradedPolicy.STRICT)
+                    .instructions
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+            assertEquals(
+                NativeConstants.SECCOMP_RET_ALLOW,
+                simulate(
+                    insns,
+                    arch,
+                    Syscall.SOCKETPAIR,
+                    NativeConstants.AF_UNIX.toLong(),
+                    (NativeConstants.SOCK_SEQPACKET or NativeConstants.SOCK_CLOEXEC).toLong(),
+                    0L,
+                ),
+            )
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_RAW.toLong(), 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKETPAIR, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.CONNECT, 3L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.BIND, 3L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.LISTEN, 3L, 1L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.ACCEPT, 3L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.ACCEPT4, 3L, 0L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SENDMSG, 3L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SENDMMSG, 3L, 0L, 0L, 0L))
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SENDTO, 3L, 0L, 1L, 0L, 0L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SENDTO, 3L, 0L, 1L, 0L, 0x1000L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SENDTO, 3L, 0L, 1L, 0L, 0x1_0000_0000L, 0L))
+            assertEquals(eperm(), simulate(insns, arch, Syscall.SENDTO, 3L, 0L, 1L, 0L, 0L, 16L))
+        }
 
-        val denyAbi6 =
+        val tcpStrict =
             SubprocessSeccompComposer
-                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.DenyAll, landlockAbi = 6, ProcessDegradedPolicy.STRICT)
-                .instructions
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(denyAbi6, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
-
-        val tcpStrictAbi5 =
-            SubprocessSeccompComposer
-                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), landlockAbi = 5, ProcessDegradedPolicy.STRICT)
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), ProcessDegradedPolicy.STRICT)
                 .instructions
         val streamWithFlags = (NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC or NativeConstants.SOCK_NONBLOCK).toLong()
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), streamWithFlags, 0L))
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET6.toLong(), streamWithFlags, NativeConstants.IPPROTO_TCP.toLong()))
-        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
-        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
-        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 132L)) // IPPROTO_SCTP
-        assertEquals(eperm(), simulate(tcpStrictAbi5, arch, Syscall.SOCKET, NativeConstants.AF_NETLINK.toLong(), NativeConstants.SOCK_RAW.toLong(), 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), streamWithFlags, 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_INET6.toLong(), streamWithFlags, NativeConstants.IPPROTO_TCP.toLong()))
+        assertEquals(eperm(), simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
+        assertEquals(eperm(), simulate(tcpStrict, arch, Syscall.SOCKETPAIR, NativeConstants.AF_UNIX.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
+        assertEquals(eperm(), simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L))
+        assertEquals(eperm(), simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 132L)) // IPPROTO_SCTP
+        assertEquals(eperm(), simulate(tcpStrict, arch, Syscall.SOCKET, NativeConstants.AF_NETLINK.toLong(), NativeConstants.SOCK_RAW.toLong(), 0L))
 
-        val tcpBestEffortAbi5 =
+        val tcpBestEffort =
             SubprocessSeccompComposer
-                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), landlockAbi = 5, ProcessDegradedPolicy.BEST_EFFORT_LINUX)
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), ProcessDegradedPolicy.BEST_EFFORT_LINUX)
                 .instructions
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpBestEffortAbi5, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(tcpBestEffort, arch, Syscall.SOCKET, NativeConstants.AF_UNIX.toLong(), 1L, 0L))
 
         val unrestricted =
             SubprocessSeccompComposer
-                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.Unrestricted, landlockAbi = 6, ProcessDegradedPolicy.STRICT)
+                .compile(arch, parentTgid, parentPgid, ProcessNetworkPolicy.Unrestricted, ProcessDegradedPolicy.STRICT)
                 .instructions
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,

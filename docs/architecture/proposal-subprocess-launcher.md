@@ -183,7 +183,7 @@ Architecture-aware (`x86_64` and `aarch64` via `:platform` `Arch.kt`) **denylist
 | **Same-UID parent signaling & PGID re-entry** | Capture `parentTgid = getpid()` and **`parentPgid = getpgid(0)`** (never assume `parentPgid == parentTgid`, which fails under Gradle/systemd). Unconditionally deny `pidfd_send_signal`, `tkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, and **`setsid`** with `EPERM`. Restrict **`setpgid`** to **`args_lo[0] == 0 && args_lo[1] == 0`** (permits `POSIX_SPAWN_SETPGROUP`, blocks `setpgid(0, parentPgid)` + `kill(0, SIGKILL)`; residual caveat: a forked grandchild may still call `setpgid(0, 0)` to leave `-childPid` — true grandchild teardown immunity requires cgroup v2 or PID namespaces). On `kill`, deny (`EPERM`) when `args_lo[0]` equals `parentTgid`, `0xFFFFFFFF` (`-1`), or `(-parentPgid) & 0xFFFFFFFF`; on `tgkill`, since classic BPF `BPF_JLE` is unsigned, deny when `args_lo[0] == parentTgid`, `args_lo[0] == 0`, or `(args_lo[0] & 0x80000000u) != 0` (`args_lo[0] >= 0x80000000u`). |
 | **Same-UID cross-process resource & scheduler DoS** | (Required even on ABI v6+ because `LANDLOCK_SCOPE_SIGNAL` does not cover these): `prlimit64`, `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`, `sched_setattr`: deny (`EPERM`) whenever **`args_lo[0] != 0`** (blocks both `parentTgid` and sibling JVM TIDs; `sched_setaffinity(tid != 0)` returning `EPERM` is typically tolerated by native worker pools such as `ffmpeg`/OpenMP, to be verified empirically in `kernelCheck`). `setpriority`: deny unless `args_lo[0] == PRIO_PROCESS (0)` and `args_lo[1] == 0`. `ioprio_set`: deny unconditionally with `EPERM`. |
 | **High-risk kernel attack surface** | Deny `io_uring_setup`, `io_uring_enter`, `io_uring_register`, `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key`, `mount`, `umount2`, `move_mount`, `fsopen`, `open_tree`, `pivot_root`, and `chroot` with `EPERM`. |
-| **Socket family, type & protocol filtering** | **`DenyAll`:** Deny `socket`/`socketpair` outside `{AF_UNIX}` (`EPERM`). Allow `socketpair(AF_UNIX, ...)` for internal tool IPC; on Landlock ABI v1–v5 (no `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`), also deny `socket(AF_UNIX, ...)`. **`AllowTcpConnect(ports)` (ABI v4+):** Deny `socket`/`socketpair` outside `{AF_UNIX, AF_INET, AF_INET6}`; on ABI v4–v5 also deny `socket(AF_UNIX, ...)` under `STRICT`. For `AF_INET`/`AF_INET6` on `socket()`, compute `baseType = args_lo[1] & ~(SOCK_NONBLOCK \| SOCK_CLOEXEC)` and require **`baseType == SOCK_STREAM (1)`** AND **`args_lo[2] (protocol) in {0, IPPROTO_TCP (6)}`** (blocks UDP, `SOCK_RAW`, `SOCK_SEQPACKET`, `IPPROTO_SCTP`, `IPPROTO_MPTCP`). **`Unrestricted`:** Allow `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` (permitting `SOCK_RAW` on `AF_NETLINK` so `getifaddrs()`/`ip`/Go `net.Interfaces()` work), while blocking `AF_PACKET`, `AF_VSOCK`, and `SOCK_RAW` on `AF_INET`/`AF_INET6`. |
+| **Socket family, type & protocol filtering** | **`DenyAll` & `PreConnectedProxy`:** Deny **`socket()`** unconditionally (`EPERM`, all families, all Landlock ABIs v1–v8 — prevents pathname UDS bypasses since ABI v6–v8 `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` scopes only abstract sockets). Restrict **`socketpair()`** strictly to `AF_UNIX`, `(args_lo[1] & ~(SOCK_NONBLOCK \| SOCK_CLOEXEC)) in {SOCK_STREAM, SOCK_SEQPACKET}`, `protocol == 0` (blocks `SOCK_DGRAM` / `SOCK_RAW` disconnect/re-`sendto` escapes). Deny `connect`, `bind`, `listen`, `accept`, `accept4`, `sendmsg`, and `sendmmsg` (`EPERM`, blocking `SCM_RIGHTS` FD smuggling), and restrict `sendto` to 64-bit `dest_addr == NULL && addrlen == 0` (`send()`). **`PreConnectedProxy` (`SocketPair` / `UnixSocket`):** binds one pre-connected blocking `AF_UNIX` `SOCK_STREAM` descriptor at child FD `3` (`minUnreservedFd = 4` across `adddup2`, `CloseFrom(4)`, `ExplicitCloses`, and `ExtraChildCloseSink`). **`AllowTcpConnect(ports)` (ABI v4+):** Restrict `socketpair()` as above (`AF_UNIX`, `SOCK_STREAM\|SOCK_SEQPACKET`); allow `AF_INET`/`AF_INET6` `SOCK_STREAM` (protocol `0` or `IPPROTO_TCP`); deny `socket(AF_UNIX)` under `STRICT` (allowed under `BEST_EFFORT_LINUX`). **`Unrestricted`:** Allow `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` (permitting `SOCK_RAW` on `AF_NETLINK`), while blocking `AF_PACKET`, `AF_VSOCK`, and `SOCK_RAW` on `AF_INET`/`AF_INET6`. |
 
 ### 5.3 Environment Scrubbing & Subtree Cleanup
 
@@ -214,9 +214,25 @@ public annotation class MazewallExperimental
 
 @ApiStatus.Experimental
 @MazewallExperimental
+public interface SubprocessChannel : AutoCloseable {
+    public val inputStream: InputStream
+    public val outputStream: OutputStream
+    @Throws(IOException::class) public fun shutdownOutput()
+    @Throws(IOException::class) override fun close()
+}
+
+@ApiStatus.Experimental
+@MazewallExperimental
 public sealed interface ProcessNetworkPolicy {
-    /** Blocks AF_INET/AF_INET6 and non-UNIX socket families. Default. */
+    /** Blocks AF_INET/AF_INET6, socket(), and external socket connects/sends. Default. */
     public data object DenyAll : ProcessNetworkPolicy
+
+    /** Binds one pre-connected AF_UNIX SOCK_STREAM FD at CHILD_FD (3) while blocking all new sockets. */
+    public sealed interface PreConnectedProxy : ProcessNetworkPolicy {
+        public data object SocketPair : PreConnectedProxy
+        public data class UnixSocket(public val socketPath: Path) : PreConnectedProxy
+        public companion object { public const val CHILD_FD: Int = 3 }
+    }
 
     /**
      * Allows outbound IPv4/IPv6 TCP connections strictly to [ports] (Landlock ABI v4+ required).
@@ -303,6 +319,9 @@ public class ProcessSandboxSpec internal constructor(
 @ApiStatus.Experimental
 @MazewallExperimental
 public abstract class SandboxedProcess internal constructor() : Process() {
+    /** Host channel for [ProcessNetworkPolicy.PreConnectedProxy.SocketPair], or null otherwise. */
+    public abstract val proxyChannel: SubprocessChannel?
+
     /** Waits up to [timeout]; on expiry, terminates the process group/subtree and throws [TimeoutException]. */
     @Throws(TimeoutException::class, InterruptedException::class)
     public abstract fun runAndWait(timeout: Duration): Int

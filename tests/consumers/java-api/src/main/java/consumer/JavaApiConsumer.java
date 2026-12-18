@@ -12,6 +12,7 @@ import io.mazewall.enforcer.api.ProcessDegradedPolicy;
 import io.mazewall.enforcer.api.ProcessNetworkPolicy;
 import io.mazewall.enforcer.api.ProcessSandboxSpec;
 import io.mazewall.enforcer.api.SandboxedProcess;
+import io.mazewall.enforcer.api.SubprocessChannel;
 import io.mazewall.enforcer.api.execution.ManagedRuntime;
 import io.mazewall.enforcer.api.execution.InProcessDomain;
 import io.mazewall.platform.syscall.Syscall;
@@ -72,13 +73,28 @@ public final class JavaApiConsumer {
             .networkPolicy(ProcessNetworkPolicy.allowTcpConnect(Set.of(443)))
             .procAccess(ProcAccess.BASIC_SYSINFO)
             .buildSpec();
+        ProcessSandboxSpec socketPairSpec = MazewallProcess.builder(Path.of("/bin/true"))
+            .networkPolicy(ProcessNetworkPolicy.preConnectedSocketPair())
+            .buildSpec();
+        ProcessSandboxSpec unixProxySpec = MazewallProcess.builder(Path.of("/bin/true"))
+            .networkPolicy(ProcessNetworkPolicy.preConnectedUnixSocket(Path.of("/tmp/proxy.sock")))
+            .buildSpec();
         if (!denyNetSpec.getNetworkPolicy().equals(ProcessNetworkPolicy.denyAll())
-                || !(tcpSpec.getNetworkPolicy() instanceof ProcessNetworkPolicy.AllowTcpConnect)) {
+                || !(tcpSpec.getNetworkPolicy() instanceof ProcessNetworkPolicy.AllowTcpConnect)
+                || !(socketPairSpec.getNetworkPolicy() instanceof ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+                || !(unixProxySpec.getNetworkPolicy() instanceof ProcessNetworkPolicy.PreConnectedProxy.UnixSocket)) {
             throw new AssertionError("MazewallProcess Java builder lost network policy");
         }
-        try (var classBytes = MazewallProcess.class.getResourceAsStream("MazewallProcess.class")) {
+        assertExperimentalAnnotations(MazewallProcess.class, "MazewallProcess.class");
+        assertExperimentalAnnotations(SubprocessChannel.class, "SubprocessChannel.class");
+        assertExperimentalAnnotations(ProcessNetworkPolicy.PreConnectedProxy.class, "ProcessNetworkPolicy$PreConnectedProxy.class");
+        System.out.println("Packaged Java policy construction passed.");
+    }
+
+    private static void assertExperimentalAnnotations(Class<?> owner, String resourceName) throws IOException {
+        try (var classBytes = owner.getResourceAsStream(resourceName)) {
             if (classBytes == null) {
-                throw new AssertionError("Missing MazewallProcess.class bytecode resource");
+                throw new AssertionError("Missing bytecode resource: " + resourceName);
             }
             var classModel = ClassFile.of().parse(classBytes.readAllBytes());
             var annotations = new java.util.HashSet<String>();
@@ -88,9 +104,8 @@ public final class JavaApiConsumer {
                 .ifPresent(attr -> attr.annotations().forEach(a -> annotations.add(a.className().stringValue())));
             if (!annotations.contains("Lorg/jetbrains/annotations/ApiStatus$Experimental;")
                     || !annotations.contains("Lio/mazewall/enforcer/api/MazewallExperimental;")) {
-                throw new AssertionError("Missing experimental bytecode annotations on MazewallProcess: " + annotations);
+                throw new AssertionError("Missing experimental bytecode annotations on " + resourceName + ": " + annotations);
             }
         }
-        System.out.println("Packaged Java policy construction passed.");
     }
 }

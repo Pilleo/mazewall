@@ -347,6 +347,9 @@ internal object SubprocessSpecCompiler {
         for (endpoint in behavior.connects) {
             classifyEndpoint(endpoint, tcpPorts, nonTcpFailures, warnings)
         }
+        if (basePolicy is ProcessNetworkPolicy.PreConnectedProxy && tcpPorts.isNotEmpty()) {
+            nonTcpFailures.add("raw TCP connect ports $tcpPorts are incompatible with $basePolicy")
+        }
 
         if (nonTcpFailures.isNotEmpty()) {
             if (!allowUnrestrictedNetworkFallback && basePolicy != ProcessNetworkPolicy.Unrestricted) {
@@ -363,10 +366,22 @@ internal object SubprocessSpecCompiler {
         }
 
         val selectedPolicy =
-            when {
-                basePolicy == ProcessNetworkPolicy.Unrestricted -> ProcessNetworkPolicy.Unrestricted
-                tcpPorts.isNotEmpty() -> ProcessNetworkPolicy.AllowTcpConnect(tcpPorts.toSet())
-                else -> ProcessNetworkPolicy.DenyAll
+            when (basePolicy) {
+                ProcessNetworkPolicy.Unrestricted -> ProcessNetworkPolicy.Unrestricted
+                is ProcessNetworkPolicy.PreConnectedProxy -> {
+                    check(tcpPorts.isEmpty()) {
+                        "Observed raw TCP connect attempts ($tcpPorts) cannot be combined with $basePolicy"
+                    }
+                    basePolicy
+                }
+                ProcessNetworkPolicy.DenyAll,
+                is ProcessNetworkPolicy.AllowTcpConnect,
+                ->
+                    if (tcpPorts.isNotEmpty()) {
+                        ProcessNetworkPolicy.AllowTcpConnect(tcpPorts.toSet())
+                    } else {
+                        ProcessNetworkPolicy.DenyAll
+                    }
             }
         return CompiledNetworkDecision.Selected(selectedPolicy, warnings.toList())
     }
@@ -443,6 +458,9 @@ internal object SubprocessSpecCompiler {
     private fun renderNetworkPolicyExpr(policy: ProcessNetworkPolicy): String =
         when (policy) {
             ProcessNetworkPolicy.DenyAll -> "ProcessNetworkPolicy.DenyAll"
+            ProcessNetworkPolicy.PreConnectedProxy.SocketPair -> "ProcessNetworkPolicy.PreConnectedProxy.SocketPair"
+            is ProcessNetworkPolicy.PreConnectedProxy.UnixSocket ->
+                "ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(${renderPathExpr(policy.socketPath)})"
             ProcessNetworkPolicy.Unrestricted -> "ProcessNetworkPolicy.Unrestricted"
             is ProcessNetworkPolicy.AllowTcpConnect ->
                 "ProcessNetworkPolicy.AllowTcpConnect(setOf(${policy.ports.sorted().joinToString(", ")}))"

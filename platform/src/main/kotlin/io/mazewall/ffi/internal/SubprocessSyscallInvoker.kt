@@ -141,6 +141,12 @@ internal object SubprocessSyscallInvoker {
         optlen: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, level, optname, optval, optlen) as Int }
 
+    fun shutdown(
+        handle: MethodHandle,
+        sockfd: Int,
+        how: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, how) as Int }
+
     private fun directErrorCall(invoke: () -> Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         val code = invoke()
         return if (code == 0) {

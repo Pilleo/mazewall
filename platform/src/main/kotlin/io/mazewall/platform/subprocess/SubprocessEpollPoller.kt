@@ -26,6 +26,10 @@ internal sealed interface PollerRegistration {
         val onReady: () -> Unit,
     ) : PollerRegistration
 
+    data class Socket(
+        val onReady: (revents: Int) -> Unit,
+    ) : PollerRegistration
+
     data class PidFd(
         val onReadable: () -> Unit,
     ) : PollerRegistration
@@ -83,6 +87,21 @@ internal class SubprocessEpollPoller internal constructor(
         events: Int,
     ) {
         controlEpoll(NativeConstants.EPOLL_CTL_MOD, fd, events, token)
+    }
+
+    /** Non-throwing `EPOLL_CTL_MOD` safe for use inside the singleton poller loop. */
+    fun tryRearm(
+        token: Long,
+        fd: Int,
+        events: Int,
+    ): Boolean {
+        if (!epfd.isLiveForIo()) return false
+        return NativeArena.ofConfined().use { arena ->
+            val ev = EpollEventSegment.allocate(arena)
+            ev.setEvents(events)
+            ev.setData(token)
+            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_MOD, fd, ev.managed) is LinuxNative.SyscallResult.Success
+        }
     }
 
     fun unregister(
@@ -179,6 +198,7 @@ internal class SubprocessEpollPoller internal constructor(
             } else {
                 when (val registration = registrations[token]) {
                     is PollerRegistration.Pipe -> registration.onReady()
+                    is PollerRegistration.Socket -> registration.onReady(events.getEvents(index))
                     is PollerRegistration.PidFd -> registration.onReadable()
                     null -> Unit
                 }

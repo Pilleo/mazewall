@@ -178,17 +178,26 @@ internal object SubprocessLandlockComposer {
         networkPolicy: ProcessNetworkPolicy,
         abi: Int,
         degradedPolicy: ProcessDegradedPolicy,
-    ): Set<Int>? {
-        if (networkPolicy !is ProcessNetworkPolicy.AllowTcpConnect) return null
-        if (abi >= ABI_NET) return networkPolicy.ports
-        val message = "AllowTcpConnect requires Landlock ABI v$ABI_NET+ (Linux 6.7+); current ABI is v$abi"
-        when (degradedPolicy) {
-            ProcessDegradedPolicy.STRICT -> throw UnsupportedKernelFeatureException(message)
-            ProcessDegradedPolicy.BEST_EFFORT_LINUX ->
-                logger.warning("$message; omitting TCP port filtering under BEST_EFFORT_LINUX")
+    ): Set<Int>? =
+        when (networkPolicy) {
+            is ProcessNetworkPolicy.AllowTcpConnect -> {
+                if (abi >= ABI_NET) {
+                    networkPolicy.ports
+                } else {
+                    val message = "AllowTcpConnect requires Landlock ABI v$ABI_NET+ (Linux 6.7+); current ABI is v$abi"
+                    when (degradedPolicy) {
+                        ProcessDegradedPolicy.STRICT -> throw UnsupportedKernelFeatureException(message)
+                        ProcessDegradedPolicy.BEST_EFFORT_LINUX ->
+                            logger.warning("$message; omitting TCP port filtering under BEST_EFFORT_LINUX")
+                    }
+                    null
+                }
+            }
+            ProcessNetworkPolicy.DenyAll,
+            is ProcessNetworkPolicy.PreConnectedProxy,
+            ProcessNetworkPolicy.Unrestricted,
+            -> null
         }
-        return null
-    }
 
     private fun netAccessMask(netPorts: Set<Int>?): Long =
         if (netPorts == null) {

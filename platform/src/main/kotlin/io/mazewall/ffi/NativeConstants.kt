@@ -176,6 +176,17 @@ internal object NativeConstants {
     const val ECHILD = 10
     const val EEXIST = 17
     const val EPIPE = 32
+    const val ECONNRESET = 104
+    const val ENOTCONN = 107
+    const val ESHUTDOWN = 108
+    const val ECONNREFUSED = 111
+    const val EALREADY = 114
+    const val EINPROGRESS = 115
+
+    // Socket shutdown(2) modes
+    const val SHUT_RD = 0
+    const val SHUT_WR = 1
+    const val SHUT_RDWR = 2
 
     // posix_spawn(3) attribute flags
     const val POSIX_SPAWN_RESETIDS: Short = 0x01

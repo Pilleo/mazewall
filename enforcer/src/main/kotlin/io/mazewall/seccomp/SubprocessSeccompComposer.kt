@@ -19,9 +19,11 @@ import io.mazewall.platform.syscall.Syscall
  * `MazewallProcess` ephemeral spawner threads (`flags = 0`, never `TSYNC`).
  */
 internal object SubprocessSeccompComposer {
-    private const val ABI_IPC_SCOPING = 6
     private const val ARG_STRIDE_BYTES = 8
+    private const val ARG_HI_OFFSET_BYTES = 4
     private const val EXECVEAT_FLAGS_ARG_INDEX = 4
+    private const val SENDTO_ADDR_ARG_INDEX = 4
+    private const val SENDTO_ADDRLEN_ARG_INDEX = 5
     private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
 
     private val RESOURCE_SELF_ONLY_SYSCALLS: List<Syscall> =
@@ -31,6 +33,17 @@ internal object SubprocessSeccompComposer {
             Syscall.SCHED_SETSCHEDULER,
             Syscall.SCHED_SETPARAM,
             Syscall.SCHED_SETATTR,
+        )
+
+    private val STRICT_SOCKET_CONFINEMENT_DENYLIST: List<Syscall> =
+        listOf(
+            Syscall.CONNECT,
+            Syscall.BIND,
+            Syscall.LISTEN,
+            Syscall.ACCEPT,
+            Syscall.ACCEPT4,
+            Syscall.SENDMSG,
+            Syscall.SENDMMSG,
         )
 
     private val UNCONDITIONAL_EPERM_SYSCALLS: List<Syscall> =
@@ -87,7 +100,6 @@ internal object SubprocessSeccompComposer {
         parentTgid: Int,
         parentPgid: Int,
         networkPolicy: ProcessNetworkPolicy,
-        landlockAbi: Int,
         degradedPolicy: ProcessDegradedPolicy,
     ): BpfProgram<BpfStatus.Verified> {
         val builder =
@@ -100,8 +112,8 @@ internal object SubprocessSeccompComposer {
         emitExecRules(builder, arch)
         emitSignalingRules(builder, arch, parentTgid, parentPgid)
         emitResourceSchedulerRules(builder, arch)
-        emitSocketRules(builder, arch, networkPolicy, landlockAbi, degradedPolicy)
-        emitUnconditionalDenylist(builder, arch)
+        emitSocketRules(builder, arch, networkPolicy, degradedPolicy)
+        emitUnconditionalDenylist(builder, arch, networkPolicy)
 
         val program = builder.ret(SeccompAction.ACT_ALLOW).build()
         return BpfStaticVerifier.verify(program)
@@ -237,40 +249,69 @@ internal object SubprocessSeccompComposer {
         builder: BpfBuilder.Active,
         arch: Arch,
         networkPolicy: ProcessNetworkPolicy,
-        landlockAbi: Int,
         degradedPolicy: ProcessDegradedPolicy,
     ) {
-        val allowedPairFamilies =
-            when (networkPolicy) {
-                ProcessNetworkPolicy.DenyAll -> listOf(NativeConstants.AF_UNIX)
-                is ProcessNetworkPolicy.AllowTcpConnect ->
-                    listOf(NativeConstants.AF_UNIX, NativeConstants.AF_INET, NativeConstants.AF_INET6)
-                ProcessNetworkPolicy.Unrestricted ->
+        when (networkPolicy) {
+            ProcessNetworkPolicy.DenyAll,
+            is ProcessNetworkPolicy.PreConnectedProxy,
+            -> {
+                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair() }
+                builder.expect(Syscall.SOCKET, arch) { deny(NativeConstants.EPERM) }
+                builder.expect(Syscall.SENDTO, arch) { emitSendtoNullAddrOnly() }
+            }
+            is ProcessNetworkPolicy.AllowTcpConnect -> {
+                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair() }
+                builder.expect(Syscall.SOCKET, arch) {
+                    emitAllowTcpConnectSocket(allowUnix = degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX)
+                }
+            }
+            ProcessNetworkPolicy.Unrestricted -> {
+                val allowedPairFamilies =
                     listOf(
                         NativeConstants.AF_UNIX,
                         NativeConstants.AF_INET,
                         NativeConstants.AF_INET6,
                         NativeConstants.AF_NETLINK,
                     )
+                builder.expect(Syscall.SOCKETPAIR, arch) {
+                    emitAllowAny32(argLo(0), allowedPairFamilies, "socketpair")
+                }
+                builder.expect(Syscall.SOCKET, arch) { emitUnrestrictedSocket() }
             }
-        builder.expect(Syscall.SOCKETPAIR, arch) {
-            emitAllowAny32(argLo(0), allowedPairFamilies, "socketpair")
         }
+    }
 
-        val allowUnixSocket = landlockAbi >= ABI_IPC_SCOPING
-        builder.expect(Syscall.SOCKET, arch) {
-            when (networkPolicy) {
-                ProcessNetworkPolicy.DenyAll ->
-                    if (allowUnixSocket) {
-                        emitAllowAny32(argLo(0), listOf(NativeConstants.AF_UNIX), "socket_unix")
-                    } else {
-                        deny(NativeConstants.EPERM)
-                    }
-                is ProcessNetworkPolicy.AllowTcpConnect ->
-                    emitAllowTcpConnectSocket(allowUnix = allowUnixSocket || degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX)
-                ProcessNetworkPolicy.Unrestricted -> emitUnrestrictedSocket()
-            }
-        }
+    private fun BpfBuilder.Active.emitRestrictedUnixSocketPair(): BpfBuilder.Terminated {
+        val allowLabel = nextLabel("socketpair_unix_allow")
+        val denyLabel = nextLabel("socketpair_unix_deny")
+        val typeMask = (NativeConstants.SOCK_NONBLOCK or NativeConstants.SOCK_CLOEXEC).inv()
+
+        loadAbsolute(argLo(0))
+        jumpIfEqual(NativeConstants.AF_UNIX, jf = denyLabel)
+        loadAbsolute(argLo(2))
+        jumpIfEqual(0, jf = denyLabel)
+        loadAbsolute(argLo(1))
+        and(typeMask)
+        jumpIfEqual(NativeConstants.SOCK_STREAM, jt = allowLabel)
+        jumpIfEqual(NativeConstants.SOCK_SEQPACKET, jt = allowLabel, jf = denyLabel)
+
+        mark(allowLabel)
+        allow()
+        mark(denyLabel)
+        return deny(NativeConstants.EPERM)
+    }
+
+    private fun BpfBuilder.Active.emitSendtoNullAddrOnly(): BpfBuilder.Terminated {
+        val denyLabel = nextLabel("sendto_addr_deny")
+        loadAbsolute(argLo(SENDTO_ADDR_ARG_INDEX))
+        jumpIfEqual(0, jf = denyLabel)
+        loadAbsolute(argHi(SENDTO_ADDR_ARG_INDEX))
+        jumpIfEqual(0, jf = denyLabel)
+        loadAbsolute(argLo(SENDTO_ADDRLEN_ARG_INDEX))
+        jumpIfEqual(0, jf = denyLabel)
+        allow()
+        mark(denyLabel)
+        return deny(NativeConstants.EPERM)
     }
 
     private fun BpfBuilder.Active.emitAllowAny32(
@@ -342,9 +383,19 @@ internal object SubprocessSeccompComposer {
     private fun emitUnconditionalDenylist(
         builder: BpfBuilder.Active,
         arch: Arch,
+        networkPolicy: ProcessNetworkPolicy,
     ) {
+        val extraDenied =
+            when (networkPolicy) {
+                ProcessNetworkPolicy.DenyAll,
+                is ProcessNetworkPolicy.PreConnectedProxy,
+                -> STRICT_SOCKET_CONFINEMENT_DENYLIST
+                is ProcessNetworkPolicy.AllowTcpConnect,
+                ProcessNetworkPolicy.Unrestricted,
+                -> emptyList()
+            }
         val nrs =
-            UNCONDITIONAL_EPERM_SYSCALLS
+            (UNCONDITIONAL_EPERM_SYSCALLS + extraDenied)
                 .map { it.numberFor(arch) }
                 .filter { it >= 0 }
                 .distinct()
@@ -362,4 +413,6 @@ internal object SubprocessSeccompComposer {
     }
 
     private fun argLo(argIndex: Int): Int = SECCOMP_DATA_ARGS_OFFSET + argIndex * ARG_STRIDE_BYTES
+
+    private fun argHi(argIndex: Int): Int = argLo(argIndex) + ARG_HI_OFFSET_BYTES
 }
