@@ -78,7 +78,7 @@ internal class SupervisorDaemonEngine(
         private const val MAX_CONNECTIONS = 200
     }
 
-    fun run(block: (() -> Unit)? = null) {
+    fun run() {
         closeHelpersAfter {
             socketHelpers.prewarm()
             confinedBootstrap?.let { startup ->

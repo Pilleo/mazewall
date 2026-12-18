@@ -33,7 +33,7 @@ internal object JvmStackInspector {
         argsList: List<Any>,
         targetThread: Thread?,
     ): ScopingValidationState {
-        val rawStack = targetThread?.stackTrace ?: emptyArray()
+        val rawStack = if (targetThread == null) emptyArray() else targetThread.stackTrace
         return ScopingValidationState.SafeToValidate.create(rawStack, nr, argsList)
     }
 }

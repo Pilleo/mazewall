@@ -10,6 +10,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.SeccompNotifications
 import io.mazewall.platform.seccomp.daemon.LoopAction
 import io.mazewall.platform.seccomp.daemon.NotifResult
@@ -17,7 +18,6 @@ import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.SeccompNotifHandler
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -31,7 +31,7 @@ internal class SupervisorSessionHandler internal constructor(
     engine: NativeEngine,
     socketManager: SocketManager,
     private val preparation: SupervisorRoutePreparation,
-    private val replyArena: () -> NativeArena,
+    replyArena: () -> NativeArena,
     socketHelpers: SocketHelperPool,
     admission: SupervisorAdmission,
     authorityRoots: List<String>?,
@@ -50,11 +50,14 @@ internal class SupervisorSessionHandler internal constructor(
         authorityRoots: List<String>? = null,
     ) : this(socketFd, listenerFd, engine, socketManager, preparation, replyArena, socketHelpers, admission, authorityRoots, ControlSocketOwnership.Owned)
 
+    private val terminated = AtomicBoolean(false)
+    private val replyGate = Any()
     private val reader = NotificationReader(engine, logger)
     private val exchange = JvmVerdictExchange(engine, socketFd, socketManager, ownership)
     private val descriptors = TraceeDescriptorImporter(engine)
     private val routes = SupervisorRouteDispatcher(engine, descriptors, socketHelpers)
     private val replies = SupervisorReplyInterpreter(engine, listenerFd, SupervisorExecRewriteExchange(engine, socketFd), descriptors)
+    private val routeCompletion = SupervisorRouteCompletion(replyGate, terminated, replyArena, replies, ::completeReply)
     private val notifications = SupervisorNotificationSession(
         admission,
         engine,
@@ -63,13 +66,11 @@ internal class SupervisorSessionHandler internal constructor(
         preparation,
         exchange,
         replies,
-        ::reportUncaught,
+        routeCompletion::reportUncaught,
         authorityRoots?.let { roots ->
-            TraceeAuthorityWorkFactory(socketHelpers, roots, exchange, replies, ::reportUncaught)::begin
+            TraceeAuthorityWorkFactory(socketHelpers, roots, exchange, replies, routeCompletion::reportUncaught)::begin
         },
     )
-    private val terminated = AtomicBoolean(false)
-    private val replyGate = Any()
 
     context(arena: NativeArena)
     override fun beginNotification(
@@ -87,24 +88,30 @@ internal class SupervisorSessionHandler internal constructor(
     ): Boolean =
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                if (terminated.get()) return@with false
-                val notification = SeccompNotifications.read(notif)
-                val resolving = SupervisorSessionMachine.evaluate(SupervisorSessionState.AwaitingNotification, SupervisorSessionEvent.NotificationReceived)
-                val prepared = try {
-                    preparation.prepare(notification, resp)
-                } catch (expectedPreparationFailure: Exception) {
-                    logger.log(Level.WARNING, "Unable to prepare notification ${notification.id}", expectedPreparationFailure)
-                    return@with finish(SupervisorReplyEffect.Error(), SupervisorReplyContext(notification.id, resp))
-                }
-                val transition = SupervisorSessionMachine.evaluate(resolving.state, SupervisorSessionEvent.PathResolved(prepared.route))
-                try {
-                    interpret(transition, prepared.context)
-                } catch (expectedExecutionFailure: Exception) {
-                    logger.log(Level.WARNING, "Notification execution failed for ${notification.id}", expectedExecutionFailure)
-                    if (terminated.get()) false else failClosed(prepared.context, transition.state, SupervisorSessionEvent.Failed)
-                }
+                if (terminated.get()) false else processLiveNotification(SeccompNotifications.read(notif), resp)
             }
         }
+
+    context(arena: NativeArena)
+    private fun processLiveNotification(
+        notification: SeccompNotification,
+        resp: ManagedSegment,
+    ): Boolean {
+        val resolving = SupervisorSessionMachine.evaluate(SupervisorSessionState.AwaitingNotification, SupervisorSessionEvent.NotificationReceived)
+        val prepared = try {
+            preparation.prepare(notification, resp)
+        } catch (expectedPreparationFailure: Exception) {
+            logger.log(Level.WARNING, "Unable to prepare notification ${notification.id}", expectedPreparationFailure)
+            return finish(SupervisorReplyEffect.Error(), SupervisorReplyContext(notification.id, resp))
+        }
+        val transition = SupervisorSessionMachine.evaluate(resolving.state, SupervisorSessionEvent.PathResolved(prepared.route))
+        return try {
+            interpret(transition, prepared.context)
+        } catch (expectedExecutionFailure: Exception) {
+            logger.log(Level.WARNING, "Notification execution failed for ${notification.id}", expectedExecutionFailure)
+            if (terminated.get()) false else failClosed(prepared.context, transition.state, SupervisorSessionEvent.Failed)
+        }
+    }
 
     context(arena: NativeArena)
     private fun interpret(
@@ -112,7 +119,7 @@ internal class SupervisorSessionHandler internal constructor(
         context: SupervisorRouteContext,
     ): Boolean =
         when (val effect = transition.effect) {
-            is SupervisorSessionEffect.ExecuteRoute -> completeRoute(routes.execute(effect.route, context, null), context)
+            is SupervisorSessionEffect.ExecuteRoute -> routeCompletion.complete(context.request.id, routes.execute(effect.route, context, null))
             SupervisorSessionEffect.RequestJvmVerdict -> {
                 if (exchange.send(context.request)) {
                     val awaiting = SupervisorSessionMachine.evaluate(transition.state, SupervisorSessionEvent.JvmRequestSent)
@@ -139,7 +146,7 @@ internal class SupervisorSessionHandler internal constructor(
             is JvmExchangeResult.Verdict -> {
                 val transition = SupervisorSessionMachine.evaluate(state, SupervisorSessionEvent.JvmVerdictReceived(result.route))
                 when (val effect = transition.effect) {
-                    is SupervisorSessionEffect.ExecuteRoute -> completeRoute(routes.execute(effect.route, context, result.path), context)
+                    is SupervisorSessionEffect.ExecuteRoute -> routeCompletion.complete(context.request.id, routes.execute(effect.route, context, result.path))
                     is SupervisorSessionEffect.Abort -> finish(SupervisorReplyEffect.Error(effect.errno), SupervisorReplyContext(context.request.id, context.response))
                     is SupervisorSessionEffect.ProtocolViolation -> finish(
                         SupervisorReplyEffect.Recycle("Invalid verdict transition: $effect"),
@@ -175,50 +182,6 @@ internal class SupervisorSessionHandler internal constructor(
     }
 
     context(arena: NativeArena)
-    private fun completeRoute(
-        result: CompletableFuture<SupervisorReplyEffect>,
-        context: SupervisorRouteContext,
-    ): Boolean {
-        val id = context.request.id
-        val caller = Thread.currentThread()
-        var callerFatal: Throwable? = null
-        val completion = result.handle { effect, failure ->
-            synchronized(replyGate) {
-                try {
-                if (terminated.get()) {
-                    if (effect != null) SupervisorReplyHandoff(effect).close()
-                    return@handle false
-                }
-                if (failure != null) {
-                    completeReply(id, ReplyExecutionResult.ReplyFailed.unconfirmed(failure))
-                } else {
-                    SupervisorReplyHandoff(effect).use { handoff ->
-                        replyArena().use { workerArena ->
-                            with(workerArena) {
-                                val replyContext = SupervisorReplyContext(id, workerArena.allocate(Layouts.SECCOMP_NOTIF_RESP))
-                                completeReply(id, handoff.transferTo(replies, replyContext))
-                            }
-                        }
-                    }
-                }
-            } catch (expectedCompletionFailure: Exception) {
-                recordTerminalFailure(id, expectedCompletionFailure)
-                false
-            } catch (expectedFatalFailure: Throwable) {
-                recordTerminalFailure(id, expectedFatalFailure)
-                // Future callbacks capture throws. Propagate outside the callback on the
-                // caller, or explicitly deliver uncaught failure before this worker exits.
-                if (Thread.currentThread() === caller) callerFatal = expectedFatalFailure else reportUncaught(expectedFatalFailure)
-                false
-            }
-            }
-        }
-        callerFatal?.let { throw it }
-        // Accepted async work remains ExecutingReply until interpretation confirms its reply.
-        return completion.getNow(true)
-    }
-
-    context(arena: NativeArena)
     private fun finish(
         effect: SupervisorReplyEffect,
         context: SupervisorReplyContext,
@@ -226,30 +189,9 @@ internal class SupervisorSessionHandler internal constructor(
         try {
             completeReply(context.id, replies.execute(effect, context))
         } catch (expectedTerminalFailure: Throwable) {
-            recordTerminalFailure(context.id, expectedTerminalFailure)
+            routeCompletion.recordTerminalFailure(context.id, expectedTerminalFailure)
             throw expectedTerminalFailure
         }
-
-    private fun recordTerminalFailure(
-        id: Long,
-        failure: Throwable,
-    ) {
-        try {
-            completeReply(id, ReplyExecutionResult.ReplyFailed.unconfirmed(failure))
-        } catch (expectedShutdownFailure: Throwable) {
-            if (expectedShutdownFailure !== failure) failure.addSuppressed(expectedShutdownFailure)
-        }
-    }
-
-    private fun reportUncaught(failure: Throwable) {
-        val worker = Thread.currentThread()
-        try {
-            worker.uncaughtExceptionHandler.uncaughtException(worker, failure)
-        } catch (expectedHandlerFailure: Throwable) {
-            // Match JVM uncaught-handler isolation, while retaining secondary evidence.
-            if (expectedHandlerFailure !== failure) failure.addSuppressed(expectedHandlerFailure)
-        }
-    }
 
     private fun completeReply(
         id: Long,

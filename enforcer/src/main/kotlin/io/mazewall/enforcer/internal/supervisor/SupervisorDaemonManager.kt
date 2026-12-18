@@ -89,18 +89,10 @@ internal class SupervisorDaemonManager(
         Runtime.getRuntime().halt(1)
     }
 
-    private fun daemonProcessPid(): Long =
-        synchronized(daemonLock) {
-            when (val handle = daemonHandle) {
-                DaemonHandle.NotStarted -> -1L
-                is DaemonHandle.Running -> handle.context.daemonProcess.pid()
-                is DaemonHandle.Defunct -> handle.context.daemonProcess.pid()
-            }
-        }
-
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
         private const val SHUTDOWN_WAIT_MS = 2_000L
+        private const val SHUTDOWN_POLL_INTERVAL_MS = 10L
         private const val MOCK_SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private val INSTANCE_DEFAULT = SupervisorDaemonManager()
@@ -440,7 +432,7 @@ internal class SupervisorDaemonManager(
         val deadline = System.currentTimeMillis() + shutdownWaitMs
         try {
             while (process.isAlive && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10)
+                Thread.sleep(SHUTDOWN_POLL_INTERVAL_MS)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

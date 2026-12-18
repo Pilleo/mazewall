@@ -10,6 +10,10 @@ import java.io.File
  * execveat(AT_EMPTY_PATH) must point pathname at memory the tracee cannot overwrite.
  */
 internal object TraceeReadOnlyNul {
+    private const val HEX_RADIX = 16
+    private const val GROUP_START = 1
+    private const val GROUP_END = 2
+    private const val GROUP_PERMS = 3
     private val MAP_LINE = Regex("""^([0-9a-fA-F]+)-([0-9a-fA-F]+)\s+(r[w-][x-])p\s+""")
 
     context(arena: NativeArena)
@@ -28,14 +32,17 @@ internal object TraceeReadOnlyNul {
         }
     }
 
-    private fun readOnlyExecutableMapping(line: String): TraceeMapping? {
-        val match = MAP_LINE.find(line) ?: return null
-        val perms = match.groupValues[3]
-        if (perms[1] == 'w') return null
-        val start = match.groupValues[1].toLongOrNull(16) ?: return null
-        val end = match.groupValues[2].toLongOrNull(16) ?: return null
-        return TraceeMapping(start, end).takeIf { it.end > it.start }
-    }
+    private fun readOnlyExecutableMapping(line: String): TraceeMapping? =
+        MAP_LINE.find(line)?.let { match ->
+            val perms = match.groupValues[GROUP_PERMS]
+            val start = match.groupValues[GROUP_START].toLongOrNull(HEX_RADIX)
+            val end = match.groupValues[GROUP_END].toLongOrNull(HEX_RADIX)
+            if (perms[1] != 'w' && start != null && end != null && end > start) {
+                TraceeMapping(start, end)
+            } else {
+                null
+            }
+        }
 
     context(arena: NativeArena)
     private fun firstNulAddress(

@@ -43,6 +43,13 @@ internal sealed interface SupervisedOpen {
     }
 
     companion object {
+        private const val OPEN_MIN_ARGS = 2
+        private const val OPEN_FLAGS_INDEX = 1
+        private const val OPEN_MODE_INDEX = 2
+        private const val OPENAT_MIN_ARGS = 3
+        private const val OPENAT_FLAGS_INDEX = 2
+        private const val OPENAT_MODE_INDEX = 3
+
         fun parse(
             nr: Int,
             args: LongArray,
@@ -51,32 +58,45 @@ internal sealed interface SupervisedOpen {
             how: OpenHow? = null,
         ): SupervisedOpen? =
             when (nr) {
-                arch.open -> {
-                    if (args.size < 2) {
-                        null
-                    } else {
-                        val flags = OpenFlags(args[1].toInt())
-                        val mode = if (args.size > 2) args[2].toInt() else 0
-                        Open(path, flags, mode)
-                    }
-                }
-                arch.openat -> {
-                    if (args.size < 3) {
-                        null
-                    } else {
-                        val flags = OpenFlags(args[2].toInt())
-                        val mode = if (args.size > 3) args[3].toInt() else 0
-                        OpenAt(TraceeDirFd(args[0].toInt()), path, flags, mode)
-                    }
-                }
-                arch.openat2 -> {
-                    if (args.isEmpty() || how == null) {
-                        null
-                    } else {
-                        OpenAt2(TraceeDirFd(args[0].toInt()), path, how)
-                    }
-                }
+                arch.open -> parseOpen(args, path)
+                arch.openat -> parseOpenAt(args, path)
+                arch.openat2 -> parseOpenAt2(args, path, how)
                 else -> null
+            }
+
+        private fun parseOpen(
+            args: LongArray,
+            path: String,
+        ): Open? =
+            if (args.size < OPEN_MIN_ARGS) {
+                null
+            } else {
+                val flags = OpenFlags(args[OPEN_FLAGS_INDEX].toInt())
+                val mode = if (args.size > OPEN_MODE_INDEX) args[OPEN_MODE_INDEX].toInt() else 0
+                Open(path, flags, mode)
+            }
+
+        private fun parseOpenAt(
+            args: LongArray,
+            path: String,
+        ): OpenAt? =
+            if (args.size < OPENAT_MIN_ARGS) {
+                null
+            } else {
+                val flags = OpenFlags(args[OPENAT_FLAGS_INDEX].toInt())
+                val mode = if (args.size > OPENAT_MODE_INDEX) args[OPENAT_MODE_INDEX].toInt() else 0
+                OpenAt(TraceeDirFd(args[0].toInt()), path, flags, mode)
+            }
+
+        private fun parseOpenAt2(
+            args: LongArray,
+            path: String,
+            how: OpenHow?,
+        ): OpenAt2? =
+            if (args.isEmpty() || how == null) {
+                null
+            } else {
+                OpenAt2(TraceeDirFd(args[0].toInt()), path, how)
             }
     }
 }

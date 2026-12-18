@@ -57,19 +57,17 @@ internal object SupervisorSeccompNotifInstaller {
         }
         when (tsyncRes) {
             is LinuxNative.SyscallResult.Error ->
-                throw IllegalStateException(
+                error(
                     "Process-wide profiling TSYNC failed: ${
                         io.mazewall.seccomp.PureJavaBpfEngine.tsyncFailureDetail(tsyncRes.errno, null)
                     }",
                 )
 
             is LinuxNative.SyscallResult.Success ->
-                if (tsyncRes.value > 0L) {
-                    throw IllegalStateException(
-                        "Process-wide profiling TSYNC failed: ${
-                            io.mazewall.seccomp.PureJavaBpfEngine.tsyncFailureDetail(null, tsyncRes.value)
-                        }",
-                    )
+                check(tsyncRes.value <= 0L) {
+                    "Process-wide profiling TSYNC failed: ${
+                        io.mazewall.seccomp.PureJavaBpfEngine.tsyncFailureDetail(null, tsyncRes.value)
+                    }"
                 }
         }
     }
@@ -156,6 +154,69 @@ internal object SupervisorSeccompNotifInstaller {
         return SeccompInstallTransport(native, handshake).send(socket, listener.value)
     }
 
+    private class CoordinatorSession(
+        private val native: NativeEngine,
+        private val socketPath: String,
+        private val listenerFdVal: AtomicReference<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>?>,
+        private val handshake: SeccompInstallHandshake,
+        private val mode: ValidationMode,
+        private val hooks: CoordinatorHooks,
+    ) {
+        fun run() {
+            val coordinator = CoordinatorCleanup()
+            coordinator.attempt {
+                val transport = SeccompInstallTransport(native, handshake)
+                handshake.await(handshake.installed)
+                handshake.publishApplied()
+                handshake.checkActive()
+                val socketFd = if (hooks.connect === defaultConnect) transport.connect(socketPath) else hooks.connect(socketPath)
+                transferAndStartListener(transport, socketFd)
+                handshake.advance(SeccompInstallStage.Ready)
+            }
+            coordinator.report(handshake)
+        }
+
+        private fun transferAndStartListener(
+            transport: SeccompInstallTransport,
+            socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        ) {
+            var socketTransferred = false
+            val connection = CoordinatorCleanup()
+            connection.attempt {
+                handshake.checkActive()
+                // Claim the listener only once the coordinator is ready to use it.
+                val fdRef = checkNotNull(listenerFdVal.getAndSet(null)) { "Seccomp listener handoff cancelled" }
+                sendAndCloseListener(transport, socketFd, fdRef)
+                handshake.advance(SeccompInstallStage.Transferred)
+                handshake.checkActive()
+                // The callback owns the socket on entry, including startup failure.
+                socketTransferred = true
+                hooks.listener.startAndAwait(socketFd, handshake)
+            }
+            if (!socketTransferred) {
+                connection.attempt { native.fileSystem.close(socketFd).getOrThrow("close failed coordinator socket") }
+            }
+            connection.rethrow()
+        }
+
+        private fun sendAndCloseListener(
+            transport: SeccompInstallTransport,
+            socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            fdRef: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+        ) {
+            val transfer = CoordinatorCleanup()
+            transfer.attempt {
+                val sent = when (mode) {
+                    ValidationMode.Legacy -> if (hooks.send === defaultSend) transport.send(socketFd, fdRef.value) else hooks.send(socketFd.value, fdRef.value)
+                    is ValidationMode.Live -> transferLiveListener(native, socketFd, fdRef, mode.receipt, handshake)
+                }
+                check(sent) { "Failed to send seccomp listener FD to daemon" }
+            }
+            transfer.attempt { native.fileSystem.close(fdRef).getOrThrow("close transferred seccomp listener") }
+            transfer.rethrow()
+        }
+    }
+
     private fun startCoordinator(
         native: NativeEngine,
         socketPath: String,
@@ -165,44 +226,7 @@ internal object SupervisorSeccompNotifInstaller {
         hooks: CoordinatorHooks,
     ): Thread =
         Thread {
-            val coordinator = CoordinatorCleanup()
-            coordinator.attempt {
-                val transport = SeccompInstallTransport(native, handshake)
-                handshake.await(handshake.installed)
-                handshake.publishApplied()
-                handshake.checkActive()
-
-                val socketFd = if (hooks.connect === defaultConnect) transport.connect(socketPath) else hooks.connect(socketPath)
-                var socketTransferred = false
-                val connection = CoordinatorCleanup()
-                connection.attempt {
-                    handshake.checkActive()
-                    // Claim the listener only once the coordinator is ready to use it.
-                    val fdRef = checkNotNull(listenerFdVal.getAndSet(null)) { "Seccomp listener handoff cancelled" }
-                    val transfer = CoordinatorCleanup()
-                    transfer.attempt {
-                        val sent = when (mode) {
-                            ValidationMode.Legacy -> if (hooks.send === defaultSend) transport.send(socketFd, fdRef.value) else hooks.send(socketFd.value, fdRef.value)
-                            is ValidationMode.Live -> transferLiveListener(native, socketFd, fdRef, mode.receipt, handshake)
-                        }
-                        check(sent) { "Failed to send seccomp listener FD to daemon" }
-                    }
-                    transfer.attempt { native.fileSystem.close(fdRef).getOrThrow("close transferred seccomp listener") }
-                    transfer.rethrow()
-                    handshake.advance(SeccompInstallStage.Transferred)
-                    handshake.checkActive()
-
-                    // The callback owns the socket on entry, including startup failure.
-                    socketTransferred = true
-                    hooks.listener.startAndAwait(socketFd, handshake)
-                }
-                if (!socketTransferred) {
-                    connection.attempt { native.fileSystem.close(socketFd).getOrThrow("close failed coordinator socket") }
-                }
-                connection.rethrow()
-                handshake.advance(SeccompInstallStage.Ready)
-            }
-            coordinator.report(handshake)
+            CoordinatorSession(native, socketPath, listenerFdVal, handshake, mode, hooks).run()
         }.apply {
             isDaemon = true
             name = "seccomp-install-coordinator"
@@ -462,9 +486,8 @@ internal object SupervisorSeccompNotifInstaller {
 
             when (r) {
                 is LinuxNative.SyscallResult.Success -> handshake.advance(SeccompInstallStage.Applied)
-                is LinuxNative.SyscallResult.Error -> {
-                    throw IllegalStateException("seccomp syscall failed with errno ${r.errno}")
-                }
+                is LinuxNative.SyscallResult.Error ->
+                    error("seccomp syscall failed with errno ${r.errno}")
             }
 
             listenerFdVal.set(r.getFdOrThrow("install seccomp listener", FileDescriptorRole.SeccompNotif))

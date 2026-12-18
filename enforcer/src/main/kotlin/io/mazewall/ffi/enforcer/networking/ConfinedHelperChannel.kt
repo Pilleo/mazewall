@@ -244,41 +244,62 @@ internal class ConfinedHelperChannel(
         }
     }
 
+    private class ReceiveBuffer(
+        val data: MemorySegment,
+        val control: MemorySegment,
+        val iov: IovecSegment,
+        val message: MsghdrSegment,
+        val size: Int,
+    )
+
     fun receive(
         size: Int,
         deadline: ConfinedDeadline,
     ): ByteArray =
         exchange {
-        require(size in 1..MAX_FRAME_BYTES) { "Helper read exceeds frame bound" }
-        NativeArena.ofConfined().use { scope ->
-            val arena = scope.arena
-            val data = arena.allocate(size.toLong())
-            val control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE)
-            val iov = IovecSegment(arena.allocate(Layouts.IOVEC))
-            val message = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
-            message.setMsgIov(iov.segment)
-            message.setMsgIovlen(1)
-            message.setMsgControl(control)
-            var received = 0
-            while (received < size) {
-                await(NativeConstants.POLLIN, deadline)
-                iov.setIovBase(data.asSlice(received.toLong()))
-                iov.setIovLen((size - received).toLong())
-                control.fill(0)
-                message.setMsgControllen(control.byteSize())
-                message.setMsgFlags(0)
-                guard(deadline)
-                val result = native.networking.recvmsg(socket, ConfinedSegment(message.segment), DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
-                // Successful recvmsg already owns received rights, even if cancellation won meanwhile.
-                if (result is LinuxNative.SyscallResult.Success) SupervisorSocketUtils.rejectUnexpectedAncillary(message, control, native.fileSystem)
-                val count = progress(result, "receive helper frame")
-                guard(deadline)
-                if (count == null) continue
-                if (count == 0L) throw EOFException("Helper peer closed during frame")
-                if (count !in 1..(size - received).toLong()) throw IOException("Invalid helper receive progress: $count")
-                received += count.toInt()
+            require(size in 1..MAX_FRAME_BYTES) { "Helper read exceeds frame bound" }
+            NativeArena.ofConfined().use { scope ->
+                val arena = scope.arena
+                val buffer = ReceiveBuffer(
+                    data = arena.allocate(size.toLong()),
+                    control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE),
+                    iov = IovecSegment(arena.allocate(Layouts.IOVEC)),
+                    message = MsghdrSegment(arena.allocate(Layouts.MSGHDR)),
+                    size = size,
+                )
+                buffer.message.setMsgIov(buffer.iov.segment)
+                buffer.message.setMsgIovlen(1)
+                buffer.message.setMsgControl(buffer.control)
+                var received = 0
+                while (received < size) {
+                    received += receiveChunk(buffer, received, deadline)
+                }
+                buffer.data.toArray(ValueLayout.JAVA_BYTE)
             }
-            data.toArray(ValueLayout.JAVA_BYTE)
+        }
+
+    private fun receiveChunk(
+        buffer: ReceiveBuffer,
+        received: Int,
+        deadline: ConfinedDeadline,
+    ): Int {
+        await(NativeConstants.POLLIN, deadline)
+        buffer.iov.setIovBase(buffer.data.asSlice(received.toLong()))
+        buffer.iov.setIovLen((buffer.size - received).toLong())
+        buffer.control.fill(0)
+        buffer.message.setMsgControllen(buffer.control.byteSize())
+        buffer.message.setMsgFlags(0)
+        guard(deadline)
+        val result = native.networking.recvmsg(socket, ConfinedSegment(buffer.message.segment), DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+        // Successful recvmsg already owns received rights, even if cancellation won meanwhile.
+        if (result is LinuxNative.SyscallResult.Success) SupervisorSocketUtils.rejectUnexpectedAncillary(buffer.message, buffer.control, native.fileSystem)
+        val count = progress(result, "receive helper frame")
+        guard(deadline)
+        return when {
+            count == null -> 0
+            count == 0L -> throw EOFException("Helper peer closed during frame")
+            count !in 1..(buffer.size - received).toLong() -> throw IOException("Invalid helper receive progress: $count")
+            else -> count.toInt()
         }
     }
 

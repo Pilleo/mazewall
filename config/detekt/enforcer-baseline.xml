@@ -3,7 +3,6 @@
   <!-- Reviewed native/helper boundaries only; see native-helper-exceptions.md. -->
   <ManuallySuppressedIssues>
     <ID>LoopWithTooManyJumpStatements:TraceeProcAuthority.kt:TraceeProcAuthority$for</ID>
-    <ID>NestedBlockDepth:SeccompInstallTransport.kt:SeccompInstallTransport$@Suppress("TooGenericExceptionCaught") fun connect: FileDescriptor&lt;FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned&gt;</ID>
     <ID>NestedBlockDepth:TraceeAuthorityHelper.kt:TraceeAuthorityHelper$fun serve</ID>
     <ID>ReturnCount:SupervisorNotificationWork.kt:SupervisorNotificationWork$context(arena: NativeArena) override fun poll: NotificationProgress</ID>
     <ID>ReturnCount:TraceeAuthorityNotificationWork.kt:TraceeAuthorityNotificationWork$context(arena: NativeArena) override fun poll: NotificationProgress</ID>

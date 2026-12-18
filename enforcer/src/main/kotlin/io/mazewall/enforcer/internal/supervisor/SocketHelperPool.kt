@@ -474,6 +474,15 @@ internal class SocketHelperPool private constructor(
 
         private fun runLegacy(request: SocketHelperRequest) {
             val outcome = SocketJobOutcome()
+            executeLegacyRequest(request, outcome)
+            retireLegacyOutcome(outcome)
+            publishLegacyOutcome(outcome)
+        }
+
+        private fun executeLegacyRequest(
+            request: SocketHelperRequest,
+            outcome: SocketJobOutcome,
+        ) {
             outcome.cleanup.attempt {
                 request.use {
                     if (synchronized(gate) { cancelled || session.isClosed() }) return@use
@@ -485,6 +494,9 @@ internal class SocketHelperPool private constructor(
                     if (run) outcome.output = request.execute(worker)
                 }
             }
+        }
+
+        private fun retireLegacyOutcome(outcome: SocketJobOutcome) {
             val retainedStartup = outcome.cleanup.failure
                 ?.suppressed
                 ?.any { it is SocketHelperStartupRetirement } == true
@@ -505,6 +517,9 @@ internal class SocketHelperPool private constructor(
             reaping?.let { retired ->
                 outcome.cleanup.attempt { SocketCleanup.await(TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)) { retired.await(it, TimeUnit.NANOSECONDS) } }
             }
+        }
+
+        private fun publishLegacyOutcome(outcome: SocketJobOutcome) {
             try {
                 val failure = outcome.cleanup.failure
                 if (provisioning == PoolProvisioning.PrestartedConfined && failure != null) {
