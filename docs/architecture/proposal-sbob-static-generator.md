@@ -1,7 +1,7 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.sbob.schema", "io.mazewall.sbob.core", "io.mazewall.sbob.agent", "io.mazewall.enforcer.api", "io.mazewall.spring"]
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 # SBoB Static Generator — Architecture & Implementation Specification
@@ -9,7 +9,7 @@ last_verified: 2026-12-17
 * **Document ID:** `docs/architecture/proposal-sbob-static-generator.md`
 * **Specification Version:** `1.5.4` (Reconciled with Mazewall & SBoB `0.4.0`)
 * **Target SBoB Standard:** `k8sstormcenter/sbob-spec` **v0.4.0** (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`, Document Producer conformance class, pinned to `sbob-spec@725ca01` & `sbob-go@eadb9fc`)
-* **Components:** `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:agent`, `:sbob:cli`, `:sbob:gradle-plugin` (plus shared runtime enforcement in `:enforcer`, `:platform`, and `:integrations:spring`)
+* **Components:** `:sbob:annotations` (`sbob-annotations`), `:sbob:schema` (`schema`), `:sbob:core` (`sbob-core`), `:sbob:graalvm-feature` (`sbob-graalvm-feature`), `:sbob:runtime` (`sbob-runtime`), `:sbob:agent` (`sbob-agent`), `:sbob:spring-boot` (`sbob-spring-boot`), `:sbob:cli` (`sbob-cli`), `:sbob:gradle-plugin` (`sbob-gradle-plugin`) (plus shared confinement primitives in `:enforcer` and `:platform`)
 * **Supported Deployment Layouts:** `FAT_JAR` (`java -jar`), `EXTRACTED_LAUNCHER` (`jarmode=tools extract [--layers] --launcher` / Paketo `JarLauncher`), and `GRAALVM_NATIVE` (`NATIVE_BINARY`, see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md))
 * **Sealed Output Set (`META-INF/sbob/`):**
   1. `sbob.base.yaml` — Standard SBoB v0.4.0 vendor `base` fragment
@@ -696,13 +696,15 @@ artifacts:
 
 ### 5.1 Gradle Module Layout (Kotlin `2.4.21` / Gradle `9.9.4` / JDK `25`)
 
-* `:sbob:annotations` — Zero-dependency `CLASS`-retention Java annotations (`@SbobReflectiveCaller`, `@SbobScope`) with `module-info.java`.
-* `:sbob:schema` — Kotlin data models, deterministic SBoB `0.4.0` YAML/JSON codecs (`snakeyaml-engine 3.2`), `Sha256` (`^[0-9a-f]{64}$`), `SbobPatternRenderer` (Appendix A), `RuntimeProfileDocument`, `SbobJvmProfile`, `SbobSealManifest`, optional Chapter 5 `SbobBundleManifest`, `SbobWaivers`, `JvmEffect` (`12`), `ExitCode` (`10`–`25`), and Go `sbob-go` conformance harness.
-* `:sbob:core` — Offline 5-stage static engine (`ClasspathUniverse` with `FatJarUniverse` + `ExplodedAotUniverse` [Path A], `CallGraphView`, `ContractValidator`, `JdkRuntimeIndex`, `ReachabilityMetadataParser`, `AotBeanGraphExtractor`, `LoggingConfigAnalyzer`, `RtaCallGraphEngine`, `UnsoundnessGuard`, `SinkCatalog`, `JniLibraryCatalog`, `CapabilityProjector`, `JarSealer`).
-* `:sbob:graalvm-feature` — GraalVM Path B `Feature.afterAnalysis` (`SbobNativeImageFeature`, `SvmCFunctionSinkCatalog`, `MazewallForeignAccessFeature`, `RtaVsPointsToBenchmark`) — see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md).
-* `:sbob:agent` — HotSpot `-javaagent` bootstrap & bytecode guard delegating Stage K0 to `:enforcer`'s shared `SbobKernelLockdown`.
-* `:sbob:cli` — Standalone CLI (`generate`, `seal-jar`, `attach-signature`, `verify-digest`, `benchmark-graalvm`).
-* `:sbob:gradle-plugin` — Gradle plugin `io.mazewall.sbob` wiring `generateSbob`, `sealSbob`, `generateGraalvmSbob`, and `printJlinkCommand`.
+* `:sbob:annotations` (`io.mazewall:sbob-annotations`) — Zero-dependency `CLASS`-retention Java annotations (`@SbobReflectiveCaller`, `@SbobScope`) with compiled `module-info.java` (`io.mazewall.sbob.annotations`).
+* `:sbob:schema` (`io.mazewall:schema`) — Kotlin data models, deterministic SBoB `0.4.0` YAML/JSON codecs (`snakeyaml-engine 3.2`), `Sha256` (`^[0-9a-f]{64}$`), `SbobPatternRenderer` (Appendix A), `RuntimeProfileDocument`, `SbobJvmProfile`, `SbobSealManifest`, optional Chapter 5 `SbobBundleManifest`, `SbobWaivers`, `JvmEffect` (`12`), `ExitCode` (`10`–`25`), Go `sbob-go` conformance harness, and compiled `module-info.java` (`io.mazewall.sbob.schema`).
+* `:sbob:core` (`io.mazewall:sbob-core`) — Offline 5-stage static engine (`ClasspathUniverse` with `FatJarUniverse` + `ExplodedAotUniverse` [Path A], `CallGraphView`, `ContractValidator`, `JdkRuntimeIndex`, `ReachabilityMetadataParser`, `AotBeanGraphExtractor`, `LoggingConfigAnalyzer`, `RtaCallGraphEngine`, `UnsoundnessGuard`, `SinkCatalog`, `JniLibraryCatalog`, `CapabilityProjector`, `JarSealer`, `NativeBinarySealer`, `SealVerifier`) with compiled `module-info.java` (`io.mazewall.sbob.core`).
+* `:sbob:graalvm-feature` (`io.mazewall:sbob-graalvm-feature`) — GraalVM Path B `Feature.afterAnalysis` (`SbobNativeImageFeature`, `SvmCFunctionSinkCatalog`, `MazewallForeignAccessFeature`, `RtaVsPointsToBenchmark`) — see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md).
+* `:sbob:runtime` (`io.mazewall:sbob-runtime`) — Runtime lockdown coordinator (`SbobPolicyCompiler`, `SbobKernelLockdown`, `ArchiveLayoutDetector`, `BytecodeGuardEngine`, `NativeLibraryLoadGuard`, `JvmRuntimeFlagValidator`, `PreRatchetGateController`, `SbobEnclaveRunner`, `ContainedThreadEnclaveExecutor`, `DryRunEnclaveExecutor`) with compiled `module-info.java` (`io.mazewall.sbob.runtime`).
+* `:sbob:agent` (`io.mazewall:sbob-agent`) — HotSpot `-javaagent` bootstrap, ASM `ClassFile` guard, and `System.load` call-site rewriter (`SbobPremain`, `SbobAgent`, `SbobClassFileTransformer`) plus live kernel `:sbob:agent:kernelCheck` (`SbobLiveKernelEnforcementIntegrationTest`), with compiled `module-info.java` (`io.mazewall.sbob.agent`).
+* `:sbob:spring-boot` (`io.mazewall:sbob-spring-boot`) — Spring Boot 4 Stage K1 ratchet (`SbobStageK1AutoConfiguration`, `SbobStageK1RatchetListener`, HTTP/WebFlux/management gates, MQ deferral `BeanPostProcessor`, `SbobEnclaveDispatcher`, and `SbobNativeBootstrap.engageFromSelfExecutable` / `SbobNativeApplicationContextInitializer`).
+* `:sbob:cli` (`io.mazewall:sbob-cli`) — Standalone CLI (`generate`, `seal-jar`, `seal-native`, `attach-signature`, `verify-digest`, `benchmark-graalvm`).
+* `:sbob:gradle-plugin` (`io.mazewall:sbob-gradle-plugin`) — Gradle plugin `io.mazewall.sbob` wiring `generateSbob`, `sealSbob`, `sealNativeSbob`, `generateGraalvmSbob`, and `printJlinkCommand`.
 
 ### 5.2 Mandatory Definition-of-Done Acceptance Fixtures (`1`–`12`)
 

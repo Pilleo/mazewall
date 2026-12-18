@@ -35,6 +35,18 @@ gradlePlugin {
     }
 }
 
+base {
+    archivesName.set("sbob-${project.name}")
+}
+
+publishing {
+    publications.withType<MavenPublication>().configureEach {
+        if (name == "pluginMaven") {
+            artifactId = "sbob-gradle-plugin"
+        }
+    }
+}
+
 tasks.withType<Jar>().configureEach {
     manifest {
         attributes("Automatic-Module-Name" to "io.mazewall.sbob.gradle")

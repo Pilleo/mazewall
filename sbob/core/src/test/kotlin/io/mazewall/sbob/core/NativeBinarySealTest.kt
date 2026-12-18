@@ -148,6 +148,40 @@ class NativeBinarySealTest {
     }
 
     @Test
+    fun `symlinked executable path resolves embedded note and real binary detached sidecar while rejecting symlinked sidecar`(
+        @TempDir tmp: Path,
+    ) {
+        val rawBin = copySystemElf(tmp.resolve("self-exe-target"))
+        val genResult = analyzePreNativeApp(tmp.resolve("classes"))
+        val embeddedBin = tmp.resolve("self-exe-embedded")
+        val embeddedRes = NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, embeddedBin)
+
+        val selfLinkEmbedded = tmp.resolve("proc-self-exe-embedded")
+        Files.createSymbolicLink(selfLinkEmbedded, embeddedBin)
+        val verifiedEmbedded = SealVerifier.loadVerifiedNativeBinary(selfLinkEmbedded)
+        assertEquals(embeddedRes.canonicalBinarySha256, verifiedEmbedded.sealManifest.subject.canonicalContentSha256)
+
+        val sidecar = NativeBinarySealer.defaultDetachedSealPath(rawBin)
+        val sidecarRes =
+            NativeBinarySealer.sealFromGeneratorResult(
+                rawBin,
+                genResult,
+                sidecar,
+                mode = NativeSealMode.DETACHED_SIDECAR,
+            )
+        val selfLinkSidecar = tmp.resolve("proc-self-exe-detached")
+        Files.createSymbolicLink(selfLinkSidecar, rawBin)
+        val verifiedDetached = SealVerifier.loadVerifiedNativeBinary(selfLinkSidecar)
+        assertEquals(sidecarRes.canonicalBinarySha256, verifiedDetached.sealManifest.subject.canonicalContentSha256)
+
+        val targetLinkBin = copySystemElf(tmp.resolve("bin-with-symlink-sidecar"))
+        Files.createSymbolicLink(NativeBinarySealer.defaultDetachedSealPath(targetLinkBin), sidecar)
+        val procLink = tmp.resolve("proc-self-exe-bad-sidecar")
+        Files.createSymbolicLink(procLink, targetLinkBin)
+        assertIntegrityFailure { SealVerifier.loadVerifiedNativeBinary(procLink) }
+    }
+
+    @Test
     fun `missing objcopy, mismatched layouts, and malformed or adversarial ELF64 binaries fail closed`(
         @TempDir tmp: Path,
     ) {

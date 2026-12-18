@@ -6,20 +6,31 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.sbob.agent.AgentOptions
 import io.mazewall.sbob.agent.KernelMode
 import io.mazewall.sbob.agent.SbobAgent
+import io.mazewall.sbob.core.ExplodedAotUniverse
+import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.NativeBinarySealer
+import io.mazewall.sbob.core.NativeSealMode
+import io.mazewall.sbob.core.SbobGenerator
+import io.mazewall.sbob.runtime.DryRunEnclaveExecutor
 import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
+import io.mazewall.sbob.schema.ExecutionModel
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.ProfilePolicy
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.Sha256
+import io.mazewall.sbob.schema.TriggerType
+import io.mazewall.sbob.spring.internal.DryRunSpringKernelBackend
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -40,6 +51,8 @@ import java.lang.instrument.Instrumentation
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -234,6 +247,7 @@ class SbobSpringBootRatchetTest {
             assertFalse(ctx.containsBean("preRatchetServletFilter"))
             assertFalse(ctx.containsBean("preRatchetWebFilter"))
             assertFalse(ctx.containsBean("sbobStageK1RatchetListener"))
+            assertFalse(ctx.containsBean("sbobEnclaveDispatcher"))
         }
 
         // With explicit SbobRuntimeContext bean, Stage K1 auto-configuration registers all beans and ratchets.
@@ -245,6 +259,7 @@ class SbobSpringBootRatchetTest {
             assertTrue(ctx.containsBean("managementChildTrafficGate"))
             assertTrue(ctx.containsBean("messageListenerDeferralBeanPostProcessor"))
             assertTrue(ctx.containsBean("sbobStageK1RatchetListener"))
+            assertTrue(ctx.containsBean("sbobEnclaveDispatcher"))
             assertTrue(explicitContext.gateController.isReleased())
         }
 
@@ -263,6 +278,8 @@ class SbobSpringBootRatchetTest {
                 val resolved = ctx.getBean(SbobRuntimeContext::class.java)
                 assertTrue(resolved.gateController.isReleased())
                 assertNotNull(resolved.stageK1Receipt())
+                val dispatcher = ctx.getBean(SbobEnclaveDispatcher::class.java)
+                assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
             }
         } finally {
             resetAgentStateForTest()
@@ -307,6 +324,206 @@ class SbobSpringBootRatchetTest {
                 )
             }
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, wrongRuntimeReject.exitCode)
+    }
+
+    @Test
+    fun `engageFromSelfExecutable verifies embedded note, symlink detached sidecar, rejects tampering, and wires Spring initializer`(
+        @TempDir tmp: Path,
+    ) {
+        val rawBin = copySystemElf(tmp.resolve("order-native"))
+        val genResult = analyzeNativeFixture(tmp.resolve("native-classes"))
+        val embeddedBin = tmp.resolve("order-native-embedded")
+        NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, embeddedBin)
+
+        val embeddedBackend = RecordingBackend()
+        val embeddedCtx =
+            SbobNativeBootstrap.engageFromSelfExecutable(
+                binaryPath = embeddedBin,
+                flagInput = StartupFlagCheckInput(emptyList()),
+                haltOnFailure = false,
+                backend = embeddedBackend,
+            )
+        assertNotNull(embeddedCtx.bundle)
+        assertNotNull(embeddedCtx.stageK0Receipt)
+        assertEquals(RuntimeKind.GRAALVM_NATIVE, embeddedCtx.profile.runtimeKind)
+        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), embeddedBackend.events)
+
+        val detachedSidecar = NativeBinarySealer.defaultDetachedSealPath(rawBin)
+        NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, detachedSidecar, mode = NativeSealMode.DETACHED_SIDECAR)
+        val selfExeSymlink = tmp.resolve("proc-self-exe")
+        Files.createSymbolicLink(selfExeSymlink, rawBin)
+
+        val springCtx = AnnotationConfigApplicationContext()
+        springCtx.environment = MockEnvironment().withProperty("server.port", "8080")
+        val detachedBackend = RecordingBackend()
+        val initializer =
+            SbobNativeApplicationContextInitializer(
+                binaryPath = selfExeSymlink,
+                flagInput = StartupFlagCheckInput(emptyList()),
+                haltOnFailure = false,
+                backend = detachedBackend,
+            )
+        initializer.initialize(springCtx)
+        springCtx.register(SampleRatchetBeansConfig::class.java)
+        springCtx.refresh()
+
+        val initializedRuntime = springCtx.getBean(SbobRuntimeContext::class.java)
+        assertNotNull(initializedRuntime.bundle)
+        assertNotNull(initializedRuntime.stageK1Receipt())
+        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP", "SECCOMP"), detachedBackend.events)
+        springCtx.close()
+
+        val tamperedBin = tmp.resolve("order-native-tampered")
+        val binBytes = Files.readAllBytes(embeddedBin)
+        binBytes[24] = (binBytes[24].toInt() xor 0x01).toByte()
+        Files.write(tamperedBin, binBytes)
+        val tamperEx =
+            assertThrows<SbobFailureException> {
+                SbobNativeBootstrap.engageFromSelfExecutable(
+                    binaryPath = tamperedBin,
+                    flagInput = StartupFlagCheckInput(emptyList()),
+                    haltOnFailure = false,
+                    backend = RecordingBackend(),
+                )
+            }
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, tamperEx.exitCode)
+    }
+
+    @Test
+    fun `SbobEnclaveDispatcher gates pre-K1 calls, rejects undeclared IDs, and dispatches declared Tool entrypoints post-K1`() {
+        val base = sampleHotspotProfile(emptyList())
+        val toolProfile =
+            base.copy(
+                scopedEntrypoints =
+                    listOf(
+                        SbobJvmProfile.ScopedEntrypoint(
+                            id = "com/acme/orders/MarkdownTool#sanitize",
+                            triggerType = TriggerType.SPRING_AI_TOOL,
+                            executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
+                            handlerEffects = emptyList(),
+                            envelopeEffects = emptyList(),
+                            deniedEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                        ),
+                    ),
+            )
+
+        val dryContext =
+            SbobRuntimeContext(
+                profile = toolProfile,
+                haltOnFailure = false,
+                backend = DryRunSpringKernelBackend(),
+            )
+        val dispatcher = SbobEnclaveDispatcher(dryContext)
+        assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
+        assertEquals(setOf("com/acme/orders/MarkdownTool#sanitize"), dispatcher.declaredEntrypointIds())
+
+        val preK1Ex =
+            assertThrows<SbobFailureException> {
+                dispatcher.execute("com/acme/orders/MarkdownTool#sanitize", Callable { "blocked" })
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, preK1Ex.exitCode)
+
+        val appCtx = AnnotationConfigApplicationContext()
+        appCtx.environment = MockEnvironment()
+        appCtx.registerBean(SbobRuntimeContext::class.java, java.util.function.Supplier { dryContext })
+        appCtx.registerBean(SbobStageK1RatchetListener::class.java, java.util.function.Supplier { SbobStageK1RatchetListener(dryContext) })
+        appCtx.refresh()
+        assertNotNull(dryContext.stageK1Receipt())
+
+        val callerThread = Thread.currentThread()
+        val dryResult = dispatcher.execute("com/acme/orders/MarkdownTool#sanitize", Callable { "DRY_OK" })
+        assertEquals("DRY_OK", dryResult)
+        val dryExec = dispatcher.executor() as DryRunEnclaveExecutor
+        assertEquals(1, dryExec.recordedExecutions().size)
+
+        val undeclaredEx =
+            assertThrows<SbobFailureException> {
+                dispatcher.execute("com/acme/orders/EvilTool#escape", Callable { "never" })
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, undeclaredEx.exitCode)
+
+        val platformDispatcher =
+            SbobEnclaveDispatcher(
+                dryContext,
+                executor =
+                    io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor(
+                        threadInstaller = { _ -> },
+                        threadNamePrefix = "sbob-spring-enclave-",
+                    ),
+            )
+        val workerName =
+            platformDispatcher.execute(
+                "com/acme/orders/MarkdownTool#sanitize",
+                Callable {
+                    val t = Thread.currentThread()
+                    assertFalse(t.isVirtual)
+                    assertNotSame(callerThread, t)
+                    t.name
+                },
+            )
+        assertTrue(workerName.startsWith("sbob-spring-enclave-"))
+        appCtx.close()
+    }
+
+    private fun analyzeNativeFixture(classesDir: Path): io.mazewall.sbob.core.GeneratorResult {
+        val cf = ClassFile.of()
+        Files.createDirectories(classesDir)
+        writeClassFile(cf, classesDir, "com/acme/orders/NativeApp", withMain = true)
+        writeClassFile(cf, classesDir, "com/acme/orders/NativeApp__ApplicationContextInitializer", withMain = false)
+        val universe =
+            ExplodedAotUniverse.openPreNativeClasspath(
+                classesDirs = listOf(classesDir),
+                dependencyJars = emptyList(),
+                startClass = "com.acme.orders.NativeApp",
+            )
+        return SbobGenerator.analyze(universe, GeneratorOptions(packagingLayout = PackagingLayout.NATIVE_BINARY))
+    }
+
+    private fun writeClassFile(
+        cf: ClassFile,
+        classesDir: Path,
+        internalName: String,
+        withMain: Boolean,
+    ) {
+        val bytes =
+            cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                    code.aload(0)
+                    code.invokespecial(ConstantDescs.CD_Object, "<init>", ConstantDescs.MTD_void)
+                    code.return_()
+                }
+                if (withMain) {
+                    cb.withMethodBody(
+                        "main",
+                        java.lang.constant.MethodTypeDesc
+                            .ofDescriptor("([Ljava/lang/String;)V"),
+                        ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                    ) { code ->
+                        code.return_()
+                    }
+                }
+            }
+        val target = classesDir.resolve("$internalName.class")
+        Files.createDirectories(target.parent)
+        Files.write(target, bytes)
+    }
+
+    private fun copySystemElf(dest: Path): Path {
+        val candidates = listOf(Path.of("/usr/bin/gnutrue"), Path.of("/usr/bin/true"), Path.of("/bin/true"))
+        for (candidate in candidates) {
+            if (!Files.isRegularFile(candidate)) continue
+            Files.copy(candidate, dest, StandardCopyOption.REPLACE_EXISTING)
+            dest.toFile().setExecutable(true)
+            return dest
+        }
+        val process = ProcessBuilder("cc", "-x", "c", "-", "-o", dest.toString()).redirectErrorStream(true).start()
+        process.outputStream.use { it.write("int main(void) { return 0; }\n".toByteArray(StandardCharsets.US_ASCII)) }
+        process.inputStream.use { it.readAllBytes() }
+        check(process.waitFor() == 0 && Files.isRegularFile(dest)) { "Unable to produce ELF64 test binary at $dest" }
+        return dest
     }
 
     private fun resetAgentStateForTest() {

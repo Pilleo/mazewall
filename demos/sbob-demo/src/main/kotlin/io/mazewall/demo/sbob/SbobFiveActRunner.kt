@@ -16,6 +16,7 @@ import io.mazewall.sbob.graalvm.PointsToMethodNode
 import io.mazewall.sbob.graalvm.PointsToUniverseData
 import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
+import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor
 import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
@@ -31,6 +32,7 @@ import io.mazewall.sbob.spring.ManagementChildTrafficGate
 import io.mazewall.sbob.spring.MessageListenerDeferralBeanPostProcessor
 import io.mazewall.sbob.spring.PreRatchetServletFilter
 import io.mazewall.sbob.spring.PreRatchetWebFilter
+import io.mazewall.sbob.spring.SbobEnclaveDispatcher
 import io.mazewall.sbob.spring.SbobNativeBootstrap
 import io.mazewall.sbob.spring.SbobRuntimeContext
 import io.mazewall.sbob.spring.SbobStageK1RatchetListener
@@ -38,6 +40,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -98,6 +101,8 @@ data class Act4Summary(
 data class Act5Summary(
     val aiToolId: String,
     val aiToolDeniedEffectCount: Int,
+    val aiToolEnclaveDispatched: Boolean,
+    val aiToolEnclaveOutput: String,
     val processRetainsTcpConnect: Boolean,
     val graalBenchmarkReport: BenchmarkReport,
     val nativeStageK0Events: List<String>,
@@ -354,9 +359,41 @@ object SbobFiveActRunner {
             backend = nativeBackend,
         )
 
+        val act5Profile =
+            sealResult.jvmProfile.copy(
+                classUniverse = sealResult.jvmProfile.classUniverse.copy(phase0PreInitClasses = emptyList()),
+            )
+        val act5Context = SbobRuntimeContext(profile = act5Profile, haltOnFailure = false, backend = RecordingDemoBackend())
+        val springApp = AnnotationConfigApplicationContext()
+        springApp.environment.setActiveProfiles("prod")
+        springApp.registerBean(SbobRuntimeContext::class.java, Supplier { act5Context })
+        springApp.registerBean(SbobStageK1RatchetListener::class.java, Supplier { SbobStageK1RatchetListener(act5Context) })
+        springApp.refresh()
+
+        var enclaveWorkerExecuted = false
+        val enclaveExecutor =
+            ContainedThreadEnclaveExecutor(
+                threadInstaller = {
+                    enclaveWorkerExecuted = true
+                },
+                threadNamePrefix = "sbob-demo-enclave-",
+            )
+        val dispatcher = SbobEnclaveDispatcher(act5Context, executor = enclaveExecutor)
+        val enclaveOutput =
+            dispatcher.execute(
+                aiTool.id,
+                Callable {
+                    check(!Thread.currentThread().isVirtual) { "Demo enclave must execute on an ephemeral platform thread" }
+                    "<b>ok</b>".replace("<b>", "").replace("</b>", "")
+                },
+            )
+        springApp.close()
+
         return Act5Summary(
             aiToolId = aiTool.id,
             aiToolDeniedEffectCount = aiTool.deniedEffects.size,
+            aiToolEnclaveDispatched = enclaveWorkerExecuted && aiTool.id in dispatcher.declaredEntrypointIds(),
+            aiToolEnclaveOutput = enclaveOutput,
             processRetainsTcpConnect = retainsTcp,
             graalBenchmarkReport = benchmark,
             nativeStageK0Events = nativeBackend.events.toList(),

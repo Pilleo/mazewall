@@ -327,11 +327,29 @@ class PathRouterTest {
         assertEquals(listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME), portalsWorker.baselineKernelTasks)
         assertFalse(portalsWorker.verifyBaselineResults)
 
+        for (sbobKernelPath in listOf(
+            "sbob/runtime/src/main/kotlin/Runtime.kt",
+            "sbob/agent/src/main/kotlin/Agent.kt",
+            "sbob/spring-boot/src/main/kotlin/AutoConfig.kt",
+        )) {
+            val sbobDecision = PathRouter.classifyPaths(listOf(sbobKernelPath))
+            assertEquals(listOf(BaselineKernelTarget.SBOB_AGENT), sbobDecision.baselineKernelTasks, "Expected :sbob:agent:kernelCheck for $sbobKernelPath")
+            assertFalse(sbobDecision.verifyBaselineResults)
+            assertFalse(sbobDecision.runConfined)
+            assertEquals(emptyList<PitModule>(), sbobDecision.mutationTasks)
+            assertTrue(sbobDecision.runSpringDemos)
+        }
+
         val combinedScoped = PathRouter.classifyPaths(
-            listOf("profiler/src/main/kotlin/Profiler.kt", "portals/build.gradle.kts"),
+            listOf("profiler/src/main/kotlin/Profiler.kt", "portals/build.gradle.kts", "sbob/agent/src/main/kotlin/Agent.kt"),
         )
         assertEquals(
-            listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME),
+            listOf(
+                BaselineKernelTarget.PROFILER,
+                BaselineKernelTarget.PORTALS_WORKER,
+                BaselineKernelTarget.PORTALS_RUNTIME,
+                BaselineKernelTarget.SBOB_AGENT,
+            ),
             combinedScoped.baselineKernelTasks,
         )
         assertFalse(combinedScoped.verifyBaselineResults)
@@ -453,6 +471,9 @@ class PathRouterTest {
                 "gradlew.bat",
                 "enforcer/",
                 "sbob/schema/",
+                "sbob/runtime/",
+                "sbob/agent/",
+                "sbob/spring-boot/",
                 "sbob/",
                 "test-support/enforcer-fixtures/",
                 "portals/build.gradle.kts",
