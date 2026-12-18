@@ -78,6 +78,12 @@ tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("live-graalvm")
     }
+    // On GraalVM JDKs, boot module jdk.internal.vm.ci shadows the compile-only
+    // ResolvedJavaType mirror in graalHostedApi; export its packages to unnamed tests.
+    jvmArgs(
+        "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED",
+        "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta.annotation=ALL-UNNAMED",
+    )
 }
 
 val featureJarTask = tasks.named<org.gradle.jvm.tasks.Jar>("jar")
