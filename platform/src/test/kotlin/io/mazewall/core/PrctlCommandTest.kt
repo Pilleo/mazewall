@@ -60,4 +60,19 @@ class PrctlCommandTest {
         assertEquals(testCase.expectedArg4, testCase.command.arg4, "arg4 should match")
         assertEquals(testCase.expectedArg5, testCase.command.arg5, "arg5 should match")
     }
+
+    @org.junit.jupiter.api.Test
+    internal fun `getppid returns parent process identifier`() {
+        val ppid = LinuxNative
+            .snapshot()
+            .process
+            .getppid()
+            .getOrThrow("getppid")
+        val handleParent = ProcessHandle.current().parent().orElse(null)
+        org.junit.jupiter.api.Assertions
+            .assertTrue(ppid > 0L)
+        if (handleParent != null) {
+            assertEquals(handleParent.pid(), ppid)
+        }
+    }
 }

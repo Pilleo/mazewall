@@ -40,7 +40,11 @@ Because Linux threads share a single virtual address space (`CLONE_VM`), thread-
 - `io_uring_setup`, `io_uring_enter` (prevents kernel async ring bypasses of synchronous syscall inspection)
 - `clone3` (unconditionally trapped with `ENOSYS` so `glibc`/runtimes fall back to inspectable `clone`)
 
-Under `NO_EXEC_HOTSPOT` and default hard lockdown, zero process-creation capability exists: `ContainmentChildLaunch.requireUnfiltered` fails closed on child spawns, with no ambient spawner and no silent fallback.
+Under `NO_EXEC_HOTSPOT` and default hard lockdown, zero process-creation capability exists (`ProcessLockdown.Installation.spawnerChannelOpen == false`): `ContainmentChildLaunch.requireUnfiltered` fails closed on child spawns, with no ambient spawner and no silent fallback.
+
+### Opt-In Pre-Lockdown Catalog Spawning (`SealedProcessSpawner`)
+
+Workloads that must retain Tier 1 `NO_EXEC_HOTSPOT` on the host JVM while spawning a fixed set of `MazewallProcess` commands can explicitly configure and open an experimental [SealedProcessSpawner](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/SealedProcessSpawner.kt) **before** calling `ProcessLockdown.install(...)`. This launches one pre-lockdown `-Xint` pure-JVM helper over an `AF_UNIX` `SOCK_SEQPACKET` channel with `PR_SET_DUMPABLE = 0`, dual parent-death detection (`SOCK_SEQPACKET` EOF + `pidfd_open`), immutable binary/classpath verification, pre-exec Layer 1 Landlock, Layer 1 `TSYNC` W^X Seccomp, typed `ArgSlot` validation (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`), and Layer 2 child confinement protecting both host and helper PIDs/PGIDs. Concurrent or subsequent `ProcessLockdown.install(...)` records `spawnerChannelOpen = true` on `ProcessLockdown.Installation`; because host ACE can invoke the open socket FD directly, the effective blast radius is the union of all sealed catalog entries (see [proposal-sealed-process-spawner.md](proposal-sealed-process-spawner.md)).
 
 ## Deployment & Kernel Constraints
 

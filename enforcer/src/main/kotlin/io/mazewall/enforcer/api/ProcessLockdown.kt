@@ -18,10 +18,16 @@ public object ProcessLockdown {
     public class Installation private constructor(
         public val filterDepth: Int,
         public val architecture: String,
+        public val spawnerChannelOpen: Boolean = false,
     ) {
         internal companion object {
             @JvmSynthetic
-            internal fun from(installed: ProcessFilterInstaller.InstalledProcessFilter): Installation = Installation(installed.filterDepth, installed.arch.name.lowercase())
+            internal fun from(installed: ProcessFilterInstaller.InstalledProcessFilter): Installation =
+                Installation(
+                    filterDepth = installed.filterDepth,
+                    architecture = installed.arch.name.lowercase(),
+                    spawnerChannelOpen = installed.spawnerChannelOpen,
+                )
         }
     }
 

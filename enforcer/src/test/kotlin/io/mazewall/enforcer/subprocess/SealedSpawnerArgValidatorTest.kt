@@ -1,0 +1,136 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.enforcer.subprocess
+
+import io.mazewall.enforcer.api.ArgSegment
+import io.mazewall.enforcer.api.ArgSlot
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.readByte
+import io.mazewall.ffi.memory.readLong
+import io.mazewall.platform.engine.LinuxNative
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal class SealedSpawnerArgValidatorTest {
+    @Test
+    fun `validates EnumChoice BoundedInt Token and lexical ScopedPath constraints`(
+        @TempDir tempDir: Path,
+    ) {
+        val segments =
+            listOf(
+                ArgSegment.Literal("cmd"),
+                ArgSegment.Slot(ArgSlot.EnumChoice("fmt", setOf("json", "yaml"))),
+                ArgSegment.Slot(ArgSlot.BoundedInt("limit", 1, 10)),
+                ArgSegment.Slot(ArgSlot.Token("name", "^[A-Za-z0-9_.-]+$", 16)),
+                ArgSegment.Slot(ArgSlot.ScopedPath("input", tempDir, writable = false)),
+            )
+        val ok =
+            SealedSpawnerArgValidator.resolveArgvLexical(
+                segments,
+                mapOf("fmt" to "json", "limit" to "5", "name" to "job_1", "input" to "sub/file.txt"),
+            )
+        assertEquals(listOf("cmd", "json", "5", "job_1", tempDir.resolve("sub/file.txt").normalize().toString()), ok)
+
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.resolveArgvLexical(segments, mapOf("fmt" to "json"))
+        }
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.validateNonPathSlot(ArgSlot.EnumChoice("fmt", setOf("json")), "xml")
+        }
+        for (badInt in listOf("+5", "05", "11", "0", "abc")) {
+            assertThrows<IllegalArgumentException> {
+                SealedSpawnerArgValidator.validateNonPathSlot(ArgSlot.BoundedInt("limit", 1, 10), badInt)
+            }
+        }
+        for (badToken in listOf("-flag", "@resp", "a/b", "a\\b", "a..b", "a:b", "too-long-token-value", "bad\u0007char")) {
+            assertThrows<IllegalArgumentException> {
+                SealedSpawnerArgValidator.validateNonPathSlot(ArgSlot.Token("name", "^.*$", 10), badToken)
+            }
+        }
+        for (badRel in listOf("", "/abs", "-opt", "../escape", "sub/../x", "./dot", "a//b", "win\\sep")) {
+            assertThrows<IllegalArgumentException> {
+                SealedSpawnerArgValidator.validateScopedPathLexical("input", badRel)
+            }
+        }
+    }
+
+    @Test
+    fun `kernel openat2 check enforces RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS including writable leaf fallback`(
+        @TempDir tempDir: Path,
+    ) {
+        val engine = MockNativeEngine()
+        var nextFd = 30
+        val recordedRelatives = mutableListOf<String>()
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success((nextFd++).toLong()) }
+        engine.fileSystem.onOpenat2 = { _, relSeg, how, size ->
+            assertEquals(Layouts.OPEN_HOW_SIZE, size)
+            assertEquals(
+                NativeConstants.RESOLVE_BENEATH or NativeConstants.RESOLVE_NO_SYMLINKS,
+                how.readLong(Layouts.OPEN_HOW_RESOLVE_OFFSET),
+            )
+            val rel =
+                buildString {
+                    var idx = 0L
+                    while (true) {
+                        val b = relSeg.readByte(idx++)
+                        if (b == 0.toByte()) break
+                        append(b.toInt().toChar())
+                    }
+                }
+            recordedRelatives.add(rel)
+            if (rel == "sub/new.txt") {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+            } else if (rel == "escape") {
+                LinuxNative.SyscallResult.Error(NativeConstants.ELOOP, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success((nextFd++).toLong())
+            }
+        }
+
+        val roSlot = ArgSlot.ScopedPath("ro", tempDir, writable = false)
+        assertEquals(
+            tempDir.resolve("ok.txt").toString(),
+            SealedSpawnerArgValidator.resolveScopedPathKernel(roSlot, "ok.txt", engine),
+        )
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.resolveScopedPathKernel(roSlot, "escape", engine)
+        }
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.resolveScopedPathKernel(roSlot, "sub/new.txt", engine)
+        }
+
+        val rwSlot = ArgSlot.ScopedPath("rw", tempDir, writable = true)
+        assertEquals(
+            tempDir.resolve("sub/new.txt").toString(),
+            SealedSpawnerArgValidator.resolveScopedPathKernel(rwSlot, "sub/new.txt", engine),
+        )
+        assertEquals(listOf("ok.txt", "escape", "sub/new.txt", "sub/new.txt", "sub"), recordedRelatives)
+    }
+
+    @Test
+    fun `SealedSpawnerClasspath resolves minimal closure and rejects directories unless explicitly enabled`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeJar = Files.writeString(tempDir.resolve("app.jar"), "jar")
+        val resolved = SealedSpawnerClasspath.resolve(listOf(fakeJar, fakeJar), allowDirectoryEntries = false)
+        assertEquals(listOf(fakeJar.toRealPath()), resolved)
+
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerClasspath.resolve(listOf(tempDir), allowDirectoryEntries = false)
+        }
+        assertEquals(
+            listOf(tempDir.toRealPath()),
+            SealedSpawnerClasspath.resolve(listOf(tempDir), allowDirectoryEntries = true),
+        )
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerClasspath.uriToPath(URI.create("jar:nested:/app.jar!/BOOT-INF/classes/"), "app")
+        }
+    }
+}

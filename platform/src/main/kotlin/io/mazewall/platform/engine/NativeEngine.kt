@@ -279,6 +279,9 @@ internal interface NativeProcess {
 
     fun getpgrp(): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun getppid(): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
 internal interface NativeMemory {
