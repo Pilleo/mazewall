@@ -867,3 +867,234 @@ func TestK8sHTTPResolverPrefersControllerOwnerReference(t *testing.T) {
 		t.Fatalf("expected controller owner Deployment/web-deploy, got %+v", id)
 	}
 }
+
+func TestUnifiedKubescapeContainerProfileNodeRejectionsAndBounds(t *testing.T) {
+	deltasDir := t.TempDir()
+	outDir := t.TempDir()
+	fixturesDir := t.TempDir()
+
+	cid := strings.Repeat("d", 64)
+	podUID := "bbbbbbbb-1111-2222-3333-cccccccccccc"
+
+	// Real Kubescape 1.43.0 unified ContainerProfile shape: top-level spec.opens/execs/egress,
+	// container name via label, symlink target path + argv[0], concrete UUID opens, and /proc/⋯/stat.
+	cpYAML := `apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+kind: ContainerProfile
+metadata:
+  name: replicaset-orders-demo-59f777f567-orders-d199
+  namespace: mw-e2e-demo
+  labels:
+    kubescape.io/workload-container-name: orders
+    kubescape.io/workload-kind: Deployment
+    kubescape.io/workload-name: orders-demo
+spec:
+  architectures: ["amd64"]
+  opens:
+    - path: /etc/hosts
+      flags: ["O_CLOEXEC", "O_RDONLY"]
+    - path: /tmp/demo-work/133bf338-300b-43f4-bfca-443333baae1d/item.dat
+      flags: ["O_CREAT", "O_TRUNC", "O_RDONLY", "O_WRONLY"]
+    - path: /proc/⋯/stat
+      flags: ["O_RDONLY"]
+  execs:
+    - path: /usr/lib/cargo/bin/coreutils/echo
+      args: ["/bin/echo", "mazewall-e2e-ping"]
+  egress:
+    - identifier: e5e8ca3d76f701a19b7478fdc1c8c24ccc6cef9902b52c8c7e015439e2a1ddf3
+      type: internal
+      ipAddress: ""
+      ports:
+        - name: UDP-53
+          protocol: UDP
+          port: 53
+`
+	cpPath := filepath.Join(fixturesDir, "container-profile.yaml")
+	if err := os.WriteFile(cpPath, []byte(cpYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadNetworkNeighborhood(cpPath); err != nil {
+		t.Fatalf("LoadNetworkNeighborhood should accept unified ContainerProfile: %v", err)
+	}
+	badPath := filepath.Join(fixturesDir, "bad-kind.yaml")
+	if err := os.WriteFile(badPath, []byte("kind: Pod\nmetadata:\n  name: p\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadNetworkNeighborhood(badPath); err == nil {
+		t.Fatal("expected LoadNetworkNeighborhood to reject kind Pod")
+	}
+
+	mapPath := filepath.Join(fixturesDir, "cmap.json")
+	if err := os.WriteFile(mapPath, []byte(`{"`+cid+`":{"namespace":"mw-e2e-demo","workload_kind":"Deployment","workload_name":"orders-demo","pod_name":"orders-demo-1","container_name":"orders"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	frames := []schema.StackFrame{{FrameType: "jvm", FunctionName: "void ClusterDemoApp.main(java.lang.String[])"}}
+	nodeRej := schema.UnpinnedRejection{PID: 4242, Reason: "unpinned_jvm", Error: "host jdk"}
+	legacyRej := schema.UnpinnedRejection{PID: 4343, Reason: "unpinned_jvm", Error: "legacy host jdk"}
+
+	// Delta 1: legacy node rejection-only CgroupID:0 container + document-level rejection (must NOT create cg-0 workload).
+	d1 := schema.DeltaDocument{
+		SchemaVersion:      1,
+		Node:               "microk8s-node",
+		Seq:                1,
+		UnpinnedRejections: []schema.UnpinnedRejection{nodeRej},
+		Containers: []schema.ContainerDelta{{
+			CgroupID:           0,
+			UnpinnedRejections: []schema.UnpinnedRejection{legacyRej},
+			Observations:       []schema.DeltaObservation{},
+		}},
+	}
+	// Delta 2: active orders container exercising all 4 previously unmatched shapes + 1 negative mismatch.
+	d2 := schema.DeltaDocument{
+		SchemaVersion: 1,
+		Node:          "microk8s-node",
+		Seq:           2,
+		Containers: []schema.ContainerDelta{{
+			PodUID:      podUID,
+			ContainerID: cid,
+			CgroupID:    700,
+			JVMLabel:    allowlist.Temurin25Label,
+			JVMBuildID:  allowlist.Temurin25BuildID,
+			JVMSHA256:   allowlist.Temurin25JVMSHA256,
+			QualityCounts: schema.QualityCounts{
+				Resolved: 6,
+			},
+			Observations: []schema.DeltaObservation{
+				{
+					Class:             "exec",
+					Syscall:           "execve",
+					BehaviorKey:       "exec:/bin/echo",
+					Path:              "/bin/echo",
+					CanonicalStackID:  "s1",
+					NormalizedStackID: "ns1",
+					Frames:            frames,
+					Count:             1,
+				},
+				{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:/tmp/demo-work/<uuid>/item.dat:O_CREAT,O_TRUNC,O_WRONLY",
+					Path:              "/tmp/demo-work/<uuid>/item.dat",
+					OpenFlags:         []string{"O_CREAT", "O_TRUNC", "O_WRONLY"},
+					CanonicalStackID:  "s2",
+					NormalizedStackID: "ns2",
+					Frames:            frames,
+					Count:             1,
+				},
+				{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:/proc/<num>/stat:O_RDONLY",
+					Path:              "/proc/<num>/stat",
+					OpenFlags:         []string{"O_RDONLY"},
+					CanonicalStackID:  "s3",
+					NormalizedStackID: "ns3",
+					Frames:            frames,
+					Count:             1,
+				},
+				{
+					Class:             "net",
+					Syscall:           "connect",
+					BehaviorKey:       "net:egress:udp:10.152.183.10:53",
+					NetProto:          "udp",
+					NetAddr:           "10.152.183.10",
+					NetPort:           uint16Ptr(53),
+					CanonicalStackID:  "s4",
+					NormalizedStackID: "ns4",
+					Frames:            frames,
+					Count:             1,
+				},
+				{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:/tmp/demo-work/not-a-uuid/item.dat:O_RDONLY",
+					Path:              "/tmp/demo-work/not-a-uuid/item.dat",
+					OpenFlags:         []string{"O_RDONLY"},
+					CanonicalStackID:  "s5",
+					NormalizedStackID: "ns5",
+					Frames:            frames,
+					Count:             1,
+				},
+				{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:/etc/unobserved:O_RDONLY",
+					Path:              "/etc/unobserved",
+					OpenFlags:         []string{"O_RDONLY"},
+					CanonicalStackID:  "s6",
+					NormalizedStackID: "ns6",
+					Frames:            frames,
+					Count:             2,
+				},
+			},
+		}},
+	}
+	for name, d := range map[string]schema.DeltaDocument{
+		"delta-microk8s-000001-1.v1.json": d1,
+		"delta-microk8s-000002-2.v1.json": d2,
+	} {
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(deltasDir, name), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Pass ONLY ProfilePath (no NetworkNeighborhoodPath) and MaxObservationsPerPartition=5 so 6th obs drops cleanly.
+	doc, err := RunOnce(context.Background(), Config{
+		DeltasDir:                   deltasDir,
+		OutputDir:                   outDir,
+		ProfilePath:                 cpPath,
+		ContainerMapPath:            mapPath,
+		EmitSBOB:                    true,
+		Subject:                     "container",
+		MaxObservationsPerPartition: 5,
+	})
+	if err != nil {
+		t.Fatalf("RunOnce with unified ContainerProfile failed: %v", err)
+	}
+	if len(doc.Workloads) != 1 || doc.SBOBProfilesEmitted != 1 {
+		t.Fatalf("expected exactly 1 workload and 1 SBOB (no phantom cg-0), got workloads=%d sbob=%d", len(doc.Workloads), doc.SBOBProfilesEmitted)
+	}
+	if len(doc.UnpinnedRejections) != 2 {
+		t.Fatalf("expected 2 document-level unpinned rejections, got %+v", doc.UnpinnedRejections)
+	}
+	w := doc.Workloads[0]
+	if len(w.UnpinnedRejections) != 0 {
+		t.Fatalf("expected zero leaked host rejections in orders workload, got %+v", w.UnpinnedRejections)
+	}
+	if len(w.MatchedObservations) != 4 || len(w.UnmatchedObservations) != 1 {
+		t.Fatalf("expected 4 matched and 1 unmatched (5 kept of 6 under cap=5), got matched=%d unmatched=%d", len(w.MatchedObservations), len(w.UnmatchedObservations))
+	}
+	if w.QualityCounts.Dropped != 2 {
+		t.Fatalf("expected QualityCounts.Dropped=2 for capped 6th observation, got %d", w.QualityCounts.Dropped)
+	}
+	if cgFiles, _ := filepath.Glob(filepath.Join(outDir, "sbob", "cg-0-*.sbob040.yaml")); len(cgFiles) != 0 {
+		t.Fatalf("unexpected phantom cg-0 SBOB emitted: %v", cgFiles)
+	}
+	stateRaw, err := os.ReadFile(filepath.Join(outDir, mergerStateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stateRaw), "\n  \"") {
+		t.Fatalf("expected compact .merger-state.json without indentation")
+	}
+	// Verify second RunOnce reloads compact .merger-state.json cleanly.
+	if _, err := RunOnce(context.Background(), Config{
+		DeltasDir:   deltasDir,
+		OutputDir:   outDir,
+		ProfilePath: cpPath,
+		EmitSBOB:    true,
+		Subject:     "container",
+	}); err != nil {
+		t.Fatalf("second RunOnce reload failed: %v", err)
+	}
+	if !segmentMatchesPattern("/tmp/demo-work/133bf338-300b-43f4-bfca-443333baae1d/item.dat", "/tmp/demo-work/⋯/item.dat") {
+		t.Fatal("expected exact clean UUID check helper sanity")
+	}
+	if segmentMatchesPattern("<num>", "self") {
+		t.Fatal("<num> must not match non-numeric 'self'")
+	}
+}

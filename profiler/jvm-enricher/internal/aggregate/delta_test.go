@@ -274,3 +274,63 @@ func TestAggregatorMultiArgvSameCallSiteAndOpenFlagsParity(t *testing.T) {
 		t.Fatalf("extra OpenFlags decode = %v", got)
 	}
 }
+
+func TestNormalizeProcPIDAndFlushNodeRejections(t *testing.T) {
+	if got := NormalizePath("/proc/57/stat", -100); got != "/proc/<num>/stat" {
+		t.Fatalf("expected /proc/<num>/stat, got %q", got)
+	}
+	if got := NormalizePath("/proc/57/task/62/stat", -100); got != "/proc/<num>/task/<num>/stat" {
+		t.Fatalf("expected /proc/<num>/task/<num>/stat, got %q", got)
+	}
+	if got := NormalizePath("/proc/self/fd/3", -100); got != "/proc/self/fd/3" {
+		t.Fatalf("expected protected /proc/self/fd/3 literal, got %q", got)
+	}
+	if got := NormalizePath("/etc/rc3.d/S01boot", -100); got != "/etc/rc3.d/S01boot" {
+		t.Fatalf("expected protected /etc path literal, got %q", got)
+	}
+
+	rej := []schema.UnpinnedRejection{{
+		PID:    999,
+		Reason: "unpinned_jvm",
+		Error:  "not pinned",
+	}}
+	agg := NewAggregator(Options{Node: "node-rej", WindowStartNS: 100})
+
+	// Idle flush with rejections must emit them at document level without synthesizing a cg-0 container.
+	idleDoc := agg.FlushWindow(200, rej)
+	if len(idleDoc.Containers) != 0 {
+		t.Fatalf("expected 0 containers on idle flush with rejections, got %d", len(idleDoc.Containers))
+	}
+	if !slices.Equal(idleDoc.UnpinnedRejections, rej) {
+		t.Fatalf("expected document-level UnpinnedRejections %v, got %v", rej, idleDoc.UnpinnedRejections)
+	}
+
+	// Active container flush must NOT pollute doc.Containers[0].UnpinnedRejections with node rejections.
+	target := allowlist.AdmittedTarget{
+		PID:        100,
+		CgroupID:   42,
+		Label:      allowlist.Temurin25Label,
+		JVMBuildID: allowlist.Temurin25BuildID,
+		JVMSHA256:  allowlist.Temurin25JVMSHA256,
+	}
+	frames := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "App.main"}}
+	cid, _ := schema.CanonicalStackID(schema.JVMScope{Label: target.Label, JVMBuildID: target.JVMBuildID, JVMSHA256: target.JVMSHA256}, frames)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event:            otelwire.Event{Kind: otelwire.EventOpenat, DirFD: -100, Path: "/etc/hosts", CaptureBootNS: 250},
+	}, discovery.LocalContainerMeta{PodUID: "pod-1", ContainerID: "cid-1", CgroupID: 42})
+
+	activeDoc := agg.FlushWindow(300, rej)
+	if len(activeDoc.Containers) != 1 {
+		t.Fatalf("expected 1 active container, got %d", len(activeDoc.Containers))
+	}
+	if len(activeDoc.Containers[0].UnpinnedRejections) != 0 {
+		t.Fatalf("expected zero container-scoped rejections when host rejections fired, got %+v", activeDoc.Containers[0].UnpinnedRejections)
+	}
+	if !slices.Equal(activeDoc.UnpinnedRejections, rej) {
+		t.Fatalf("expected document-level UnpinnedRejections %v, got %v", rej, activeDoc.UnpinnedRejections)
+	}
+}

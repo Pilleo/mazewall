@@ -347,13 +347,8 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 	}
 	a.partitions = make(map[string]*partitionState)
 
-	if len(rejections) > 0 && len(doc.Containers) > 0 {
-		doc.Containers[0].UnpinnedRejections = slices.Clone(rejections)
-	} else if len(rejections) > 0 {
-		doc.Containers = append(doc.Containers, schema.ContainerDelta{
-			UnpinnedRejections: slices.Clone(rejections),
-			Observations:       []schema.DeltaObservation{},
-		})
+	if len(rejections) > 0 {
+		doc.UnpinnedRejections = slices.Clone(rejections)
 	}
 
 	a.windowStartNS = nowNS
