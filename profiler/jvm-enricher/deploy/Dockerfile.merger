@@ -2,7 +2,7 @@
 # Unprivileged zero-capability Kubescape/SBOB merger image (`mw-kubescape-merge`).
 # Build static binary first: make -C profiler/jvm-enricher build
 
-FROM golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS certs
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS certs
 
 FROM scratch
 

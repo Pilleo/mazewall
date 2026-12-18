@@ -24,6 +24,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["get", "list"]
+  - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+    resources: ["containerprofiles", "applicationprofiles", "networkneighborhoods"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -161,10 +164,15 @@ spec:
             - --deltas-dir=/var/run/mw-deltas
             - --output-dir=/var/run/mw-output
             - --k8s-resolve
+            - --kubescape-join
             - --node-name=$(NODE_NAME)
             - --listen-addr=0.0.0.0:9091
             - --emit-sbob
+            - --emit-yaml=false
+            - --pretty=false
             - --interval=30s
+          # Export bundle via: kubectl -n mazewall-profiler exec ds/mw-jvm-enricher -c merger -- /mw-kubescape-merge export
+          # Opt-in loopback-only HTTP server: add --artifacts-listen-addr=127.0.0.1:9092 (kept off and unexposed in NetworkPolicy by default).
           env:
             - name: NODE_NAME
               valueFrom:
