@@ -18,9 +18,11 @@ import java.util.HexFormat
 
 /** Explicit offline developer entrypoint; normal JIT is a diagnostic control, not live admission. */
 internal object HotSpotPerformanceMain {
+    private const val EXPECTED_ARG_COUNT = 3
+
     @JvmStatic
     fun main(args: Array<String>) {
-        require(args.size == 3) { "Usage: assets|replay <input> <new-report.json>" }
+        require(args.size == EXPECTED_ARG_COUNT) { "Usage: assets|replay <input> <new-report.json>" }
         val input = Path.of(args[1]).toAbsolutePath().normalize()
         val started = System.nanoTime()
         val measurement = when (args[0]) {

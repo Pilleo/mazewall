@@ -10,10 +10,10 @@ import io.mazewall.profiler.api.TraceableWorkload
 internal object StraceWorkloadRunner {
     @JvmStatic
     fun main(args: Array<String>) {
-        val className = args.getOrNull(0) ?: throw IllegalArgumentException("Missing workload class name")
+        val className = requireNotNull(args.getOrNull(0)) { "Missing workload class name" }
         val clazz = Class.forName(className)
-        if (!TraceableWorkload::class.java.isAssignableFrom(clazz)) {
-            throw IllegalArgumentException("Class $className does not implement TraceableWorkload")
+        require(TraceableWorkload::class.java.isAssignableFrom(clazz)) {
+            "Class $className does not implement TraceableWorkload"
         }
         val workload = clazz.getDeclaredConstructor().newInstance() as TraceableWorkload
         workload.run()

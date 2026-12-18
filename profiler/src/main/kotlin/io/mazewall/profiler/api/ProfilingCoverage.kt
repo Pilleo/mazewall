@@ -383,24 +383,44 @@ public class ProfilingCoverage internal constructor(
             drainComplete: Boolean,
             facts: InferenceFacts,
         ): List<String> =
+            inferTransportWarnings(strategy, ioUring, pathQuality, droppedEvents, drainComplete) +
+                inferObservationWarnings(facts)
+
+        private fun inferTransportWarnings(
+            strategy: ProfileStrategy,
+            ioUring: IoUringVisibility,
+            pathQuality: PathResolutionQuality,
+            droppedEvents: Int,
+            drainComplete: Boolean,
+        ): List<String> =
             buildList {
                 if (ioUring == IoUringVisibility.BLIND) add("io_uring destinations were not observed; do not treat this BoB as an async path profile")
                 if (!drainComplete) add("event drain did not complete")
                 if (droppedEvents > 0) add("dropped $droppedEvents events")
                 if (ioUring == IoUringVisibility.UNSEEN && strategy == ProfileStrategy.EBPF) add("eBPF did not observe io_uring; destinations are unproven")
                 if (pathQuality in incompletePathQualities) add("one or more path-bearing events did not fully resolve a path")
+            }
+
+        private fun inferObservationWarnings(facts: InferenceFacts): List<String> = inferFlagWarnings(facts) + inferResolutionWarnings(facts)
+
+        private fun inferFlagWarnings(facts: InferenceFacts): List<String> =
+            buildList {
                 if (facts.unknownOpenFlags.isNotEmpty()) add("unrecognized open flags: ${facts.unknownOpenFlags.joinToString(",")}")
                 if (facts.openat2Uninspected) add("open flags were not observed completely; do not treat paths as a complete write profile")
                 if (facts.uringOpenUninspected) add("io_uring open access mode was not observed")
                 if (facts.hybridUnproven) add("HYBRID_NO_URING without evidence that io_uring was disabled")
+            }
+
+        private fun inferResolutionWarnings(facts: InferenceFacts): List<String> =
+            buildList {
                 if (facts.unparsedConnectCount > 0) {
-                    add(
+                    val msg =
                         if (facts.hasParsedConnect) {
                             "${facts.unparsedConnectCount} CONNECT syscall(s) were observed without a parsed destination"
                         } else {
                             "CONNECT was observed without a parsed destination"
-                        },
-                    )
+                        }
+                    add(msg)
                 }
                 if (facts.unmappedSyscalls.isNotEmpty()) {
                     add("unmapped syscall observations cannot be compiled: ${facts.unmappedSyscalls.joinToString(",")}")

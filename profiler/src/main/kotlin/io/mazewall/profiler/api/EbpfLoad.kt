@@ -23,6 +23,9 @@ public object EbpfCapability {
     private const val CAP_SYS_ADMIN = 21
     private const val CAP_PERFMON = 38
     private const val CAP_BPF = 39
+    private const val HEX_RADIX = 16
+    private const val UID_MAP_FIELD_COUNT = 3
+    private const val FULL_UID_RANGE_LENGTH = 4_294_967_295L
 
     public fun probe(
         selfNsUser: Path = Path.of("/proc/self/ns/user"),
@@ -37,33 +40,32 @@ public object EbpfCapability {
         val capEff = statusText?.let { parseCapEff(it) }
         val hasBpfCaps = capEff != null &&
             (hasCap(capEff, CAP_BPF) || hasCap(capEff, CAP_SYS_ADMIN) || hasCap(capEff, CAP_PERFMON))
-        if (inInitNs && hasBpfCaps) {
-            return EbpfLoad.Available
+        return when {
+            inInitNs && hasBpfCaps -> EbpfLoad.Available
+            !inInitNs && resolvedEuid == 0 -> EbpfLoad.UserNamespaceRoot
+            !inInitNs -> EbpfLoad.Denied("not in the initial user namespace")
+            else -> EbpfLoad.Denied("missing CAP_BPF/CAP_PERFMON/CAP_SYS_ADMIN (CapEff=${capEff ?: "unreadable"})")
         }
-        if (!inInitNs && resolvedEuid == 0) {
-            return EbpfLoad.UserNamespaceRoot
-        }
-        if (!inInitNs) {
-            return EbpfLoad.Denied("not in the initial user namespace")
-        }
-        return EbpfLoad.Denied("missing CAP_BPF/CAP_PERFMON/CAP_SYS_ADMIN (CapEff=${capEff ?: "unreadable"})")
     }
 
     internal fun parseCapEff(statusText: String): Long? {
         val line = statusText.lineSequence().firstOrNull { it.startsWith("CapEff:") } ?: return null
         val hex = line.substringAfter(':').trim()
-        return hex.toLongOrNull(16)
+        return hex.toLongOrNull(HEX_RADIX)
     }
 
     internal fun parseInitUserNamespace(uidMapText: String): Boolean {
-        val lines = uidMapText.trim().lines().filter { it.isNotBlank() }
-        if (lines.isEmpty()) return false
-        val parts = lines[0].trim().split(Regex("\\s+"))
-        if (parts.size < 3) return false
-        val inside = parts[0].toLongOrNull() ?: return false
-        val outside = parts[1].toLongOrNull() ?: return false
-        val length = parts[2].toLongOrNull() ?: return false
-        return inside == 0L && outside == 0L && length >= 4294967295L
+        val firstNonBlank = uidMapText
+            .trim()
+            .lineSequence()
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+        val parts = firstNonBlank?.split(Regex("\\s+"))
+        if (parts == null || parts.size < UID_MAP_FIELD_COUNT) return false
+        val inside = parts[0].toLongOrNull()
+        val outside = parts[1].toLongOrNull()
+        val length = parts[2].toLongOrNull()
+        return inside == 0L && outside == 0L && length != null && length >= FULL_UID_RANGE_LENGTH
     }
 
     internal fun hasCap(

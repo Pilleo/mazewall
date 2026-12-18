@@ -26,15 +26,14 @@ internal class EbpfCollector(
     private var started = false
 
     override fun start() {
-        if (liveAttach) {
-            throw fail("live eBPF attach is not implemented; capture a recorded log on a rootful host")
-        }
-        if (recordedLog == null) {
-            throw fail("no recorded eBPF event log; refuse to pretend io_uring was observed")
-        }
-        if (!Files.isRegularFile(recordedLog)) {
-            throw fail("eBPF event log is not a file: $recordedLog")
-        }
+        val failureMessage =
+            when {
+                liveAttach -> "live eBPF attach is not implemented; capture a recorded log on a rootful host"
+                recordedLog == null -> "no recorded eBPF event log; refuse to pretend io_uring was observed"
+                !Files.isRegularFile(recordedLog) -> "eBPF event log is not a file: $recordedLog"
+                else -> null
+            }
+        if (failureMessage != null) throw fail(failureMessage)
         started = true
     }
 

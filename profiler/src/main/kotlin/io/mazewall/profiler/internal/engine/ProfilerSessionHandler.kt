@@ -344,25 +344,39 @@ internal class ProfilerSessionHandler(
                 Deadline.afterMillis(POLL_ACK_TIMEOUT_MS.toLong()),
             )
         } catch (e: InterruptedException) {
-            terminateSession()
-            Thread.currentThread().interrupt()
-            throw e
+            abortOnInterrupt(e)
         } catch (e: java.nio.channels.ClosedByInterruptException) {
-            terminateSession()
-            Thread.currentThread().interrupt()
-            throw e
+            abortOnInterrupt(e)
         } catch (e: IOException) {
             logSessionFailure("IOException", e)
             failTransport(handshake, resp, pidVal, reply.attempted)
         } catch (expectedStructuralFailure: Exception) {
-            terminateSession()
-            logSessionFailure("Structural or unrecoverable error", expectedStructuralFailure)
-            if (reply.attempted) NotifResult.TERMINATE else throw expectedStructuralFailure
+            handleStructuralException(expectedStructuralFailure, reply.attempted)
         } catch (expectedStructuralError: Error) {
-            terminateSession()
-            logSessionFailure("Structural or unrecoverable error", expectedStructuralError)
-            throw expectedStructuralError
+            abortOnStructuralError(expectedStructuralError)
         }
+    }
+
+    private fun abortOnInterrupt(failure: Exception): Nothing {
+        terminateSession()
+        Thread.currentThread().interrupt()
+        throw failure
+    }
+
+    private fun handleStructuralException(
+        failure: Exception,
+        replyAttempted: Boolean,
+    ): NotifResult {
+        terminateSession()
+        logSessionFailure("Structural or unrecoverable error", failure)
+        if (!replyAttempted) throw failure
+        return NotifResult.TERMINATE
+    }
+
+    private fun abortOnStructuralError(error: Error): Nothing {
+        terminateSession()
+        logSessionFailure("Structural or unrecoverable error", error)
+        throw error
     }
 
     context(arena: NativeArena)
