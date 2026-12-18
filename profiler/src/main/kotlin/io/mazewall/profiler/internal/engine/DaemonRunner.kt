@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import java.io.IOException
 
 internal interface DaemonRunner {
@@ -18,6 +19,7 @@ internal class RealDaemonRunner(
     private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
     private val removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
 ) : DaemonRunner {
+    @Suppress("TooGenericExceptionCaught") // Daemon main boundary must fail closed on any uncaught startup/run error.
     override fun runDaemon(args: Array<String>) {
         if (args.isEmpty()) {
             System.err.println("Usage: ProfilerDaemon <socket_path>")
@@ -32,31 +34,59 @@ internal class RealDaemonRunner(
 
         Thread {
             try {
-                if (stdinReader.read() == -1) {
-                    engine.triggerGlobalShutdown("Stdin EOF")
+                while (stdinReader.read() != -1) {
+                    // Drain stdin until parent closes its write end before initiating EOF shutdown.
                 }
+                engine.triggerGlobalShutdown("Stdin EOF")
             } catch (e: IOException) {
                 engine.triggerGlobalShutdown("Stdin Error: ${e.message ?: e.javaClass.simpleName}")
-            } finally {
-                try {
-                    removeShutdownHook(hook)
-                } catch (ignored: Exception) {
-                    }
-                exitFn(0)
             }
         }.apply {
             isDaemon = true
             name = "stdin-monitor"
         }.start()
 
+        val exitCode =
+            try {
+                engine.run()
+                evaluateCleanupOutcome(engine.cleanupOutcome)
+            } catch (e: InterruptedException) {
+                System.err.println("[DAEMON] Main loop interrupted: ${e.message ?: e.javaClass.simpleName}")
+                Thread.currentThread().interrupt()
+                1
+            } catch (e: java.nio.channels.ClosedByInterruptException) {
+                System.err.println("[DAEMON] Main loop channel closed by interrupt: ${e.message ?: e.javaClass.simpleName}")
+                Thread.currentThread().interrupt()
+                1
+            } catch (expectedFatalFailure: Throwable) {
+                System.err.println("[DAEMON] Fatal error in ProfilerDaemon: ${expectedFatalFailure.message ?: expectedFatalFailure.javaClass.simpleName}")
+                1
+            } finally {
+                unregisterShutdownHook(hook, removeShutdownHook)
+            }
+        if (exitCode != 0) exitFn(exitCode)
+    }
+
+    private fun evaluateCleanupOutcome(outcome: SeccompCleanupOutcome): Int =
+        when (outcome) {
+            SeccompCleanupOutcome.Complete -> 0
+            is SeccompCleanupOutcome.Incomplete -> {
+                System.err.println(
+                    "[DAEMON] Incomplete cleanup: ${outcome.failures.size} failure(s), " +
+                        "${outcome.retryableOwnership.size} unretired descriptor(s)",
+                )
+                1
+            }
+        }
+
+    private fun unregisterShutdownHook(
+        hook: Thread,
+        removeShutdownHook: (Thread) -> Unit,
+    ) {
         try {
-            engine.run()
-        } catch (e: InterruptedException) {
-            System.err.println("[DAEMON] Main loop interrupted: ${e.message ?: e.javaClass.simpleName}")
-            Thread.currentThread().interrupt()
-        } catch (e: java.nio.channels.ClosedByInterruptException) {
-            System.err.println("[DAEMON] Main loop channel closed by interrupt: ${e.message ?: e.javaClass.simpleName}")
-            Thread.currentThread().interrupt()
+            removeShutdownHook(hook)
+        } catch (_: IllegalStateException) {
+            // Shutdown already in progress; JVM is running the hook.
         }
     }
 }

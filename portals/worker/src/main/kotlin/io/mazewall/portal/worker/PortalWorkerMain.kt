@@ -125,12 +125,11 @@ public object PortalWorkerMain {
         val receiptLifetime = PortalWorkerProcessReceiptLifetime()
         val sockets = RealSocketManager
         val connected = sockets.connect(args[0])
-        val channel = try {
-            PortalChannel(connected, sockets)
-        } catch (failure: Throwable) {
-            runCatching { sockets.close(connected) }.exceptionOrNull()?.takeIf { it !== failure }?.let(failure::addSuppressed)
-            throw failure
-        }
+        val channel =
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = { PortalChannel(connected, sockets) },
+                rollback = { sockets.close(connected) },
+            )
         val transport = ChannelWorkerTransport(channel, idleTimeoutMs)
         var startup: RequiredStartup? = null
         val parentSession = args.indexOf("--parent-session").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }

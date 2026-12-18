@@ -1,8 +1,11 @@
 package io.mazewall.platform.fd
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /** Local cleanup fold: attempt every independent release, then propagate failures, fatal first. */
-internal class ResourceRetirement {
-    companion object {
+@MazewallInternal
+public class ResourceRetirement {
+    public companion object {
         /**
          * Preserve the startup failure unless rollback discovers a fatal failure.
          *
@@ -10,7 +13,7 @@ internal class ResourceRetirement {
          * and merges fatal Error precedence via CleanupFailures.
          */
         @Suppress("TooGenericExceptionCaught")
-        fun <T> runWithRollback(
+        public fun <T> runWithRollback(
             action: () -> T,
             rollback: () -> Unit,
         ): T {
@@ -31,7 +34,7 @@ internal class ResourceRetirement {
          * so independent releases run and merge via CleanupFailures.
          */
         @Suppress("TooGenericExceptionCaught")
-        fun <T> runWithCleanup(
+        public fun <T> runWithCleanup(
             action: () -> T,
             cleanup: ResourceRetirement.() -> Unit,
         ): T {
@@ -52,11 +55,12 @@ internal class ResourceRetirement {
     }
 
     private var interrupted = Thread.interrupted()
-    private var failure: Throwable? = null
+    public var failure: Throwable? = null
+        private set
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds every retirement step failure so fatal Errors override non-fatal cleanup failures.
     @Suppress("TooGenericExceptionCaught")
-    fun attempt(action: () -> Unit) {
+    public fun attempt(action: () -> Unit) {
         try {
             action()
         } catch (expectedCleanupFailure: Throwable) {
@@ -64,7 +68,7 @@ internal class ResourceRetirement {
         }
     }
 
-    private fun record(next: Throwable) {
+    public fun record(next: Throwable) {
         if (next is InterruptedException) {
             interrupted = true
             Thread.interrupted()
@@ -72,12 +76,15 @@ internal class ResourceRetirement {
         failure = CleanupFailures.merge(failure, next)
     }
 
-    fun finish() {
+    public fun finish() {
         finishFailure()?.let { throw it }
     }
 
-    private fun finishFailure(): Throwable? {
-        if (interrupted) Thread.currentThread().interrupt()
+    public fun finishFailure(): Throwable? {
+        if (interrupted) {
+            interrupted = false
+            Thread.currentThread().interrupt()
+        }
         return failure
     }
 }

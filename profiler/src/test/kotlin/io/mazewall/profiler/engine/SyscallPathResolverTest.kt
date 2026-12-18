@@ -249,6 +249,24 @@ class SyscallPathResolverTest {
     }
 
     @Test
+    fun `STATX and NEWFSTATAT with AT_EMPTY_PATH and null path resolve as descriptor syscalls`() {
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val resolver = makeResolver(RecordingMockReader())
+                val atEmptyPath = NativeConstants.AT_EMPTY_PATH.toLong()
+
+                val statxEvent = makeRawEvent("STATX", listOf(-1L, 0L, atEmptyPath))
+                val statxRes = assertIs<PathResolution.Failed>(resolver.resolve(statxEvent).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, statxRes.failures.single().reason)
+
+                val fstatatEvent = makeRawEvent("NEWFSTATAT", listOf(-1L, 0L, 0L, atEmptyPath))
+                val fstatatRes = assertIs<PathResolution.Failed>(resolver.resolve(fstatatEvent).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, fstatatRes.failures.single().reason)
+            }
+        }
+    }
+
+    @Test
     fun `missing required register preserves the first link operand`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {

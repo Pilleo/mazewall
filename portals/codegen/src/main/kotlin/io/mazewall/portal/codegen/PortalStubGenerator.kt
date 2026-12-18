@@ -455,7 +455,7 @@ public object PortalStubGenerator {
                 val mapType = if (PortalCodecEmitter.isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableMap")) MUTABLE_MAP else MAP
                 mapType.parameterizedBy(renderedArguments)
             }
-            else -> (typeName(type.rawType) as ClassName).parameterizedBy(renderedArguments)
+            else -> throw IllegalArgumentException("Unsupported parameterized boundary raw type: ${type.rawType}")
         }
     }
 
@@ -497,7 +497,7 @@ public object PortalStubGenerator {
         }
     }
 
-    private fun scalarTypeName(type: Type): TypeName =
+    internal fun scalarTypeName(type: Type): TypeName =
         when (type) {
             Void.TYPE, Void::class.java -> UNIT
             Boolean::class.javaPrimitiveType, Boolean::class.javaObjectType -> Boolean::class.asTypeName()
@@ -511,7 +511,7 @@ public object PortalStubGenerator {
             String::class.java -> String::class.asTypeName()
             ByteArray::class.java -> ByteArray::class.asTypeName()
             is Class<*> -> type.asTypeName()
-            else -> type.asTypeName()
+            else -> throw IllegalArgumentException("Unsupported scalar boundary type: $type")
         }
 
     internal data class MethodKotlinTypes(

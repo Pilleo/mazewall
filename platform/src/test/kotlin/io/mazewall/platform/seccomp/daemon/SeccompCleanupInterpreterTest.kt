@@ -103,7 +103,14 @@ class SeccompCleanupInterpreterTest {
         val daemon = SeccompDaemonEngine(
             socketPath = "/tmp/cleanup-test.sock",
             notifHandlerFactory = { _, _ -> error("unused") },
-            engine = MockNativeEngine().apply { onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(1L) } },
+            engine = MockNativeEngine().apply {
+                onPoll = { fds, _, _ ->
+                    val pollFd = io.mazewall.ffi.memory.PollFdSegment
+                        .of(fds)
+                    pollFd.setRevents(pollFd.getEvents())
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+            },
             socketManager = manager,
             handshakeWriter = { _, _, _ -> LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(NativeConstants.EPERM, -1L) },
         )

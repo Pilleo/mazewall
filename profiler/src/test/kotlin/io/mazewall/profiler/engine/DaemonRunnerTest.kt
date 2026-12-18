@@ -32,14 +32,16 @@ class DaemonRunnerTest {
     }
 
     @Test
-    fun `runner registers and removes its shutdown hook through injected lifecycle operations`() {
-        val exits = CountDownLatch(1)
+    fun `runner drains stdin until EOF and removes its shutdown hook without exiting 0 from stdin monitor`() {
+        val exits = mutableListOf<Int>()
         val added = mutableListOf<Thread>()
         val removed = mutableListOf<Thread>()
         val engine = ProfilerDaemonEngine("/tmp/unused.sock")
+        val stdinBytes = java.io.PipedInputStream()
+        val stdinWriter = java.io.PipedOutputStream(stdinBytes)
         val runner = RealDaemonRunner(
-            exitFn = { exits.countDown() },
-            stdinReader = StringReader(""),
+            exitFn = exits::add,
+            stdinReader = stdinBytes.reader(),
             engineFactory = { engine },
             registerShutdownHook = added::add,
             removeShutdownHook = removed::add,
@@ -47,11 +49,42 @@ class DaemonRunnerTest {
 
         val runnerThread = Thread { runner.runDaemon(arrayOf("/tmp/unused.sock")) }
         runnerThread.start()
-        assertTrue(exits.await(2, TimeUnit.SECONDS))
+        stdinWriter.write("keep-alive\n".toByteArray())
+        stdinWriter.flush()
+        // Wait for hook registration; non-EOF bytes must not trigger exitFn(0).
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (added.isEmpty() && System.nanoTime() < deadline) {
+            Thread.onSpinWait()
+        }
+        assertEquals(emptyList<Int>(), exits)
+        stdinWriter.close()
         engine.triggerGlobalShutdown("test")
         runnerThread.join(2_000)
-
+        assertTrue(!runnerThread.isAlive)
+        assertTrue(exits.none { it == 0 })
         assertEquals(1, added.size)
         assertEquals(added, removed)
+    }
+
+    @Test
+    fun `runner exits non-zero when engine run throws`() {
+        val exits = mutableListOf<Int>()
+        val added = mutableListOf<Thread>()
+        val removed = mutableListOf<Thread>()
+        val runner = RealDaemonRunner(
+            exitFn = exits::add,
+            stdinReader = StringReader(""),
+            engineFactory = {
+                throw IllegalStateException("startup boom")
+            },
+            registerShutdownHook = added::add,
+            removeShutdownHook = removed::add,
+        )
+
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            runner.runDaemon(arrayOf("/tmp/unused.sock"))
+        }
+        assertTrue(added.isEmpty())
+        assertTrue(removed.isEmpty())
     }
 }

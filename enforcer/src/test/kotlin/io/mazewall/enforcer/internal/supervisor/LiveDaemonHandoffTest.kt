@@ -127,7 +127,11 @@ class LiveDaemonHandoffTest {
                 fds: ManagedSegment,
                 nfds: Long,
                 timeout: Int,
-            ) = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(1L)
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                val pfd = PollFdSegment.of(fds)
+                pfd.setRevents(pfd.getEvents())
+                return LinuxNative.SyscallResult.Success(1L)
+            }
 
             override fun <Req, Res> ioctl(
                 fd: FileDescriptor<*, FdState.Open, FdOwnership>,

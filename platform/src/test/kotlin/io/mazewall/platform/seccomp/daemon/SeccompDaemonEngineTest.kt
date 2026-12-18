@@ -435,7 +435,12 @@ class SeccompDaemonEngineTest {
                     nfds: Long,
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    if (++polls <= 2) return LinuxNative.SyscallResult.Success(1L)
+                    if (++polls <= 2) {
+                        val pollFd = io.mazewall.ffi.memory.PollFdSegment
+                            .of(fds)
+                        pollFd.setRevents(pollFd.getEvents())
+                        return LinuxNative.SyscallResult.Success(1L)
+                    }
                     val record = checkNotNull(daemon.admissionsSnapshot.single())
                     val session = checkNotNull(record.sessionOrNull)
                     val wakeup = session.completionWakeupForTest
@@ -539,6 +544,9 @@ class SeccompDaemonEngineTest {
                     timeout: Int,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     if (++polls <= 2) {
+                        val pollFd = io.mazewall.ffi.memory.PollFdSegment
+                            .of(fds)
+                        pollFd.setRevents(pollFd.getEvents())
                         LinuxNative.SyscallResult.Success(1L)
                     } else {
                         daemon.triggerGlobalShutdown("test stop")

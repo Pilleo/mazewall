@@ -93,100 +93,73 @@ internal object BypassPaths {
         return resolved.normalize()
     }
 
+    public val safeBypassPaths: List<Path> = discoverSafeBypassPaths(
+        javaHome = System.getProperty("java.home"),
+        classPath = System.getProperty("java.class.path"),
+        jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments,
+    )
+
     // SUPPRESSION-RATIONALE: [host-boundary] Startup bypass-path discovery must degrade safely without taking down daemon initialization.
     @Suppress("TooGenericExceptionCaught")
-    public val safeBypassPaths: List<Path> = mutableListOf<Path>().apply {
-        fun addPathAndReal(path: Path) {
-            val abs = path.toAbsolutePath().normalize()
-            add(abs)
-            when (val status = resolveForPolicy(abs)) {
-                is PathResolution.Resolved -> add(status.path)
-                is PathResolution.Missing -> { }
-                is PathResolution.Unsafe ->
-                    logger.warning { "Skipping unsafe real path for $abs: ${status.reason}" }
+    internal fun discoverSafeBypassPaths(
+        javaHome: String?,
+        classPath: String?,
+        jvmArgs: List<String>,
+    ): List<Path> =
+        mutableListOf<Path>().apply {
+            try {
+                javaHome?.takeIf(String::isNotEmpty)?.let { addPathAndReal(Paths.get(it)) }
+                classPath?.let { addClassPathEntries(it) }
+                addJavaAgentEntries(jvmArgs)
+            } catch (expectedInitializationFailure: Exception) {
+                logger.severe { "Fatal exception during safeBypassPaths initialization: ${expectedInitializationFailure.message ?: expectedInitializationFailure.javaClass.simpleName}" }
             }
         }
 
-        fun parseManifestClassPath(jarPath: Path) {
-            manifestClassPathEntries(jarPath).forEach(::addPathAndReal)
+    private fun MutableList<Path>.addPathAndReal(path: Path) {
+        val abs = path.toAbsolutePath().normalize()
+        add(abs)
+        when (val status = resolveForPolicy(abs)) {
+            is PathResolution.Resolved -> add(status.path)
+            is PathResolution.Missing -> { }
+            is PathResolution.Unsafe ->
+                logger.warning { "Skipping unsafe real path for $abs: ${status.reason}" }
         }
+    }
 
+    private fun MutableList<Path>.addClassPathEntries(classPath: String) {
+        for (entry in classPath.split(java.io.File.pathSeparator)) {
+            if (entry.isEmpty()) continue
+            addSingleSafePath("classpath entry $entry", entry) { path ->
+                if (entry.endsWith(".jar")) manifestClassPathEntries(path).forEach { addPathAndReal(it) }
+            }
+        }
+    }
+
+    private fun MutableList<Path>.addJavaAgentEntries(jvmArgs: List<String>) {
+        for (arg in jvmArgs) {
+            if (!arg.startsWith("-javaagent:")) continue
+            val agentPath = arg.substringAfter("-javaagent:").substringBefore("=")
+            if (agentPath.isEmpty()) continue
+            addSingleSafePath("javaagent argument $arg", agentPath)
+        }
+    }
+
+    private fun MutableList<Path>.addSingleSafePath(
+        label: String,
+        rawPath: String,
+        onAdded: (Path) -> Unit = {},
+    ) {
         try {
-            val javaHomeStr = System.getProperty("java.home")
-            if (!javaHomeStr.isNullOrEmpty()) {
-                addPathAndReal(Paths.get(javaHomeStr))
-            }
-
-            val cp = System.getProperty("java.class.path")
-            if (cp != null) {
-                val cpEntries = cp.split(java.io.File.pathSeparator)
-                for (entry in cpEntries) {
-                    if (entry.isNotEmpty()) {
-                        try {
-                            val path = Paths.get(entry)
-                            addPathAndReal(path)
-                            if (entry.endsWith(".jar")) {
-                                parseManifestClassPath(path)
-                            }
-                        } catch (_: InvalidPathException) {
-                            // Normal
-                        } catch (expectedClasspathFailure: IOException) {
-                            logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message ?: expectedClasspathFailure.javaClass.simpleName}" }
-                        } catch (expectedClasspathFailure: SecurityException) {
-                            logger.warning { "Failed to process classpath entry $entry: ${expectedClasspathFailure.message ?: expectedClasspathFailure.javaClass.simpleName}" }
-                        }
-                    }
-                }
-            }
-
-            // Add javaagent jars to prevent deadlocks during agent instrumentation
-            val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
-            for (arg in jvmArgs) {
-                if (arg.startsWith("-javaagent:")) {
-                    val agentPath = arg.substringAfter("-javaagent:").substringBefore("=")
-                    if (agentPath.isNotEmpty()) {
-                        try {
-                            addPathAndReal(Paths.get(agentPath))
-                        } catch (_: InvalidPathException) {
-                            // Normal
-                        } catch (expectedAgentPathFailure: IOException) {
-                            logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message ?: expectedAgentPathFailure.javaClass.simpleName}" }
-                        } catch (expectedAgentPathFailure: SecurityException) {
-                            logger.warning { "Failed to process javaagent argument $arg: ${expectedAgentPathFailure.message ?: expectedAgentPathFailure.javaClass.simpleName}" }
-                        }
-                    }
-                }
-            }
-
-            // Add CI-specific build directories and test-framework caches to prevent deadlock
-            try {
-                addPathAndReal(Paths.get("build"))
-                addPathAndReal(Paths.get(".gradle"))
-            } catch (_: InvalidPathException) {
-                // Normal
-            } catch (expectedBuildPathFailure: IOException) {
-                logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message ?: expectedBuildPathFailure.javaClass.simpleName}" }
-            } catch (expectedBuildPathFailure: SecurityException) {
-                logger.warning { "Failed to add build/.gradle paths: ${expectedBuildPathFailure.message ?: expectedBuildPathFailure.javaClass.simpleName}" }
-            }
-
-            // Add GRADLE_USER_HOME if set to support container/CI cache directories
-            try {
-                val gradleUserHome = System.getenv("GRADLE_USER_HOME")
-                if (!gradleUserHome.isNullOrEmpty()) {
-                    addPathAndReal(Paths.get(gradleUserHome))
-                }
-            } catch (_: InvalidPathException) {
-                // Normal
-            } catch (expectedGradleHomeFailure: IOException) {
-                logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message ?: expectedGradleHomeFailure.javaClass.simpleName}" }
-            } catch (expectedGradleHomeFailure: SecurityException) {
-                logger.warning { "Failed to add GRADLE_USER_HOME: ${expectedGradleHomeFailure.message ?: expectedGradleHomeFailure.javaClass.simpleName}" }
-            }
-
-            // (Removed user.dir bypass because it breaks profiler tests by bypassing all project files)
-        } catch (expectedInitializationFailure: Exception) {
-            logger.severe { "Fatal exception during safeBypassPaths initialization: ${expectedInitializationFailure.message ?: expectedInitializationFailure.javaClass.simpleName}" }
+            val path = Paths.get(rawPath)
+            addPathAndReal(path)
+            onAdded(path)
+        } catch (_: InvalidPathException) {
+            // Ignore malformed host path entries without taking down daemon initialization.
+        } catch (expectedPathFailure: IOException) {
+            logger.warning { "Failed to process $label: ${expectedPathFailure.message ?: expectedPathFailure.javaClass.simpleName}" }
+        } catch (expectedPathFailure: SecurityException) {
+            logger.warning { "Failed to process $label: ${expectedPathFailure.message ?: expectedPathFailure.javaClass.simpleName}" }
         }
     }
 

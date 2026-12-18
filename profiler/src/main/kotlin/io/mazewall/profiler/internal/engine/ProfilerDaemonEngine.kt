@@ -88,6 +88,9 @@ internal class ProfilerDaemonEngine internal constructor(
     internal val state: UnixListenDaemonState
         get() = delegate.state
 
+    internal val cleanupOutcome: io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+        get() = delegate.cleanupOutcome
+
     companion object {
         private const val DAEMON_READY_SENTINEL = "MAZEWALL_DAEMON_READY"
         private const val MAX_CONNECTIONS = 200

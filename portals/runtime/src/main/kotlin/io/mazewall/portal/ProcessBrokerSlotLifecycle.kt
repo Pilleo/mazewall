@@ -4,7 +4,10 @@ import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -59,8 +62,8 @@ internal class SlotDestroyer(
         deadline: Deadline?,
     ) {
         if (!slot.channelRetired) {
-            attemptInterruptibleRetirement(cleanup, "worker RPC channel") {
-                terminalClose({ slot.channel.retire(deadline) }) { slot.channelRetired = true }
+            WorkerResourceRetirement.retireChannel(cleanup, "worker RPC channel", { slot.channel.retire(deadline) }) {
+                slot.channelRetired = true
             }
         }
         if (slot.serverRetired) return
@@ -68,7 +71,9 @@ internal class SlotDestroyer(
         if (server == null) {
             slot.serverRetired = true
         } else {
-            cleanup.attempt("worker listener socket") { terminalClose({ sockets.close(server) }) { slot.serverRetired = true } }
+            WorkerResourceRetirement.retireServer(cleanup, "worker listener socket", sockets, server) {
+                slot.serverRetired = true
+            }
         }
     }
 
@@ -77,18 +82,17 @@ internal class SlotDestroyer(
         cleanup: CleanupCollector,
         deadline: Deadline?,
     ) {
-        if (!slot.processDestroyed) {
-            attemptInterruptibleRetirement(cleanup, "worker process") {
-                slot.process.terminate(deadline)
-                slot.processDestroyed = true
-            }
-        }
-        if (!slot.processReaped) {
-            attemptInterruptibleRetirement(cleanup, "worker process reap") {
-                val exited = slot.process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
-                slot.processReaped = checkRetiredOrInterrupted(exited) { "portal worker did not exit after forced termination" }
-            }
-        }
+        WorkerResourceRetirement.retireProcess(
+            cleanup = cleanup,
+            label = "worker process",
+            process = slot.process,
+            deadline = deadline,
+            isDestroyed = { slot.processDestroyed },
+            markDestroyed = { slot.processDestroyed = true },
+            isReaped = { slot.processReaped },
+            markReaped = { slot.processReaped = it },
+            unreapedMessage = { "portal worker did not exit after forced termination" },
+        )
     }
 
     private fun retireCgroupAndPump(
@@ -97,17 +101,19 @@ internal class SlotDestroyer(
         deadline: Deadline?,
     ) {
         if (!slot.cgroupRetired) {
-            cleanup.attempt("worker cgroup") {
-                slot.cgroup?.let(cgroupController::release)
+            WorkerResourceRetirement.retireCgroup(cleanup, "worker cgroup", cgroupController, slot.cgroup) {
                 slot.cgroupRetired = true
             }
         }
         if (slot.pumpRetired) return
-        cleanup.attempt("worker output stream") { slot.process.output.close() }
-        attemptInterruptibleRetirement(cleanup, "worker output pump") {
-            val stopped = awaitOutputPump(slot.pump.thread, deadline)
-            slot.pumpRetired = checkRetiredOrInterrupted(stopped) { "portal worker output pump did not exit" }
-        }
+        WorkerResourceRetirement.retirePump(
+            cleanup = cleanup,
+            label = "worker output",
+            output = slot.process.output,
+            pump = slot.pump,
+            deadline = deadline,
+            unstoppedMessage = { "portal worker output pump did not exit" },
+        ) { slot.pumpRetired = it }
     }
 
     private fun retireEndpoint(
@@ -115,9 +121,16 @@ internal class SlotDestroyer(
         cleanup: CleanupCollector,
     ) {
         if (slot.endpointRetired) return
-        cleanup.attempt("worker endpoint") {
-            slot.audit?.close()
-            slot.endpoint?.close()
+        if (
+            WorkerResourceRetirement.retireEndpointResources(
+                cleanup = cleanup,
+                label = "worker",
+                audit = slot.audit,
+                auditCanary = null,
+                landlockCanary = null,
+                endpoint = slot.endpoint,
+            )
+        ) {
             slot.endpointRetired = true
         }
     }
@@ -368,6 +381,127 @@ internal inline fun terminalClose(
     } catch (terminal: NativeCloseFailure) {
         retired()
         raiseBrokerFailure(terminal)
+    }
+}
+
+internal object WorkerResourceRetirement {
+    fun retireChannel(
+        cleanup: CleanupCollector,
+        resource: String,
+        action: () -> Unit,
+        markRetired: () -> Unit,
+    ) {
+        attemptInterruptibleRetirement(cleanup, resource) {
+            terminalClose(action, markRetired)
+        }
+    }
+
+    fun retireServer(
+        cleanup: CleanupCollector,
+        resource: String,
+        sockets: SocketManager,
+        server: io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
+        markRetired: () -> Unit,
+    ) {
+        cleanup.attempt(resource) { terminalClose({ sockets.close(server) }, markRetired) }
+    }
+
+    fun retireProcess(
+        cleanup: CleanupCollector,
+        label: String,
+        process: PortalWorkerLaunchHandle,
+        deadline: Deadline?,
+        isDestroyed: () -> Boolean,
+        markDestroyed: () -> Unit,
+        isReaped: () -> Boolean,
+        markReaped: (Boolean) -> Unit,
+        unreapedMessage: () -> String,
+    ) {
+        if (!isDestroyed()) {
+            attemptInterruptibleRetirement(cleanup, label) {
+                process.terminate(deadline)
+                markDestroyed()
+            }
+        }
+        if (!isReaped()) {
+            attemptInterruptibleRetirement(cleanup, "$label reap") {
+                val exited = process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+                markReaped(checkRetiredOrInterrupted(exited, unreapedMessage))
+            }
+        }
+    }
+
+    fun retireCgroup(
+        cleanup: CleanupCollector,
+        resource: String,
+        controller: PortalCgroupController,
+        cgroup: PortalCgroupHandle?,
+        markRetired: () -> Unit,
+    ) {
+        cleanup.attempt(resource) {
+            cgroup?.let(controller::release)
+            markRetired()
+        }
+    }
+
+    fun retirePump(
+        cleanup: CleanupCollector,
+        label: String,
+        output: java.io.InputStream?,
+        pump: PortalWorkerOutput,
+        deadline: Deadline?,
+        unstoppedMessage: () -> String,
+        markRetired: (Boolean) -> Unit,
+    ) {
+        output?.let { stream -> cleanup.attempt("$label stream") { stream.close() } }
+        attemptInterruptibleRetirement(cleanup, "$label pump") {
+            val stopped = awaitOutputPump(pump.thread, deadline)
+            markRetired(checkRetiredOrInterrupted(stopped, unstoppedMessage))
+        }
+    }
+
+    fun retireEndpointResources(
+        cleanup: CleanupCollector,
+        label: String,
+        audit: AutoCloseable?,
+        auditCanary: Path?,
+        landlockCanary: Path?,
+        endpoint: PrivateUnixEndpoint?,
+    ): Boolean {
+        var allRetired = true
+        audit?.let { session ->
+            var done = false
+            cleanup.attempt("$label audit session") {
+                session.close()
+                done = true
+            }
+            allRetired = allRetired && done
+        }
+        auditCanary?.let { canary ->
+            var done = false
+            cleanup.attempt("$label audit canary") {
+                Files.deleteIfExists(canary)
+                done = true
+            }
+            allRetired = allRetired && done
+        }
+        landlockCanary?.let { canary ->
+            var done = false
+            cleanup.attempt("$label landlock canary") {
+                Files.deleteIfExists(canary)
+                done = true
+            }
+            allRetired = allRetired && done
+        }
+        endpoint?.let { owned ->
+            var done = false
+            cleanup.attempt("$label endpoint") {
+                owned.close()
+                done = true
+            }
+            allRetired = allRetired && done
+        }
+        return allRetired
     }
 }
 

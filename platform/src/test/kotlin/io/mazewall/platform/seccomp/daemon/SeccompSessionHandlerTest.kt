@@ -439,6 +439,62 @@ class SeccompSessionHandlerTest {
         assertEquals(SeccompCleanupOutcome.Complete, handler.closeWithResult())
     }
 
+    @Test
+    fun `fatal Error during notification work close promotes over earlier reply Exception`() {
+        val replyFailure = IllegalStateException("reply failed")
+        val fatalCloseError = AssertionError("fatal close error")
+        val engine = MockNativeEngine().apply {
+            onIoctl = { _, command, buffer ->
+                when (command) {
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
+                        buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 7L)
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    else -> error("unexpected ioctl command: $command")
+                }
+            }
+        }
+        val handler = SeccompSessionHandler(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+            listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
+            notifHandler = object : SeccompNotifHandler {
+                context(arena: NativeArena)
+                override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: Deadline,
+                ): NotificationWork =
+                    object : NotificationWork {
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress = NotificationProgress.Ready({ throw replyFailure }, NotifResult.HANDLED)
+
+                        override fun close() {
+                            throw fatalCloseError
+                        }
+                    }
+            },
+            engine = engine,
+            socketManager = recordingSocketManager {},
+        )
+
+        NativeArena.ofConfined().use { arena ->
+            val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2)
+            val listenerPollFd = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
+            listenerPollFd.setFd(11)
+            listenerPollFd.setRevents(NativeConstants.POLLIN)
+            PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(10)
+
+            val thrown = org.junit.jupiter.api.assertThrows<AssertionError> {
+                with(arena) { handler.handleActiveListener(pollFds) }
+            }
+            kotlin.test.assertSame(fatalCloseError, thrown)
+            assertEquals(listOf(replyFailure), thrown.suppressed.toList())
+        }
+        handler.closeWithResult()
+    }
+
     private fun recordingSocketManager(onClose: () -> Unit): SocketManager =
         object : SocketManager {
         override fun createUnixServer(socketPath: String) = error("unused")

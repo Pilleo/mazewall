@@ -143,7 +143,7 @@ internal class SeccompConnectionStepper(
         return when {
             count < 0L -> failPoll(connection)
             count == 0L -> handlePollTimeout(connection, deadline)
-            else -> checkReadyEvents(connection, pollFd, count, expectedEvent)
+            else -> checkReadyEvents(connection, pollFd, expectedEvent)
         }
     }
 
@@ -163,20 +163,18 @@ internal class SeccompConnectionStepper(
     private fun checkReadyEvents(
         connection: SeccompConnection,
         pollFd: PollFdSegment,
-        count: Long,
         expectedEvent: Short,
     ): SeccompConnectionStep? {
-        // A real poll always writes revents when it reports a ready descriptor. Some
-        // injected/native test pollers only return the ready count, however; treating an
-        // empty mask as the event we requested keeps the reactor seam deterministic without
-        // changing kernel behaviour.
-        val rawRevents = pollFd.getRevents().toInt()
-        val revents = if (rawRevents == 0 && count > 0L) expectedEvent.toInt() else rawRevents
-        val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
+        val revents = pollFd.getRevents().toInt()
+        val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
+        val hangup = NativeConstants.POLLHUP.toInt()
+        val readableHangup = expectedEvent == NativeConstants.POLLIN && (revents and NativeConstants.POLLIN.toInt()) != 0
         return when {
-            (revents and terminal) != 0 -> failPoll(connection)
-            (revents and expectedEvent.toInt()) == 0 -> SeccompConnectionStep.Stay
-            else -> null
+            (revents and fatalEvents) != 0 -> failPoll(connection)
+            readableHangup -> null
+            (revents and hangup) != 0 -> failPoll(connection)
+            (revents and expectedEvent.toInt()) != 0 -> null
+            else -> failPoll(connection)
         }
     }
 

@@ -94,4 +94,15 @@ internal class SealedSpawnerProtocolTest {
         assertTrue(SpawnerErrorCode.fromWireId(1) == SpawnerErrorCode.INVALID_STATE)
         assertThrows<IOException> { SpawnerErrorCode.fromWireId(999) }
     }
+
+    @Test
+    fun `rejects invalid UTF-8 bytes in wire strings`() {
+        val valid = SealedSpawnerProtocol.encodeRequest(SealedSpawnerRequest.Spawn("ab", emptyMap()))
+        val corrupted = valid.copyOf().also { bytes ->
+            // Spawn payload starts at offset 9: int len=2, then 2 UTF-8 bytes ('a', 'b').
+            bytes[13] = 0xC3.toByte()
+            bytes[14] = 0x28.toByte()
+        }
+        assertThrows<IOException> { SealedSpawnerProtocol.decodeRequest(corrupted) }
+    }
 }

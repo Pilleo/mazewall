@@ -123,7 +123,15 @@ class SupervisorValidationChannelTest {
         val chunks = ArrayDeque(listOf(byteArrayOf(0xAC.toByte()), requestId(41), requestId(42)))
         val polls = ArrayDeque(listOf(1L, 0L, 0L, 1L, 0L, 0L, 1L))
         val engine = MockNativeEngine(memory = scriptedMemory(chunks)).apply {
-            onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(polls.removeFirst()) }
+            onPoll = { fds, _, _ ->
+                val count = polls.removeFirst()
+                if (count > 0L) {
+                    io.mazewall.ffi.memory.PollFdSegment
+                        .of(fds)
+                        .setRevents(NativeConstants.POLLIN)
+                }
+                LinuxNative.SyscallResult.Success(count)
+            }
         }
         channel(engine, timeoutMillis = 50L).use { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
@@ -138,7 +146,15 @@ class SupervisorValidationChannelTest {
     fun `partially received request is bounded and idle wait observes shutdown`() {
         val engine = MockNativeEngine(memory = scriptedMemory(ArrayDeque(listOf(byteArrayOf(0))))).apply {
             val polls = ArrayDeque(listOf(1L, 0L))
-            onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(polls.removeFirst()) }
+            onPoll = { fds, _, _ ->
+                val count = polls.removeFirst()
+                if (count > 0L) {
+                    io.mazewall.ffi.memory.PollFdSegment
+                        .of(fds)
+                        .setRevents(NativeConstants.POLLIN)
+                }
+                LinuxNative.SyscallResult.Success(count)
+            }
         }
         channel(engine, timeoutMillis = 50L).use { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
@@ -416,20 +432,20 @@ class SupervisorValidationChannelTest {
                     ValidationPollOutcome.Failure.PeerClosed,
                 ),
                 org.junit.jupiter.params.provider.Arguments.of(
-                    "POLLIN paired with POLLHUP still fails closed as PeerClosed",
+                    "POLLIN paired with POLLHUP drains buffered data before EOF",
                     okPoll(1L),
                     NativeConstants.POLLIN.toInt() or NativeConstants.POLLHUP.toInt(),
                     100,
                     null,
-                    ValidationPollOutcome.Failure.PeerClosed,
+                    ValidationPollOutcome.Ready,
                 ),
                 org.junit.jupiter.params.provider.Arguments.of(
-                    "ready count with zero revents uses test-seam fallback",
+                    "ready count with zero revents fails closed without test-seam fallback",
                     okPoll(1L),
                     0,
                     100,
                     null,
-                    ValidationPollOutcome.Ready,
+                    ValidationPollOutcome.Failure.PeerClosed,
                 ),
                 org.junit.jupiter.params.provider.Arguments.of(
                     "matching revents is Ready",
@@ -440,12 +456,12 @@ class SupervisorValidationChannelTest {
                     ValidationPollOutcome.Ready,
                 ),
                 org.junit.jupiter.params.provider.Arguments.of(
-                    "unrelated non-terminal revents retries",
+                    "unrelated non-terminal revents fails closed instead of spinning",
                     okPoll(1L),
                     NativeConstants.POLLOUT.toInt(),
                     100,
                     null,
-                    ValidationPollOutcome.Retry,
+                    ValidationPollOutcome.Failure.PeerClosed,
                 ),
                 org.junit.jupiter.params.provider.Arguments.of(
                     "EINTR poll retries",

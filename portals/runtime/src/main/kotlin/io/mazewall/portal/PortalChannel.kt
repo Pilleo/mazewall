@@ -312,25 +312,21 @@ internal fun openGrantedRead(
  */
 @Suppress("TooGenericExceptionCaught") // Validation must close the exact acquired owner for every failure kind.
 private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.ReadFd =
-    try {
-        val isRegular =
-            borrow { fd ->
-                Files.isRegularFile(Path.of("/proc/self/fd/${fd.value}")).also { regular ->
-                    if (regular) {
-                        val currentFlags = LinuxNative.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
-                        LinuxNative.raw
-                            .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
-                            .getOrThrow("fcntl(F_SETFL) $relative")
+    io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+        action = {
+            val isRegular =
+                borrow { fd ->
+                    Files.isRegularFile(Path.of("/proc/self/fd/${fd.value}")).also { regular ->
+                        if (regular) {
+                            val currentFlags = LinuxNative.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
+                            LinuxNative.raw
+                                .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
+                                .getOrThrow("fcntl(F_SETFL) $relative")
+                        }
                     }
                 }
-            }
-        require(isRegular) { "granted path is not a regular file: $relative" }
-        this
-    } catch (failure: Throwable) {
-        try {
-            close()
-        } catch (cleanup: Throwable) {
-            failure.addSuppressed(cleanup)
-        }
-        throw failure
-    }
+            require(isRegular) { "granted path is not a regular file: $relative" }
+            this
+        },
+        rollback = { close() },
+    )

@@ -30,11 +30,19 @@ plugins.withId("java") {
         withSourcesJar()
         withJavadocJar()
     }
+    val publicOrProtectedJavaType =
+        Regex("""\b(?:public|protected)\s+(?:(?:abstract|final|sealed|non-sealed|static)\s+)*(?:class|interface|enum|record|@interface)\b""")
     tasks.withType<Javadoc>().configureEach {
         exclude("**/internal/**")
         exclude("module-info.java")
         modularity.inferModulePath.set(false)
         (options as? StandardJavadocDocletOptions)?.addStringOption("Xdoclint:none", "-quiet")
+        onlyIf("module contains public or protected Java types") { task ->
+            val javadocTask = task as Javadoc
+            javadocTask.source.files.any { file ->
+                file.isFile && publicOrProtectedJavaType.containsMatchIn(file.readText())
+            }
+        }
     }
 }
 
