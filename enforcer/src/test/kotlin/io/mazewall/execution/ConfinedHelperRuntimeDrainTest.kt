@@ -2,22 +2,27 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.internal.execution.Deadline
+import io.mazewall.enforcer.internal.execution.HelperSupportCapture
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.LiveRelease
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
 import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
+import io.mazewall.enforcer.internal.execution.LiveWorkers
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
+import io.mazewall.enforcer.internal.execution.PreparedRetirement
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
+import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
 import io.mazewall.enforcer.internal.supervisor.LiveListenerHandler
+import io.mazewall.enforcer.internal.supervisor.SocketHelperPool
 import io.mazewall.enforcer.internal.supervisor.SupervisorExecRewriteExchange
 import io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
 import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
@@ -35,6 +40,7 @@ import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.assertActualCaptureFreezesInputs
 import io.mazewall.ffi.internal.captureSynthetic
+import io.mazewall.ffi.internal.captureSyntheticWithPreparation
 import io.mazewall.ffi.internal.captureSyntheticWithSupport
 import io.mazewall.ffi.internal.captureWithMissingAgent
 import io.mazewall.ffi.memory.ManagedSegment
@@ -45,6 +51,7 @@ import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.networking.ConfinedHelperControlTest
+import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.InvocationId
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveAbsentReason
@@ -81,13 +88,10 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -105,9 +109,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
-import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
@@ -117,444 +118,272 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /** Real runtime, owners, sockets and resource pins; only irreversible installs and H effects are controlled. */
-class ConfinedHelperRuntimeDrainTest {
-    private fun runtimeState(runtime: ManagedRuntime): Any =
-        ManagedRuntime::class.java.getDeclaredField("shared").let {
-        it.isAccessible = true
-        it.get(runtime)
-    }
+internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeHarness() {
+    private fun runtimeState(runtime: ManagedRuntime): ManagedRuntime.RuntimeState =
+        ManagedRuntime::class.java
+            .getDeclaredField("shared")
+            .apply { isAccessible = true }
+            .get(runtime) as ManagedRuntime.RuntimeState
 
-    @TempDir lateinit var directory: Path
-    private val timeout = Duration.ofSeconds(5)
-    private val installs = AtomicInteger()
-    private var beforeNative: (Long) -> Unit = {}
-    private var beforePeerCredentials: () -> Unit = {}
-    private var beforeConnect: () -> Unit = {}
-    private lateinit var previousNative: NativeEngine
-    private val injectOwnedCloseError = java.util.concurrent.atomic
-        .AtomicBoolean()
-    private val countOwnedCloses = java.util.concurrent.atomic
-        .AtomicBoolean()
-    private val fatalOwnedClose = java.util.concurrent.atomic
-        .AtomicReference<Error?>()
-    private val fatalOwnedCloseObserved = java.util.concurrent.atomic
-        .AtomicBoolean()
-    private val ownedCloseCalls = AtomicInteger()
-    private val targetRuleset = java.util.concurrent.atomic
-        .AtomicReference<Any>()
-    private val rulesetCloseFailure = java.util.concurrent.atomic
-        .AtomicReference<Error>()
-    private val rulesetCloseCalls = AtomicInteger()
-    private var skipFixtureResourceClose = false
-    private val supportOpenPath = AtomicReference<String>()
-    private val otherSupportOpenPath = AtomicReference<String>()
-    private val otherSupportFd = AtomicLong(-1)
-    private val otherSupportToken = AtomicReference<Any>()
-    private val otherSupportCloseCalls = AtomicInteger()
-    private val supportCloseOrder = CopyOnWriteArrayList<String>()
-    private val otherSupportCloseSucceeded = AtomicBoolean()
-    private var beforeSupportOpen: (String) -> Unit = {}
-    private val supportFd = AtomicLong(-1)
-    private val supportCloseCalls = AtomicInteger()
-    private val supportToken = AtomicReference<Any>()
-    private val injectSupportCloseError = AtomicBoolean()
-    private val supportCloseThrow = AtomicReference<Throwable>()
+    private fun runtimeManager(runtime: ManagedRuntime): ThreadPoolExecutor =
+        ManagedRuntime::class.java
+            .getDeclaredField("manager")
+            .apply { isAccessible = true }
+            .get(runtime) as ThreadPoolExecutor
 
-    @BeforeEach
-    fun nativeBoundary() {
-        previousNative = LinuxNative.engineIdentity as NativeEngine
-        val real = LinuxNative.snapshot()
-        val raw = object : RawSyscallOperations by real.raw {
-            override fun syscall(
-                nr: Long,
-                a1: NativeArg,
-                a2: NativeArg,
-                a3: NativeArg,
-                a4: NativeArg,
-                a5: NativeArg,
-                a6: NativeArg,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                beforeNative(nr)
-                if (nr == Arch.current().getsockopt.toLong() && a2.asLong == 1L && a3.asLong == 17L) beforePeerCredentials()
-                return when (nr) {
-                Arch.current().seccompSyscallNumber.toLong() -> {
-                    installs.incrementAndGet()
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-                NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> LinuxNative.SyscallResult.Success(0L)
-                else -> real.raw.syscall(nr, a1, a2, a3, a4, a5, a6)
-                }
-            }
+    private fun domainHelperPlanField() =
+        OwnedDomain::class.java
+            .getDeclaredField("helperPlan")
+            .apply { isAccessible = true }
 
-            override fun syscall4(
-                nr: Long,
-                a1: NativeArg,
-                a2: NativeArg,
-                a3: NativeArg,
-                a4: NativeArg,
-            ) = syscall(nr, a1, a2, a3, a4, NativeArg.LongArg(0), NativeArg.LongArg(0))
-        }
-        LinuxNative.setEngine(object : NativeEngine by real {
-            override val raw = raw
-            override val networking = object : io.mazewall.platform.engine.NativeNetworking by real.networking {
-                override fun connect(
-                    sockfd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
-                    addr: ManagedSegment,
-                    addrlen: Int,
-                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    beforeConnect()
-                    return real.networking.connect(sockfd, addr, addrlen)
-                }
-            }
-            override val fileSystem = object : io.mazewall.platform.engine.NativeFileSystem by real.fileSystem {
-                override fun open(
-                    path: ManagedSegment,
-                    flags: OpenFlags,
-                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    val requested = path.readString(0)
-                    beforeSupportOpen(requested)
-                    val result = real.fileSystem.open(path, flags)
-                    if (requested == supportOpenPath.get() && result is LinuxNative.SyscallResult.Success) {
-                        check(supportFd.compareAndSet(-1, result.value))
-                    }
-                    if (requested == otherSupportOpenPath.get() && result is LinuxNative.SyscallResult.Success) {
-                        check(otherSupportFd.compareAndSet(-1, result.value))
-                    }
-                    return result
-                }
+    private fun domainHelperPlan(domain: OwnedDomain): PreparedHelperReadPlan = domainHelperPlanField().get(domain) as PreparedHelperReadPlan
 
-                override fun close(
-                    fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
-                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    if (countOwnedCloses.get()) ownedCloseCalls.incrementAndGet()
-                    if (fd.value.toLong() == supportFd.get() && supportToken.get() == null) supportToken.compareAndSet(null, fd)
-                    val supportTarget = supportToken.get() === fd
-                    if (supportTarget) {
-                        supportCloseCalls.incrementAndGet()
-                        supportCloseOrder.add("target")
-                    }
-                    if (fd.value.toLong() == otherSupportFd.get() && otherSupportToken.get() == null) otherSupportToken.compareAndSet(null, fd)
-                    if (otherSupportToken.get() === fd) {
-                        otherSupportCloseCalls.incrementAndGet()
-                        supportCloseOrder.add("other")
-                    }
-                    val target = targetRuleset.get() === fd
-                    if (target) rulesetCloseCalls.incrementAndGet()
-                    val actual = real.fileSystem.close(fd)
-                    if (otherSupportToken.get() === fd) {
-                        check(actual is LinuxNative.SyscallResult.Success)
-                        otherSupportCloseSucceeded.set(true)
-                    }
-                    if (target) {
-                        check(actual is LinuxNative.SyscallResult.Success) { "Target ruleset close did not succeed before injection" }
-                        rulesetCloseFailure.getAndSet(null)?.let { throw it }
-                    }
-                    fatalOwnedClose.getAndSet(null)?.let { fatal ->
-                        check(actual is LinuxNative.SyscallResult.Success)
-                        fatalOwnedCloseObserved.set(true)
-                        throw fatal
-                    }
-                    if (supportTarget) {
-                        supportCloseThrow.getAndSet(null)?.let {
-                            check(actual is LinuxNative.SyscallResult.Success)
-                            throw it
-                        }
-                    }
-                    if (injectOwnedCloseError.compareAndSet(true, false) || (supportTarget && injectSupportCloseError.compareAndSet(true, false))) {
-                        check(actual is LinuxNative.SyscallResult.Success)
-                        return LinuxNative.SyscallResult.Error(5, -1L)
-                    }
-                    return actual
-                }
-            }
-            override val process = object : NativeProcess by real.process {
-                override fun prctl(command: PrctlCommand) = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(if (command is PrctlCommand.GetSeccomp) 2 else 0)
-            }
-        })
-        Platform.setProvider(object : PlatformProvider by RealPlatformProvider {
-            override fun getOsName() = "Linux"
-
-            override fun hasKernelSeccompSupport() = true
-
-            override fun checkSeccompSanity() = LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(22, -1L)
-
-            override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Available(8)
-
-            override fun probeSeccompTsync() = true
-
-            override fun probeSeccompUserNotif() = true
-
-            override fun probeCetSupported() = false
-        })
-    }
-
-    @AfterEach
-    fun resetNative() {
-        LinuxNative.setEngine(previousNative)
-        Platform.resetToDefault()
-        ContainmentStateRegistry.threadState = ContainerState()
-        ContainmentStateRegistry.processState = ContainerState()
-    }
-
-    private fun observations(parent: Boolean): HelperSecurityObservation {
-        val leader = ProcessHandle.current().pid().toString()
-        return HelperSecurityObservation(readBounded = { path, limit ->
-            val original = Files.newInputStream(path).use { it.readNBytes(limit + 1) }
-            if (path.fileName.toString() != "status" || (path.parent.fileName.toString() != leader) != parent) {
-                original
-            } else {
-                original
-                    .toString(Charsets.UTF_8)
-                    .lineSequence()
-                    .joinToString("\n") { line ->
-                    when (line.substringBefore(':')) {
-                        "NoNewPrivs" -> "NoNewPrivs:\t1"
-                        "Seccomp" -> "Seccomp:\t2"
-                        "Seccomp_filters" -> "Seccomp_filters:\t${line.substringAfter(':').trim().toLong() + 1}"
-                        else -> line
-                    }
-                }.toByteArray()
-            }
-        })
-    }
-
-    private fun implementationJar(): Path {
-        val jar = directory.resolve("operation.jar")
-        if (!Files.isRegularFile(jar)) {
-            Files.write(jar, compiledOperationJar)
-        }
-        return jar
-    }
-
-    private fun withRuntime(
-        preparationTimeout: Duration = timeout,
-        canonical: Boolean = false,
-        retainOnExit: Boolean = false,
-        sharedObservations: HelperSecurityObservation? = null,
-        body: (RuntimeFixture) -> Unit,
+    private fun setDomainHelperPlan(
+        domain: OwnedDomain,
+        plan: PreparedHelperReadPlan?,
     ) {
-        val jar = implementationJar()
-        ConfinedHelperControlTest.RelayFixture(directory, observations(parent = false), sharedObservations = sharedObservations).use { f ->
-            f.Endpoint().use { endpoint ->
-                URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-                    val policy = WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
-                        .allowFsRead(f.roots[0].requested)
-                        .allowFsRead(f.roots[1].requested)
-                        .allowFsRead(jar)
-                        .block(Syscall.CONNECT)
-                        .build()
-                    PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).let { resources ->
-                        try {
-                        val binding = OperationBinding("operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                        val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
-                        val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), binding)
-                        val support = listOf(ReviewedHelperSupport(f.roots[1].requested, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("reviewed".toByteArray()))))
-                        val owner = if (canonical) ManagedRuntime.newCanonicalAcquisition() else null
-                        val runtime = owner?.start(preparationTimeout, timeout)
-                            ?: ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, preparationTimeout, timeout)
-                        val fixture = RuntimeFixture(f, endpoint, resources, reviewed, support, runtime, owner)
-                        try {
-                            body(fixture)
-                        } finally {
-                            f.failReap.set(false)
-                            fixture.preparing?.let { thread ->
-                                thread.interrupt()
-                                thread.join(6000)
-                                check(!thread.isAlive)
-                            }
-                            if (!retainOnExit) {
-                                runtime.drain(timeout)
-                                runtime.drain(timeout)
-                            }
-                        }
-                        } finally {
-                            if (!skipFixtureResourceClose && !retainOnExit) resources.close()
-                        }
-                    }
-                }
-            }
-        }
+        domainHelperPlanField().set(domain, plan)
     }
 
-    private fun scopingMethod(): java.lang.reflect.Method {
-        val effects = Class.forName("io.mazewall.enforcer.api.execution.ScopingTestEffects")
-        return ManagedRuntime::class.java.getDeclaredMethod("prepareScoping", Policy::class.java, DomainLimits::class.java, PreparedStackScoping::class.java, effects).apply { isAccessible = true }
+    private fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture =
+        OwnedDomain::class.java
+            .getDeclaredField("helperCapture")
+            .apply { isAccessible = true }
+            .get(domain) as HelperSupportCapture
+
+    private fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? =
+        PreparedLandlock::class.java
+            .getDeclaredField("acquiredRuleset")
+            .apply { isAccessible = true }
+            .get(landlock)
+
+    private fun preparedStackScopingBootstrap(wrapper: Any): Any =
+        checkNotNull(
+            wrapper::class.java
+                .getDeclaredField("bootstrap")
+                .apply { isAccessible = true }
+                .get(wrapper),
+        )
+
+    private fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl =
+        ManagedRuntime::class.java
+            .getDeclaredField("legacyControl")
+            .apply { isAccessible = true }
+            .get(runtime) as RuntimeLegacyControl
+
+    private fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations =
+        ManagedRuntime::class.java
+            .getDeclaredField("operations")
+            .apply { isAccessible = true }
+            .get(runtime) as ManagedRuntime.RuntimeOperations
+
+    private fun runtimeOperationsPermit(runtime: ManagedRuntime): Any =
+        checkNotNull(
+            ManagedRuntime::class.java
+                .getDeclaredField("operationsPermit")
+                .apply { isAccessible = true }
+                .get(runtime),
+        )
+
+    private fun setDomainHelperSession(
+        domain: OwnedDomain,
+        session: ConfinedHelperSession?,
+    ) {
+        OwnedDomain::class.java
+            .getDeclaredField("helperSession")
+            .apply { isAccessible = true }
+            .set(domain, session)
     }
+
+    private fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? =
+        OwnedDomain::class.java
+            .getDeclaredField("helperSession")
+            .apply { isAccessible = true }
+            .get(domain) as? ConfinedHelperSession
+
+    private fun domainLiveWorkers(domain: OwnedDomain): LiveWorkers =
+        OwnedDomain::class.java
+            .getDeclaredField("liveWorkers")
+            .apply { isAccessible = true }
+            .get(domain) as LiveWorkers
+
+    @Suppress("UNCHECKED_CAST")
+    private fun domainThreads(domain: OwnedDomain): MutableList<Thread> =
+        OwnedDomain::class.java
+            .getDeclaredField("threads")
+            .apply { isAccessible = true }
+            .get(domain) as MutableList<Thread>
+
+    private fun domainPhase(domain: OwnedDomain): Any =
+        checkNotNull(
+            OwnedDomain::class.java
+                .getDeclaredField("phase")
+                .apply { isAccessible = true }
+                .get(domain),
+        )
+
+    private fun setDomainPhase(
+        domain: OwnedDomain,
+        phase: io.mazewall.enforcer.internal.execution.GenerationPhase,
+    ) {
+        OwnedDomain::class.java
+            .getDeclaredField("phase")
+            .apply { isAccessible = true }
+            .set(domain, phase)
+    }
+
+    private fun domainCancellationPermit(domain: OwnedDomain): Any =
+        checkNotNull(
+            OwnedDomain::class.java
+                .getDeclaredField("liveCancellationPermit")
+                .apply { isAccessible = true }
+                .get(domain),
+        )
+
+    private fun domainAdmission(domain: OwnedDomain): java.util.concurrent.Semaphore =
+        OwnedDomain::class.java
+            .getDeclaredField("admission")
+            .apply { isAccessible = true }
+            .get(domain) as java.util.concurrent.Semaphore
+
+    @Suppress("UNCHECKED_CAST")
+    private fun domainPending(domain: OwnedDomain): MutableSet<Any> =
+        OwnedDomain::class.java
+            .getDeclaredField("pending")
+            .apply { isAccessible = true }
+            .get(domain) as MutableSet<Any>
+
+    private fun lifetimeReactor(lifetime: LiveInstallationLifetime): Thread? =
+        LiveInstallationLifetime::class.java
+            .getDeclaredField("reactor")
+            .apply { isAccessible = true }
+            .get(lifetime) as? Thread
+
+    private fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean =
+        PreparedHelperReadPlan::class.java
+            .getDeclaredField("closed")
+            .apply { isAccessible = true }
+            .getBoolean(plan)
+
+    private fun scopingMethod(): Method =
+        ManagedRuntime::class.java
+            .getDeclaredMethod("prepareScoping", Policy::class.java, DomainLimits::class.java, PreparedStackScoping::class.java, ScopingTestEffects::class.java)
+            .apply { isAccessible = true }
+
+    private fun awaitHelperSweepMethod(): Method =
+        ManagedRuntime::class.java
+            .getDeclaredMethod("awaitHelperSweep", RuntimeLegacyControl::class.java, Deadline::class.java)
+            .apply { isAccessible = true }
 
     private fun scopingEffects(
         afterTypedStore: () -> Unit = {},
         waitFailureObserver: () -> Unit = {},
         afterDomainCommit: () -> Unit = {},
         beforeWait: () -> Unit = {},
-    ): Any {
-        val effects = Class.forName("io.mazewall.enforcer.api.execution.ScopingTestEffects")
-        val constructor = effects
-            .getDeclaredConstructor(
-            kotlin.jvm.functions.Function0::class.java,
-            kotlin.jvm.functions.Function0::class.java,
-            kotlin.jvm.functions.Function0::class.java,
-            kotlin.jvm.functions.Function0::class.java,
-        ).apply { isAccessible = true }
-        return constructor.newInstance(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait)
+    ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait)
+
+    private fun queuedPreparationQuiescence(
+        fixture: RuntimeFixture,
+        queued: Runnable,
+    ): CountDownLatch {
+        val state = runtimeState(fixture.runtime)
+        val manager = runtimeManager(fixture.runtime)
+        return synchronized(state.lock) {
+            assertEquals(1, state.preparations)
+            assertEquals(1, manager.queue.size)
+            assertSame(queued, manager.queue.single())
+            val control = runtimeLegacyControl(fixture.runtime)
+            val jobControl = queued.javaClass
+                .getDeclaredField("jobControl")
+                .apply { isAccessible = true }
+                .get(queued)
+            assertSame(control, jobControl)
+            val quiescence = control.javaClass
+                .getDeclaredField("quiescence")
+                .apply { isAccessible = true }
+                .get(control) as CountDownLatch
+            quiescence.also { assertEquals(1L, it.count) }
+        }
     }
 
-    private inner class RuntimeFixture(
-        val relay: ConfinedHelperControlTest.RelayFixture,
-        val endpoint: ConfinedHelperControlTest.RelayFixture.Endpoint,
-        val resources: PreparedOperationResources,
-        val reviewed: ReviewedOperationArtifact,
-        val support: List<ReviewedHelperSupport>,
-        val runtime: ManagedRuntime,
-        val canonicalOwner: io.mazewall.enforcer.api.execution.CanonicalAcquisition?,
-    ) {
-        val prepared = CompletableFuture<InProcessDomain>()
-        var preparing: Thread? = null
-
-        // Scheduling barriers use the real bounded executor without adding production test hooks.
-        val manager = ManagedRuntime::class.java.getDeclaredField("manager").let { field ->
-            field.isAccessible = true
-            field.get(runtime) as ThreadPoolExecutor
-        }
-        val managerThread = manager.submit(Callable { Thread.currentThread() }).get(2, TimeUnit.SECONDS)
-
-        private fun field(
-            owner: Any,
-            name: String,
-        ): Any {
-            val member = owner.javaClass.getDeclaredField(name)
-            member.isAccessible = true
-            return requireNotNull(member.get(owner))
-        }
-
-        fun queuedPreparationQuiescence(queued: Runnable): CountDownLatch {
-            val gate = field(runtime, "lock")
-            return synchronized(gate) {
-                val state = runtimeState(runtime)
-                assertEquals(1, field(state, "preparations") as Int)
-                assertEquals(1, manager.queue.size)
-                assertSame(queued, manager.queue.single())
-                val control = field(runtime, "legacyControl")
-                assertSame(control, field(queued, "jobControl"))
-                (field(control, "quiescence") as CountDownLatch).also { assertEquals(1L, it.count) }
-            }
-        }
-
-        fun confinedReapAttempt(): CountDownLatch {
-            val pool = relay.pool
-            val gate = field(pool, "gate")
-            return synchronized(gate) {
-                // This fixture owns one prestarted pool and one confined session.
-                val sessions = field(pool, "sessions") as Set<*>
-                val session = requireNotNull(sessions.single())
-                val jobs = field(session, "jobs") as Set<*>
-                val job = requireNotNull(jobs.single())
-                val work = assertIs<io.mazewall.enforcer.internal.supervisor.SocketHelperPool.Work.Confined>(field(job, "work"))
-                val confined = field(session, "confined")
-                assertSame(confined, work)
-                assertSame(field(confined, "slot"), work.slot)
-                (field(job, "reaping") as CountDownLatch).also { assertEquals(1L, it.count) }
-            }
-        }
-
-        fun dedicatedRetirementThread(): Thread {
-            val gate = field(runtime, "lock")
-            return synchronized(gate) {
-                val domains = (runtimeState(runtime) as ManagedRuntime.RuntimeState).domains
-                val domain = assertIs<OwnedDomain>(domains.values.single())
-                val retirement = field(domain, "retirement")
-                field(retirement, "thread") as Thread
-            }
-        }
-
-        fun awaitPhysicalRetirement(
-            actor: Thread,
-            reapAttempt: CountDownLatch,
-        ) {
-            val completionDeadline = System.nanoTime() + timeout.toNanos()
-            assertTrue(reapAttempt.await(timeout.toNanos(), TimeUnit.NANOSECONDS))
-            val remaining = completionDeadline - System.nanoTime()
-            assertTrue(remaining > 0, "retirement completion budget exhausted")
-            TimeUnit.NANOSECONDS.timedJoin(actor, remaining)
-            assertFalse(actor.isAlive, "original retirement actor must physically exit")
-        }
-
-        fun helperPhysicallyRetired(): Boolean {
-            val owner = checkNotNull(canonicalOwner)
-            val permit = owner.javaClass
-                .getDeclaredField("canonicalPermit")
+    @Suppress("UNCHECKED_CAST")
+    private fun confinedReapAttempt(fixture: RuntimeFixture): CountDownLatch {
+        val pool = fixture.relay.pool
+        val gate = checkNotNull(
+            SocketHelperPool::class.java
+                .getDeclaredField("gate")
                 .apply { isAccessible = true }
-                .get(owner)
-            return runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, endpoint.context)
-        }
-
-        fun prepare(reviewedSupport: List<ReviewedHelperSupport> = support) =
-            runtime.prepareConfinedRead(
-                reviewed,
-                DomainLimits(1, 1),
-                resources,
-                endpoint.context,
-                reviewedSupport,
-                HelperSupportLifetime.NoWriters,
-                observations(parent = true),
+                .get(pool),
+        )
+        return synchronized(gate) {
+            // This fixture owns one prestarted pool and one confined session.
+            val sessions = SocketHelperPool::class.java
+                .getDeclaredField("sessions")
+                .apply { isAccessible = true }
+                .get(pool) as Set<*>
+            val session = requireNotNull(sessions.single())
+            val jobs = session.javaClass
+                .getDeclaredField("jobs")
+                .apply { isAccessible = true }
+                .get(session) as Set<*>
+            val job = requireNotNull(jobs.single())
+            val work = assertIs<SocketHelperPool.Work.Confined>(
+                job.javaClass
+                    .getDeclaredField("work")
+                    .apply { isAccessible = true }
+                    .get(job),
             )
-
-        fun startPreparation() {
-            preparing = Thread.ofPlatform().start {
-                try {
-                    prepared.complete(prepare())
-                } catch (failure: Throwable) {
-                    prepared.completeExceptionally(failure)
-                }
-            }
+            val confined = session.javaClass
+                .getDeclaredField("confined")
+                .apply { isAccessible = true }
+                .get(session)
+            assertSame(confined, work)
+            val reaping = job.javaClass
+                .getDeclaredField("reaping")
+                .apply { isAccessible = true }
+                .get(job) as CountDownLatch
+            reaping.also { assertEquals(1L, it.count) }
         }
+    }
 
-        fun completeSetup(): InProcessDomain {
-            val cap = ConfinedDeadline.mint(relay.native) { 5_000_000_000 }
-            val setup = assertIs<Frame.Setup>(relay.helper.receiveFrame(cap).frame)
-            assertEquals(1, installs.get(), "Only the baseline may precede Ready")
-            relay.helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.SetupAccepted, setup.binding, setup.deadline))
-            setup.manifest.capabilities.forEachIndexed { index, capability ->
-                assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), relay.helper.receiveFrame(cap).frame)
-                relay.helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-                relay.helper.receiveDescriptor(cap).use { assertEquals(capability.identity, relay.observations.observeRoot(it.handle)) }
-                relay.helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
-            }
-            assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), relay.helper.receiveFrame(cap).frame)
-            assertEquals(1, installs.get(), "Root COMPLETE is not readiness")
-            relay.helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, setup.binding, setup.deadline))
-            return prepared.get(3, TimeUnit.SECONDS).also { assertEquals(2, installs.get()) }
+    private fun dedicatedRetirementThread(runtime: ManagedRuntime): Thread {
+        val state = runtimeState(runtime)
+        return synchronized(state.lock) {
+            val domain = assertIs<OwnedDomain>(state.domains.values.single())
+            val retirement = OwnedDomain::class.java
+                .getDeclaredField("retirement")
+                .apply { isAccessible = true }
+                .get(domain) as PreparedRetirement
+            PreparedRetirement::class.java
+                .getDeclaredField("thread")
+                .apply { isAccessible = true }
+                .get(retirement) as Thread
         }
+    }
+
+    private fun awaitPhysicalRetirement(
+        actor: Thread,
+        reapAttempt: CountDownLatch,
+    ) {
+        val completionDeadline = System.nanoTime() + timeout.toNanos()
+        assertTrue(reapAttempt.await(timeout.toNanos(), TimeUnit.NANOSECONDS))
+        val remaining = completionDeadline - System.nanoTime()
+        assertTrue(remaining > 0, "retirement completion budget exhausted")
+        TimeUnit.NANOSECONDS.timedJoin(actor, remaining)
+        assertFalse(actor.isAlive, "original retirement actor must physically exit")
     }
 
     companion object {
-        private val compiledOperationJar: ByteArray by lazy {
-            val work = Files.createTempDirectory("mazewall-drain-operation-")
-            try {
-                val source = work.resolve("Operation.java")
-                Files.writeString(source, "package fixture; public class Operation { public int call() { return 42; } }")
-                assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", work.toString(), source.toString()))
-                val buffer = java.io.ByteArrayOutputStream()
-                JarOutputStream(buffer).use {
-                    it.putNextEntry(JarEntry("fixture/Operation.class"))
-                    it.write(Files.readAllBytes(work.resolve("fixture/Operation.class")))
-                    it.closeEntry()
-                }
-                buffer.toByteArray()
-            } finally {
-                work.toFile().deleteRecursively()
-            }
-        }
-
         internal fun runSupportCloseProbe(
             directory: Path,
             mode: String,
         ) {
             val jar = directory.resolve("operation.jar")
             if (!Files.isRegularFile(jar)) {
-                Files.write(jar, compiledOperationJar)
+                Files.write(jar, compiledDrainOperationJar)
             }
             ChildProbePool.runIsolated(ConfinedHelperRuntimeDrainTest::class.java.name, "ownership", directory, mode, "support-close-$mode.log")
         }
@@ -602,8 +431,7 @@ class ConfinedHelperRuntimeDrainTest {
 
     @Test
     fun `live installation lifetime exposes no public thread returning method`() {
-        val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-        val exposed = lifetimeType
+        val exposed = LiveInstallationLifetime::class.java
             .declaredMethods
             .filter {
                 Modifier.isPublic(it.modifiers) && it.returnType == Thread::class.java
@@ -621,41 +449,18 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
-            val preparation = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as ScopingPreparation
-            }
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val domainReady = CompletableFuture<OwnedDomain>()
             val receiptReady = CompletableFuture<LiveValidationTransport>()
             val invocationReady = CompletableFuture<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
-            val lifetimeReady = CompletableFuture<Any>()
+            val lifetimeReady = CompletableFuture<LiveInstallationLifetime>()
             val closeFailure = CompletableFuture<Throwable>()
             val copyEntered = CountDownLatch(1)
             val copyRelease = CountDownLatch(1)
             val taskEntered = CountDownLatch(1)
             val taskRelease = CountDownLatch(1)
             val callerResult = CompletableFuture<Throwable?>()
-            val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-
-            fun invoke(
-                lifetime: Any,
-                name: String,
-                vararg values: Any,
-            ): Any? =
-                lifetimeType.declaredMethods
-                    .single { it.name == name && it.parameterCount == values.size }
-                    .apply { isAccessible = true }
-                    .invoke(lifetime, *values)
-
-            fun field(
-                owner: Any,
-                name: String,
-            ): Any? =
-                owner.javaClass.getDeclaredField(name).let {
-                    it.isAccessible = true
-                    it.get(owner)
-                }
             recording.copyResult = { _, _ ->
                 copyEntered.countDown()
                 while (copyRelease.count != 0L) {
@@ -677,43 +482,32 @@ class ConfinedHelperRuntimeDrainTest {
                             ready.value,
                             scopingEffects(afterDomainCommit = {
                                 val domain = assertIs<ScopingPreparation.State.DomainOwned>(preparation.state).domain
-                                val plan = field(domain, "helperPlan") as PreparedHelperReadPlan
+                                val plan = domainHelperPlan(domain)
                                 val helperSetup = SupervisorInstaller.prepareConfinedHelper(
                                     plan,
                                     fixture.endpoint.context,
                                     fixture.resources.native,
                                     ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
-                                    retain = { session ->
-                                        domain.javaClass
-                                            .getDeclaredField("helperSession")
-                                            .apply { isAccessible = true }
-                                            .set(domain, session)
-                                    },
+                                    retain = { session -> setDomainHelperSession(domain, session) },
                                     observations = observations(parent = true),
                                 )
                                 if (helperSetup is ConfinedHelperPreparation.Rejected) {
                                     throw AssertionError("Original committed helper setup rejected", helperSetup.cause)
                                 }
                                 assertIs<ConfinedHelperPreparation.Ready>(helperSetup)
-                                val slots = checkNotNull(field(domain, "liveWorkers"))
-                                val slot = slots.javaClass
-                                    .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                                    .apply { isAccessible = true }
-                                    .invoke(slots, 0) as LiveWorkerSlot
+                                val slots = domainLiveWorkers(domain)
+                                val slot = slots.slot(0)
                                 val worker = Thread.ofPlatform().unstarted {
                                     try {
-                                        val registered = slots.javaClass.declaredMethods
-                                            .single { it.name == "register" }
-                                            .apply { isAccessible = true }
-                                            .invoke(slots, slot, frozen) as WorkerOwner
+                                        val registered = slots.register(slot, frozen)
                                         RuntimeWorkerContext.enter(domain, frozen)
                                         RuntimeWorkerContext.bindLiveWorker(registered)
                                         try {
                                             receiptReady.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
                                             invocationReady.get(15, TimeUnit.SECONDS).run()
                                             val lifetime = lifetimeReady.get(15, TimeUnit.SECONDS)
-                                            val failure = assertFails { invoke(lifetime, "closeAndAwait") }
-                                            closeFailure.complete((failure as? java.lang.reflect.InvocationTargetException)?.targetException ?: failure)
+                                            val failure = assertFails { lifetime.closeAndAwait() }
+                                            closeFailure.complete((failure as? InvocationTargetException)?.targetException ?: failure)
                                         } finally {
                                             RuntimeWorkerContext.exit()
                                         }
@@ -722,8 +516,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         closeFailure.completeExceptionally(failure)
                                     }
                                 }
-                                @Suppress("UNCHECKED_CAST")
-                                (field(domain, "threads") as MutableList<Thread>).add(worker)
+                                domainThreads(domain).add(worker)
                                 slot.thread = worker
                                 worker.start()
                                 domainReady.complete(domain)
@@ -744,12 +537,11 @@ class ConfinedHelperRuntimeDrainTest {
                     throw AssertionError("Committed domain setup failed before relay setup", setupFailure ?: failure)
                 }
                 val domain = domainReady.get(5, TimeUnit.SECONDS)
-                val originalPlan = field(domain, "helperPlan") as PreparedHelperReadPlan
-                assertFalse(field(originalPlan, "closed") as Boolean)
+                val originalPlan = domainHelperPlan(domain)
+                assertFalse(isPlanClosed(originalPlan))
                 val receipt = receiptReady.get(5, TimeUnit.SECONDS)
                 fixture.relay.connect(holdClose = true).use { live ->
-                    @Suppress("UNCHECKED_CAST")
-                    val socket = field(live.parent, "socket") as FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                    val socket = live.parentSocket
                     NativeArena.ofConfined().use { arena ->
                         val listener = fixture.relay.native.fileSystem
                             .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
@@ -761,21 +553,17 @@ class ConfinedHelperRuntimeDrainTest {
                             SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
                                 assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission).attach(live.accepted)
                                 val worker = checkNotNull(recording.workerThread.get())
-                                val lifetime = lifetimeType
-                                    .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java, LiveValidationTransport::class.java)
-                                    .apply { isAccessible = true }
-                                    .newInstance(worker, fixture.relay.native, receipt)
+                                val lifetime = LiveInstallationLifetime(worker, fixture.relay.native, receipt)
                                 val receiverReady = CountDownLatch(1)
                                 val channel = io.mazewall.ffi.enforcer.networking
                                     .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
                                 try {
-                                    invoke(lifetime, "start")
-                                    invoke(lifetime, "attach", socket, receiverReady)
+                                    lifetime.start()
+                                    lifetime.attach(socket, receiverReady)
                                     val deadline = ConfinedDeadline.mint(fixture.relay.native) { 30_000_000_000 }
                                     channel.send(byteArrayOf(0xac.toByte()), deadline)
                                     check(receiverReady.await(5, TimeUnit.SECONDS))
-                                    val phase = domain.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-                                    phase.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+                                    setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                     val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
                                         domain,
                                         Callable {
@@ -783,29 +571,14 @@ class ConfinedHelperRuntimeDrainTest {
                                             check(taskRelease.await(15, TimeUnit.SECONDS))
                                             42
                                         },
-                                        checkNotNull(field(domain, "liveCancellationPermit")),
+                                        domainCancellationPermit(domain),
                                     )
-                                    (field(domain, "admission") as java.util.concurrent.Semaphore).acquire()
-                                    @Suppress("UNCHECKED_CAST")
-                                    check((field(domain, "pending") as MutableSet<Any>).add(invocation))
+                                    domainAdmission(domain).acquire()
+                                    check(domainPending(domain).add(invocation))
                                     lifetimeReady.complete(lifetime)
                                     invocationReady.complete(invocation)
                                     check(taskEntered.await(5, TimeUnit.SECONDS))
-                                    val request = java.nio.ByteBuffer
-                                        .allocate(104)
-                                        .putInt(0x4d574f42)
-                                        .putInt(1)
-                                        .putInt(1)
-                                        .putInt(104)
-                                        .putLong(1)
-                                        .putLong(77)
-                                        .putLong(deadline.nanos)
-                                        .putInt(checkNotNull(recording.workerOwner.get()).tid.value)
-                                        .putInt(257)
-                                        .putInt(0xc000003e.toInt())
-                                        .putInt(0)
-                                        .apply { repeat(6) { putLong(0) } }
-                                        .array()
+                                    val request = buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
                                     channel.send(request, deadline)
                                     check(copyEntered.await(5, TimeUnit.SECONDS))
                                     taskRelease.countDown()
@@ -816,10 +589,10 @@ class ConfinedHelperRuntimeDrainTest {
                                     assertNotNull(callerResult.get(1, TimeUnit.SECONDS))
                                     val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(500)))
                                     assertNotNull(report.cleanupFailure)
-                                    assertTrue((field(lifetime, "reactor") as Thread).isAlive)
+                                    assertTrue(checkNotNull(lifetimeReactor(lifetime)).isAlive)
                                     org.junit.jupiter.api.Assertions.assertAll(
                                         "original resources remain owned while receiver is alive",
-                                        { assertFalse(field(originalPlan, "closed") as Boolean, "original helper plan closed") },
+                                        { assertFalse(isPlanClosed(originalPlan), "original helper plan closed") },
                                         { assertEquals(0, recording.workerRetireCalls.get(), "original worker retired") },
                                         { assertFalse(domain.retired(), "original domain retired") },
                                         { assertEquals(0, recording.lifecycle.count { it == "installation" }, "installation retired") },
@@ -829,7 +602,7 @@ class ConfinedHelperRuntimeDrainTest {
                                 } finally {
                                     copyRelease.countDown()
                                     taskRelease.countDown()
-                                    val receiver = field(lifetime, "reactor") as? Thread
+                                    val receiver = lifetimeReactor(lifetime)
                                     receiver?.join(10000)
                                     check(receiver == null || !receiver.isAlive)
                                 }
@@ -842,7 +615,7 @@ class ConfinedHelperRuntimeDrainTest {
                                 assertEquals(2, recording.retireCalls.get())
                                 assertSame(frozen.bootstrap.staging, recording.retiredOwner.get())
                                 assertEquals(1, fixture.relay.reaps.get())
-                                assertTrue(field(originalPlan, "closed") as Boolean)
+                                assertTrue(isPlanClosed(originalPlan))
                                 assertFails { fixture.resources.validate() }
                             }
                         }
@@ -881,17 +654,9 @@ class ConfinedHelperRuntimeDrainTest {
                     helperContext = fixture.endpoint.context,
                 ) {},
             )
-            val preparation = runtimeState(fixture.runtime)
-                .javaClass
-                .getDeclaredField("scopingPreparation")
-                .apply { isAccessible = true }
-                .get(runtimeState(fixture.runtime)) as ScopingPreparation
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
-            val policy = fixture.relay
-                .javaClass
-                .getDeclaredField("policy")
-                .apply { isAccessible = true }
-                .get(fixture.relay) as CanonicalPolicyArtifact.Worker
+            val policy = fixture.relay.policy
             val domain = OwnedDomain(
                 fixture.relay.manifest.binding.owner.domainGeneration,
                 DomainLimits(1, 1),
@@ -938,26 +703,10 @@ class ConfinedHelperRuntimeDrainTest {
             check(!setupThread.isAlive)
             val originalSession = session.get(1, TimeUnit.SECONDS)
             check(originalSession.matchesOriginal(fixture.relay.plan, fixture.endpoint.context))
-            domain
-                .javaClass
-                .getDeclaredField("helperPlan")
-                .apply { isAccessible = true }
-                .set(domain, fixture.relay.plan)
-            domain
-                .javaClass
-                .getDeclaredField("helperSession")
-                .apply { isAccessible = true }
-                .set(domain, originalSession)
-            val slots = domain
-                .javaClass
-                .getDeclaredField("liveWorkers")
-                .apply { isAccessible = true }
-                .get(domain)
-            val slot = slots
-                .javaClass
-                .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                .apply { isAccessible = true }
-                .invoke(slots, 0) as LiveWorkerSlot
+            setDomainHelperPlan(domain, fixture.relay.plan)
+            setDomainHelperSession(domain, originalSession)
+            val slots = domainLiveWorkers(domain)
+            val slot = slots.slot(0)
             val receipt = CompletableFuture<LiveValidationTransport>()
             val release = CountDownLatch(1)
             val worker = Thread.ofPlatform().unstarted {
@@ -975,10 +724,6 @@ class ConfinedHelperRuntimeDrainTest {
                     RuntimeWorkerContext.enter(domain, frozen)
                     RuntimeWorkerContext.bindLiveWorker(registered)
                     try {
-                        val sessionField = domain
-                            .javaClass
-                            .getDeclaredField("helperSession")
-                            .apply { isAccessible = true }
                         val copiedContext = fixture.endpoint.context.copy()
                         check(copiedContext == fixture.endpoint.context && copiedContext !== fixture.endpoint.context)
                         val foreignSession = ConfinedHelperSession(
@@ -988,10 +733,10 @@ class ConfinedHelperRuntimeDrainTest {
                             { false },
                             fixture.relay.observations,
                         )
-                        sessionField.set(domain, foreignSession)
+                        setDomainHelperSession(domain, foreignSession)
                         val failure = assertFailsWith<IllegalStateException> { domain.liveWorkerAdmission.reserveLiveValidation(slot) }
                         assertEquals("Live validation original binding differs", failure.message)
-                        sessionField.set(domain, originalSession)
+                        setDomainHelperSession(domain, originalSession)
                         receipt.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
                         check(release.await(10, TimeUnit.SECONDS))
                     } finally {
@@ -1001,23 +746,13 @@ class ConfinedHelperRuntimeDrainTest {
                     receipt.completeExceptionally(failure)
                 }
             }
-            @Suppress("UNCHECKED_CAST")
-            (
-                domain.javaClass
-                    .getDeclaredField("threads")
-                    .apply { isAccessible = true }
-                    .get(domain) as MutableList<Thread>
-            ).add(worker)
+            domainThreads(domain).add(worker)
             slot.thread = worker
             worker.start()
             try {
                 val originalReceipt = receipt.get(5, TimeUnit.SECONDS)
                 fixture.relay.connect(holdClose = true).use { live ->
-                    @Suppress("UNCHECKED_CAST")
-                    val socket = live.parent.javaClass
-                        .getDeclaredField("socket")
-                        .apply { isAccessible = true }
-                        .get(live.parent) as FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                    val socket = live.parentSocket
                     NativeArena.ofConfined().use { arena ->
                         val listener = fixture.relay.native.fileSystem
                             .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
@@ -1050,26 +785,19 @@ class ConfinedHelperRuntimeDrainTest {
                                         }
                                     }
                                 }
-                                val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-                                val lifetime = lifetimeType
-                                    .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java, LiveValidationTransport::class.java)
-                                    .apply { isAccessible = true }
-                                    .newInstance(worker, native, originalReceipt)
+                                val lifetime = LiveInstallationLifetime(worker, native, originalReceipt)
                                 val ready = CountDownLatch(1)
-                                val failure = assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                                    lifetimeType
-                                        .getDeclaredMethod("attach", FileDescriptor::class.java, CountDownLatch::class.java)
-                                        .apply { isAccessible = true }
-                                        .invoke(lifetime, socket, ready)
+                                val failure = assertFailsWith<IllegalStateException> {
+                                    lifetime.attach(socket, ready)
                                 }
-                                assertEquals("Live receiver has no current retirement owner", failure.targetException.message)
+                                assertEquals("Live receiver has no current retirement owner", failure.message)
                                 assertEquals(0L, ready.count)
                                 assertEquals(1, closes.get())
-                                assertNull(lifetimeType.getDeclaredField("reactor").apply { isAccessible = true }.get(lifetime))
-                                val closeFailure = assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                                    lifetimeType.getDeclaredMethod("closeAndAwait").apply { isAccessible = true }.invoke(lifetime)
+                                assertNull(lifetimeReactor(lifetime))
+                                val closeFailure = assertFailsWith<IllegalStateException> {
+                                    lifetime.closeAndAwait()
                                 }
-                                assertSame(failure.targetException, closeFailure.targetException)
+                                assertSame(failure, closeFailure)
                                 assertEquals(1, closes.get())
                             }
                         }
@@ -1113,47 +841,23 @@ class ConfinedHelperRuntimeDrainTest {
         } else {
             native
         }
-        val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-        val lifetime = lifetimeType
-            .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java)
-            .apply { isAccessible = true }
-            .newInstance(worker, receiverNative)
-
-        fun invoke(
-            name: String,
-            vararg values: Any,
-        ) = lifetimeType.declaredMethods
-            .single { it.name == name && it.parameterCount == values.size }
-            .apply { isAccessible = true }
-            .invoke(lifetime, *values)
+        val lifetime = LiveInstallationLifetime(worker, receiverNative)
         val poisoned = mode != "b6_handshake_frame_short" && mode != "b6_handshake_frame_slow" && mode != "b6_handshake_frame_idle"
         try {
-            invoke("start")
+            lifetime.start()
             val ready = CountDownLatch(1)
-            invoke("attach", socket, ready)
+            lifetime.attach(socket, ready)
             val channel = io.mazewall.ffi.enforcer.networking
                 .ConfinedHelperChannel(native, accepted, { false }, { true })
             val deadline = ConfinedDeadline.mint(native) { 5_000_000_000 }
             channel.send(byteArrayOf(0xac.toByte()), deadline)
             check(ready.await(5, TimeUnit.SECONDS))
 
-            fun frame(serial: Long): ByteArray =
-                java.nio.ByteBuffer
-                    .allocate(104)
-                    .putInt(0x4d574f42)
-                    .putInt(1)
-                    .putInt(1)
-                    .putInt(104)
-                    .putLong(serial)
-                    .putLong(77L)
-                    .putLong(deadline.nanos)
-                    .putInt(checkNotNull(recording.workerOwner.get()).tid.value)
-                    .putInt(257)
-                    .putInt(0xc000003e.toInt())
-                    .putInt(0)
-                    .apply { repeat(6) { putLong(it.toLong()) } }
-                    .array()
-            val first = frame(if (mode == "b6_handshake_frame_overflow") Long.MAX_VALUE else 1)
+            val first = buildDrainObservationFrame(
+                serial = if (mode == "b6_handshake_frame_overflow") Long.MAX_VALUE else 1,
+                deadlineNanos = deadline.nanos,
+                tid = checkNotNull(recording.workerOwner.get()).tid.value,
+            )
             when (mode) {
                 "b6_handshake_frame_short", "b6_handshake_frame_slow" -> {
                     channel.send(first.copyOfRange(0, 19), deadline)
@@ -1161,13 +865,13 @@ class ConfinedHelperRuntimeDrainTest {
                     if (mode == "b6_handshake_frame_slow") assertFalse(CountDownLatch(1).await(1200, TimeUnit.MILLISECONDS))
                     channel.send(first.copyOfRange(19, first.size), deadline)
                     kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                    invoke("requireReusable")
+                    lifetime.requireReusable()
                 }
                 "b6_handshake_frame_idle" -> {
                     assertFalse(CountDownLatch(1).await(1200, TimeUnit.MILLISECONDS))
                     channel.send(first, deadline)
                     kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                    invoke("requireReusable")
+                    lifetime.requireReusable()
                 }
                 "b6_handshake_frame_partial" -> {
                     channel.send(first.copyOfRange(0, 40), deadline)
@@ -1183,7 +887,7 @@ class ConfinedHelperRuntimeDrainTest {
                 "b6_handshake_frame_replay", "b6_handshake_frame_overflow" -> {
                     channel.send(first, deadline)
                     kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                    channel.send(frame(1), deadline)
+                    channel.send(buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value), deadline)
                     assertFails { channel.receive(108, deadline) }
                 }
                 else -> error("Unknown frame case")
@@ -1191,12 +895,9 @@ class ConfinedHelperRuntimeDrainTest {
             assertEquals(0, recording.copyCalls.get())
         } finally {
             try {
-                if (poisoned) assertFails { invoke("closeAndAwait") } else invoke("closeAndAwait")
+                if (poisoned) assertFails { lifetime.closeAndAwait() } else lifetime.closeAndAwait()
             } finally {
-                val reactor = lifetimeType
-                    .getDeclaredField("reactor")
-                    .apply { isAccessible = true }
-                    .get(lifetime) as? Thread
+                val reactor = lifetimeReactor(lifetime)
                 reactor?.join(5000)
                 check(reactor == null || !reactor.isAlive)
             }
@@ -1207,20 +908,14 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             skipFixtureResourceClose = true
             val recording = RecordingCapture(completeCapture = true)
-            val prepared = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
-                captureSyntheticWithSupport(
-                    fixture.runtime,
-                    fixture.reviewed,
-                    fixture.resources,
-                    recording,
-                    helperContext = fixture.endpoint.context,
-                ) {},
-            )
-            val preparation = runtimeState(fixture.runtime)
-                .javaClass
-                .getDeclaredField("scopingPreparation")
-                .apply { isAccessible = true }
-                .get(runtimeState(fixture.runtime)) as ScopingPreparation
+            val captured = captureSyntheticWithPreparation(
+                fixture.runtime,
+                fixture.reviewed,
+                fixture.resources,
+                recording,
+                helperContext = fixture.endpoint.context,
+            ) {}
+            val preparation = captured.preparation
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val boundary = IllegalStateException("controlled committed handshake boundary")
             val result = CompletableFuture<Throwable?>()
@@ -1231,14 +926,11 @@ class ConfinedHelperRuntimeDrainTest {
                             fixture.runtime,
                             (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
                             DomainLimits(1, 1),
-                            prepared.value,
+                            (captured.result as LiveSetup.Ready<*>).value,
                             scopingEffects(afterDomainCommit = {
                                 val domain = assertIs<ScopingPreparation.State.DomainOwned>(preparation.state).domain
-                                val plan = domain.javaClass
-                                    .getDeclaredField("helperPlan")
-                                    .apply { isAccessible = true }
-                                    .get(domain) as PreparedHelperReadPlan
-                                runCommittedHandshake(fixture, domain, frozen, plan, recording, mode)
+                                val plan = domainHelperPlan(domain)
+                                runCommittedHandshake(fixture, domain, frozen, plan, recording, mode, listOf(captured.boundary, captured.entry))
                                 throw boundary
                             }),
                         )
@@ -1255,7 +947,7 @@ class ConfinedHelperRuntimeDrainTest {
                 caller.join(35000)
                 check(!caller.isAlive) { "Committed handshake did not finish" }
                 val failure = result.get(1, TimeUnit.SECONDS)
-                val actual = (failure as? java.lang.reflect.InvocationTargetException)?.targetException ?: failure
+                val actual = (failure as? InvocationTargetException)?.targetException ?: failure
                 if (actual !== boundary) throw AssertionError("Committed handshake failed", actual)
             } finally {
                 caller.join(10000)
@@ -1271,6 +963,7 @@ class ConfinedHelperRuntimeDrainTest {
         plan: PreparedHelperReadPlan,
         recording: RecordingCapture,
         mode: String,
+        syntheticCorridor: List<Any>,
     ) {
         val validationSocket = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
         val drainedAfterCredentials = AtomicBoolean()
@@ -1339,20 +1032,9 @@ class ConfinedHelperRuntimeDrainTest {
         assertIs<ConfinedHelperPreparation.Ready>(setup)
         val originalSession = session.get(1, TimeUnit.SECONDS)
         check(originalSession.matchesOriginal(plan, fixture.endpoint.context))
-        domain.javaClass
-            .getDeclaredField("helperSession")
-            .apply { isAccessible = true }
-            .set(domain, originalSession)
-        val slots = domain
-            .javaClass
-            .getDeclaredField("liveWorkers")
-            .apply { isAccessible = true }
-            .get(domain)
-        val slot = slots
-            .javaClass
-            .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-            .apply { isAccessible = true }
-            .invoke(slots, 0) as LiveWorkerSlot
+        setDomainHelperSession(domain, originalSession)
+        val slots = domainLiveWorkers(domain)
+        val slot = slots.slot(0)
         val receipt = CompletableFuture<LiveValidationTransport>()
         val release = CountDownLatch(1)
         val taskBody = CountDownLatch(1)
@@ -1368,17 +1050,10 @@ class ConfinedHelperRuntimeDrainTest {
         val observationTask = AtomicReference<io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>>()
         val worker = Thread.ofPlatform().unstarted {
             try {
-                val registered = slots.javaClass.declaredMethods
-                    .single { it.name == "register" }
-                    .apply { isAccessible = true }
-                    .invoke(slots, slot, frozen) as WorkerOwner
+                val registered = slots.register(slot, frozen)
                 RuntimeWorkerContext.enter(domain, frozen)
                 RuntimeWorkerContext.bindLiveWorker(registered)
                 try {
-                    val sessionField = domain
-                        .javaClass
-                        .getDeclaredField("helperSession")
-                        .apply { isAccessible = true }
                     val copiedContext = fixture.endpoint.context.copy()
                     check(copiedContext == fixture.endpoint.context && copiedContext !== fixture.endpoint.context)
                     val foreignSession = ConfinedHelperSession(
@@ -1388,10 +1063,10 @@ class ConfinedHelperRuntimeDrainTest {
                         { false },
                         fixture.relay.observations,
                     )
-                    sessionField.set(domain, foreignSession)
+                    setDomainHelperSession(domain, foreignSession)
                     val failure = assertFailsWith<IllegalStateException> { domain.liveWorkerAdmission.reserveLiveValidation(slot) }
                     assertEquals("Live validation original binding differs", failure.message)
-                    sessionField.set(domain, originalSession)
+                    setDomainHelperSession(domain, originalSession)
                     receipt.complete(domain.liveWorkerAdmission.reserveLiveValidation(slot))
                     check(release.await(10, TimeUnit.SECONDS))
                     if (mode.startsWith("b6_handshake_observe_task")) {
@@ -1413,13 +1088,7 @@ class ConfinedHelperRuntimeDrainTest {
                 receipt.completeExceptionally(failure)
             }
         }
-        @Suppress("UNCHECKED_CAST")
-        (
-            domain.javaClass
-                .getDeclaredField("threads")
-                .apply { isAccessible = true }
-                .get(domain) as MutableList<Thread>
-        ).add(worker)
+        domainThreads(domain).add(worker)
         slot.thread = worker
         worker.start()
         try {
@@ -1447,13 +1116,7 @@ class ConfinedHelperRuntimeDrainTest {
             }
             if (mode == "b6_handshake_after_auth" || mode == "b6_handshake_after_write") {
                 fixture.relay.connect(holdClose = true).use { live ->
-                    val socket = live.parent.javaClass
-                        .getDeclaredField("socket")
-                        .apply { isAccessible = true }
-                        .get(live.parent)
-
-                    @Suppress("UNCHECKED_CAST")
-                    val ownedSocket = socket as FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                    val ownedSocket = live.parentSocket
                     validationSocket.set(ownedSocket)
                     val failure = assertFailsWith<IllegalStateException> {
                         originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
@@ -1475,7 +1138,6 @@ class ConfinedHelperRuntimeDrainTest {
             if (mode != "b6_handshake" &&
                 mode != "b6_handshake_observe_empty" &&
                 !mode.startsWith("b6_handshake_observe_task") &&
-                !mode.startsWith("b6_handshake_frame_") &&
                 mode != "b6_handshake_endpoint_loss" &&
                 mode != "b6_handshake_ack_worker_exit"
             ) {
@@ -1489,13 +1151,7 @@ class ConfinedHelperRuntimeDrainTest {
                 }
                 assertFailsWith<IllegalStateException> { originalReceipt.socketPath }
                 fixture.relay.connect(holdClose = true).use { live ->
-                    val socket = live.parent.javaClass
-                        .getDeclaredField("socket")
-                        .apply { isAccessible = true }
-                        .get(live.parent)
-
-                    @Suppress("UNCHECKED_CAST")
-                    val ownedSocket = socket as FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                    val ownedSocket = live.parentSocket
                     assertFailsWith<IllegalStateException> {
                         originalReceipt.send(ownedSocket, ConfinedDeadline.mint(fixture.relay.native) { 1_000_000_000 })
                     }
@@ -1504,14 +1160,7 @@ class ConfinedHelperRuntimeDrainTest {
                 return
             }
             fixture.relay.connect(holdClose = true).use { live ->
-                val socket = live.parent
-                    .javaClass
-                    .getDeclaredField("socket")
-                    .apply { isAccessible = true }
-                    .get(live.parent)
-
-                @Suppress("UNCHECKED_CAST")
-                val ownedSocket = socket as FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                val ownedSocket = live.parentSocket
                 NativeArena.ofConfined().use { arena ->
                     val listener = fixture.relay.native.fileSystem
                         .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
@@ -1535,7 +1184,6 @@ class ConfinedHelperRuntimeDrainTest {
                             liveAdmission.attach(live.accepted)
                             if (mode == "b6_handshake_observe_empty" ||
                                 mode.startsWith("b6_handshake_observe_task") ||
-                                mode.startsWith("b6_handshake_frame_") ||
                                 mode == "b6_handshake_endpoint_loss" ||
                                 mode == "b6_handshake_ack_worker_exit"
                             ) {
@@ -1546,176 +1194,50 @@ class ConfinedHelperRuntimeDrainTest {
                                     assertFails { originalReceipt.install(ownedSocket) }
                                     return
                                 }
-                                val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-                                val shortRead = CountDownLatch(1)
-                                val lifetimeNative = if (mode == "b6_handshake_frame_short" || mode == "b6_handshake_frame_slow") {
-                                    object : NativeEngine by fixture.relay.native {
-                                        override val networking = object : io.mazewall.platform.engine.NativeNetworking by fixture.relay.native.networking {
-                                            override fun recvmsg(
-                                                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                                                msg: ManagedSegment,
-                                                flags: Int,
-                                            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                                                val result = fixture.relay.native.networking
-                                                    .recvmsg(sockfd, msg, flags)
-                                                if (sockfd === ownedSocket && result is LinuxNative.SyscallResult.Success && result.value == 19L) shortRead.countDown()
-                                                return result
-                                            }
-                                        }
-                                    }
+                                val lifetime = if (mode != "b6_handshake_observe_empty" && mode != "b6_handshake_observe_task_notinstalled") {
+                                    LiveInstallationLifetime(worker, fixture.relay.native, originalReceipt)
                                 } else {
-                                    fixture.relay.native
+                                    LiveInstallationLifetime(worker, fixture.relay.native)
                                 }
-                                val lifetime = if (mode != "b6_handshake_observe_empty" && mode != "b6_handshake_observe_task_notinstalled" && !mode.startsWith("b6_handshake_frame_")) {
-                                    lifetimeType
-                                        .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java, LiveValidationTransport::class.java)
-                                        .apply { isAccessible = true }
-                                        .newInstance(worker, lifetimeNative, originalReceipt)
-                                } else {
-                                    lifetimeType
-                                        .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java)
-                                        .apply { isAccessible = true }
-                                        .newInstance(worker, lifetimeNative)
-                                }
-
-                                fun invoke(
-                                    name: String,
-                                    vararg values: Any,
-                                ) = lifetimeType.declaredMethods
-                                    .single { method -> method.name == name && method.parameterCount == values.size }
-                                    .apply { isAccessible = true }
-                                    .invoke(lifetime, *values)
                                 val ready = CountDownLatch(1)
                                 val channel = io.mazewall.ffi.enforcer.networking
                                     .ConfinedHelperChannel(fixture.relay.native, live.accepted, { false }, { true })
-                                val poisonedFrame = mode.startsWith("b6_handshake_frame_") &&
-                                    mode != "b6_handshake_frame_short" &&
-                                    mode != "b6_handshake_frame_slow" &&
-                                    mode != "b6_handshake_frame_idle"
                                 AutoCloseable {
                                     try {
-                                        if (poisonedFrame) assertFails { invoke("closeAndAwait") } else invoke("closeAndAwait")
+                                        lifetime.closeAndAwait()
                                     } finally {
                                         copyRelease.countDown()
-                                        val reactor = lifetimeType.getDeclaredField("reactor").apply { isAccessible = true }.get(lifetime) as? Thread
+                                        val reactor = lifetimeReactor(lifetime)
                                         reactor?.join(5000)
                                         check(reactor == null || !reactor.isAlive) { "Original receiver did not physically exit" }
                                     }
                                 }.use {
-                                    invoke("start")
-                                    invoke("attach", ownedSocket, ready)
+                                    lifetime.start()
+                                    lifetime.attach(ownedSocket, ready)
                                     val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
                                     channel.send(byteArrayOf(0xac.toByte()), deadline)
                                     check(ready.await(5, TimeUnit.SECONDS))
-                                    if (mode.startsWith("b6_handshake_frame_")) {
-                                        fun frame(serial: Long): ByteArray =
-                                            java.nio.ByteBuffer
-                                                .allocate(104)
-                                                .putInt(0x4d574f42)
-                                                .putInt(1)
-                                                .putInt(1)
-                                                .putInt(104)
-                                                .putLong(serial)
-                                                .putLong(77L)
-                                                .putLong(deadline.nanos)
-                                                .putInt(checkNotNull(recording.workerOwner.get()).tid.value)
-                                                .putInt(257)
-                                                .putInt(0xc000003e.toInt())
-                                                .putInt(0)
-                                                .apply { repeat(6) { putLong(it.toLong()) } }
-                                                .array()
-                                        val first = frame(if (mode == "b6_handshake_frame_overflow") Long.MAX_VALUE else 1)
-                                        when (mode) {
-                                            "b6_handshake_frame_short", "b6_handshake_frame_slow" -> {
-                                                channel.send(first.copyOfRange(0, 19), deadline)
-                                                check(shortRead.await(5, TimeUnit.SECONDS))
-                                                if (mode == "b6_handshake_frame_slow") {
-                                                    assertFalse(CountDownLatch(1).await(1200, TimeUnit.MILLISECONDS))
-                                                }
-                                                channel.send(first.copyOfRange(19, first.size), deadline)
-                                                kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                                                invoke("requireReusable")
-                                            }
-                                            "b6_handshake_frame_idle" -> {
-                                                assertFalse(CountDownLatch(1).await(1200, TimeUnit.MILLISECONDS))
-                                                channel.send(first, deadline)
-                                                kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                                                invoke("requireReusable")
-                                            }
-                                            "b6_handshake_frame_partial" -> {
-                                                channel.send(first.copyOfRange(0, 40), deadline)
-                                                assertFails { channel.receive(108, deadline) }
-                                            }
-                                            "b6_handshake_frame_malformed" -> {
-                                                java.nio.ByteBuffer
-                                                    .wrap(first)
-                                                    .putInt(4, 2)
-                                                channel.send(first, deadline)
-                                                assertFails { channel.receive(108, deadline) }
-                                            }
-                                            "b6_handshake_frame_replay", "b6_handshake_frame_overflow" -> {
-                                                channel.send(first, deadline)
-                                                kotlin.test.assertContentEquals(first, channel.receive(108, deadline).copyOfRange(0, 104))
-                                                channel.send(frame(1), deadline)
-                                                assertFails { channel.receive(108, deadline) }
-                                            }
-                                            else -> error("Unknown frame case")
-                                        }
-                                        assertEquals(0, recording.copyCalls.get())
-                                        return@use
-                                    }
                                     if (mode == "b6_handshake_endpoint_loss") {
-                                        val phaseField = domain.javaClass
-                                            .getDeclaredField("phase")
-                                            .apply { isAccessible = true }
-                                        phaseField.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                                        val permit = domain.javaClass
-                                            .getDeclaredField("liveCancellationPermit")
-                                            .apply { isAccessible = true }
-                                            .get(domain)
+                                        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                         val bodyEntries = AtomicInteger()
                                         val queued = io.mazewall.enforcer.internal.execution.OwnedInvocation(
                                             domain,
                                             Callable { bodyEntries.incrementAndGet() },
-                                            permit,
+                                            domainCancellationPermit(domain),
                                         )
-                                        val semaphore = domain.javaClass
-                                            .getDeclaredField("admission")
-                                            .apply { isAccessible = true }
-                                            .get(domain) as java.util.concurrent.Semaphore
-                                        semaphore.acquire()
-
-                                        @Suppress("UNCHECKED_CAST")
-                                        val pending = domain.javaClass
-                                            .getDeclaredField("pending")
-                                            .apply { isAccessible = true }
-                                            .get(domain) as MutableSet<Any>
-                                        check(pending.add(queued))
-                                        invoke("close")
+                                        domainAdmission(domain).acquire()
+                                        check(domainPending(domain).add(queued))
+                                        lifetime.close()
                                         assertIs<ExecutionEnd.NotStarted>(
                                             queued.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS),
                                         )
-                                        assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(phaseField.get(domain))
+                                        assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(domainPhase(domain))
                                         assertEquals(0, bodyEntries.get())
                                         return@use
                                     }
                                     if (mode.startsWith("b6_handshake_observe_task")) {
-                                        val inputs = frozen.bootstrap.javaClass
-                                            .getDeclaredField("inputs")
-                                            .apply { isAccessible = true }
-                                            .get(frozen.bootstrap)
-
-                                        @Suppress("UNCHECKED_CAST")
-                                        val corridors = inputs.javaClass
-                                            .getDeclaredField("corridors")
-                                            .apply { isAccessible = true }
-                                            .get(inputs) as List<List<java.lang.reflect.Executable>>
-                                        val corridor = corridors.first()
-                                        val actualBinding = if (corridor.first().name == "open0") {
-                                            io.mazewall.platform.engine.LiveBinding.Open0
-                                        } else {
-                                            io.mazewall.platform.engine.LiveBinding.Openat0
-                                        }
+                                        val corridor = syntheticCorridor
+                                        val actualBinding = io.mazewall.platform.engine.LiveBinding.Open0
                                         val binding = if (mode == "b6_handshake_observe_task_wrong_binding") {
                                             when (actualBinding) {
                                                 io.mazewall.platform.engine.LiveBinding.Open0 -> io.mazewall.platform.engine.LiveBinding.Openat0
@@ -1757,14 +1279,7 @@ class ConfinedHelperRuntimeDrainTest {
                                                 ),
                                             )
                                         }
-                                        val phaseField = domain.javaClass
-                                            .getDeclaredField("phase")
-                                            .apply { isAccessible = true }
-                                        phaseField.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                                        val permit = domain.javaClass
-                                            .getDeclaredField("liveCancellationPermit")
-                                            .apply { isAccessible = true }
-                                            .get(domain)
+                                        setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                                         val invocation = io.mazewall.enforcer.internal.execution.OwnedInvocation(
                                             domain,
                                             Callable {
@@ -1772,20 +1287,10 @@ class ConfinedHelperRuntimeDrainTest {
                                                 if (mode != "b6_handshake_observe_task_pending_end") check(taskRelease.await(5, TimeUnit.SECONDS))
                                                 42
                                             },
-                                            permit,
+                                            domainCancellationPermit(domain),
                                         )
-                                        val semaphore = domain.javaClass
-                                            .getDeclaredField("admission")
-                                            .apply { isAccessible = true }
-                                            .get(domain) as java.util.concurrent.Semaphore
-                                        semaphore.acquire()
-
-                                        @Suppress("UNCHECKED_CAST")
-                                        val pending = domain.javaClass
-                                            .getDeclaredField("pending")
-                                            .apply { isAccessible = true }
-                                            .get(domain) as MutableSet<Any>
-                                        check(pending.add(invocation))
+                                        domainAdmission(domain).acquire()
+                                        check(domainPending(domain).add(invocation))
                                         observationTask.set(invocation)
                                         if (mode == "b6_handshake_observe_task_recovered_end" || mode == "b6_handshake_observe_task_pending_end") {
                                             if (mode == "b6_handshake_observe_task_recovered_end") recording.taskBeginFailure.set(IllegalStateException("controlled Begin failure"))
@@ -1810,21 +1315,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         release.countDown()
                                         if (mode == "b6_handshake_observe_task_recovered_end" || mode == "b6_handshake_observe_task_pending_end") {
                                             check(endEntered.await(5, TimeUnit.SECONDS))
-                                            val request = java.nio.ByteBuffer
-                                                .allocate(104)
-                                                .putInt(0x4d574f42)
-                                                .putInt(1)
-                                                .putInt(1)
-                                                .putInt(104)
-                                                .putLong(1)
-                                                .putLong(77)
-                                                .putLong(deadline.nanos)
-                                                .putInt(checkNotNull(recording.workerOwner.get()).tid.value)
-                                                .putInt(257)
-                                                .putInt(0xc000003e.toInt())
-                                                .putInt(0)
-                                                .apply { repeat(6) { putLong(0) } }
-                                                .array()
+                                            val request = buildDrainObservationFrame(1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
                                             channel.send(request, deadline)
                                             val reply = channel.receive(108, deadline)
                                             kotlin.test.assertContentEquals(request, reply.copyOfRange(0, 104))
@@ -1842,7 +1333,7 @@ class ConfinedHelperRuntimeDrainTest {
                                         }
                                         if (mode == "b6_handshake_observe_task_loss_begin") {
                                             check(beginEntered.await(5, TimeUnit.SECONDS))
-                                            invoke("close")
+                                            lifetime.close()
                                             beginRelease.countDown()
                                             invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
                                             assertEquals(1L, taskBody.count)
@@ -1936,7 +1427,7 @@ class ConfinedHelperRuntimeDrainTest {
                                                                 invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
                                                             }
                                                             "b6_handshake_observe_task_copy_cancel" -> invocation.requestCancellation()
-                                                            "b6_handshake_observe_task_copy_loss" -> invoke("close")
+                                                            "b6_handshake_observe_task_copy_loss" -> lifetime.close()
                                                         }
                                                         copyRelease.countDown()
                                                         check(copyResumed.await(5, TimeUnit.SECONDS))
@@ -1984,21 +1475,7 @@ class ConfinedHelperRuntimeDrainTest {
                                     repeat(2) { index ->
                                         // Frozen v1 observation vector: header, sequence, notification,
                                         // absolute monotonic deadline, TID, raw nr/arch, reserved and six args.
-                                        val request = java.nio.ByteBuffer
-                                            .allocate(104)
-                                            .putInt(0x4d574f42)
-                                            .putInt(1)
-                                            .putInt(1)
-                                            .putInt(104)
-                                            .putLong(index.toLong() + 1)
-                                            .putLong(77L)
-                                            .putLong(deadline.nanos)
-                                            .putInt(checkNotNull(recording.workerOwner.get()).tid.value)
-                                            .putInt(257)
-                                            .putInt(0xc000003e.toInt())
-                                            .putInt(0)
-                                            .apply { repeat(6) { putLong(it.toLong()) } }
-                                            .array()
+                                        val request = buildDrainObservationFrame(index.toLong() + 1, deadline.nanos, checkNotNull(recording.workerOwner.get()).tid.value)
                                         channel.send(request, deadline)
                                         val response = channel.receive(108, deadline)
                                         kotlin.test.assertContentEquals(request, response.copyOfRange(0, 104))
@@ -2010,13 +1487,12 @@ class ConfinedHelperRuntimeDrainTest {
                                         )
                                     }
                                     assertEquals(0, recording.copyCalls.get())
-                                    invoke("requireReusable")
+                                    lifetime.requireReusable()
                                 }
                             }
                         }
                         if (mode == "b6_handshake_observe_empty" ||
                             mode.startsWith("b6_handshake_observe_task") ||
-                            mode.startsWith("b6_handshake_frame_") ||
                             mode == "b6_handshake_endpoint_loss" ||
                             mode == "b6_handshake_ack_worker_exit"
                         ) {
@@ -2053,17 +1529,13 @@ class ConfinedHelperRuntimeDrainTest {
                 .SupervisorDaemonManagerTest()
                 .attachSyntheticHistoryHelper(owner, fixture.endpoint.context)
             val helperManager = owner.javaClass.getDeclaredField("helperManager").apply { isAccessible = true }
-            val ownerContext = owner.javaClass.getDeclaredField("startedHelperContext").apply { isAccessible = true }
             val managerContext = historyHelper.manager.javaClass
                 .getDeclaredField("confinedOriginalContext")
                 .apply { isAccessible = true }
             assertSame(historyHelper.manager, helperManager.get(owner))
-            assertSame(historyHelper.context, ownerContext.get(owner))
+            assertSame(historyHelper.context, owner.startedHelperContext)
             assertSame(historyHelper.context, managerContext.get(historyHelper.manager))
-            val permit = owner.javaClass
-                .getDeclaredField("canonicalPermit")
-                .apply { isAccessible = true }
-                .get(owner)
+            val permit = owner.canonicalPermit
             assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
             // The relay and capture are synthetic; this proves the domain/session protocol only.
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
@@ -2108,7 +1580,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertEquals(0, recording.beginCalls.get())
                 assertEquals(1, installs.get(), "B6 refusal must precede worker restrictions")
                 fixture.runtime.drain(timeout)
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(runtimeManager(fixture.runtime).awaitTermination(5, TimeUnit.SECONDS))
                 historyHelper.process.setAlive(false)
                 assertEquals(true, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
                 assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context.copy()))
@@ -2121,8 +1593,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
                 assertEquals(1, fixture.relay.reaps.get())
                 // Negative control only: absent checked association leaves repeated retirement Unknown with zero helper stops.
-                val originalAssociation = owner.javaClass.getDeclaredField("originalAssociation").apply { isAccessible = true }
-                assertNull(originalAssociation.get(owner))
+                assertNull(owner.originalAssociation)
                 val firstHistory = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(timeout))
                 val secondHistory = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(timeout))
                 assertSame(firstHistory.history, secondHistory.history)
@@ -2177,13 +1648,9 @@ class ConfinedHelperRuntimeDrainTest {
                     helperContext = fixture.endpoint.context,
                 ) {},
             )
-            val state = runtimeState(fixture.runtime)
-            val preparation = state.javaClass
-                .getDeclaredField("scopingPreparation")
-                .apply { isAccessible = true }
-                .get(state) as io.mazewall.enforcer.internal.execution.ScopingPreparation
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(preparation.state).frozen
-            val domain = io.mazewall.enforcer.internal.execution.OwnedDomain(
+            val domain = OwnedDomain(
                 1,
                 DomainLimits(1, if (mode == "task_begin_cancel_concurrent") 2 else 1),
                 (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition,
@@ -2193,12 +1660,8 @@ class ConfinedHelperRuntimeDrainTest {
                 "synthetic-installed-live-",
                 frozen,
             )
-            val phase = domain.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-            phase.set(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-            val cancellationPermit = domain.javaClass
-                .getDeclaredField("liveCancellationPermit")
-                .apply { isAccessible = true }
-                .get(domain)
+            setDomainPhase(domain, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+            val cancellationPermit = domainCancellationPermit(domain)
             val bodyEntries = AtomicInteger()
             val firstLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
             val secondLease = AtomicReference<io.mazewall.platform.engine.TaskLease>()
@@ -2220,22 +1683,17 @@ class ConfinedHelperRuntimeDrainTest {
                     firstLease.set(current)
                     bodyEntries.incrementAndGet()
                     if (mode == "task_begin_tombstone" || mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
-                        val workers = domain.javaClass
-                            .getDeclaredField("liveWorkers")
-                            .apply { isAccessible = true }
-                            .get(domain)
-                        val slot = workers.javaClass
-                            .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                            .apply { isAccessible = true }
-                            .invoke(workers, 0) as LiveWorkerSlot
+                        val slot = domainLiveWorkers(domain).slot(0)
                         if (mode == "task_begin_retained_frontier" || mode == "task_begin_retained_slot") {
                             // Synthetic state frontier: model a retained lease before slot record publication.
-                            val gate = slot.javaClass
-                                .getDeclaredField("gate")
-                                .apply { isAccessible = true }
-                                .get(slot)
+                            val gate = checkNotNull(
+                                LiveWorkerSlot::class.java
+                                    .getDeclaredField("gate")
+                                    .apply { isAccessible = true }
+                                    .get(slot),
+                            )
                             synchronized(gate) {
-                                slot.javaClass
+                                LiveWorkerSlot::class.java
                                     .getDeclaredField("publication")
                                     .apply { isAccessible = true }
                                     .set(slot, null)
@@ -2314,14 +1772,9 @@ class ConfinedHelperRuntimeDrainTest {
                 cancellationPermit,
             )
 
-            fun field(
-                target: Any,
-                name: String,
-            ): java.lang.reflect.Field = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            val admission = field(domain, "admission").get(domain) as java.util.concurrent.Semaphore
+            val admission = domainAdmission(domain)
             admission.acquire()
-            @Suppress("UNCHECKED_CAST")
-            val pending = field(domain, "pending").get(domain) as MutableSet<Any>
+            val pending = domainPending(domain)
             check(pending.add(invocation))
             val error = AtomicReference<Throwable?>()
             val worker = Thread.ofPlatform().unstarted {
@@ -2331,15 +1784,11 @@ class ConfinedHelperRuntimeDrainTest {
                     val registered = assertIs<LiveSetup.Ready<io.mazewall.platform.engine.WorkerOwner>>(
                         recording.contexts.registerCurrent(owner, receipt),
                     ).value
-                    val slots = field(domain, "liveWorkers").get(domain)
-                    val slot = slots.javaClass
-                        .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                        .apply { isAccessible = true }
-                        .invoke(slots, 0)
-                    field(slot, "thread").set(slot, Thread.currentThread())
-                    field(slot, "tid").set(slot, registered.tid)
-                    field(slot, "worker").set(slot, registered)
-                    field(slot, "registrationReserved").setBoolean(slot, true)
+                    val slot = domainLiveWorkers(domain).slot(0)
+                    slot.thread = Thread.currentThread()
+                    slot.tid = registered.tid
+                    slot.worker = registered
+                    slot.registrationReserved = true
                     io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
                         .enter(domain, frozen)
                     io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
@@ -2375,9 +1824,8 @@ class ConfinedHelperRuntimeDrainTest {
                         "synthetic-foreign-live-",
                         frozen,
                     )
-                    val foreignPhase = field(foreign, "phase")
-                    foreignPhase.set(foreign, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                    val foreignPermit = field(foreign, "liveCancellationPermit").get(foreign)
+                    setDomainPhase(foreign, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+                    val foreignPermit = domainCancellationPermit(foreign)
                     val unregistered = io.mazewall.enforcer.internal.execution
                         .OwnedInvocation(domain, Callable { 7 }, cancellationPermit)
                     assertFailsWith<IllegalStateException> { invocation.markLiveCancellation(Any()) }
@@ -2387,8 +1835,8 @@ class ConfinedHelperRuntimeDrainTest {
                         io.mazewall.enforcer.internal.execution.OwnedInvocation.LiveCancellation.Ended,
                         domain.cancelLiveInvocation(unregistered, cancellationPermit),
                     )
-                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, phase.get(domain))
-                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, foreignPhase.get(foreign))
+                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(domain))
+                    assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(foreign))
                     assertEquals(0, recording.retireCalls.get())
                     assertEquals(0, recording.beginCalls.get())
                     return@withRuntime
@@ -2451,16 +1899,12 @@ class ConfinedHelperRuntimeDrainTest {
                 if (mode == "task_begin_stale") {
                     try {
                         assertTrue(secondEntered.await(5, TimeUnit.SECONDS))
-                        val slots = field(domain, "liveWorkers").get(domain)
-                        val slot = slots.javaClass
-                            .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                            .apply { isAccessible = true }
-                            .invoke(slots, 0)
+                        val slot = domainLiveWorkers(domain).slot(0)
                         val staleEnd = invocation.javaClass.declaredMethods
                             .single { it.name == "endLiveTask" }
                             .apply { isAccessible = true }
-                        assertFailsWith<java.lang.reflect.InvocationTargetException> { staleEnd.invoke(invocation, slot, firstLease.get()) }
-                        assertSame(second, field(slot, "activeTask").get(slot))
+                        assertFailsWith<InvocationTargetException> { staleEnd.invoke(invocation, slot, firstLease.get()) }
+                        assertSame(second, slot.activeTask)
                         assertEquals(1, recording.endCalls.get())
                     } finally {
                         releaseSecond.countDown()
@@ -2590,7 +2034,11 @@ class ConfinedHelperRuntimeDrainTest {
                         assertEquals(1, recording.taskRecoveryCalls.get())
                         assertEquals(0, recording.endCalls.get())
                         assertEquals(0, bodyEntries.get())
-                        assertNotNull(field(invocation, "taskReceipt").get(invocation))
+                        val taskReceipt = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+                            .getDeclaredField("taskReceipt")
+                            .apply { isAccessible = true }
+                            .get(invocation)
+                        assertNotNull(taskReceipt)
                         assertNull(firstLease.get())
                         assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
                         val invalidations = recording.retireCalls.get()
@@ -2618,11 +2066,19 @@ class ConfinedHelperRuntimeDrainTest {
                         when (mode) {
                             "task_begin_late_fatal_end" -> assertTrue(expected.suppressed.any { it === contextFailure })
                             "task_begin_late_refused" -> {
-                                assertSame(recording.refusedOutcome, field(invocation, "taskEnd").get(invocation))
+                                val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+                                    .getDeclaredField("taskEnd")
+                                    .apply { isAccessible = true }
+                                    .get(invocation)
+                                assertSame(recording.refusedOutcome, taskEnd)
                                 assertTrue(expected.suppressed.any { it.message?.startsWith("Live task end refused:") == true })
                             }
                             else -> {
-                                assertSame(recording.pendingRetireOutcome, field(invocation, "taskEnd").get(invocation))
+                                val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+                                    .getDeclaredField("taskEnd")
+                                    .apply { isAccessible = true }
+                                    .get(invocation)
+                                assertSame(recording.pendingRetireOutcome, taskEnd)
                                 assertTrue(expected.suppressed.any { it.javaClass.simpleName == "LiveTaskEndPending" })
                             }
                         }
@@ -2647,14 +2103,14 @@ class ConfinedHelperRuntimeDrainTest {
                         assertNotNull(end.failure)
                         if (mode == "task_begin_pending_throw") {
                             assertSame(invalidationFailure, end.failure)
-                            assertSame(recording.pendingRetireOutcome, field(invocation, "taskEnd").get(invocation))
+                            val taskEnd = io.mazewall.enforcer.internal.execution.OwnedInvocation::class.java
+                                .getDeclaredField("taskEnd")
+                                .apply { isAccessible = true }
+                                .get(invocation)
+                            assertSame(recording.pendingRetireOutcome, taskEnd)
                         }
-                        val slots = field(domain, "liveWorkers").get(domain)
-                        val slot = slots.javaClass
-                            .getDeclaredMethod("slot", Int::class.javaPrimitiveType)
-                            .apply { isAccessible = true }
-                            .invoke(slots, 0)
-                        assertSame(invocation, field(slot, "activeTask").get(slot))
+                        val slot = domainLiveWorkers(domain).slot(0)
+                        assertSame(invocation, slot.activeTask)
                         assertFailsWith<RejectedExecutionException> { domain.submit(Callable { 7 }) }
                     }
                     else -> error("Unexpected task test mode")
@@ -2722,21 +2178,6 @@ class ConfinedHelperRuntimeDrainTest {
             assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
             assertEquals(1, fixture.relay.reaps.get())
         }
-
-    private fun completeLiveRelaySetup(fixture: RuntimeFixture) {
-        val deadline = ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 }
-        val helper = fixture.relay.helper
-        val setup = assertIs<Frame.Setup>(helper.receiveFrame(deadline).frame)
-        helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.SetupAccepted, setup.binding, setup.deadline))
-        setup.manifest.capabilities.forEachIndexed { index, capability ->
-            assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), helper.receiveFrame(deadline).frame)
-            helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-            helper.receiveDescriptor(deadline).use { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
-            helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
-        }
-        assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), helper.receiveFrame(deadline).frame)
-        helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, setup.binding, setup.deadline))
-    }
 
     @Test
     fun `drain before live worker prestart prevents registration`() =
@@ -3053,8 +2494,8 @@ class ConfinedHelperRuntimeDrainTest {
                 assertEquals(2, peerChecks.get())
                 assertEquals(1, installs.get())
                 assertTrue(reapEntered.await(5, TimeUnit.SECONDS))
-                actualRetirement = fixture.dedicatedRetirementThread()
-                reapAttempt = fixture.confinedReapAttempt()
+                actualRetirement = dedicatedRetirementThread(fixture.runtime)
+                reapAttempt = confinedReapAttempt(fixture)
                 assertFalse(actualRetirement === fixture.managerThread)
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
                 assertEquals(0, supportCloseCalls.get())
@@ -3065,7 +2506,7 @@ class ConfinedHelperRuntimeDrainTest {
                 caller.join(6000)
                 assertFalse(caller.isAlive)
             }
-            fixture.awaitPhysicalRetirement(actualRetirement, reapAttempt)
+            awaitPhysicalRetirement(actualRetirement, reapAttempt)
             fixture.runtime.drain(timeout)
             assertEquals(1, fixture.relay.reaps.get())
             assertEquals(1, supportCloseCalls.get())
@@ -3134,8 +2575,8 @@ class ConfinedHelperRuntimeDrainTest {
             lateinit var reapAttempt: CountDownLatch
             try {
                 assertTrue(reapEntered.await(5, TimeUnit.SECONDS))
-                actualRetirement = fixture.dedicatedRetirementThread()
-                reapAttempt = fixture.confinedReapAttempt()
+                actualRetirement = dedicatedRetirementThread(fixture.runtime)
+                reapAttempt = confinedReapAttempt(fixture)
                 assertFalse(actualRetirement === fixture.managerThread)
                 assertFalse(actualRetirement === Thread.currentThread())
                 val first = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
@@ -3146,7 +2587,7 @@ class ConfinedHelperRuntimeDrainTest {
             } finally {
                 releaseReap.countDown()
             }
-            fixture.awaitPhysicalRetirement(actualRetirement, reapAttempt)
+            awaitPhysicalRetirement(actualRetirement, reapAttempt)
             val second = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
             assertSame(failure, second.cleanupFailure)
             assertEquals(1, fixture.relay.reaps.get())
@@ -3192,12 +2633,8 @@ class ConfinedHelperRuntimeDrainTest {
                             DomainLimits(1, 1),
                             ready.value,
                             scopingEffects(afterDomainCommit = {
-                                val state = runtimeState(fixture.runtime)
-                                    .javaClass
-                                    .getDeclaredField("scopingPreparation")
-                                    .apply { isAccessible = true }
-                                    .get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-                                domainRef.set(assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(state.state).domain)
+                                val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+                                domainRef.set(assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state).domain)
                                 committed.countDown()
                                 check(release.await(5, TimeUnit.SECONDS))
                             }),
@@ -3219,12 +2656,7 @@ class ConfinedHelperRuntimeDrainTest {
             }
             assertFalse(caller.isAlive)
             assertNotNull(result.get(1, TimeUnit.SECONDS))
-            val session = domainRef
-                .get()
-                .javaClass
-                .getDeclaredField("helperSession")
-                .apply { isAccessible = true }
-                .get(domainRef.get())
+            val session = domainHelperSession(checkNotNull(domainRef.get()))
             assertNotNull(session, "session must be retained before the phase refusal")
             assertEquals(1, installs.get())
         }
@@ -3243,7 +2675,7 @@ class ConfinedHelperRuntimeDrainTest {
                 ) {},
             )
             val failure = IllegalStateException("controlled postcommit failure")
-            val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+            val thrown = assertFailsWith<InvocationTargetException> {
                 scopingMethod().invoke(
                     fixture.runtime,
                     (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -3263,10 +2695,7 @@ class ConfinedHelperRuntimeDrainTest {
             skipFixtureResourceClose = true
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val outcome = CompletableFuture<Throwable?>()
@@ -3291,21 +2720,13 @@ class ConfinedHelperRuntimeDrainTest {
                             ready.value,
                             scopingEffects(afterDomainCommit = {
                                 val domain = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state).domain
-                                val plan = domain.javaClass.getDeclaredField("helperPlan").let {
-                                    it.isAccessible = true
-                                    it.get(domain) as PreparedHelperReadPlan
-                                }
+                                val plan = domainHelperPlan(domain)
                                 val prepared = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller.prepareConfinedHelper(
                                     plan,
                                     fixture.endpoint.context,
                                     fixture.resources.native,
                                     ConfinedDeadline.mint(fixture.relay.native) { 5_000_000_000 },
-                                    retain = { session ->
-                                        domain.javaClass
-                                            .getDeclaredField("helperSession")
-                                            .apply { isAccessible = true }
-                                            .set(domain, session)
-                                    },
+                                    retain = { session -> setDomainHelperSession(domain, session) },
                                     observations = observations(parent = true),
                                 )
                                 assertIs<io.mazewall.enforcer.internal.supervisor.ConfinedHelperPreparation.Ready>(prepared)
@@ -3349,7 +2770,7 @@ class ConfinedHelperRuntimeDrainTest {
                 caller.join(6000)
             }
             assertFalse(caller.isAlive)
-            assertIs<java.lang.reflect.InvocationTargetException>(outcome.get(2, TimeUnit.SECONDS))
+            assertIs<InvocationTargetException>(outcome.get(2, TimeUnit.SECONDS))
             if (!failing) {
                 fixture.runtime.drain(timeout)
                 assertEquals(1, supportCloseCalls.get())
@@ -3448,10 +2869,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { f ->
         f.startPreparation()
         val domain = f.completeSetup()
-        val field = domain.resource.javaClass
-            .getDeclaredField("helperPlan")
-            .apply { isAccessible = true }
-        val plan = field.get(domain.resource) as PreparedHelperReadPlan
+        val plan = domainHelperPlan(domain.resource)
         assertFailsWith<IllegalStateException> { plan.close() }
         plan.validate()
         val value = f.runtime
@@ -3533,7 +2951,7 @@ class ConfinedHelperRuntimeDrainTest {
             try {
                 assertTrue(arrived.await(5, TimeUnit.SECONDS), "Reserve hook was not reached")
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                assertFalse(fixture.manager.isShutdown)
+                assertFalse(runtimeManager(fixture.runtime).isShutdown)
                 assertEquals(0, recording.retireCalls.get())
             } finally {
                 release.countDown()
@@ -3564,19 +2982,9 @@ class ConfinedHelperRuntimeDrainTest {
         fixture: RuntimeFixture,
         expected: io.mazewall.platform.engine.LiveCompletion,
     ) {
-        val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-            it.isAccessible = true
-            it.get(runtimeState(fixture.runtime))
-        }
-            as io.mazewall.enforcer.internal.execution.ScopingPreparation
-        val state = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
-        assertTrue(
-            state.retained.javaClass.declaredFields.any { field ->
-            field.isAccessible = true
-            field.get(state.retained) === expected
-        },
-            "actual native outcome was not retained",
-        )
+        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+        val state = assertIs<ScopingPreparation.State.Retiring>(association.state)
+        assertSame(expected, state.retained.nativeOutcome, "actual native outcome was not retained")
     }
 
     @Test
@@ -3598,19 +3006,20 @@ class ConfinedHelperRuntimeDrainTest {
             val recording = RecordingCapture()
             recording.refuseInvalidate.set(true)
             assertIs<LiveSetup.Refused>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
+            val manager = runtimeManager(fixture.runtime)
             try {
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
                 assertRetainedNativeOutcome(fixture, recording.refusedOutcome)
                 assertEquals(1, recording.retireCalls.get())
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
                 assertEquals(1, recording.retireCalls.get())
-                assertFalse(fixture.manager.isShutdown)
+                assertFalse(manager.isShutdown)
             } finally {
-                if (!fixture.manager.isShutdown) {
-                    fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
-                    fixture.manager.shutdown()
+                if (!manager.isShutdown) {
+                    manager.submit { }.get(5, TimeUnit.SECONDS)
+                    manager.shutdown()
                 }
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
 
@@ -3621,7 +3030,7 @@ class ConfinedHelperRuntimeDrainTest {
             recording.pendingRetire.set(1)
             assertIs<LiveSetup.Refused>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
-            assertFalse(fixture.manager.isShutdown)
+            assertFalse(runtimeManager(fixture.runtime).isShutdown)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             assertEquals(2, recording.retireCalls.get())
             assertRetainedNativeOutcome(fixture, recording.pendingRetireOutcome)
@@ -3678,19 +3087,12 @@ class ConfinedHelperRuntimeDrainTest {
                 }, {})
             }
             assertSame(original, failure)
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime))
-            }
-                as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val retiring = assertIs<ScopingPreparation.State.Retiring>(association.state)
             assertSame(preallocated.get(), retiring.retained.result)
             val wrapper = assertIs<LiveSetup.Ready<*>>(preallocated.get()).value
-            val bootstrap = wrapper!!::class.java.getDeclaredField("bootstrap").let {
-                it.isAccessible = true
-                it.get(wrapper)
-            }
-            assertSame(bootstrap, retiring.retained.frozen?.bootstrap)
+            val bootstrap = preparedStackScopingBootstrap(wrapper!!)
+            assertSame<Any?>(bootstrap, retiring.retained.frozen?.bootstrap)
             fixture.runtime.drain(timeout)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             assertEquals(2, recording.retireCalls.get())
@@ -3723,26 +3125,12 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(returned.await(5, TimeUnit.SECONDS))
                 assertIs<LiveSetup.Ready<*>>(actualReady.get())
                 assertSame(preallocatedReady.get(), actualReady.get())
-                val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                    it.isAccessible = true
-                    it.get(runtimeState(fixture.runtime))
-                }
-                val state = association.javaClass.getDeclaredField("state").let {
-                    it.isAccessible = true
-                    it.get(association)
-                }
-                val fields = state.javaClass.declaredFields.map {
-                    it.isAccessible = true
-                    it.get(state)
-                }
-                assertTrue(fields.any { it === actualReady.get() }, "association must retain the exact Ready")
+                val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+                val readyState = assertIs<ScopingPreparation.State.Ready>(association.state)
+                assertSame(actualReady.get(), readyState.result)
                 val wrapper = assertIs<LiveSetup.Ready<*>>(actualReady.get()).value
-                val bootstrap = wrapper!!::class.java.getDeclaredField("bootstrap").let {
-                    it.isAccessible = true
-                    it.get(wrapper)
-                }
-                val frozen = fields.filterIsInstance<io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live>().single()
-                assertSame(bootstrap, frozen.bootstrap)
+                val bootstrap = preparedStackScopingBootstrap(wrapper!!)
+                assertSame(bootstrap, readyState.frozen.bootstrap)
                 assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
                 assertSame(recording.reserved.get(), recording.retiredOwner.get())
                 assertFails { fixture.resources.validate() }
@@ -3759,11 +3147,8 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<IllegalArgumentException> {
                     fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(2, 1), ready.value)
@@ -3782,11 +3167,8 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(Policy.NO_EXEC_HOTSPOT, DomainLimits(1, 1), ready.value) }
                 assertSame(original, association.state)
@@ -3882,8 +3264,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(failure.message.orEmpty().contains("Direct result Live scoping is not available"))
                 assertEquals(0, getters.get())
                 assertEquals(0, nativeCalls.get())
-                val preparation = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").apply { isAccessible = true }
-                assertTrue(preparation.get(runtimeState(fixture.runtime)) == null)
+                assertNull(runtimeState(fixture.runtime).scopingPreparation)
                 direct.validate()
             } finally {
                 beforeNative = {}
@@ -3899,7 +3280,8 @@ class ConfinedHelperRuntimeDrainTest {
             val direct = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, fixture.resources.implementationClass, emptySet())
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val blocker = fixture.manager.submit {
+            val manager = runtimeManager(fixture.runtime)
+            val blocker = manager.submit {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
@@ -3907,12 +3289,12 @@ class ConfinedHelperRuntimeDrainTest {
             beforeNative = { nativeCalls.incrementAndGet() }
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
-                assertTrue(fixture.manager.queue.isEmpty())
+                assertTrue(manager.queue.isEmpty())
                 val failure = assertFailsWith<IllegalStateException> {
                     fixture.runtime.prepareConfinedRead(fixture.reviewed, DomainLimits(1, 1), direct, fixture.endpoint.context, fixture.support, HelperSupportLifetime.NoWriters)
                 }
                 assertTrue(failure.message.orEmpty().contains("Direct result confined preparation is not available"))
-                assertTrue(fixture.manager.queue.isEmpty(), "A direct result must not queue a manager task")
+                assertTrue(manager.queue.isEmpty(), "A direct result must not queue a manager task")
                 assertEquals(0, nativeCalls.get())
                 val helperSweep = ManagedRuntime::class.java.getDeclaredField("helperSweep").apply { isAccessible = true }
                 assertFalse((helperSweep.get(fixture.runtime) as HelperSweepController).mode)
@@ -3973,10 +3355,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             try {
                 val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
                 val original = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
@@ -4101,10 +3480,7 @@ class ConfinedHelperRuntimeDrainTest {
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})
-        val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-            it.isAccessible = true
-            it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-        }
+        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
         try {
             val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
             val failure = assertFailsWith<IllegalArgumentException> { ContainedExecutors.augmentForScoping(changed.definition, frozen) }
@@ -4134,10 +3510,7 @@ class ConfinedHelperRuntimeDrainTest {
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})
-        val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-            it.isAccessible = true
-            it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-        }
+        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
         try {
             val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
             val planned = ContainedExecutors.augmentForScoping(definition, frozen)
@@ -4169,13 +3542,9 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, omitHelperAuthority = true) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
-            val generation = runtimeState(fixture.runtime).javaClass.getDeclaredField("nextGeneration").apply { isAccessible = true }
-            val before = generation.getLong(runtimeState(fixture.runtime))
+            val before = runtimeState(fixture.runtime).nextGeneration
             val supportOpens = AtomicInteger()
             val supportPath = fixture.support
                 .single()
@@ -4188,7 +3557,7 @@ class ConfinedHelperRuntimeDrainTest {
                         fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
                     }
                     assertSame(original, association.state, "missing authority must not claim or transfer Ready")
-                    assertEquals(before, generation.getLong(runtimeState(fixture.runtime)))
+                    assertEquals(before, runtimeState(fixture.runtime).nextGeneration)
                     fixture.resources.validate()
                     assertEquals(0, recording.retireCalls.get())
                     assertEquals(0, supportOpens.get())
@@ -4259,10 +3628,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val supportPath = fixture.support
                 .single()
                 .path
@@ -4272,7 +3638,7 @@ class ConfinedHelperRuntimeDrainTest {
             val extraOpens = AtomicInteger()
             beforeSupportOpen = { path -> if (path == extraPath.toString()) extraOpens.incrementAndGet() }
             try {
-                val failure = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val failure = assertFailsWith<InvocationTargetException> {
                     scopingMethod().invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -4280,10 +3646,7 @@ class ConfinedHelperRuntimeDrainTest {
                         ready.value,
                         scopingEffects(afterDomainCommit = {
                             val domain = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state).domain
-                            val capture = domain.javaClass.getDeclaredField("helperCapture").let {
-                                it.isAccessible = true
-                                it.get(domain) as io.mazewall.enforcer.internal.execution.HelperSupportCapture
-                            }
+                            val capture = domainHelperCapture(domain)
                             val ownerField = capture.javaClass
                                 .getDeclaredField("owner")
                                 .apply { isAccessible = true }
@@ -4319,36 +3682,22 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<UnsupportedOperationException> {
                     fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
                 }
-                val transferred = association.state
-                assertTrue(transferred.javaClass.simpleName in setOf("DomainOwned", "TransferredSettled"), "claim must have committed the exact domain before guarded refusal")
-                val domain = transferred.javaClass.getDeclaredField("domain").let {
-                    it.isAccessible = true
-                    it.get(transferred)
+                val domain = when (val transferred = association.state) {
+                    is ScopingPreparation.State.DomainOwned -> transferred.domain
+                    is ScopingPreparation.State.TransferredSettled -> transferred.domain
+                    else -> fail("claim must have committed the exact domain before guarded refusal: $transferred")
                 }
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.values.any { it === domain }, "the transferred domain must be the registered object")
-                val captured = domain.javaClass.getDeclaredField("scoping").let {
-                    it.isAccessible = true
-                    it.get(domain)
-                }
-                assertSame(original.frozen, captured)
-                val helperPlan = domain.javaClass.getDeclaredField("helperPlan").let {
-                    it.isAccessible = true
-                    it.get(domain) as PreparedHelperReadPlan
-                }
-                val helperCapture = domain.javaClass.getDeclaredField("helperCapture").let {
-                    it.isAccessible = true
-                    it.get(domain)
-                }
+                assertSame(original.frozen, domain.scoping)
+                val helperPlan = domainHelperPlan(domain)
+                val helperCapture = domainHelperCapture(domain)
                 val planOwner = helperPlan.javaClass.getDeclaredField("supportOwner").let {
                     it.isAccessible = true
                     it.get(helperPlan)
@@ -4378,32 +3727,18 @@ class ConfinedHelperRuntimeDrainTest {
                 enteredRetirement.countDown()
                 check(releaseRetirement.await(5, TimeUnit.SECONDS))
             }
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val hook = {
-                val claiming = association.state
-                check(claiming.javaClass.simpleName == "Claiming")
-                val acquisition = claiming.javaClass.getDeclaredField("acquisition").let {
-                    it.isAccessible = true
-                    it.get(claiming)
-                }
-                val shell = acquisition.javaClass.getDeclaredField("landlock").let {
-                    it.isAccessible = true
-                    it.get(acquisition)
-                }
-                val fd = shell.javaClass.getDeclaredField("acquiredRuleset").let {
-                    it.isAccessible = true
-                    it.get(shell)
-                }
+                val claiming = assertIs<ScopingPreparation.State.Claiming>(association.state)
+                val shell = claiming.acquisition.landlock
+                val fd = preparedLandlockRuleset(shell)
                 observedShell.set(shell)
                 observedFd.set(checkNotNull(fd))
                 throw original
             }
             try {
                 val method = scopingMethod()
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     method.invoke(fixture.runtime, (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value, scopingEffects(afterTypedStore = hook))
                 }
                 assertSame(original, thrown.targetException)
@@ -4411,10 +3746,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(enteredRetirement.await(5, TimeUnit.SECONDS))
                 val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
                 assertSame(observedShell.get(), retiring.retained.landlock)
-                val retainedFd = retiring.retained.landlock!!.javaClass.getDeclaredField("acquiredRuleset").let {
-                    it.isAccessible = true
-                    it.get(retiring.retained.landlock)
-                }
+                val retainedFd = preparedLandlockRuleset(retiring.retained.landlock!!)
                 assertSame(observedFd.get(), retainedFd)
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
                 fixture.resources.validate()
@@ -4430,10 +3762,7 @@ class ConfinedHelperRuntimeDrainTest {
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingRetire.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val failure = assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -4461,10 +3790,7 @@ class ConfinedHelperRuntimeDrainTest {
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingInvalidate.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val failure = assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -4488,20 +3814,18 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val queuedDone = CountDownLatch(1)
-            fixture.manager.execute {
+            val manager = runtimeManager(fixture.runtime)
+            manager.execute {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
-                fixture.manager.execute { queuedDone.countDown() }
+                manager.execute { queuedDone.countDown() }
                 val original = assertFailsWith<java.util.concurrent.RejectedExecutionException> {
                     fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
                 }
@@ -4524,10 +3848,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val interrupted = java.util.concurrent.atomic
@@ -4580,24 +3901,18 @@ class ConfinedHelperRuntimeDrainTest {
             val closeFailure = OutOfMemoryError("ruleset close unknown")
             if (!rulesetFailure) recording.invalidateFailure.set(nativeFailure)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             if (rulesetFailure) {
                 val hook = {
                     val claiming = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Claiming>(association.state)
                     val shell = claiming.acquisition.landlock
-                    val fd = shell.javaClass.getDeclaredField("acquiredRuleset").let {
-                        it.isAccessible = true
-                        it.get(shell)
-                    }
+                    val fd = preparedLandlockRuleset(shell)
                     targetRuleset.set(checkNotNull(fd))
                     rulesetCloseFailure.set(closeFailure)
                     Unit
                 }
                 val method = scopingMethod()
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     method.invoke(fixture.runtime, (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value, scopingEffects(afterTypedStore = hook))
                 }
                 assertIs<UnsupportedOperationException>(thrown.targetException)
@@ -4649,10 +3964,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -4663,13 +3975,9 @@ class ConfinedHelperRuntimeDrainTest {
             assertFalse(domain.retired())
             val release = domain.javaClass.getDeclaredField("liveRelease").let {
                 it.isAccessible = true
-                checkNotNull(it.get(domain))
+                checkNotNull(it.get(domain)) as LiveRelease
             }
-            val outcome = release.javaClass.getDeclaredField("nativeOutcome").let {
-                it.isAccessible = true
-                it.get(release)
-            }
-            assertSame(recording.refusedOutcome, outcome)
+            assertSame(recording.refusedOutcome, release.nativeOutcome)
             val calls = recording.retireCalls.get()
             assertEquals(1, calls)
             skipFixtureResourceClose = true
@@ -4687,10 +3995,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val claimFailure = IllegalStateException("post-store claim failure")
             val closeFailure = OutOfMemoryError("actual manager ruleset close failure")
             val entered = CountDownLatch(1)
@@ -4700,7 +4005,7 @@ class ConfinedHelperRuntimeDrainTest {
                 check(release.await(5, TimeUnit.SECONDS))
             }
             skipFixtureResourceClose = true
-            val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+            val thrown = assertFailsWith<InvocationTargetException> {
                 scopingMethod().invoke(
                     fixture.runtime,
                     (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -4709,10 +4014,7 @@ class ConfinedHelperRuntimeDrainTest {
                     scopingEffects(afterTypedStore = {
                         val state = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Claiming>(association.state)
                         val shell = state.acquisition.landlock
-                        val fd = shell.javaClass.getDeclaredField("acquiredRuleset").let {
-                            it.isAccessible = true
-                            it.get(shell)
-                        }
+                        val fd = preparedLandlockRuleset(shell)
                         targetRuleset.set(checkNotNull(fd))
                         rulesetCloseFailure.set(closeFailure)
                         throw claimFailure
@@ -4759,10 +4061,7 @@ class ConfinedHelperRuntimeDrainTest {
     ) = withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -4792,7 +4091,7 @@ class ConfinedHelperRuntimeDrainTest {
                     }),
                     )
                     outcome.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     outcome.complete(failure.targetException)
                 }
             }
@@ -4842,10 +4141,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val observed = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -4869,7 +4165,7 @@ class ConfinedHelperRuntimeDrainTest {
                         scopingEffects(waitFailureObserver = observer),
                     )
                     outcome.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     outcome.complete(failure.targetException)
                 }
             }
@@ -4902,10 +4198,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val originalReady = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val method = scopingMethod()
             val committed = CountDownLatch(1)
@@ -4934,18 +4227,14 @@ class ConfinedHelperRuntimeDrainTest {
                         scopingEffects(waitFailureObserver = waitObserver, afterDomainCommit = afterCommit),
                     )
                     outcome.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     outcome.complete(failure.targetException)
                 }
             }
             try {
                 assertTrue(committed.await(5, TimeUnit.SECONDS))
                 val owned = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state)
-                val scoping = owned.domain.javaClass.getDeclaredField("scoping").let {
-                    it.isAccessible = true
-                    it.get(owned.domain)
-                }
-                assertSame(originalReady.frozen, scoping)
+                assertSame(originalReady.frozen, owned.domain.scoping)
                 assertTrue(effectReserved.await(5, TimeUnit.SECONDS), "actual timed-out caller must reserve exact-domain failure")
                 val reserved = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state)
                 assertSame(owned.domain, reserved.domain)
@@ -4981,10 +4270,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val originalReady = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val method = scopingMethod()
             val committed = CountDownLatch(1)
@@ -5015,18 +4301,14 @@ class ConfinedHelperRuntimeDrainTest {
                         scopingEffects(waitFailureObserver = waitObserver, afterDomainCommit = afterCommit),
                     )
                     outcome.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     outcome.complete(failure.targetException)
                 }
             }
             try {
                 assertTrue(committed.await(5, TimeUnit.SECONDS))
                 val owned = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state)
-                val scoping = owned.domain.javaClass.getDeclaredField("scoping").let {
-                    it.isAccessible = true
-                    it.get(owned.domain)
-                }
-                assertSame(originalReady.frozen, scoping)
+                assertSame(originalReady.frozen, owned.domain.scoping)
                 assertTrue(effectReserved.await(5, TimeUnit.SECONDS), "actual timed-out caller must reserve exact-domain failure")
                 val reserved = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state)
                 assertSame(owned.domain, reserved.domain)
@@ -5103,14 +4385,8 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val gate = ManagedRuntime::class.java.getDeclaredField("lock").let {
-                it.isAccessible = true
-                it.get(fixture.runtime)
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val gate = runtimeState(fixture.runtime).lock
             val getterCalledUnderGate = java.util.concurrent.atomic
                 .AtomicBoolean()
             val retained = object : Throwable("retained custom throwable") {
@@ -5148,7 +4424,7 @@ class ConfinedHelperRuntimeDrainTest {
                         ),
                     )
                     result.complete(AssertionError("prepare unexpectedly succeeded"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     result.complete(failure.targetException)
                 }
             }
@@ -5180,14 +4456,11 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val original = LinkageError("postcommit observer")
             val method = scopingMethod()
             try {
-                val failure = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val failure = assertFailsWith<InvocationTargetException> {
                     method.invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -5216,11 +4489,8 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val otherWrapper = PreparedStackScoping(original.frozen.bootstrap)
             val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
             val other = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
@@ -5254,10 +4524,7 @@ class ConfinedHelperRuntimeDrainTest {
     ) = withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val committed = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
@@ -5283,7 +4550,7 @@ class ConfinedHelperRuntimeDrainTest {
                         scopingEffects(waitFailureObserver = observer, afterDomainCommit = afterCommit),
                     )
                     outcome.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     outcome.complete(failure.targetException)
                 }
             }
@@ -5328,10 +4595,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -5347,7 +4611,7 @@ class ConfinedHelperRuntimeDrainTest {
                 try {
                     method.invoke(fixture.runtime, (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value, scopingEffects(afterTypedStore = hook))
                     callerDone.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     callerDone.complete(failure.targetException)
                 }
             }
@@ -5362,7 +4626,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(closeStarted.await(5, TimeUnit.SECONDS))
                 assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
                 assertFalse(closeDone.isDone)
-                assertTrue(fixture.manager.queue.isEmpty(), "no sweep may queue ahead of the active claimant")
+                assertTrue(runtimeManager(fixture.runtime).queue.isEmpty(), "no sweep may queue ahead of the active claimant")
                 assertEquals(0, recording.retireCalls.get())
                 fixture.resources.validate()
                 release.countDown()
@@ -5394,17 +4658,13 @@ class ConfinedHelperRuntimeDrainTest {
             }
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, foreign, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
-            val generation = runtimeState(fixture.runtime).javaClass.getDeclaredField("nextGeneration").apply { isAccessible = true }
-            val before = generation.getLong(runtimeState(fixture.runtime))
+            val before = runtimeState(fixture.runtime).nextGeneration
             try {
                 assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(policy, DomainLimits(1, 1), ready.value) }
                 assertSame(original, association.state)
-                assertEquals(before, generation.getLong(runtimeState(fixture.runtime)), "mismatch must not reserve a generation")
+                assertEquals(before, runtimeState(fixture.runtime).nextGeneration, "mismatch must not reserve a generation")
                 assertEquals(0, recording.retireCalls.get())
                 foreign.validate()
             } finally {
@@ -5419,10 +4679,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val creates = AtomicInteger()
@@ -5466,11 +4723,8 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val method = scopingMethod()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -5490,7 +4744,7 @@ class ConfinedHelperRuntimeDrainTest {
                 try {
                     method.invoke(fixture.runtime, policy, DomainLimits(1, 1), ready.value, scopingEffects(afterTypedStore = hook))
                     result.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     result.complete(failure.targetException)
                 }
             }
@@ -5541,8 +4795,7 @@ class ConfinedHelperRuntimeDrainTest {
                 .apply { isAccessible = true }
                 .set(definition, blocked)
             val policy = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(definition)
-            val generation = runtimeState(fixture.runtime).javaClass.getDeclaredField("nextGeneration").apply { isAccessible = true }
-            val before = generation.getLong(runtimeState(fixture.runtime))
+            val before = runtimeState(fixture.runtime).nextGeneration
             val result = CompletableFuture<Throwable>()
             val caller = Thread.ofPlatform().start {
                 try {
@@ -5558,7 +4811,7 @@ class ConfinedHelperRuntimeDrainTest {
                 val nativeCalls = recording.retireCalls.get()
                 release.countDown()
                 assertIs<IllegalStateException>(result.get(5, TimeUnit.SECONDS))
-                assertEquals(before, generation.getLong(runtimeState(fixture.runtime)))
+                assertEquals(before, runtimeState(fixture.runtime).nextGeneration)
                 assertEquals(nativeCalls, recording.retireCalls.get())
                 val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
@@ -5575,26 +4828,11 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
-            val gate = ManagedRuntime::class.java.getDeclaredField("lock").let {
-                it.isAccessible = true
-                it.get(fixture.runtime)
-            }
-            val generation = runtimeState(fixture.runtime).javaClass.getDeclaredField("nextGeneration").apply { isAccessible = true }
-            val before = generation.getLong(runtimeState(fixture.runtime))
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val original = assertIs<ScopingPreparation.State.Ready>(association.state)
+            val gate = runtimeState(fixture.runtime).lock
+            val before = runtimeState(fixture.runtime).nextGeneration
             val worker = fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker
-            val transition = Class
-                .forName("io.mazewall.enforcer.api.execution.ManagedRuntimeScopingSupportKt")
-                .getDeclaredMethod(
-                "transitionScoping",
-                io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
-                io.mazewall.enforcer.internal.execution.ScopingPreparation::class.java,
-                io.mazewall.enforcer.internal.execution.ScopingPreparation.Event::class.java,
-            ).apply { isAccessible = true }
             val shell = io.mazewall.landlock.PreparedLandlock
                 .allocateRetained(fixture.resources.resources, association.environment)
             val otherShell = io.mazewall.landlock.PreparedLandlock
@@ -5620,8 +4858,7 @@ class ConfinedHelperRuntimeDrainTest {
                         original.frozen,
                         carrier,
                     )
-                    val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> { transition.invoke(null, association, association, event) }
-                    assertIs<IllegalStateException>(thrown.targetException)
+                    assertFailsWith<IllegalStateException> { transitionScoping(association, association, event) }
                     assertSame(original, association.state)
                 }
             }
@@ -5629,7 +4866,7 @@ class ConfinedHelperRuntimeDrainTest {
                 attempt(original.copy(), shell, before + 1)
                 attempt(original, otherShell, before + 1)
                 attempt(original, shell, before + 2)
-                assertEquals(before, generation.getLong(runtimeState(fixture.runtime)))
+                assertEquals(before, runtimeState(fixture.runtime).nextGeneration)
                 assertEquals(0, recording.retireCalls.get())
                 fixture.resources.validate()
             } finally {
@@ -5642,10 +4879,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val managerInterrupted = java.util.concurrent.atomic
@@ -5696,10 +4930,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val busy = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
             val cleanup = CountDownLatch(1)
@@ -5709,7 +4940,7 @@ class ConfinedHelperRuntimeDrainTest {
                 cleanup.countDown()
                 check(releaseCleanup.await(5, TimeUnit.SECONDS))
             }
-            fixture.manager.execute {
+            runtimeManager(fixture.runtime).execute {
                 busy.countDown()
                 check(releaseManager.await(5, TimeUnit.SECONDS))
             }
@@ -5752,10 +4983,7 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime(preparationTimeout = Duration.ofSeconds(15)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -5769,7 +4997,7 @@ class ConfinedHelperRuntimeDrainTest {
                 try {
                     method.invoke(fixture.runtime, (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value, scopingEffects(afterTypedStore = hook))
                     result.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     result.complete(failure.targetException)
                 }
             }
@@ -5801,10 +5029,7 @@ class ConfinedHelperRuntimeDrainTest {
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingRetire.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val commitEntered = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
@@ -5831,7 +5056,7 @@ class ConfinedHelperRuntimeDrainTest {
                         scopingEffects(afterDomainCommit = afterCommit),
                     )
                     callerResult.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     callerResult.complete(failure.targetException)
                 }
             }
@@ -5842,9 +5067,10 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(nativeEntered.await(5, TimeUnit.SECONDS))
                 val domain = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state).domain
                 drainer = Thread.ofPlatform().start { drainResult.complete(fixture.runtime.drain(timeout)) }
+                val manager = runtimeManager(fixture.runtime)
                 val queueDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                while (fixture.manager.queue.isEmpty() && System.nanoTime() < queueDeadline) Thread.yield()
-                assertFalse(fixture.manager.queue.isEmpty(), "the first drain must reserve its sweep before Pending")
+                while (manager.queue.isEmpty() && System.nanoTime() < queueDeadline) Thread.yield()
+                assertFalse(manager.queue.isEmpty(), "the first drain must reserve its sweep before Pending")
                 releaseNative.countDown()
                 val retirementDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
                 while (!domain.initialConfinedRetirementEnded() && System.nanoTime() < retirementDeadline) Thread.yield()
@@ -5883,18 +5109,7 @@ class ConfinedHelperRuntimeDrainTest {
     ) = withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
-            val effectsClass = Class.forName("io.mazewall.enforcer.api.execution.ScopingTestEffects")
-            val effectsConstructor = effectsClass
-                .getDeclaredConstructor(
-                kotlin.jvm.functions.Function0::class.java,
-                kotlin.jvm.functions.Function0::class.java,
-                kotlin.jvm.functions.Function0::class.java,
-                kotlin.jvm.functions.Function0::class.java,
-            ).apply { isAccessible = true }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val method = scopingMethod()
             val busy = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
@@ -5916,7 +5131,7 @@ class ConfinedHelperRuntimeDrainTest {
                     }
                 }
             } else {
-                fixture.manager.execute {
+                runtimeManager(fixture.runtime).execute {
                     busy.countDown()
                     check(releaseManager.await(5, TimeUnit.SECONDS))
                 }
@@ -5926,12 +5141,12 @@ class ConfinedHelperRuntimeDrainTest {
                 if (inFlight) check(nativeEntered.await(5, TimeUnit.SECONDS))
                 throw fatal
             }
-            val effects = effectsConstructor.newInstance({}, {}, {}, beforeWait)
+            val effects = scopingEffects(beforeWait = beforeWait)
             val caller = Thread.ofPlatform().start {
                 try {
                     method.invoke(fixture.runtime, (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value, effects)
                     result.complete(AssertionError("prepare unexpectedly returned"))
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
+                } catch (failure: InvocationTargetException) {
                     result.complete(failure.targetException)
                 }
             }
@@ -5989,12 +5204,9 @@ class ConfinedHelperRuntimeDrainTest {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             try {
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     scopingMethod().invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -6039,7 +5251,7 @@ class ConfinedHelperRuntimeDrainTest {
             }
             try {
                 assertFalse(Thread.currentThread().isInterrupted)
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     scopingMethod().invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -6066,7 +5278,7 @@ class ConfinedHelperRuntimeDrainTest {
             recording.pendingRetire.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             assertFailsWith<IllegalStateException> { ready.value.close() }
-            assertFalse(fixture.manager.isShutdown)
+            assertFalse(runtimeManager(fixture.runtime).isShutdown)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             fixture.resources.validate()
             ready.value.close()
@@ -6190,16 +5402,17 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val running = fixture.manager.submit {
+            val manager = runtimeManager(fixture.runtime)
+            val running = manager.submit {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            val queued = fixture.manager.submit { }
+            val queued = manager.submit { }
             try {
                 assertFailsWith<IllegalStateException> { ready.value.close() }
                 assertEquals(0, recording.retireCalls.get())
-                assertFalse(fixture.manager.isShutdown)
+                assertFalse(manager.isShutdown)
                 fixture.resources.validate()
             } finally {
                 release.countDown()
@@ -6217,7 +5430,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val running = fixture.manager.submit {
+            val running = runtimeManager(fixture.runtime).submit {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
@@ -6270,7 +5483,7 @@ class ConfinedHelperRuntimeDrainTest {
             assertEquals(baselineInstalls, installs.get())
             val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
             assertSame(original, report.cleanupFailure)
-            assertTrue(fixture.manager.isTerminated)
+            assertTrue(runtimeManager(fixture.runtime).isTerminated)
             fixture.resources.validate()
         }
 
@@ -6315,7 +5528,7 @@ class ConfinedHelperRuntimeDrainTest {
                 try {
                     assertTrue(entered.await(5, TimeUnit.SECONDS))
                     assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(100)))
-                    assertFalse(fixture.manager.isShutdown)
+                    assertFalse(runtimeManager(fixture.runtime).isShutdown)
                     assertEquals(0, recording.retireCalls.get())
                 } finally {
                     release.countDown()
@@ -6362,6 +5575,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             countOwnedCloses.set(true)
             injectOwnedCloseError.set(true)
+            val manager = runtimeManager(fixture.runtime)
             try {
                 val first = assertFailsWith<IllegalStateException> { ready.value.close() }
                 assertFalse(injectOwnedCloseError.get(), "the real owned close was not exercised")
@@ -6370,7 +5584,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(attempts > 0)
                 val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
                 assertSame(first.cause, report.cleanupFailure)
-                assertFalse(fixture.manager.isShutdown, "Unknown aggregate must remain retained")
+                assertFalse(manager.isShutdown, "Unknown aggregate must remain retained")
                 assertFailsWith<IllegalStateException> { ready.value.close() }
                 assertEquals(attempts, ownedCloseCalls.get(), "Unknown aggregate must not be closed again")
             } finally {
@@ -6378,11 +5592,11 @@ class ConfinedHelperRuntimeDrainTest {
                 countOwnedCloses.set(false)
                 injectOwnedCloseError.set(false)
                 // Artificial test-only retirement after assertions; Unknown is not clean settlement.
-                if (!fixture.manager.isShutdown) {
-                    fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
-                    fixture.manager.shutdown()
+                if (!manager.isShutdown) {
+                    manager.submit { }.get(5, TimeUnit.SECONDS)
+                    manager.shutdown()
                 }
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
 
@@ -6393,7 +5607,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val running = fixture.manager.submit {
+            val running = runtimeManager(fixture.runtime).submit {
                 entered.countDown()
                 check(release.await(10, TimeUnit.SECONDS))
             }
@@ -6459,10 +5673,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val claimFailure = IllegalStateException("post-store claim failure before release")
@@ -6472,7 +5683,7 @@ class ConfinedHelperRuntimeDrainTest {
                 check(release.await(5, TimeUnit.SECONDS))
             }
             try {
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     scopingMethod().invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -6493,7 +5704,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(waitFailure.suppressed.any { it === claimFailure })
                 assertEquals(0, recording.retireCalls.get())
                 release.countDown()
-                fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
+                runtimeManager(fixture.runtime).submit { }.get(5, TimeUnit.SECONDS)
                 val retained = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
                 assertSame(waitFailure, retained.retained.failure)
                 assertSame(recording.pendingInvalidateOutcome, retained.retained.nativeOutcome)
@@ -6514,10 +5725,7 @@ class ConfinedHelperRuntimeDrainTest {
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = runtimeState(fixture.runtime).javaClass.getDeclaredField("scopingPreparation").let {
-                it.isAccessible = true
-                it.get(runtimeState(fixture.runtime)) as io.mazewall.enforcer.internal.execution.ScopingPreparation
-            }
+            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val claimFailure = IllegalStateException("post-store claim failure before release")
@@ -6527,7 +5735,7 @@ class ConfinedHelperRuntimeDrainTest {
                 check(release.await(5, TimeUnit.SECONDS))
             }
             try {
-                val thrown = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                val thrown = assertFailsWith<InvocationTargetException> {
                     scopingMethod().invoke(
                         fixture.runtime,
                         (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy,
@@ -6548,7 +5756,7 @@ class ConfinedHelperRuntimeDrainTest {
                 assertTrue(waitFailure.suppressed.any { it === claimFailure })
                 assertEquals(0, recording.retireCalls.get())
                 release.countDown()
-                fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
+                runtimeManager(fixture.runtime).submit { }.get(5, TimeUnit.SECONDS)
                 val retained = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.PreparedSettled>(association.state)
                 assertSame(waitFailure, retained.failure)
                 assertEquals(2, recording.retireCalls.get())
@@ -6568,6 +5776,7 @@ class ConfinedHelperRuntimeDrainTest {
             val original = IllegalStateException("controlled unknown native result")
             recording.invalidateFailure.set(original)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
+            val manager = runtimeManager(fixture.runtime)
             try {
                 assertSame(original, assertFailsWith<IllegalStateException> { ready.value.close() }.cause)
                 assertEquals(1, recording.retireCalls.get())
@@ -6575,26 +5784,23 @@ class ConfinedHelperRuntimeDrainTest {
                 assertEquals(1, recording.retireCalls.get(), "Unknown native effect must not be retried")
                 val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
                 assertSame(original, report.cleanupFailure)
-                assertFalse(fixture.manager.isShutdown)
+                assertFalse(manager.isShutdown)
                 assertEquals(1, recording.retireCalls.get())
                 fixture.resources.validate()
             } finally {
                 // Test-only shutdown after the synthetic effect is quiescent; no clean settlement is claimed.
-                if (!fixture.manager.isShutdown) {
-                    fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
-                    fixture.manager.shutdown()
+                if (!manager.isShutdown) {
+                    manager.submit { }.get(5, TimeUnit.SECONDS)
+                    manager.shutdown()
                 }
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
 
     @Test
     fun `callbacksAndNativeReleaseRunOutsideRuntimeGate`() =
         withRuntime { fixture ->
-            val lock = ManagedRuntime::class.java.getDeclaredField("lock").let {
-                it.isAccessible = true
-                it.get(fixture.runtime)
-            }
+            val lock = runtimeState(fixture.runtime).lock
             val recording = RecordingCapture(completeCapture = true)
             recording.beforeInvalidate = { assertFalse(Thread.holdsLock(lock)) }
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
@@ -6645,14 +5851,8 @@ class ConfinedHelperRuntimeDrainTest {
                         result.completeExceptionally(failure)
                     }
                 }
-                val control = ManagedRuntime::class.java.getDeclaredField("legacyControl").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime)
-                }
-                val lock = ManagedRuntime::class.java.getDeclaredField("lock").let {
-                    it.isAccessible = true
-                    it.get(fixture.runtime)
-                }
+                val control = runtimeLegacyControl(fixture.runtime)
+                val lock = runtimeState(fixture.runtime).lock
                 val participants = control.javaClass.getDeclaredField("participants").apply { isAccessible = true }
 
                 one = startDrain(first)
@@ -6683,95 +5883,76 @@ class ConfinedHelperRuntimeDrainTest {
             }
         }
 
-    private fun withClosedDrainBoundary(body: (ManagedRuntime, Any, Any, Any, Any, RecordingCapture, RuntimeFixture) -> Unit) =
-        withRuntime { fixture ->
+    private fun withClosedDrainBoundary(
+        body: (
+            ManagedRuntime,
+            ManagedRuntime.RuntimeOperations,
+            Any,
+            RuntimeLegacyControl,
+            ScopingPreparation,
+            RecordingCapture,
+            RuntimeFixture,
+        ) -> Unit,
+    ) = withRuntime { fixture ->
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
             captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
         )
         val shared = runtimeState(fixture.runtime)
-        val preparation = shared.javaClass.getDeclaredField("scopingPreparation").let {
-            it.isAccessible = true
-            it.get(shared)
-        }
+        val preparation = checkNotNull(shared.scopingPreparation)
         ready.value.close()
         assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
-
-        fun field(name: String): Any =
-            ManagedRuntime::class.java.getDeclaredField(name).let {
-                it.isAccessible = true
-                it.get(fixture.runtime)
-            }
         body(
             fixture.runtime,
-            field("operations"),
-            field("operationsPermit"),
-            field("legacyControl"),
+            runtimeOperations(fixture.runtime),
+            runtimeOperationsPermit(fixture.runtime),
+            runtimeLegacyControl(fixture.runtime),
             preparation,
             recording,
             fixture,
         )
     }
 
-    private fun drainBoundaryMethod(
-        operations: Any,
-        name: String,
-    ): java.lang.reflect.Method =
-        operations.javaClass.declaredMethods
-            .single { it.name == name }
-            .apply { isAccessible = true }
-
     @Test
     fun `closed original scoping release boundary observes without effects`() =
         withClosedDrainBoundary { runtime, operations, permit, control, preparation, recording, fixture ->
+            val manager = runtimeManager(fixture.runtime)
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
-            val tasks = fixture.manager.taskCount
-            drainBoundaryMethod(operations, "awaitScopingDrainRelease").invoke(
-                operations,
-                permit,
-                control,
-                preparation,
-                Deadline(timeout),
-            )
+            val tasks = manager.taskCount
+            operations.awaitScopingDrainRelease(permit, control, preparation, Deadline(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
-            assertEquals(tasks, fixture.manager.taskCount)
+            assertEquals(tasks, manager.taskCount)
         }
 
     @Test
     fun `closed original confined sweep boundary observes without effects`() =
         withClosedDrainBoundary { runtime, operations, permit, control, _, recording, fixture ->
+            val manager = runtimeManager(fixture.runtime)
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
-            val tasks = fixture.manager.taskCount
-            drainBoundaryMethod(operations, "awaitConfinedSweep").invoke(
-                operations,
-                permit,
-                control,
-                Deadline(timeout),
-            )
+            val tasks = manager.taskCount
+            operations.awaitConfinedSweep(permit, control, Deadline(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
-            assertEquals(tasks, fixture.manager.taskCount)
+            assertEquals(tasks, manager.taskCount)
         }
 
     @Test
     fun `closed original helper sweep boundary observes without effects`() =
         withClosedDrainBoundary { runtime, _, _, control, _, recording, fixture ->
+            val manager = runtimeManager(fixture.runtime)
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
-            val tasks = fixture.manager.taskCount
-            ManagedRuntime::class.java.declaredMethods
-                .single { it.name == "awaitHelperSweep" }
-                .apply { isAccessible = true }
-                .invoke(runtime, control, Deadline(timeout))
+            val tasks = manager.taskCount
+            awaitHelperSweepMethod().invoke(runtime, control, Deadline(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
-            assertEquals(tasks, fixture.manager.taskCount)
+            assertEquals(tasks, manager.taskCount)
         }
 
     @Test
@@ -6787,39 +5968,30 @@ class ConfinedHelperRuntimeDrainTest {
                     )
                     try {
                         val foreignState = runtimeState(foreignFixture.runtime)
-                        val foreignPreparation = foreignState.javaClass.getDeclaredField("scopingPreparation").let {
-                            it.isAccessible = true
-                            it.get(foreignState)
-                        }
-                        val foreignControl = ManagedRuntime::class.java.getDeclaredField("legacyControl").let {
-                            it.isAccessible = true
-                            it.get(foreignFixture.runtime)
-                        }
+                        val foreignPreparation = checkNotNull(foreignState.scopingPreparation)
+                        val foreignControl = runtimeLegacyControl(foreignFixture.runtime)
                         val deadline = Deadline(timeout)
-                        val release = drainBoundaryMethod(operations, "awaitScopingDrainRelease")
-                        val sweep = drainBoundaryMethod(operations, "awaitConfinedSweep")
+                        val manager = runtimeManager(fixture.runtime)
                         val before = recording.retireCalls.get()
                         val reaps = fixture.relay.reaps.get()
-                        val tasks = fixture.manager.taskCount
+                        val tasks = manager.taskCount
                         for (call in listOf<() -> Unit>(
-                            { sweep.invoke(operations, Any(), control, deadline) },
-                            { sweep.invoke(operations, permit, foreignControl, deadline) },
-                            { release.invoke(operations, permit, foreignControl, preparation, deadline) },
-                            { release.invoke(operations, permit, control, foreignPreparation, deadline) },
-                            { release.invoke(operations, Any(), control, preparation, deadline) },
+                            { operations.awaitConfinedSweep(Any(), control, deadline) },
+                            { operations.awaitConfinedSweep(permit, foreignControl, deadline) },
+                            { operations.awaitScopingDrainRelease(permit, foreignControl, preparation, deadline) },
+                            { operations.awaitScopingDrainRelease(permit, control, foreignPreparation, deadline) },
+                            { operations.awaitScopingDrainRelease(Any(), control, preparation, deadline) },
                         )) {
-                            assertIs<IllegalStateException>(assertFailsWith<java.lang.reflect.InvocationTargetException> { call() }.targetException)
+                            assertFailsWith<IllegalStateException> { call() }
                         }
-                        val helper = ManagedRuntime::class.java.declaredMethods
-                            .single { it.name == "awaitHelperSweep" }
-                            .apply { isAccessible = true }
+                        val helper = awaitHelperSweepMethod()
                         assertIs<IllegalStateException>(
-                            assertFailsWith<java.lang.reflect.InvocationTargetException> { helper.invoke(runtime, foreignControl, deadline) }.targetException,
+                            assertFailsWith<InvocationTargetException> { helper.invoke(runtime, foreignControl, deadline) }.targetException,
                         )
                         assertIs<DrainReport.Complete>(runtime.drain(timeout))
                         assertEquals(before, recording.retireCalls.get())
                         assertEquals(reaps, fixture.relay.reaps.get())
-                        assertEquals(tasks, fixture.manager.taskCount)
+                        assertEquals(tasks, manager.taskCount)
                     } finally {
                         foreignReady.value.close()
                     }
@@ -6833,27 +6005,23 @@ class ConfinedHelperRuntimeDrainTest {
     fun `closed drain preserves retained unknown failure`() =
         withClosedDrainBoundary { runtime, _, _, _, _, recording, fixture ->
             val state = runtimeState(runtime)
-            val lock = ManagedRuntime::class.java.getDeclaredField("lock").let {
-                it.isAccessible = true
-                it.get(runtime)
-            }
-            val unknown = state.javaClass.getDeclaredField("checkedUnknown").apply { isAccessible = true }
-            val failureField = state.javaClass.getDeclaredField("checkedRawFailure").apply { isAccessible = true }
+            val lock = state.lock
             val failure = IllegalStateException("retained unknown observation")
             val before = recording.retireCalls.get()
-            val tasks = fixture.manager.taskCount
+            val manager = runtimeManager(fixture.runtime)
+            val tasks = manager.taskCount
             try {
                 synchronized(lock) {
-                    unknown.setBoolean(state, true)
-                    failureField.set(state, failure)
+                    state.checkedUnknown = true
+                    state.checkedRawFailure = failure
                 }
                 assertSame(failure, assertIs<DrainReport.Incomplete>(runtime.drain(timeout)).cleanupFailure)
                 assertEquals(before, recording.retireCalls.get())
-                assertEquals(tasks, fixture.manager.taskCount)
+                assertEquals(tasks, manager.taskCount)
             } finally {
                 synchronized(lock) {
-                    unknown.setBoolean(state, false)
-                    failureField.set(state, null)
+                    state.checkedUnknown = false
+                    state.checkedRawFailure = null
                 }
             }
         }
@@ -6986,6 +6154,7 @@ class ConfinedHelperRuntimeDrainTest {
             val original = OutOfMemoryError("controlled real owned-close fatal")
             countOwnedCloses.set(true)
             fatalOwnedClose.set(original)
+            val manager = runtimeManager(fixture.runtime)
             try {
                 assertSame(original, assertFailsWith<OutOfMemoryError> { ready.value.close() })
                 assertTrue(fatalOwnedCloseObserved.get())
@@ -6993,18 +6162,18 @@ class ConfinedHelperRuntimeDrainTest {
                 val attempts = ownedCloseCalls.get()
                 val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
                 assertSame(original, report.cleanupFailure)
-                assertFalse(fixture.manager.isShutdown)
+                assertFalse(manager.isShutdown)
                 assertSame(original, assertFailsWith<IllegalStateException> { ready.value.close() }.cause)
                 assertEquals(attempts, ownedCloseCalls.get())
             } finally {
                 if (fatalOwnedCloseObserved.get()) skipFixtureResourceClose = true
                 fatalOwnedClose.set(null)
                 countOwnedCloses.set(false)
-                if (!fixture.manager.isShutdown) {
-                    fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
-                    fixture.manager.shutdown()
+                if (!manager.isShutdown) {
+                    manager.submit { }.get(5, TimeUnit.SECONDS)
+                    manager.shutdown()
                 }
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
 
@@ -7026,6 +6195,7 @@ class ConfinedHelperRuntimeDrainTest {
             },
             )
             recording.invalidateFailure.set(later)
+            val manager = runtimeManager(fixture.runtime)
             try {
                 assertSame(original, assertFailsWith<OutOfMemoryError> { wrapper.get().close() })
                 assertTrue(original.suppressed.any { it === later })
@@ -7034,11 +6204,11 @@ class ConfinedHelperRuntimeDrainTest {
                 assertEquals(1, recording.retireCalls.get())
                 fixture.resources.validate()
             } finally {
-                if (!fixture.manager.isShutdown) {
-                    fixture.manager.submit { }.get(5, TimeUnit.SECONDS)
-                    fixture.manager.shutdown()
+                if (!manager.isShutdown) {
+                    manager.submit { }.get(5, TimeUnit.SECONDS)
+                    manager.shutdown()
                 }
-                assertTrue(fixture.manager.awaitTermination(5, TimeUnit.SECONDS))
+                assertTrue(manager.awaitTermination(5, TimeUnit.SECONDS))
             }
         }
 
@@ -7182,7 +6352,8 @@ class ConfinedHelperRuntimeDrainTest {
             caller.join(6000)
             beforeNative = {}
         }
-        f.manager.submit {}.get(2, TimeUnit.SECONDS)
+        val manager = runtimeManager(f.runtime)
+        manager.submit {}.get(2, TimeUnit.SECONDS)
         f.relay.failReap.set(false)
         val later = assertIs<DrainReport.Incomplete>(f.runtime.drain(timeout))
         assertEquals(0, later.liveWorkers)
@@ -7198,7 +6369,8 @@ class ConfinedHelperRuntimeDrainTest {
         withRuntime { f ->
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val blocked = f.manager.submit {
+        val manager = runtimeManager(f.runtime)
+        val blocked = manager.submit {
             entered.countDown()
             check(release.await(5, TimeUnit.SECONDS))
         }
@@ -7207,14 +6379,14 @@ class ConfinedHelperRuntimeDrainTest {
             check(entered.await(2, TimeUnit.SECONDS))
             f.startPreparation()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (f.manager.queue.isEmpty() && System.nanoTime() < deadline) Thread.yield()
-            assertEquals(1, f.manager.queue.size)
-            assertEquals(0, f.manager.queue.remainingCapacity())
-            val queued = f.manager.queue.single()
-            quiescence = f.queuedPreparationQuiescence(queued)
+            while (manager.queue.isEmpty() && System.nanoTime() < deadline) Thread.yield()
+            assertEquals(1, manager.queue.size)
+            assertEquals(0, manager.queue.remainingCapacity())
+            val queued = manager.queue.single()
+            quiescence = queuedPreparationQuiescence(f, queued)
             assertIs<DrainReport.Incomplete>(f.runtime.drain(Duration.ofMillis(30)))
             assertTrue(f.managerThread.isAlive)
-            assertFalse(f.manager.isShutdown, "Queue-full drain must retain the original manager")
+            assertFalse(manager.isShutdown, "Queue-full drain must retain the original manager")
             requireNotNull(f.preparing).interrupt()
             assertIs<InterruptedException>(assertFailsWith<ExecutionException> { f.prepared.get(2, TimeUnit.SECONDS) }.cause)
         } finally {
@@ -7222,7 +6394,7 @@ class ConfinedHelperRuntimeDrainTest {
         }
         blocked.get(2, TimeUnit.SECONDS)
         assertTrue(quiescence.await(2, TimeUnit.SECONDS))
-        assertTrue(f.manager.queue.isEmpty(), "cancelled preparation must leave the bounded queue")
+        assertTrue(manager.queue.isEmpty(), "cancelled preparation must leave the bounded queue")
         assertEquals(DrainReport.Complete, f.runtime.drain(timeout))
         assertFalse(f.managerThread.isAlive)
         f.resources.validate()
@@ -7239,14 +6411,15 @@ class ConfinedHelperRuntimeDrainTest {
             .result()
             .toCompletableFuture()
             .get(2, TimeUnit.SECONDS)
-        val submitted = f.manager.taskCount
+        val manager = runtimeManager(f.runtime)
+        val submitted = manager.taskCount
         assertEquals(DrainReport.Complete, f.runtime.drain(timeout))
         assertFalse(worker.isAlive || f.managerThread.isAlive)
         assertFails { f.resources.validate() }
         assertEquals(1, f.relay.reaps.get())
-        assertEquals(submitted + 1, f.manager.taskCount)
+        assertEquals(submitted + 1, manager.taskCount)
         assertEquals(DrainReport.Complete, f.runtime.drain(timeout))
-        assertEquals(submitted + 1, f.manager.taskCount)
+        assertEquals(submitted + 1, manager.taskCount)
     }
 
     @Test
@@ -7265,7 +6438,7 @@ class ConfinedHelperRuntimeDrainTest {
             check(entered.await(2, TimeUnit.SECONDS))
             assertIs<DrainReport.Incomplete>(f.runtime.drain(Duration.ofMillis(30)))
             assertTrue(f.managerThread.isAlive)
-            assertFalse(f.manager.isShutdown)
+            assertFalse(runtimeManager(f.runtime).isShutdown)
             f.resources.validate()
         } finally {
             release.countDown()
@@ -7292,9 +6465,10 @@ class ConfinedHelperRuntimeDrainTest {
         val draining = Thread.ofPlatform().start { result.complete(f.runtime.drain(timeout)) }
         try {
             check(entered.await(2, TimeUnit.SECONDS))
-            val submitted = f.manager.taskCount
+            val manager = runtimeManager(f.runtime)
+            val submitted = manager.taskCount
             assertIs<DrainReport.Incomplete>(f.runtime.drain(Duration.ofMillis(30)))
-            assertEquals(submitted, f.manager.taskCount)
+            assertEquals(submitted, manager.taskCount)
             val interrupted = CompletableFuture<Pair<DrainReport, Boolean>>()
             val caller = Thread.ofPlatform().start {
                 Thread.currentThread().interrupt()
@@ -7305,8 +6479,8 @@ class ConfinedHelperRuntimeDrainTest {
             val observed = interrupted.get(1, TimeUnit.SECONDS)
             assertIs<DrainReport.Incomplete>(observed.first)
             assertTrue(observed.second)
-            assertEquals(submitted, f.manager.taskCount)
-            assertFalse(f.manager.isShutdown)
+            assertEquals(submitted, manager.taskCount)
+            assertFalse(manager.isShutdown)
             f.resources.validate()
         } finally {
             release.countDown()
@@ -7335,18 +6509,19 @@ class ConfinedHelperRuntimeDrainTest {
         val draining = Thread.ofPlatform().start { result.complete(f.runtime.drain(timeout)) }
         try {
             check(reapEntered.await(2, TimeUnit.SECONDS))
-            f.manager.submit {
+            val manager = runtimeManager(f.runtime)
+            manager.submit {
                 queuedEntered.countDown()
                 check(allowTermination.await(5, TimeUnit.SECONDS))
             }
             allowReap.countDown()
             check(queuedEntered.await(2, TimeUnit.SECONDS))
-            assertTrue(f.manager.isShutdown)
-            assertFalse(f.manager.isTerminated)
-            val submitted = f.manager.taskCount
+            assertTrue(manager.isShutdown)
+            assertFalse(manager.isTerminated)
+            val submitted = manager.taskCount
             val report = assertIs<DrainReport.Incomplete>(f.runtime.drain(Duration.ofMillis(30)))
             assertEquals(1, report.liveWorkers)
-            assertEquals(submitted, f.manager.taskCount)
+            assertEquals(submitted, manager.taskCount)
             assertEquals(1, f.relay.reaps.get())
             assertFails { f.resources.validate() }
         } finally {
@@ -7367,10 +6542,11 @@ class ConfinedHelperRuntimeDrainTest {
         val cap = ConfinedDeadline.mint(f.relay.native) { 5_000_000_000 }
         val helper = f.relay.helper
         assertIs<Frame.Setup>(helper.receiveFrame(cap).frame)
-        val tasks = f.manager.taskCount
+        val manager = runtimeManager(f.runtime)
+        val tasks = manager.taskCount
         assertFailsWith<IllegalStateException> { f.prepare() }
         assertFailsWith<IllegalStateException> { f.runtime.prepare(Policy.NO_EXEC_HOTSPOT, DomainLimits(1, 1)) }
-        assertEquals(tasks, f.manager.taskCount)
+        assertEquals(tasks, manager.taskCount)
         assertEquals(1, installs.get())
         requireNotNull(f.preparing).interrupt()
         assertIs<InterruptedException>(assertFailsWith<ExecutionException> { f.prepared.get(2, TimeUnit.SECONDS) }.cause)

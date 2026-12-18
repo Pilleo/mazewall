@@ -449,6 +449,13 @@ private class RecordingTaskReceipt(
     var task: io.mazewall.platform.engine.TaskLease? = null
 }
 
+internal data class SyntheticCaptureResult(
+    val preparation: io.mazewall.enforcer.internal.execution.ScopingPreparation,
+    val result: Any,
+    val boundary: Any,
+    val entry: Any,
+)
+
 internal fun captureSynthetic(
     runtime: ManagedRuntime,
     reviewed: ReviewedOperationArtifact,
@@ -468,7 +475,30 @@ internal fun captureSyntheticWithSupport(
     helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>? = null,
     helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = null,
     afterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit,
-): Any {
+): Any =
+    captureSyntheticWithPreparation(
+        runtime,
+        reviewed,
+        resources,
+        recording,
+        beforePublish,
+        omitHelperAuthority,
+        helperSupport,
+        helperContext,
+        afterReserve,
+    ).result
+
+internal fun captureSyntheticWithPreparation(
+    runtime: ManagedRuntime,
+    reviewed: ReviewedOperationArtifact,
+    resources: PreparedOperationResources,
+    recording: RecordingCapture,
+    beforePublish: (Any) -> Unit = {},
+    omitHelperAuthority: Boolean = false,
+    helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>? = null,
+    helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = null,
+    afterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit,
+): SyntheticCaptureResult {
     val entry = resources.implementationClass.getMethod("call")
     val boundary = Class.forName("sun.nio.fs.UnixNativeDispatcher").getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     val identity = LiveStackBootstrap.LiveDeploymentIdentity(
@@ -569,11 +599,12 @@ internal fun captureSyntheticWithSupport(
         kotlin.jvm.functions.Function1::class.java,
         kotlin.jvm.functions.Function1::class.java,
     ).apply { isAccessible = true }
-    return try {
+    val result = try {
         method.invoke(companion, runtime, preparation, inputs, recording.contexts, afterReserve, beforePublish)
     } catch (failure: java.lang.reflect.InvocationTargetException) {
         throw failure.targetException
     }
+    return SyntheticCaptureResult(preparation, result, boundary, entry)
 }
 
 internal fun assertActualCaptureFreezesInputs(
