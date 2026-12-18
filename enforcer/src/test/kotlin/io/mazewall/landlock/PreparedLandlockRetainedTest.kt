@@ -1,6 +1,6 @@
 package io.mazewall.landlock
 
-import io.mazewall.enforcer.api.execution.ConfinedHelperRuntimeDrainTest
+import io.mazewall.enforcer.api.execution.LiveScopingPlanAndClaimTransferTest
 import io.mazewall.platform.lifecycle.TestProcessLauncher
 import io.mazewall.platform.lifecycle.UsesProcessDescriptors
 import io.mazewall.platform.process.JvmChildProcess
@@ -65,7 +65,7 @@ class PreparedLandlockRetainedTest {
 internal object PreparedLandlockRetainedProbe {
     @JvmStatic
     fun main(args: Array<String>) {
-        val fixture = ConfinedHelperRuntimeDrainTest()
+        val fixture = LiveScopingPlanAndClaimTransferTest()
         fixture.directory = Path.of(args[0])
         try {
             fixture.nativeBoundary()
