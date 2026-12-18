@@ -22,6 +22,8 @@ import java.nio.file.Path
 /** Enforces a monotonic per-file site-count allowlist for reflection usages across core test roots. */
 object TestReflectionRatchetPolicy {
     const val ALLOWLIST_RELATIVE_PATH = "config/detekt/test-reflection-allowlist.txt"
+    const val MAX_TOTAL_SITES_PREFIX = "# max_total_sites"
+    private const val MAX_TOTAL_SITES_KEY = "max_total_sites"
 
     val CORE_TEST_ROOTS: List<String> =
         listOf(
@@ -75,8 +77,22 @@ object TestReflectionRatchetPolicy {
         val allowedCount: Int,
     )
 
+    data class TotalSiteBudget(
+        val actualTotal: Int,
+        val allowedTotal: Int,
+        val maxTotal: Int,
+    )
+
+    data class ShrinkResult(
+        val entries: List<SiteCountEntry>,
+        val previousMaxTotalSites: Int?,
+        val updatedMaxTotalSites: Int?,
+    )
+
     data class ParsedAllowlist(
         val entries: Map<String, Int>,
+        val maxTotalSites: Int?,
+        val malformedMaxTotalSites: Boolean,
         val duplicates: List<String>,
         val malformed: List<String>,
     )
@@ -85,24 +101,27 @@ object TestReflectionRatchetPolicy {
         val unallowlisted: List<SiteCountEntry>,
         val increased: List<SiteCountEntry>,
         val stale: List<SiteCountEntry>,
+        val missingMaxTotalSites: Boolean = false,
+        val exceededMaxTotalSites: TotalSiteBudget? = null,
+        val staleMaxTotalSites: TotalSiteBudget? = null,
         val duplicateAllowlistEntries: List<String>,
         val malformedAllowlistEntries: List<String>,
         val actualCounts: Map<String, Int>,
     ) {
-        val hasViolations: Boolean
-            get() =
-                unallowlisted.isNotEmpty() ||
-                    increased.isNotEmpty() ||
-                    stale.isNotEmpty() ||
-                    duplicateAllowlistEntries.isNotEmpty() ||
-                    malformedAllowlistEntries.isNotEmpty()
-
         val hasExpansionViolations: Boolean
             get() =
                 unallowlisted.isNotEmpty() ||
                     increased.isNotEmpty() ||
+                    missingMaxTotalSites ||
+                    exceededMaxTotalSites != null ||
                     duplicateAllowlistEntries.isNotEmpty() ||
                     malformedAllowlistEntries.isNotEmpty()
+
+        val hasViolations: Boolean
+            get() =
+                hasExpansionViolations ||
+                    stale.isNotEmpty() ||
+                    staleMaxTotalSites != null
 
         fun formatMessage(): String =
             buildString {
@@ -119,6 +138,19 @@ object TestReflectionRatchetPolicy {
                     appendLine("  Stale allowlist entries (run ./gradlew shrinkTestReflectionRatchet):")
                     stale.forEach { appendLine("    - ${it.path} (actual=${it.actualCount}, allowed=${it.allowedCount})") }
                 }
+                if (missingMaxTotalSites) {
+                    appendLine("  Missing required '$MAX_TOTAL_SITES_PREFIX = <non-negative int>' ceiling header")
+                }
+                exceededMaxTotalSites?.let {
+                    appendLine(
+                        "  Total reflection sites exceed '$MAX_TOTAL_SITES_PREFIX' ceiling (actual=${it.actualTotal}, allowed=${it.allowedTotal}, max=${it.maxTotal})",
+                    )
+                }
+                staleMaxTotalSites?.let {
+                    appendLine(
+                        "  Stale '$MAX_TOTAL_SITES_PREFIX' ceiling (actual=${it.actualTotal}, max=${it.maxTotal}; run ./gradlew shrinkTestReflectionRatchet)",
+                    )
+                }
                 if (duplicateAllowlistEntries.isNotEmpty()) {
                     appendLine("  Duplicate allowlist entries:")
                     duplicateAllowlistEntries.forEach { appendLine("    - $it") }
@@ -132,13 +164,38 @@ object TestReflectionRatchetPolicy {
 
     fun countReflectionReferences(content: String): Int = REFLECTION_REFERENCE.findAll(content).count()
 
+    private fun isMaxTotalSitesDirective(trimmedLine: String): Boolean {
+        if (!trimmedLine.startsWith("#")) return false
+        val body = trimmedLine.removePrefix("#").trim()
+        return body == MAX_TOTAL_SITES_KEY ||
+            (body.contains("=") && body.substringBefore("=").trim() == MAX_TOTAL_SITES_KEY)
+    }
+
     fun parseAllowlist(lines: List<String>): ParsedAllowlist {
         val entries = linkedMapOf<String, Int>()
+        var maxTotalSites: Int? = null
+        var malformedMaxTotalSites = false
         val duplicates = linkedSetOf<String>()
         val malformed = mutableListOf<String>()
         for (rawLine in lines) {
             val trimmed = rawLine.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) {
+                if (isMaxTotalSitesDirective(trimmed)) {
+                    val body = trimmed.removePrefix("#").trim()
+                    val parts = body.split("=")
+                    val parsedMax = if (parts.size == 2) parts[1].trim().toIntOrNull() else null
+                    if (parsedMax == null || parsedMax < 0) {
+                        malformed.add(trimmed)
+                        malformedMaxTotalSites = true
+                    } else if (maxTotalSites != null) {
+                        duplicates.add(MAX_TOTAL_SITES_PREFIX)
+                    } else {
+                        maxTotalSites = parsedMax
+                    }
+                }
+                continue
+            }
             val parts = trimmed.split("=")
             if (parts.size != 2) {
                 malformed.add(trimmed)
@@ -158,6 +215,8 @@ object TestReflectionRatchetPolicy {
         }
         return ParsedAllowlist(
             entries = entries,
+            maxTotalSites = maxTotalSites,
+            malformedMaxTotalSites = malformedMaxTotalSites,
             duplicates = duplicates.sorted(),
             malformed = malformed,
         )
@@ -196,10 +255,36 @@ object TestReflectionRatchetPolicy {
             }
         }
 
+        val actualTotal = actualCounts.values.sum()
+        val allowedTotal = parsed.entries.values.sum()
+        val missingMaxTotalSites =
+            parsed.maxTotalSites == null &&
+                !parsed.malformedMaxTotalSites &&
+                (parsed.entries.isNotEmpty() || actualCounts.isNotEmpty())
+        val exceededMaxTotalSites =
+            parsed.maxTotalSites?.let { maxTotal ->
+                if (actualTotal > maxTotal || allowedTotal > maxTotal) {
+                    TotalSiteBudget(actualTotal = actualTotal, allowedTotal = allowedTotal, maxTotal = maxTotal)
+                } else {
+                    null
+                }
+            }
+        val staleMaxTotalSites =
+            parsed.maxTotalSites?.let { maxTotal ->
+                if (exceededMaxTotalSites == null && actualTotal < maxTotal) {
+                    TotalSiteBudget(actualTotal = actualTotal, allowedTotal = allowedTotal, maxTotal = maxTotal)
+                } else {
+                    null
+                }
+            }
+
         return Evaluation(
             unallowlisted = unallowlisted.sortedBy { it.path },
             increased = increased.sortedBy { it.path },
             stale = stale.sortedBy { it.path },
+            missingMaxTotalSites = missingMaxTotalSites,
+            exceededMaxTotalSites = exceededMaxTotalSites,
+            staleMaxTotalSites = staleMaxTotalSites,
             duplicateAllowlistEntries = parsed.duplicates,
             malformedAllowlistEntries = parsed.malformed,
             actualCounts = actualCounts,
@@ -236,7 +321,7 @@ object TestReflectionRatchetPolicy {
         repositoryRoot: Path,
         testRelativeRoots: List<String> = CORE_TEST_ROOTS,
         allowlistFile: Path,
-    ): List<SiteCountEntry> {
+    ): ShrinkResult {
         val existingLines = Files.readAllLines(allowlistFile)
         val evaluation =
             scanRepository(
@@ -245,18 +330,38 @@ object TestReflectionRatchetPolicy {
                 allowlistLines = existingLines,
             )
         check(!evaluation.hasExpansionViolations) { evaluation.formatMessage() }
-        if (evaluation.stale.isEmpty()) return emptyList()
+        if (evaluation.stale.isEmpty() && evaluation.staleMaxTotalSites == null) {
+            return ShrinkResult(emptyList(), null, null)
+        }
 
-        val headerComments = existingLines.takeWhile { it.trim().isEmpty() || it.trim().startsWith("#") }
+        val actualTotal = evaluation.actualCounts.values.sum()
+        val rawHeaderComments = existingLines.takeWhile { it.trim().isEmpty() || it.trim().startsWith("#") }
+        var replacedCeiling = false
+        val updatedHeaderComments =
+            rawHeaderComments.map { line ->
+                if (isMaxTotalSitesDirective(line.trim())) {
+                    replacedCeiling = true
+                    "$MAX_TOTAL_SITES_PREFIX = $actualTotal"
+                } else {
+                    line
+                }
+            }
         val updatedLines =
             buildList {
-                addAll(headerComments)
+                addAll(updatedHeaderComments)
+                if (!replacedCeiling && actualTotal > 0) {
+                    add("$MAX_TOTAL_SITES_PREFIX = $actualTotal")
+                }
                 evaluation.actualCounts.forEach { (path, count) ->
                     add("$path = $count")
                 }
             }
         Files.writeString(allowlistFile, updatedLines.joinToString(separator = "\n", postfix = "\n"))
-        return evaluation.stale
+        return ShrinkResult(
+            entries = evaluation.stale,
+            previousMaxTotalSites = evaluation.staleMaxTotalSites?.maxTotal,
+            updatedMaxTotalSites = actualTotal,
+        )
     }
 }
 
@@ -323,6 +428,11 @@ abstract class ShrinkTestReflectionRatchet : DefaultTask() {
                 testRelativeRoots = testRelativeRoots.get(),
                 allowlistFile = allowlistPath,
             )
-        logger.lifecycle("Shrunk ${shrunk.size} reflection allowlist entries in $allowlistPath")
+        val ceilingNote =
+            shrunk.previousMaxTotalSites
+                ?.let { prev ->
+                    " (max_total_sites $prev -> ${shrunk.updatedMaxTotalSites})"
+                }.orEmpty()
+        logger.lifecycle("Shrunk ${shrunk.entries.size} reflection allowlist entries$ceilingNote in $allowlistPath")
     }
 }

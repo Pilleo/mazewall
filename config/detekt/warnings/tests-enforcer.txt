@@ -1,1 +1,0 @@
-enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt|<error severity="warning" message="File has 5763 lines (max 1000). Split cohesive responsibilities or add @file:Suppress(&quot;MaxFileLength&quot;) with a rationale if genuinely cohesive." source="detekt.MaxFileLength" />

@@ -1,8 +1,9 @@
 # Shrinking per-file site-count ratchet allowlist for reflection usages across core test & support roots
 # (java.lang.reflect.*, getDeclared*, .declared*, setAccessible/trySetAccessible/isAccessible,
 #  privateLookupIn, MethodHandles., kotlin.reflect.*).
-# New files, count increases, or stale counts fail verifyTestReflectionRatchet.
+# New files, count increases, total-site increases, or stale counts fail verifyTestReflectionRatchet.
 # Run ./gradlew shrinkTestReflectionRatchet after reducing or eliminating reflection sites.
+# max_total_sites = 659
 enforcer/src/confinedIntegrationTest/kotlin/io/mazewall/enforcer/supervisor/ConfinedHelperReadinessIntegrationTest.kt = 2
 enforcer/src/freshJvmTest/kotlin/io/mazewall/seccomp/SupervisorProxyIntegrationTest.kt = 12
 enforcer/src/integrationTest/kotlin/io/mazewall/PreparedOperationNativeTest.kt = 2
@@ -16,7 +17,8 @@ enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveInstallati
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonEngineTest.kt = 6
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonManagerTest.kt = 43
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorListenerHealthTest.kt = 1
-enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 102
+enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 2
+enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeWhiteBoxHarness.kt = 96
 enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt = 15
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 96
 enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 38
