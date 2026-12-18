@@ -175,4 +175,14 @@ class ResolveAbsolutePathTest {
             Files.deleteIfExists(root)
         }
     }
+
+    @Test
+    fun `discoverSafeBypassPaths excludes implicit build, dot-gradle, and GRADLE_USER_HOME`() {
+        val paths = BypassPaths.discoverSafeBypassPaths(
+            javaHome = null,
+            classPath = null,
+            jvmArgs = emptyList(),
+        )
+        assertTrue(paths.isEmpty())
+    }
 }

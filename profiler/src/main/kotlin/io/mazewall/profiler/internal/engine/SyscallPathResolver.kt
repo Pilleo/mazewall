@@ -13,6 +13,8 @@ import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.api.pathOperands
 import io.mazewall.profiler.api.resolved
 
+private const val STATX_FLAGS_ARG_INDEX = 2
+private const val FSTATAT_FLAGS_ARG_INDEX = 3
 private const val EXECVEAT_FLAGS_ARG_INDEX = 4
 
 /**
@@ -75,6 +77,8 @@ internal class SyscallPathResolver(
         when (upperName) {
             "FSTAT", "FCHMOD", "FCHOWN", "FTRUNCATE" -> true
             "UTIMENSAT" -> args.getOrNull(1) == 0L
+            "STATX" -> (args.getOrNull(STATX_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
+            "NEWFSTATAT", "FSTATAT64" -> (args.getOrNull(FSTATAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
             "EXECVEAT" -> (args.getOrNull(EXECVEAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
             else -> false
         }

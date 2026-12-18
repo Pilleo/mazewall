@@ -173,6 +173,18 @@ class HotSpotCollectionAccountingTest {
     }
 
     @Test
+    fun `disagreeing definitions complete flags fail closed`() {
+        val base = validModelBaseline()
+        val conflicting = mutateSource(base.summary, "definitions") { def ->
+            def["complete"] = JsonPrimitive(true)
+            def["final"] = kotlinx.serialization.json.buildJsonObject {
+                put("complete", JsonPrimitive(false))
+            }
+        }
+        assertUnknown(evalModel(base, summary = conflicting), "definitions complete flags disagree", listOf("definitions"))
+    }
+
+    @Test
     fun `unpaired occurrences and wire receipt failures mark collection unknown`() {
         val base = validModelBaseline()
         val unpaired = assertIs<HotSpotCollectionOutcome.Unknown>(evalModel(base, counts = base.counts.copy(allPaired = false)))

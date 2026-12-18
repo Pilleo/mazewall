@@ -327,9 +327,10 @@ internal class SeccompSessionHandler(
             pending = null
             PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
             finish(current)
-            val cleanup = CleanupCollector(primaryFailure)
+            val cleanup = ResourceRetirement()
+            primaryFailure?.let(cleanup::record)
             cleanup.attempt { current.work?.close() }
-            cleanup.throwIfFailed()
+            cleanup.finish()
         }
         return if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
     }
@@ -373,9 +374,10 @@ internal class SeccompSessionHandler(
             primaryFailure = expectedReplyFailure
         } finally {
             finish(current)
-            val cleanup = CleanupCollector(primaryFailure)
+            val cleanup = ResourceRetirement()
+            primaryFailure?.let(cleanup::record)
             cleanup.attempt { current.work?.close() }
-            cleanup.throwIfFailed()
+            cleanup.finish()
         }
         return LoopAction.Break
     }
@@ -501,30 +503,5 @@ internal class SeccompSessionHandler(
         private const val PASS_THROUGH_COMMAND_BYTE: Byte = 0x54.toByte()
 
         internal fun pendingDeadlinePollTimeoutMillis(remainingMillis: Int): Int = minOf(WORK_POLL_MS, maxOf(0, remainingMillis))
-    }
-}
-
-/** Collect one primary operation failure and suppress all later cleanup failures onto it. */
-private class CleanupCollector(
-    primary: Throwable? = null,
-) {
-    private var failure: Throwable? = primary
-
-    @Suppress("TooGenericExceptionCaught")
-    fun attempt(action: () -> Unit) {
-        try {
-            action()
-        } catch (cleanupFailure: Throwable) {
-            val current = failure
-            if (current == null) {
-                failure = cleanupFailure
-            } else if (current !== cleanupFailure && current.suppressed.none { it === cleanupFailure }) {
-                current.addSuppressed(cleanupFailure)
-            }
-        }
-    }
-
-    fun throwIfFailed() {
-        failure?.let { throw it }
     }
 }

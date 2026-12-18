@@ -155,7 +155,11 @@ class SeccompDaemonEngineLifecycleTest {
             }
         }
         val native = MockNativeEngine().apply {
-            onPoll = { _, _, _ -> LinuxNative.SyscallResult.Success(1L) }
+            onPoll = { fds, _, _ ->
+                val pollFd = PollFdSegment.of(fds)
+                pollFd.setRevents(pollFd.getEvents())
+                LinuxNative.SyscallResult.Success(1L)
+            }
         }
         val daemon = SeccompDaemonEngine(
             socketPath = "/unused-prelude.sock",
@@ -322,8 +326,10 @@ class SeccompDaemonEngineLifecycleTest {
         var polls = 0
         lateinit var daemon: SeccompDaemonEngine
         val nativeEngine = MockNativeEngine().apply {
-            onPoll = { _, _, _ ->
+            onPoll = { fds, _, _ ->
                 if (++polls <= 2) {
+                    val pollFd = PollFdSegment.of(fds)
+                    pollFd.setRevents(pollFd.getEvents())
                     LinuxNative.SyscallResult.Success(1L)
                 } else {
                     daemon.triggerGlobalShutdown("test stop")
@@ -423,8 +429,10 @@ class SeccompDaemonEngineLifecycleTest {
         }
         var polls = 0
         val nativeEngine = MockNativeEngine().apply {
-            onPoll = { _, _, _ ->
+            onPoll = { fds, _, _ ->
                 if (++polls <= 2) {
+                    val pollFd = PollFdSegment.of(fds)
+                    pollFd.setRevents(pollFd.getEvents())
                     LinuxNative.SyscallResult.Success(1L)
                 } else {
                     LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
@@ -493,6 +501,8 @@ class SeccompDaemonEngineLifecycleTest {
                         LinuxNative.SyscallResult.Success(0L)
                     }
                 } else {
+                    val pollFd = PollFdSegment.of(fds)
+                    pollFd.setRevents(pollFd.getEvents())
                     LinuxNative.SyscallResult.Success(1L)
                 }
             }

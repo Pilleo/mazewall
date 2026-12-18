@@ -1,33 +1,22 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 
-/** Cleanup attempts independent owners after failure; fatal errors retain primary identity. */
+/** Cleanup attempts independent owners after failure; fatal errors retain primary identity and interruption is restored on [rethrow]. */
 internal class SocketCleanup(
     initial: Throwable? = null,
 ) {
-    var failure: Throwable? = initial
-        private set
+    private val retirement = ResourceRetirement().apply { initial?.let(::record) }
 
-    @Suppress("TooGenericExceptionCaught") // Resource boundary: retain and rethrow after independent cleanup.
+    val failure: Throwable?
+        get() = retirement.failure
+
     fun attempt(action: () -> Unit) {
-        try {
-            action()
-        } catch (fatal: Error) {
-            record(fatal)
-        } catch (ordinary: Exception) {
-            record(ordinary)
-        }
-    }
-
-    private fun record(next: Throwable) {
-        failure = CleanupFailures.merge(failure, next)
-        if (next is InterruptedException) Thread.currentThread().interrupt()
+        retirement.attempt(action)
     }
 
     fun rethrow() {
-        failure?.let { throw it }
+        retirement.finish()
     }
 
     companion object {

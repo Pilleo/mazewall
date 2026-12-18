@@ -144,9 +144,15 @@ private fun acquireWorkerResources(
         attempt.channel = channel
         attempt.peer = null
     }
-    if (prepared.canary != null) {
-        attempt.audit = checkNotNull(context.policy.audit).watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
-        attempt.audit?.awaitWatch(deadline)
+    val audit = if (prepared.canary != null) {
+        checkNotNull(context.policy.audit)
+            .watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
+            .also { session ->
+                attempt.retirementLock.withLock { attempt.audit = session }
+                session.awaitWatch(deadline)
+            }
+    } else {
+        null
     }
     context.handshake.authorizeAndAwaitReady(
         process,
@@ -157,10 +163,10 @@ private fun acquireWorkerResources(
         deadline,
         active,
     )
-    attempt.audit?.awaitIdentification(deadline)
+    audit?.awaitIdentification(deadline)
     prepared.canary?.let(Files::deleteIfExists)
     prepared.preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
-    val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, attempt.audit)
+    val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, audit)
     attempt.retirementLock.withLock {
         check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
         attempt.acquisitionFinished = true
@@ -482,8 +488,7 @@ internal class StartupHandshake(
                 try {
                     awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) }
                 } catch (failure: Throwable) {
-                    abandon(handoff, accepted, process, socketPath, failure)
-                    throw failure
+                    throw abandon(handoff, accepted, process, socketPath, failure)
                 }
             }
         } finally {
@@ -542,18 +547,22 @@ internal class StartupHandshake(
         process: PortalWorkerLaunchHandle,
         socketPath: String,
         failure: Throwable,
-    ) {
-        runCatching { handoff.cancel() }.exceptionOrNull()?.let(failure::addSuppressed)
+    ): Throwable {
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
+        retirement.record(failure)
+        retirement.attempt { handoff.cancel() }
         process.terminate()
         try {
             java.nio.channels.SocketChannel
                 .open(java.net.UnixDomainSocketAddress.of(socketPath))
                 .use { }
         } catch (pokeFailure: java.io.IOException) {
-            failure.addSuppressed(pokeFailure)
+            retirement.record(pokeFailure)
         }
         accepted.cancel(true)
         retireHandoff(handoff)
+        return checkNotNull(retirement.finishFailure())
     }
 }
 
@@ -600,7 +609,7 @@ internal class StartupRetirement(
             return
         }
         if (action == null) return
-        attemptInterruptibleRetirement(cleanup, "provisional worker channel") { terminalClose({ action() }) { attempt.channelRetired = true } }
+        WorkerResourceRetirement.retireChannel(cleanup, "provisional worker channel", action) { attempt.channelRetired = true }
     }
 
     private fun retireProcess(
@@ -609,23 +618,24 @@ internal class StartupRetirement(
         deadline: Deadline?,
     ) {
         val process = attempt.process
-        if (!attempt.processDestroyed) {
-            if (process == null && attempt.acquisitionFinished) {
+        if (process == null) {
+            if (!attempt.processDestroyed && attempt.acquisitionFinished) {
                 attempt.processDestroyed = true
                 attempt.processReaped = true
-            } else if (process != null) {
-                attemptInterruptibleRetirement(cleanup, "provisional worker process") {
-                    process.terminate(deadline)
-                    attempt.processDestroyed = true
-                }
             }
+            return
         }
-        if (!attempt.processReaped && process != null) {
-            attemptInterruptibleRetirement(cleanup, "provisional worker process reap") {
-                val exited = process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
-                attempt.processReaped = checkRetiredOrInterrupted(exited) { "provisional portal worker did not exit" }
-            }
-        }
+        WorkerResourceRetirement.retireProcess(
+            cleanup = cleanup,
+            label = "provisional worker process",
+            process = process,
+            deadline = deadline,
+            isDestroyed = { attempt.processDestroyed },
+            markDestroyed = { attempt.processDestroyed = true },
+            isReaped = { attempt.processReaped },
+            markReaped = { attempt.processReaped = it },
+            unreapedMessage = { "provisional portal worker did not exit" },
+        )
     }
 
     private fun retireCgroup(
@@ -639,8 +649,7 @@ internal class StartupRetirement(
             return
         }
         if (cgroup == null) return
-        cleanup.attempt("provisional worker cgroup") {
-            cgroups.release(cgroup)
+        WorkerResourceRetirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, cgroup) {
             attempt.cgroupRetired = true
         }
     }
@@ -657,11 +666,14 @@ internal class StartupRetirement(
             return
         }
         if (pump == null) return
-        attempt.process?.let { process -> cleanup.attempt("provisional worker output stream") { process.output.close() } }
-        attemptInterruptibleRetirement(cleanup, "provisional worker output pump") {
-            val stopped = awaitOutputPump(pump.thread, deadline)
-            attempt.pumpRetired = checkRetiredOrInterrupted(stopped) { "provisional portal worker output pump did not exit" }
-        }
+        WorkerResourceRetirement.retirePump(
+            cleanup = cleanup,
+            label = "provisional worker output",
+            output = attempt.process?.output,
+            pump = pump,
+            deadline = deadline,
+            unstoppedMessage = { "provisional portal worker output pump did not exit" },
+        ) { attempt.pumpRetired = it }
     }
 
     private fun retireServer(
@@ -675,7 +687,9 @@ internal class StartupRetirement(
             return
         }
         if (server == null) return
-        cleanup.attempt("provisional worker listener") { terminalClose({ sockets.close(server) }) { attempt.serverRetired = true } }
+        WorkerResourceRetirement.retireServer(cleanup, "provisional worker listener", sockets, server) {
+            attempt.serverRetired = true
+        }
     }
 
     private fun retireEndpoint(
@@ -683,11 +697,21 @@ internal class StartupRetirement(
         cleanup: CleanupCollector,
     ) {
         if (attempt.endpointRetired) return
-        cleanup.attempt("provisional worker endpoint") {
-            attempt.audit?.close()
-            attempt.auditCanary?.let(Files::deleteIfExists)
-            attempt.landlockCanary?.let(Files::deleteIfExists)
-            attempt.endpoint?.close()
+        // Do not close the endpoint or mark it retired while acquisition may still publish audit/canary handles.
+        if (!attempt.acquisitionFinished) {
+            attempt.audit?.let { session -> cleanup.attempt("provisional worker audit session") { session.close() } }
+            return
+        }
+        if (
+            WorkerResourceRetirement.retireEndpointResources(
+                cleanup = cleanup,
+                label = "provisional worker",
+                audit = attempt.audit,
+                auditCanary = attempt.auditCanary,
+                landlockCanary = attempt.landlockCanary,
+                endpoint = attempt.endpoint,
+            )
+        ) {
             attempt.endpointRetired = true
         }
     }
@@ -709,12 +733,16 @@ internal class StartupAttempt(
     ): Path? =
         monitor?.let {
             val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
-            Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path -> auditCanary = path }
+            Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path ->
+                retirementLock.withLock { auditCanary = path }
+            }
         }
 
     fun createLandlockCanary(instanceId: UUID): Path {
         val owner = checkNotNull(endpoint) { "landlock canary requires a broker-owned endpoint" }
-        return Files.createFile(owner.dir.resolve("landlock-$instanceId")).also { path -> landlockCanary = path }
+        return Files.createFile(owner.dir.resolve("landlock-$instanceId")).also { path ->
+            retirementLock.withLock { landlockCanary = path }
+        }
     }
 
     var cgroup: PortalCgroupHandle? = null

@@ -550,12 +550,14 @@ internal object HotSpotCollectionAccounting {
 
     private fun validateDefinitions(work: AccountingWork): AccountingStep<HotSpotCollectionOutcome> {
         val definitions = checkNotNull(work.sources)["definitions"] as? JsonObject
-        val complete = (definitions?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-            ?: ((definitions?.get("final") as? JsonObject)?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-            ?: false
+        val topComplete = (definitions?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        val finalComplete = ((definitions?.get("final") as? JsonObject)?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        val flagsDisagree = topComplete != null && finalComplete != null && topComplete != finalComplete
+        val complete = topComplete ?: finalComplete ?: false
         val defLost = definitions?.let { parseCanonicalOrAlias(it, "lost", "lost") }
         val preFailure = when {
             definitions == null -> HotSpotCollectionOutcome.Unknown("definitions receipt missing", listOf("definitions"))
+            flagsDisagree -> HotSpotCollectionOutcome.Unknown("definitions complete flags disagree", listOf("definitions"))
             !complete -> HotSpotCollectionOutcome.Unknown("definitions accounting incomplete", listOf("definitions"))
             defLost == null -> HotSpotCollectionOutcome.Unknown("definitions lost missing or malformed", listOf("definitions"))
             else -> null

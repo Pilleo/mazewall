@@ -167,6 +167,31 @@ class BootstrapStackCaptureBoundaryTest {
         session.close()
     }
 
+    @Test
+    fun `rejects invalid appended bootclasspath entry fail-closed`() {
+        val manager =
+            ProfilerDaemonManager(
+                MockNativeEngine(),
+                ProfilerTest.MockSocketManager(),
+                ProfilerTest.MockProcessLauncher(),
+            )
+        val runtime =
+            ProfilerRuntime(
+                daemonManager = { manager },
+                installer = NoOpInstaller(),
+                tid = { Tid(42) },
+                native = MockNativeEngine(),
+                environment = { ProfileEnvironment("test", EbpfCapability.probe()) },
+                jvmInputArguments = { listOf("-Xbootclasspath/a:/tmp/invalid\u0000entry") },
+                loaderBypassRoots = { emptyList() },
+            )
+        val service = ProfilerService(runtime)
+        val error = org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+            service.openSession(captureStackTraces = true)
+        }
+        assertTrue(error.message.orEmpty().contains("unresolvable -Xbootclasspath/a entry"))
+    }
+
     private fun createEmptyZip(path: Path): Path {
         ZipOutputStream(Files.newOutputStream(path)).use { zip ->
             zip.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))

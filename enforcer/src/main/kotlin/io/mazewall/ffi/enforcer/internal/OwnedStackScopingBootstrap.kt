@@ -7,10 +7,13 @@ import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.frozenCopy
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.LiveDeploymentHandle
 import io.mazewall.ffi.internal.RealNativeStackContexts
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.engine.WorkerCapacity
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.nio.file.Path
 
 internal fun prepareOwnedStackScoping(
@@ -250,9 +253,9 @@ internal class OwnedStackScopingBootstrap private constructor(
         }
         if (stack == null) return false
         val args: List<Any> = if (syscall == io.mazewall.platform.syscall.Syscall.OPEN) {
-            listOf(rawPath, openFlags)
+            listOf(rawPath, openFlags.toLong())
         } else {
-            listOf(io.mazewall.ffi.NativeConstants.AT_FDCWD, rawPath, openFlags)
+            listOf(NativeConstants.AT_FDCWD.toLong(), rawPath, openFlags.toLong())
         }
         return try {
             handler(tid, args, stack)
@@ -642,8 +645,11 @@ internal class OwnedStackScopingBootstrap private constructor(
                 throw problem
             } finally {
                 if (!published) {
-                    owner?.let { runtime.attachScopingOwner(preparation, it) }
-                    runtime.abandonScopingPreparation(preparation, failure)
+                    val cleanup = ResourceRetirement()
+                    failure?.let(cleanup::record)
+                    owner?.let { attached -> cleanup.attempt { runtime.attachScopingOwner(preparation, attached) } }
+                    cleanup.attempt { runtime.abandonScopingPreparation(preparation, cleanup.failure ?: failure) }
+                    cleanup.finish()
                 }
             }
         }
@@ -653,8 +659,10 @@ internal class OwnedStackScopingBootstrap private constructor(
             second: Throwable?,
             third: Throwable?,
         ): Throwable? {
-            val selected = if (first == null || (first !is Error && second is Error)) second ?: first else first
-            return if (selected == null || (selected !is Error && third is Error)) third ?: selected else selected
+            var selected = first
+            second?.let { selected = CleanupFailures.merge(selected, it) }
+            third?.let { selected = CleanupFailures.merge(selected, it) }
+            return selected
         }
 
         private fun captureAttachedChecked(

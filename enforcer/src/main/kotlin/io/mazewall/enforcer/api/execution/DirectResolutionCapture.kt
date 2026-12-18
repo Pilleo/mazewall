@@ -393,7 +393,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             try {
                 slot.closeOwned()
             } catch (failure: Throwable) {
-                val merged = CleanupFailures.merge(history, failure)
+                val previous = synchronized(gate) { history }
+                val merged = CleanupFailures.merge(previous, failure)
                 synchronized(gate) {
                     history = merged
                     phase = Phase.Unknown
@@ -562,15 +563,15 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         try {
             for (slot in slots.asReversed()) slot.closeOwned()
         } catch (failure: Throwable) {
-            val previous = history
+            val previous = synchronized(gate) { history }
             val fatal = recordRetireFailure(previous, failure)
-            try {
+            val saved = try {
                 CleanupFailures.merge(previous, failure)
             } catch (bookkeepingFailure: Throwable) {
                 throw fatal ?: bookkeepingFailure
             }
             if (fatal != null) throw fatal
-            return Retirement.Unknown(checkNotNull(history))
+            return Retirement.Unknown(saved)
         }
         return synchronized(gate) {
             actor = null

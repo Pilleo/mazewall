@@ -28,6 +28,7 @@ internal object RawNativeTransfer {
 
     private const val TIMESPEC_SIZE = 16L
     private const val SOCKETPAIR_FDS_SIZE = 8L
+    private const val SECCOMP_SET_MODE_STRICT_OP = 0L
     private const val SECCOMP_GET_ACTION_AVAIL_OP = 2L
     private const val SECCOMP_GET_ACTION_AVAIL_SIZE = 4L
     private const val SECCOMP_GET_NOTIF_SIZES_OP = 3L
@@ -156,16 +157,19 @@ internal object RawNativeTransfer {
         register(arch.pidfdSendSignal) { a -> a.bytes(ARG_2, Layouts.SIGINFO_T_SIZE) }
         register(NativeConstants.LANDLOCK_CREATE_RULESET_NR) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
         register(NativeConstants.LANDLOCK_ADD_RULE_NR) { a ->
-            when (a.number(ARG_1)) {
+            when (val ruleType = a.number(ARG_1)) {
                 NativeConstants.LANDLOCK_RULE_PATH_BENEATH.toLong() -> a.bytes(ARG_2, Layouts.LANDLOCK_PATH_BENEATH_ATTR.byteSize())
                 NativeConstants.LANDLOCK_RULE_NET_PORT.toLong() -> a.bytes(ARG_2, Layouts.LANDLOCK_NET_PORT_ATTR_SIZE)
+                else -> throw IllegalArgumentException("Unsupported landlock_add_rule rule type: $ruleType")
             }
         }
         register(arch.seccompSyscallNumber) { a ->
-            when (a.number(ARG_0)) {
+            when (val op = a.number(ARG_0)) {
+                SECCOMP_SET_MODE_STRICT_OP -> Unit
                 NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() -> a.bytes(ARG_2, Layouts.SOCK_FPROG.byteSize())
                 SECCOMP_GET_ACTION_AVAIL_OP -> a.bytes(ARG_2, SECCOMP_GET_ACTION_AVAIL_SIZE)
                 SECCOMP_GET_NOTIF_SIZES_OP -> a.bytes(ARG_2, SECCOMP_NOTIF_SIZES_BYTES, writable = true)
+                else -> throw IllegalArgumentException("Unsupported seccomp operation: $op")
             }
         }
         register(arch.perfEventOpen) { a ->

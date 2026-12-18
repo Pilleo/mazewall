@@ -156,4 +156,66 @@ class ControlSocketExchangeTest {
             }
         }
     }
+
+    @Test
+    fun `POLLIN with POLLHUP drains buffered bytes while POLLOUT with POLLHUP or zero revents fails closed`() {
+        var readCalls = 0
+        val memory = object : MockNativeMemory() {
+            override fun read(
+                fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                buf: ManagedSegment,
+                count: Long,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                readCalls++
+                buf.writeByte(0, 0x5A.toByte())
+                return LinuxNative.SyscallResult.Success(1L)
+            }
+        }
+        val readEngine = MockNativeEngine(memory = memory).apply {
+            onPoll = { fds, _, _ ->
+                PollFdSegment.of(fds).setRevents((NativeConstants.POLLIN.toInt() or NativeConstants.POLLHUP.toInt()).toShort())
+                LinuxNative.SyscallResult.Success(1L)
+            }
+        }
+        val readExchange = ControlSocketExchange(
+            readEngine.raw,
+            memory,
+            TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+            byteArrayOf(),
+            1,
+            Deadline.afterMillis(30_000),
+        )
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                assertArrayEquals(byteArrayOf(0x5A), readExchange.poll())
+                assertEquals(1, readCalls)
+            }
+        }
+
+        for (badRevents in listOf(
+            NativeConstants.POLLHUP,
+            (NativeConstants.POLLOUT.toInt() or NativeConstants.POLLHUP.toInt()).toShort(),
+            0.toShort(),
+        )) {
+            val writeEngine = MockNativeEngine(memory = memory).apply {
+                onPoll = { fds, _, _ ->
+                    PollFdSegment.of(fds).setRevents(badRevents)
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+            }
+            val writeExchange = ControlSocketExchange(
+                writeEngine.raw,
+                memory,
+                TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+                byteArrayOf(1),
+                0,
+                Deadline.afterMillis(30_000),
+            )
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    assertEquals(NativeConstants.EIO, assertThrows<ControlSocketFailure> { writeExchange.poll() }.errno)
+                }
+            }
+        }
+    }
 }

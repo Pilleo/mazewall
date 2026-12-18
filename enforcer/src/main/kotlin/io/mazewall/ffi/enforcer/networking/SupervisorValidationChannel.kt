@@ -319,15 +319,15 @@ internal class SupervisorValidationChannel(
                     ValidationPollOutcome.Retry
                 }
             }
-            // Deterministic injected pollers may report a ready count without filling
-            // revents; a kernel poll always supplies the mask, so this fallback only
-            // affects the test seam.
-            val revents = if (reventsRaw == 0 && readyCount > 0L) expectedEvent.toInt() else reventsRaw
-            val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
+            val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
+            val hangup = NativeConstants.POLLHUP.toInt()
+            val readableHangup = expectedEvent == NativeConstants.POLLIN && (reventsRaw and NativeConstants.POLLIN.toInt()) != 0
             return when {
-                (revents and terminal) != 0 -> ValidationPollOutcome.Failure.PeerClosed
-                (revents and expectedEvent.toInt()) != 0 -> ValidationPollOutcome.Ready
-                else -> ValidationPollOutcome.Retry
+                (reventsRaw and fatalEvents) != 0 -> ValidationPollOutcome.Failure.PeerClosed
+                readableHangup -> ValidationPollOutcome.Ready
+                (reventsRaw and hangup) != 0 -> ValidationPollOutcome.Failure.PeerClosed
+                (reventsRaw and expectedEvent.toInt()) != 0 -> ValidationPollOutcome.Ready
+                else -> ValidationPollOutcome.Failure.PeerClosed
             }
         }
     }

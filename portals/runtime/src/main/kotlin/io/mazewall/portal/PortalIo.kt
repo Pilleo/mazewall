@@ -101,19 +101,12 @@ internal class PortalIo(
             }
     }
 
-    @Suppress("TooGenericExceptionCaught") // A received descriptor remains owned even if allocating its wrapper fails.
     fun receiveDescriptor(deadline: Deadline): Capability.ReadFd {
         val fd = receiveDescriptor(FileDescriptorRole.Granted, deadline)
-        try {
-            return Capability.readFd(fd)
-        } catch (failure: Throwable) {
-            try {
-                RealSocketManager.close(fd)
-            } catch (cleanup: Throwable) {
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
-            throw failure
-        }
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = { Capability.readFd(fd) },
+            rollback = { RealSocketManager.close(fd) },
+        )
     }
 
     fun <R : FileDescriptorRole> receiveDescriptor(

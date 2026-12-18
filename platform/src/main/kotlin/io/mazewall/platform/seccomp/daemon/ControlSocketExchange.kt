@@ -96,12 +96,21 @@ internal class ControlSocketExchange(
                 else -> throw ControlSocketFailure(result.errno)
             }
             is LinuxNative.SyscallResult.Success -> {
-                val revents = pollFd.getRevents().toInt().let { value ->
-                    if (value == 0 && result.value > 0L) event.toInt() else value
-                }
-                val terminal = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
-                if ((revents and terminal) != 0) throw ControlSocketFailure(NativeConstants.EIO)
-                result.value > 0 && (revents and event.toInt()) != 0
+                if (result.value <= 0L) return false
+                val revents = pollFd.getRevents().toInt()
+                val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
+                val hangup = NativeConstants.POLLHUP.toInt()
+                val readableHangup = event == NativeConstants.POLLIN && (revents and NativeConstants.POLLIN.toInt()) != 0
+                val isReady =
+                    when {
+                        (revents and fatalEvents) != 0 -> false
+                        readableHangup -> true
+                        (revents and hangup) != 0 -> false
+                        (revents and event.toInt()) != 0 -> true
+                        else -> false
+                    }
+                if (!isReady) throw ControlSocketFailure(NativeConstants.EIO)
+                true
             }
         }
     }

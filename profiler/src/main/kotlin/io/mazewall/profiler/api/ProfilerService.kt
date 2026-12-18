@@ -294,7 +294,7 @@ internal fun validateStackCaptureRuntimeBoundary(
 ) {
     if (!captureStackTraces) return
     for (entry in appendedBootClasspathEntries(jvmInputArguments)) {
-        val resolved = resolveBootClasspathPath(entry) ?: continue
+        val resolved = resolveBootClasspathPath(entry)
         if (Files.isDirectory(resolved) && bypassRoots.none { resolved.startsWith(it) }) {
             throw UnsupportedOperationException(
                 "Synchronous profiler stack capture is unsupported with appended -Xbootclasspath/a directory " +
@@ -312,8 +312,23 @@ private fun appendedBootClasspathEntries(jvmInputArguments: List<String>): Seque
         .flatMap { it.substring(BOOT_CLASSPATH_APPEND_PREFIX.length).splitToSequence(File.pathSeparator) }
         .filter { it.isNotBlank() }
 
-private fun resolveBootClasspathPath(entry: String): Path? =
-    runCatching {
+private fun resolveBootClasspathPath(entry: String): Path =
+    try {
         val path = Path.of(entry)
         if (Files.exists(path)) path.toRealPath() else path
-    }.getOrNull()
+    } catch (failure: java.nio.file.InvalidPathException) {
+        throw UnsupportedOperationException(
+            "Synchronous profiler stack capture rejected unresolvable -Xbootclasspath/a entry '$entry'.",
+            failure,
+        )
+    } catch (failure: java.io.IOException) {
+        throw UnsupportedOperationException(
+            "Synchronous profiler stack capture rejected unreadable -Xbootclasspath/a entry '$entry'.",
+            failure,
+        )
+    } catch (failure: SecurityException) {
+        throw UnsupportedOperationException(
+            "Synchronous profiler stack capture rejected inaccessible -Xbootclasspath/a entry '$entry'.",
+            failure,
+        )
+    }

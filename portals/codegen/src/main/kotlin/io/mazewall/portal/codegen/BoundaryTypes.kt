@@ -545,22 +545,14 @@ internal object BoundaryTypes {
         return accessor.name == "get$suffix" || booleanIsProperty
     }
 
-    private fun sameGenericBoundaryType(
+    internal fun sameGenericBoundaryType(
         actual: Type,
         expected: Type,
     ): Boolean =
         when {
             actual is Class<*> && expected is Class<*> -> sameBoundaryType(actual, expected)
             actual is ParameterizedType && expected is ParameterizedType -> sameParameterizedType(actual, expected)
-            actual is ParameterizedType && expected is Class<*> -> {
-                val actualRaw = actual.rawType as? Class<*>
-                actualRaw != null && sameBoundaryType(actualRaw, expected)
-            }
-            actual is Class<*> && expected is ParameterizedType -> {
-                val expectedRaw = expected.rawType as? Class<*>
-                expectedRaw != null && sameBoundaryType(actual, expectedRaw)
-            }
-            else -> actual == expected
+            else -> false
         }
 
     private fun sameParameterizedType(

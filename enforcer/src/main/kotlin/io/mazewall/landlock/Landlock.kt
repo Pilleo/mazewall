@@ -326,11 +326,15 @@ internal object Landlock {
         } else {
             "$op failed with errno=$errnoName"
         }
-        return if (unsupported && fallback != Platform.FallbackBehavior.FAIL) {
-            if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
-                logger.warning(reason)
+        return if (unsupported) {
+            when (fallback) {
+                Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(reason, errno)
+                Platform.FallbackBehavior.WARN_AND_BYPASS -> {
+                    logger.warning(reason)
+                    LandlockApplyResult.Bypassed(reason)
+                }
+                Platform.FallbackBehavior.SILENT_BYPASS -> LandlockApplyResult.Bypassed(reason)
             }
-            LandlockApplyResult.Bypassed(reason)
         } else {
             LandlockApplyResult.Rejected(reason, errno)
         }
@@ -374,10 +378,10 @@ internal object Landlock {
         }
         if (unsupportedErrors.isNotEmpty()) {
             val msg = "Fatal Security Error: ${unsupportedErrors.joinToString("; ")}"
-            if (fallback == Platform.FallbackBehavior.FAIL) {
-                throw UnsupportedOperationException(msg)
-            } else if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
-                logger.warning(msg)
+            when (fallback) {
+                Platform.FallbackBehavior.FAIL -> throw UnsupportedOperationException(msg)
+                Platform.FallbackBehavior.WARN_AND_BYPASS -> logger.warning(msg)
+                Platform.FallbackBehavior.SILENT_BYPASS -> Unit
             }
         }
     }

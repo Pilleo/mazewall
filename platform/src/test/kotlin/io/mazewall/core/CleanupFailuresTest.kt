@@ -101,4 +101,42 @@ class CleanupFailuresTest {
             Thread.interrupted()
         }
     }
+
+    @Test
+    fun `ResourceRetirement promotes fatal Error over earlier Exception and runs all steps`() {
+        var thirdStepRan = false
+        val first = IllegalStateException("first")
+        val fatal = AssertionError("fatal")
+        val retirement = ResourceRetirement()
+        retirement.record(first)
+        retirement.attempt { throw fatal }
+        retirement.attempt { thirdStepRan = true }
+        val thrown = org.junit.jupiter.api
+            .assertThrows<AssertionError> { retirement.finish() }
+        assertTrue(thirdStepRan)
+        assertSame(fatal, thrown)
+        assertEquals(listOf(first), fatal.suppressed.toList())
+    }
+
+    @Test
+    fun `ResourceRetirement defers InterruptedException until finish so subsequent steps run clear`() {
+        Thread.interrupted()
+        var interruptedDuringSecondStep = true
+        try {
+            val retirement = ResourceRetirement()
+            retirement.attempt { throw InterruptedException("step 1") }
+            retirement.attempt { interruptedDuringSecondStep = Thread.currentThread().isInterrupted }
+            assertFalse(interruptedDuringSecondStep)
+            assertFalse(Thread.currentThread().isInterrupted)
+            org.junit.jupiter.api
+                .assertThrows<InterruptedException> { retirement.finish() }
+            assertTrue(Thread.currentThread().isInterrupted)
+            // Subsequent finishFailure must not re-set interrupt after it has been restored once.
+            Thread.interrupted()
+            retirement.finishFailure()
+            assertFalse(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
 }

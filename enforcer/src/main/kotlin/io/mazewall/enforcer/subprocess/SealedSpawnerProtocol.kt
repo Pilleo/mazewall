@@ -635,6 +635,15 @@ internal object SealedSpawnerProtocol {
         }
         val bytes = ByteArray(len)
         input.readFully(bytes)
-        return String(bytes, StandardCharsets.UTF_8)
+        return try {
+            StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (failure: java.nio.charset.CharacterCodingException) {
+            throw IOException("Invalid UTF-8 in wire string", failure)
+        }
     }
 }
