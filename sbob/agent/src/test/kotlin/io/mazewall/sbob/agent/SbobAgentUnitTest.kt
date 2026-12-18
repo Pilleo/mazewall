@@ -238,6 +238,139 @@ class SbobAgentUnitTest {
         assertEquals(1, inst.transformers.size)
     }
 
+    @Test
+    fun `rewriter instruments all six native load call sites with StackMap verification and skips clean classes`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val cleanBytes = emptyClass(cf, "com/acme/orders/CleanHelper")
+        assertNull(
+            io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter
+                .rewriteIfNeeded(cleanBytes, SbobAgent::class.java.classLoader),
+        )
+
+        val ffmPkg = "java/lang/" + "foreign"
+        val symbolLookupDesc = ClassDesc.ofInternalName("$ffmPkg/SymbolLookup")
+        val pathDesc = ClassDesc.of("java.nio.file.Path")
+        val runtimeDesc = ClassDesc.of("java.lang.Runtime")
+        val systemDesc = ClassDesc.of("java.lang.System")
+        val throwableDesc = ClassDesc.of("java.lang.Throwable")
+        val voidString = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V")
+        val getRuntimeType = MethodTypeDesc.ofDescriptor("()Ljava/lang/Runtime;")
+        val lookupStringType = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
+        val lookupPathType = MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
+        val loadAllType = MethodTypeDesc.ofDescriptor("(ZLjava/lang/String;Ljava/nio/file/Path;L$ffmPkg/Arena;)V")
+
+        val callerBytes =
+            cf.build(ClassDesc.ofInternalName("com/acme/orders/OrderApplication")) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
+                    it.return_()
+                }
+                cb.withMethodBody("loadAll", loadAllType, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    val tryStart = code.newLabel()
+                    val tryEnd = code.newLabel()
+                    val catchBlock = code.newLabel()
+                    val afterTry = code.newLabel()
+                    val elseBranch = code.newLabel()
+                    code.exceptionCatch(tryStart, tryEnd, catchBlock, throwableDesc)
+                    code.labelBinding(tryStart)
+                    code.iload(0)
+                    code.ifeq(elseBranch)
+                    code.aload(1)
+                    code.invokestatic(systemDesc, "load", voidString)
+                    code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
+                    code.aload(1)
+                    code.invokevirtual(runtimeDesc, "load", voidString)
+                    code.aload(1)
+                    code.invokestatic(systemDesc, "loadLibrary", voidString)
+                    code.goto_(tryEnd)
+                    code.labelBinding(elseBranch)
+                    code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
+                    code.aload(1)
+                    code.invokevirtual(runtimeDesc, "loadLibrary", voidString)
+                    code.aload(1)
+                    code.aload(3)
+                    code.invokestatic(symbolLookupDesc, "libraryLookup", lookupStringType)
+                    code.pop()
+                    code.aload(2)
+                    code.aload(3)
+                    code.invokestatic(symbolLookupDesc, "libraryLookup", lookupPathType)
+                    code.pop()
+                    code.labelBinding(tryEnd)
+                    code.goto_(afterTry)
+                    code.labelBinding(catchBlock)
+                    code.pop()
+                    code.labelBinding(afterTry)
+                    code.return_()
+                }
+            }
+
+        val rewritten =
+            checkNotNull(
+                io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter
+                    .rewriteIfNeeded(callerBytes, null),
+            )
+        assertEquals(emptyList<VerifyError>(), cf.verify(rewritten))
+
+        val parsed = cf.parse(rewritten)
+        val loadAll = parsed.methods().first { it.methodName().stringValue() == "loadAll" }
+        val elements = loadAll.code().orElseThrow().elementList()
+        val invokeNames =
+            elements
+                .filterIsInstance<java.lang.classfile.instruction.InvokeInstruction>()
+                .map { "${it.owner().asInternalName()}#${it.name().stringValue()}${it.typeSymbol().descriptorString()}" }
+        assertEquals(
+            listOf(
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardPath(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/System#load(Ljava/lang/String;)V",
+                "java/lang/Runtime#getRuntime()Ljava/lang/Runtime;",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardPath(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/Runtime#load(Ljava/lang/String;)V",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/System#loadLibrary(Ljava/lang/String;)V",
+                "java/lang/Runtime#getRuntime()Ljava/lang/Runtime;",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/Runtime#loadLibrary(Ljava/lang/String;)V",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
+                "$ffmPkg/SymbolLookup#libraryLookup(Ljava/lang/String;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardPath(Ljava/nio/file/Path;)Ljava/nio/file/Path;",
+                "$ffmPkg/SymbolLookup#libraryLookup(Ljava/nio/file/Path;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;",
+            ),
+            invokeNames,
+        )
+
+        val rawJar = buildMinimalAotJar(tmp.resolve("rewrite-raw.jar"))
+        val sealedJar = tmp.resolve("rewrite-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        val bundle =
+            io.mazewall.sbob.runtime.ArchiveLayoutDetector
+                .loadAndVerifyFromClasspath(sealedJar.toString())
+        val launchedLoader = object : ClassLoader(ClassLoader.getPlatformClassLoader()) {}
+
+        val rewritingTx =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(bundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                systemClassLoader = ClassLoader.getSystemClassLoader(),
+                rewriteNativeLoadCalls = true,
+            )
+        assertNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, emptyClass(cf, "com/acme/orders/OrderApplication")))
+        assertNotNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
+        assertNull(rewritingTx.transform(null, ClassLoader.getSystemClassLoader(), "com/acme/orders/OrderApplication", null, null, callerBytes))
+
+        val disabledTx =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(bundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                systemClassLoader = ClassLoader.getSystemClassLoader(),
+                rewriteNativeLoadCalls = false,
+            )
+        assertNull(disabledTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
+    }
+
     private fun buildMinimalAotJar(dest: Path): Path {
         val cf = ClassFile.of()
         val manifest =

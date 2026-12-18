@@ -62,7 +62,13 @@ public object SbobAgent {
                 diagnosticFlags = RuntimeDiagnosticsProbe.readHotSpotDiagnosticFlags(),
             )
         try {
-            initializeInProcess(options, instrumentation, earlyInput, backend = null)
+            initializeInProcess(
+                options = options,
+                instrumentation = instrumentation,
+                flagInput = earlyInput,
+                backend = null,
+                installNativeLibraryGuard = true,
+            )
         } catch (ex: SbobFailureException) {
             handleFailure(ex, options.haltOnFailure)
         }
@@ -76,6 +82,7 @@ public object SbobAgent {
         instrumentation: Instrumentation,
         flagInput: StartupFlagCheckInput,
         backend: KernelEnforcementBackend? = null,
+        installNativeLibraryGuard: Boolean = false,
     ): AgentRuntimeState {
         val forbiddenCache = flagInput.vmArgs.firstOrNull(JvmRuntimeFlagValidator::isForbiddenCacheFlag)
         if (forbiddenCache != null) {
@@ -92,6 +99,12 @@ public object SbobAgent {
                 ?: flagInput.systemProperties["java.class.path"]
                 ?: System.getProperty("java.class.path", "")
         val bundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(rawClasspath, options.requireReadOnlyMountOverride)
+        if (installNativeLibraryGuard) {
+            io.mazewall.sbob.runtime.NativeLibraryLoadGuard.install(
+                io.mazewall.sbob.runtime.NativeLibraryGuardPolicy
+                    .fromProfile(bundle.jvmProfile),
+            )
+        }
         val effectiveFlagInput = flagInput.copy(springPropertiesContent = bundle.springPropertiesContent)
         val effectiveBackend =
             backend
