@@ -182,7 +182,10 @@ func run(args []string) error {
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
-	var scanner *discovery.Scanner
+	scanCtx, cancelScan := context.WithCancel(ctx)
+	defer cancelScan()
+
+	var scannerPtr atomic.Pointer[discovery.Scanner]
 	var scanFatalMu sync.Mutex
 	var scanFatalErr error
 	scanFatalCh := make(chan struct{})
@@ -216,8 +219,8 @@ func run(args []string) error {
 		DiscoverEnabled:     *discover,
 		Verbose:             *verbose,
 		OnProcExec: func(tgid uint32, cgroupID uint64, startTicks uint64) {
-			if scanner != nil {
-				scanner.NotifyExec(ctx, tgid, startTicks)
+			if s := scannerPtr.Load(); s != nil {
+				s.NotifyExec(scanCtx, tgid, startTicks)
 			}
 		},
 		OnEvent: func(ev otelwire.EnrichedEvent) {
@@ -265,7 +268,7 @@ func run(args []string) error {
 				CooldownSkipped:         bpfStats.CooldownSkipped,
 				TraceCacheRecoveries:    bpfStats.TraceCacheRecoveries,
 				ActiveTargets:           engine.ActiveTargetCount(),
-				UnpinnedRejections:      uint64(len(collectSchemaRejections(explicitRejections, scanner))),
+				UnpinnedRejections:      monotonicRejections(explicitRejections, scannerPtr.Load()),
 				DeltaFlushes:            aggStats.Flushes,
 				TruncatedCategories:     aggStats.TruncatedCategories,
 				GCEvictedFiles:          aggStats.EvictedFiles,
@@ -292,14 +295,15 @@ func run(args []string) error {
 		}
 	}
 
-	scanCtx, cancelScan := context.WithCancel(ctx)
 	if *discover {
-		scanner = discovery.NewScanner(al, host, engine, onScanFatal)
-		if err := scanner.Start(scanCtx); err != nil {
+		s := discovery.NewScanner(al, host, engine, onScanFatal)
+		scannerPtr.Store(s)
+		if err := s.Start(scanCtx); err != nil {
 			if obsSrv != nil {
 				obsSrv.SetFatal(true)
 			}
 			cancelScan()
+			s.Stop()
 			_, _ = engine.Close()
 			return fmt.Errorf("start discovery scanner: %w", err)
 		}
@@ -337,7 +341,7 @@ waitLoop:
 			if _, _, err := agg.FlushToDir(
 				*outputDir,
 				uint64(time.Now().UnixNano()),
-				collectSchemaRejections(explicitRejections, scanner),
+				collectSchemaRejections(explicitRejections, scannerPtr.Load()),
 				*maxDeltaFiles,
 				*maxDeltaBytes,
 			); err != nil {
@@ -353,8 +357,8 @@ waitLoop:
 		ticker.Stop()
 	}
 	cancelScan()
-	if scanner != nil {
-		scanner.Wait()
+	if s := scannerPtr.Load(); s != nil {
+		s.Stop()
 	}
 
 	bpfCounts, countsErr := engine.Close()
@@ -389,7 +393,7 @@ waitLoop:
 		if _, _, err := agg.FlushToDir(
 			*outputDir,
 			uint64(time.Now().UnixNano()),
-			collectSchemaRejections(explicitRejections, scanner),
+			collectSchemaRejections(explicitRejections, scannerPtr.Load()),
 			*maxDeltaFiles,
 			*maxDeltaBytes,
 		); err != nil {
@@ -418,8 +422,8 @@ waitLoop:
 		}
 	}
 	rejectionsOut := append([]rejectionRecord(nil), explicitRejections...)
-	if scanner != nil {
-		act, rejs := scanner.Snapshot()
+	if sc := scannerPtr.Load(); sc != nil {
+		act, rejs := sc.Snapshot()
 		for _, a := range act {
 			targetByPID[a.Target.PID] = targetSummary{
 				PID:         a.Target.PID,
@@ -520,6 +524,14 @@ func collectSchemaRejections(explicit []rejectionRecord, scanner *discovery.Scan
 	return out
 }
 
+func monotonicRejections(explicit []rejectionRecord, scanner *discovery.Scanner) uint64 {
+	total := uint64(len(explicit))
+	if scanner != nil {
+		total += scanner.TotalRejections()
+	}
+	return total
+}
+
 func parsePIDCSV(raw string) ([]uint32, error) {
 	var out []uint32
 	seen := make(map[uint32]bool)
@@ -596,11 +608,15 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 	if ev.CanonicalStackID == "" {
 		return
 	}
+	dirFD := ev.Event.DirFD
+	if ev.Event.Kind == otelwire.EventExec {
+		dirFD = ev.Event.ExecDirFD
+	}
 	argsKey := strings.Join(ev.Event.ExecArgs, "\x00")
 	k := legacyObsKey{
 		pid:           ev.Event.TGID,
 		syscall:       ev.Event.LinuxSyscallName(),
-		dirfd:         ev.Event.DirFD,
+		dirfd:         dirFD,
 		flags:         ev.Event.OpenFlags,
 		resolve:       ev.Event.OpenResolve,
 		path:          ev.Event.Path,
@@ -623,7 +639,7 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 			PID:               ev.Event.TGID,
 			CgroupID:          ev.Event.CgroupID,
 			Syscall:           ev.Event.LinuxSyscallName(),
-			DirFD:             ev.Event.DirFD,
+			DirFD:             dirFD,
 			OpenFlags:         ev.Event.OpenFlags,
 			OpenResolve:       ev.Event.OpenResolve,
 			Path:              ev.Event.Path,
@@ -642,7 +658,7 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 		return
 	}
 	cur.Count++
-	if ev.Event.CaptureBootNS < cur.FirstSeenNS {
+	if ev.Event.CaptureBootNS != 0 && (cur.FirstSeenNS == 0 || ev.Event.CaptureBootNS < cur.FirstSeenNS) {
 		cur.FirstSeenNS = ev.Event.CaptureBootNS
 	}
 	if ev.Event.CaptureBootNS > cur.LastSeenNS {

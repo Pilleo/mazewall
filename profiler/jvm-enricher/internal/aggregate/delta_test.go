@@ -153,11 +153,22 @@ func TestAggregatorQuotasIsolationCollapseAndRetentionGC(t *testing.T) {
 		t.Fatalf("expected exec observation syscall='execve', got %q", execSyscall)
 	}
 
-	// Non-overwriting consecutive flushes trigger retention GC when > maxFiles (2)
+	// Non-overwriting consecutive non-empty flushes trigger retention GC when > maxFiles (2)
+	recOpen := func(p string, ts uint64) {
+		agg.Record(otelwire.EnrichedEvent{
+			Target:           target,
+			Status:           otelwire.StatusResolved,
+			Frames:           frames,
+			CanonicalStackID: cid,
+			Event:            otelwire.Event{Kind: otelwire.EventOpenat, DirFD: -100, Path: p, CaptureBootNS: ts},
+		}, meta)
+	}
+	recOpen("/etc/passwd", 350)
 	path2, _, err := agg.FlushToDir(outDir, 400, nil, 2, 1024*1024)
 	if err != nil {
 		t.Fatal(err)
 	}
+	recOpen("/etc/group", 450)
 	path3, _, err := agg.FlushToDir(outDir, 500, nil, 2, 1024*1024)
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +179,8 @@ func TestAggregatorQuotasIsolationCollapseAndRetentionGC(t *testing.T) {
 	if _, err := os.Stat(path1); !os.IsNotExist(err) {
 		t.Fatalf("expected oldest delta %s to be GC evicted under maxFiles=2", path1)
 	}
-	if !strings.HasPrefix(filepath.Base(path3), "delta-node-a-000003-") {
-		t.Fatalf("unexpected seq naming on %q", path3)
+	if filepath.Base(path3) != "delta-node-a-00000000000000000500-000003.v1.json" {
+		t.Fatalf("unexpected seq/timestamp naming on %q", path3)
 	}
 
 	// Idle flush emits zero empty zombie containers and resets partitions map; recording afterward recreates cleanly.

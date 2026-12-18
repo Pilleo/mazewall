@@ -38,6 +38,10 @@ func runWithContext(ctx context.Context, args []string) error {
 	nodeName := fs.String("node-name", "", "optional Kubernetes node name for spec.nodeName fieldSelector with --k8s-resolve")
 	listenAddr := fs.String("listen-addr", "", "optional HTTP address for /healthz, /readyz, and /metrics (e.g. 0.0.0.0:9091)")
 	emitSBOB := fs.Bool("emit-sbob", false, "emit standalone SBOB 0.4.0 RuntimeProfile YAML")
+	emitYAML := fs.Bool("emit-yaml", true, "emit jvm-stack-enrichment.v1.yaml alongside JSON")
+	pretty := fs.Bool("pretty", true, "pretty-print jvm-stack-enrichment.v1.json")
+	maxPartitions := fs.Int("max-partitions", merge.DefaultMaxMergerPartitions, "maximum active workload partitions retained in merger state")
+	maxObsPerPartition := fs.Int("max-obs-per-partition", merge.DefaultMaxPartitionObservations, "maximum observations retained per workload partition")
 	subject := fs.String("subject", "container", "SBOB subject and sbob/subject-type label (container or host)")
 	once := fs.Bool("once", false, "merge once and exit")
 	interval := fs.Duration("interval", 30*time.Second, "reconciliation interval when running continuously")
@@ -58,16 +62,21 @@ func runWithContext(ctx context.Context, args []string) error {
 	}
 
 	cfg := merge.Config{
-		DeltasDir:               *deltasDir,
-		OutputDir:               *outputDir,
-		ProfilePath:             *profilePath,
-		NetworkNeighborhoodPath: *nnPath,
-		ContainerMapPath:        *containerMapPath,
-		K8sResolver:             k8sResolver,
-		EmitSBOB:                *emitSBOB,
-		Subject:                 *subject,
+		DeltasDir:                   *deltasDir,
+		OutputDir:                   *outputDir,
+		ProfilePath:                 *profilePath,
+		NetworkNeighborhoodPath:     *nnPath,
+		ContainerMapPath:            *containerMapPath,
+		K8sResolver:                 k8sResolver,
+		EmitSBOB:                    *emitSBOB,
+		Subject:                     *subject,
+		MaxPartitions:               *maxPartitions,
+		MaxObservationsPerPartition: *maxObsPerPartition,
+		SkipYAML:                    !*emitYAML,
+		CompactJSON:                 !*pretty,
 	}
-	if err := cfg.Validate(); err != nil {
+	runner, err := merge.NewRunner(cfg)
+	if err != nil {
 		return err
 	}
 
@@ -111,7 +120,7 @@ func runWithContext(ctx context.Context, args []string) error {
 	}
 
 	consecutiveErrs := 0
-	doc, err := merge.RunOnce(ctx, cfg)
+	doc, err := runner.Reconcile(ctx)
 	if err != nil {
 		reconcileErrors.Add(1)
 		if *once {
@@ -134,7 +143,7 @@ func runWithContext(ctx context.Context, args []string) error {
 	for {
 		select {
 		case <-ticker.C:
-			doc, err := merge.RunOnce(ctx, cfg)
+			doc, err := runner.Reconcile(ctx)
 			if err != nil {
 				reconcileErrors.Add(1)
 				consecutiveErrs++

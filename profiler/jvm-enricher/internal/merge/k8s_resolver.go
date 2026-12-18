@@ -31,6 +31,7 @@ type WorkloadIdentity struct {
 	PodName       string `json:"pod_name,omitempty" yaml:"pod_name,omitempty"`
 	ContainerName string `json:"container_name,omitempty" yaml:"container_name,omitempty"`
 	ImageDigest   string `json:"image_digest,omitempty" yaml:"image_digest,omitempty"`
+	TemplateHash  string `json:"template_hash,omitempty" yaml:"template_hash,omitempty"`
 }
 
 // IdentityResolver resolves local pod_uid / container_id coordinates to WorkloadIdentity.
@@ -139,11 +140,15 @@ func newK8sHTTPResolverWithProvider(baseURL string, caPEM []byte, nodeName strin
 	if len(caPEM) > 0 && !pool.AppendCertsFromPEM(caPEM) {
 		return nil, errors.New("invalid Kubernetes CA PEM")
 	}
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    pool,
-		},
+	var tr *http.Transport
+	if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = def.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    pool,
 	}
 	return &K8sHTTPResolver{
 		baseURL:       strings.TrimRight(baseURL, "/"),
@@ -167,6 +172,11 @@ type k8sContainerStatus struct {
 	Name        string `json:"name"`
 	ContainerID string `json:"containerID"`
 	ImageID     string `json:"imageID"`
+	LastState   struct {
+		Terminated *struct {
+			ContainerID string `json:"containerID"`
+		} `json:"terminated,omitempty"`
+	} `json:"lastState,omitempty"`
 }
 
 type k8sOwnerRef struct {
@@ -177,10 +187,11 @@ type k8sOwnerRef struct {
 
 type k8sPod struct {
 	Metadata struct {
-		Name            string        `json:"name"`
-		Namespace       string        `json:"namespace"`
-		UID             string        `json:"uid"`
-		OwnerReferences []k8sOwnerRef `json:"ownerReferences"`
+		Name            string            `json:"name"`
+		Namespace       string            `json:"namespace"`
+		UID             string            `json:"uid"`
+		Labels          map[string]string `json:"labels,omitempty"`
+		OwnerReferences []k8sOwnerRef     `json:"ownerReferences"`
 	} `json:"metadata"`
 	Status struct {
 		ContainerStatuses          []k8sContainerStatus `json:"containerStatuses"`
@@ -208,11 +219,18 @@ func selectPrimaryOwner(refs []k8sOwnerRef) (k8sOwnerRef, bool) {
 }
 
 // LoadPodIndex fetches Pods paginated (optionally node-scoped via fieldSelector) and indexes
-// regular, init, and ephemeral container statuses by podUID and stripped containerID.
+// regular, init, and ephemeral container statuses by podUID (single-container pods only) and stripped containerID.
 func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, error) {
+	return r.LoadPodIndexForTargets(ctx, nil, nil)
+}
+
+// LoadPodIndexForTargets serves Pods from apiserver watch cache (resourceVersion=0) and resolves
+// ReplicaSet owner references only for pods matching targetPodUIDs or targetContainerIDs (when non-nil).
+func (r *K8sHTTPResolver) LoadPodIndexForTargets(ctx context.Context, targetPodUIDs, targetContainerIDs map[string]bool) (*StaticResolver, error) {
 	rsOwners := make(map[string][2]string)
 	byID := make(map[string]WorkloadIdentity)
 	contToken := ""
+	filterActive := targetPodUIDs != nil || targetContainerIDs != nil
 
 	for page := 0; page < maxPodPages; page++ {
 		q := url.Values{}
@@ -222,6 +240,8 @@ func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, er
 		}
 		if contToken != "" {
 			q.Set("continue", contToken)
+		} else {
+			q.Set("resourceVersion", "0")
 		}
 
 		var pods k8sPodList
@@ -229,6 +249,9 @@ func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, er
 			return nil, err
 		}
 		for _, pod := range pods.Items {
+			if filterActive && !podMatchesTargetFilter(pod, targetPodUIDs, targetContainerIDs) {
+				continue
+			}
 			r.indexPod(ctx, pod, rsOwners, byID)
 		}
 		contToken = strings.TrimSpace(pods.Metadata.Continue)
@@ -237,6 +260,39 @@ func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, er
 		}
 	}
 	return nil, fmt.Errorf("k8s pod pagination exceeded %d pages", maxPodPages)
+}
+
+func podMatchesTargetFilter(pod k8sPod, targetPodUIDs, targetContainerIDs map[string]bool) bool {
+	if targetPodUIDs != nil && pod.Metadata.UID != "" && targetPodUIDs[pod.Metadata.UID] {
+		return true
+	}
+	if targetContainerIDs == nil {
+		return false
+	}
+	for _, list := range [][]k8sContainerStatus{
+		pod.Status.ContainerStatuses,
+		pod.Status.InitContainerStatuses,
+		pod.Status.EphemeralContainerStatuses,
+	} {
+		for _, cs := range list {
+			if cid := stripRuntimePrefix(cs.ContainerID); cid != "" && targetContainerIDs[cid] {
+				return true
+			}
+			if cs.LastState.Terminated != nil {
+				if cid := stripRuntimePrefix(cs.LastState.Terminated.ContainerID); cid != "" && targetContainerIDs[cid] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func extractPodTemplateHash(labels map[string]string) string {
+	if h := strings.TrimSpace(labels["pod-template-hash"]); h != "" {
+		return h
+	}
+	return strings.TrimSpace(labels["controller-revision-hash"])
 }
 
 func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map[string][2]string, byID map[string]WorkloadIdentity) {
@@ -274,6 +330,7 @@ func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map
 	allStatuses = append(allStatuses, pod.Status.InitContainerStatuses...)
 	allStatuses = append(allStatuses, pod.Status.EphemeralContainerStatuses...)
 
+	tplHash := extractPodTemplateHash(pod.Metadata.Labels)
 	for _, cs := range allStatuses {
 		cid := stripRuntimePrefix(cs.ContainerID)
 		id := WorkloadIdentity{
@@ -283,11 +340,19 @@ func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map
 			PodName:       pod.Metadata.Name,
 			ContainerName: cs.Name,
 			ImageDigest:   extractImageDigest(cs.ImageID),
+			TemplateHash:  tplHash,
 		}
 		if cid != "" {
 			byID[cid] = id
 		}
-		if pod.Metadata.UID != "" {
+		if cs.LastState.Terminated != nil {
+			if termCID := stripRuntimePrefix(cs.LastState.Terminated.ContainerID); termCID != "" {
+				if _, exists := byID[termCID]; !exists {
+					byID[termCID] = id
+				}
+			}
+		}
+		if len(allStatuses) == 1 && pod.Metadata.UID != "" {
 			if _, exists := byID[pod.Metadata.UID]; !exists {
 				byID[pod.Metadata.UID] = id
 			}

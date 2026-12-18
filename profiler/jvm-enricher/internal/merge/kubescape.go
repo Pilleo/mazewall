@@ -2,6 +2,7 @@ package merge
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -85,11 +86,14 @@ type kubescapeNetCtr struct {
 }
 
 type kubescapeNetRule struct {
-	Identifier string              `yaml:"identifier,omitempty" json:"identifier,omitempty"`
-	Type       string              `yaml:"type,omitempty" json:"type,omitempty"`
-	IPAddress  string              `yaml:"ipAddress,omitempty" json:"ipAddress,omitempty"`
-	DNSNames   []string            `yaml:"dnsNames,omitempty" json:"dnsNames,omitempty"`
-	Ports      []kubescapeNetPort  `yaml:"ports,omitempty" json:"ports,omitempty"`
+	Identifier        string             `yaml:"identifier,omitempty" json:"identifier,omitempty"`
+	Type              string             `yaml:"type,omitempty" json:"type,omitempty"`
+	IPAddress         string             `yaml:"ipAddress,omitempty" json:"ipAddress,omitempty"`
+	IPAddresses       []string           `yaml:"ipAddresses,omitempty" json:"ipAddresses,omitempty"`
+	DNSNames          []string           `yaml:"dnsNames,omitempty" json:"dnsNames,omitempty"`
+	PodSelector       map[string]any     `yaml:"podSelector,omitempty" json:"podSelector,omitempty"`
+	NamespaceSelector map[string]any     `yaml:"namespaceSelector,omitempty" json:"namespaceSelector,omitempty"`
+	Ports             []kubescapeNetPort `yaml:"ports,omitempty" json:"ports,omitempty"`
 }
 
 type kubescapeNetPort struct {
@@ -148,7 +152,7 @@ func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
 	if err := yaml.Unmarshal(raw, &prof); err != nil {
 		return nil, fmt.Errorf("parse kubescape profile %s: %w", path, err)
 	}
-	if prof.Kind != "" && prof.Kind != "ContainerProfile" && prof.Kind != "ApplicationProfile" {
+	if prof.Kind != "ContainerProfile" && prof.Kind != "ApplicationProfile" {
 		return nil, fmt.Errorf("unexpected Kubescape profile kind %q (expected ContainerProfile or ApplicationProfile)", prof.Kind)
 	}
 	prof.Containers = make(map[string]kubescapeContainer)
@@ -194,7 +198,7 @@ func LoadNetworkNeighborhood(path string) (*KubescapeNetworkNeighborhood, error)
 	if err := yaml.Unmarshal(raw, &nn); err != nil {
 		return nil, fmt.Errorf("parse kubescape network neighborhood %s: %w", path, err)
 	}
-	if nn.Kind != "" && nn.Kind != "NetworkNeighborhood" && nn.Kind != "ContainerProfile" {
+	if nn.Kind != "NetworkNeighborhood" && nn.Kind != "ContainerProfile" {
 		return nil, fmt.Errorf("unexpected Kubescape kind %q (expected NetworkNeighborhood or ContainerProfile)", nn.Kind)
 	}
 	nn.Containers = make(map[string]kubescapeNetCtr)
@@ -271,8 +275,11 @@ func selectProfileContainer(prof *KubescapeProfile, containerName string) *kubes
 	if prof == nil || len(prof.Containers) == 0 {
 		return nil
 	}
-	if c, ok := prof.Containers[containerName]; ok {
-		return &c
+	if containerName != "" {
+		if c, ok := prof.Containers[containerName]; ok {
+			return &c
+		}
+		return nil
 	}
 	if len(prof.Containers) == 1 {
 		for _, c := range prof.Containers {
@@ -287,8 +294,11 @@ func selectNetContainer(nn *KubescapeNetworkNeighborhood, containerName string) 
 	if nn == nil || len(nn.Containers) == 0 {
 		return nil
 	}
-	if c, ok := nn.Containers[containerName]; ok {
-		return &c
+	if containerName != "" {
+		if c, ok := nn.Containers[containerName]; ok {
+			return &c
+		}
+		return nil
 	}
 	if len(nn.Containers) == 1 {
 		for _, c := range nn.Containers {
@@ -300,12 +310,12 @@ func selectNetContainer(nn *KubescapeNetworkNeighborhood, containerName string) 
 }
 
 func matchKubescapeOpen(obs schema.DeltaObservation, ctr *kubescapeContainer) (string, bool) {
-	if ctr == nil || obs.Path == "" || strings.HasPrefix(obs.Path, "relative:") {
+	if ctr == nil || !strings.HasPrefix(obs.Path, "/") {
 		return "", false
 	}
 	for _, ko := range ctr.Opens {
 		if pathMatchesPattern(obs.Path, ko.Path) {
-			if len(ko.Flags) == 0 || flagsShareAny(obs.OpenFlags, ko.Flags) {
+			if len(ko.Flags) == 0 || openFlagsCompatible(obs.OpenFlags, ko.Flags) {
 				return ko.Path, true
 			}
 		}
@@ -314,17 +324,27 @@ func matchKubescapeOpen(obs schema.DeltaObservation, ctr *kubescapeContainer) (s
 }
 
 func pathMatchesPattern(obsPath, pattern string) bool {
+	if !strings.HasPrefix(obsPath, "/") || !strings.HasPrefix(pattern, "/") {
+		return false
+	}
 	obsClean := path.Clean(obsPath)
 	patClean := path.Clean(pattern)
 	if obsClean == patClean {
 		return true
 	}
-	if strings.HasSuffix(patClean, "/*") {
-		dir := strings.TrimSuffix(patClean, "/*")
-		return strings.HasPrefix(obsClean, dir+"/")
+	obsSegs := splitCleanAbsSegments(obsClean)
+	patSegs := splitCleanAbsSegments(patClean)
+	if len(patSegs) > 0 && patSegs[len(patSegs)-1] == "*" {
+		if len(obsSegs) < len(patSegs) {
+			return false
+		}
+		for i := 0; i < len(patSegs)-1; i++ {
+			if !segmentMatchesPattern(obsSegs[i], patSegs[i]) {
+				return false
+			}
+		}
+		return true
 	}
-	obsSegs := strings.Split(strings.TrimPrefix(obsClean, "/"), "/")
-	patSegs := strings.Split(strings.TrimPrefix(patClean, "/"), "/")
 	if len(obsSegs) != len(patSegs) {
 		return false
 	}
@@ -334,6 +354,14 @@ func pathMatchesPattern(obsPath, pattern string) bool {
 		}
 	}
 	return true
+}
+
+func splitCleanAbsSegments(cleaned string) []string {
+	trimmed := strings.TrimPrefix(cleaned, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
 }
 
 var (
@@ -410,6 +438,61 @@ func isASCIIAllDigits(s string) bool {
 	return true
 }
 
+type accessModeSet struct {
+	rd, wr, rdwr, opath, accmode3, hasAny bool
+}
+
+func extractAccessModes(flags []string) accessModeSet {
+	var m accessModeSet
+	for _, f := range flags {
+		switch f {
+		case "O_RDONLY":
+			m.rd = true
+			m.hasAny = true
+		case "O_WRONLY":
+			m.wr = true
+			m.hasAny = true
+		case "O_RDWR":
+			m.rdwr = true
+			m.hasAny = true
+		case "O_PATH":
+			m.opath = true
+			m.hasAny = true
+		case "O_ACCMODE_3":
+			m.accmode3 = true
+			m.hasAny = true
+		}
+	}
+	return m
+}
+
+func openFlagsCompatible(obsFlags, ruleFlags []string) bool {
+	ruleAcc := extractAccessModes(ruleFlags)
+	if !ruleAcc.hasAny {
+		return flagsShareAny(obsFlags, ruleFlags)
+	}
+	obsAcc := extractAccessModes(obsFlags)
+	if !obsAcc.hasAny {
+		return false
+	}
+	if obsAcc.accmode3 && !ruleAcc.accmode3 {
+		return false
+	}
+	if obsAcc.opath && !ruleAcc.opath {
+		return false
+	}
+	if obsAcc.rd && !(ruleAcc.rd || ruleAcc.rdwr) {
+		return false
+	}
+	if obsAcc.wr && !(ruleAcc.wr || ruleAcc.rdwr) {
+		return false
+	}
+	if obsAcc.rdwr && !(ruleAcc.rdwr || (ruleAcc.rd && ruleAcc.wr)) {
+		return false
+	}
+	return true
+}
+
 func flagsShareAny(have, want []string) bool {
 	for _, h := range have {
 		if slices.Contains(want, h) {
@@ -420,7 +503,7 @@ func flagsShareAny(have, want []string) bool {
 }
 
 func matchKubescapeExec(obs schema.DeltaObservation, ctr *kubescapeContainer) (string, bool) {
-	if ctr == nil || obs.Path == "" || strings.HasPrefix(obs.Path, "relative:") {
+	if ctr == nil || !strings.HasPrefix(obs.Path, "/") {
 		return "", false
 	}
 	obsClean := path.Clean(obs.Path)
@@ -437,6 +520,32 @@ func matchKubescapeExec(obs schema.DeltaObservation, ctr *kubescapeContainer) (s
 	return "", false
 }
 
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func isClusterInternalAddr(raw string) bool {
+	ip, err := netip.ParseAddr(raw)
+	if err != nil {
+		return false
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
+	return ip.IsPrivate() || ip.IsLoopback() || cgnatPrefix.Contains(ip)
+}
+
+func collectRuleIPs(rule kubescapeNetRule) []string {
+	var ips []string
+	if rule.IPAddress != "" {
+		ips = append(ips, rule.IPAddress)
+	}
+	for _, ip := range rule.IPAddresses {
+		if ip != "" && !slices.Contains(ips, ip) {
+			ips = append(ips, ip)
+		}
+	}
+	return ips
+}
+
 func matchKubescapeNet(obs schema.DeltaObservation, ctr *kubescapeNetCtr) (string, string, bool) {
 	if ctr == nil {
 		return "", "", false
@@ -449,28 +558,65 @@ func matchKubescapeNet(obs schema.DeltaObservation, ctr *kubescapeNetCtr) (strin
 		rules = ctr.Ingress
 	}
 
-	protoUpper := strings.ToUpper(obs.NetProto)
+	protoUpper := strings.ToUpper(strings.TrimSpace(obs.NetProto))
 	for _, rule := range rules {
-		if obs.NetAddr != "" && rule.IPAddress != "" && !netIPMatches(obs.NetAddr, rule.IPAddress, isIngress) {
-			continue
+		ruleIPs := collectRuleIPs(rule)
+		if len(ruleIPs) > 0 {
+			if obs.NetAddr == "" {
+				continue
+			}
+			ipMatched := false
+			for _, rip := range ruleIPs {
+				if netIPMatches(obs.NetAddr, rip, isIngress) {
+					ipMatched = true
+					break
+				}
+			}
+			if !ipMatched {
+				continue
+			}
+		} else {
+			isInternalRule := strings.EqualFold(rule.Type, "internal") || len(rule.PodSelector) > 0 || len(rule.NamespaceSelector) > 0
+			if !isInternalRule || len(rule.DNSNames) > 0 || !isClusterInternalAddr(obs.NetAddr) {
+				continue
+			}
 		}
+
 		if obs.NetPort == nil {
-			if rule.IPAddress != "" && rule.IPAddress == obs.NetAddr {
+			if len(ruleIPs) == 0 {
+				continue
+			}
+			if len(rule.Ports) == 0 {
 				return section, ruleKey(rule), true
+			}
+			for _, p := range rule.Ports {
+				if !protocolMatches(protoUpper, p.Protocol) {
+					continue
+				}
+				if p.Port == nil || (*p.Port >= 32768 && *p.Port <= 65535) {
+					return section, ruleKey(rule), true
+				}
 			}
 			continue
 		}
 		for _, p := range rule.Ports {
-			if p.Port == nil || uint16(*p.Port) != *obs.NetPort {
+			if p.Port == nil || *p.Port < 0 || *p.Port > 65535 || uint16(*p.Port) != *obs.NetPort {
 				continue
 			}
-			if p.Protocol != "" && protoUpper != "UNKNOWN" && strings.ToUpper(p.Protocol) != protoUpper {
+			if !protocolMatches(protoUpper, p.Protocol) {
 				continue
 			}
 			return section, ruleKey(rule), true
 		}
 	}
 	return "", "", false
+}
+
+func protocolMatches(obsProtoUpper, ruleProto string) bool {
+	if ruleProto == "" || obsProtoUpper == "" || obsProtoUpper == "UNKNOWN" {
+		return true
+	}
+	return strings.EqualFold(ruleProto, obsProtoUpper)
 }
 
 func netIPMatches(obsAddr, ruleAddr string, isIngress bool) bool {
@@ -489,6 +635,9 @@ func ruleKey(r kubescapeNetRule) string {
 	}
 	if r.IPAddress != "" {
 		return r.IPAddress
+	}
+	if len(r.IPAddresses) > 0 && r.IPAddresses[0] != "" {
+		return r.IPAddresses[0]
 	}
 	if len(r.DNSNames) > 0 {
 		return r.DNSNames[0]

@@ -508,3 +508,72 @@ func assertSBOBPatternsCompileAndMatch(t *testing.T, rp *profile.RuntimeProfile)
 		t.Fatalf("expected DENIED exec /bin/sh, got ok=%v err=%v", ok, err)
 	}
 }
+
+func TestBuildSBOB040CollapsedEphemeralPortConformance(t *testing.T) {
+	frame := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "io.grpc.Client.connect"}}
+	port4317 := uint16(4317)
+	workloads := []WorkloadEnrichment{{
+		PartitionKey: "p-ephemeral",
+		JVMLabel:     allowlist.Temurin25Label,
+		JVMBuildID:   allowlist.Temurin25BuildID,
+		JVMSHA256:    allowlist.Temurin25JVMSHA256,
+		UnmatchedObservations: []schema.DeltaObservation{
+			{
+				Class:             "net",
+				Syscall:           "connect",
+				BehaviorKey:       "net:egress:tcp:10.96.0.10:<ephemeral>",
+				NetProto:          "tcp",
+				NetAddr:           "10.96.0.10",
+				NetPort:           nil,
+				CanonicalStackID:  "s-eph",
+				NormalizedStackID: "ns-eph",
+				Frames:            frame,
+				Count:             42,
+			},
+			{
+				Class:             "net",
+				Syscall:           "connect",
+				BehaviorKey:       "net:egress:tcp:10.96.0.10:4317",
+				NetProto:          "tcp",
+				NetAddr:           "10.96.0.10",
+				NetPort:           &port4317,
+				CanonicalStackID:  "s-4317",
+				NormalizedStackID: "ns-4317",
+				Frames:            frame,
+				Count:             5,
+			},
+		},
+	}}
+
+	yamlBytes, err := BuildSBOB040("ephemeral-svc", "container", workloads)
+	if err != nil {
+		t.Fatalf("BuildSBOB040 collapsed ephemeral failed: %v", err)
+	}
+
+	var rawDoc sbobRuntimeProfile
+	if err := yaml.Unmarshal(yamlBytes, &rawDoc); err != nil {
+		t.Fatalf("yaml.Unmarshal sbobRuntimeProfile failed: %v", err)
+	}
+
+	rp := decodeSBOBViaJSON(t, yamlBytes)
+	if errs := profile.Validate(&rp); len(errs) > 0 {
+		t.Fatalf("sbob-go profile.Validate failed on collapsed ephemeral port: %v\n%s", errs, string(yamlBytes))
+	}
+	assertZeroExtraFields(t, &rp)
+
+	if len(rawDoc.Spec.Egress) != 1 {
+		t.Fatalf("expected 1 merged egress neighbor for 10.96.0.10, got %d", len(rawDoc.Spec.Egress))
+	}
+	var sawPortlessTCP, saw4317 bool
+	for _, pt := range rawDoc.Spec.Egress[0].Ports {
+		if pt.Port == nil && pt.Protocol == "TCP" {
+			sawPortlessTCP = true
+		}
+		if pt.Port != nil && *pt.Port == 4317 && pt.Protocol == "TCP" {
+			saw4317 = true
+		}
+	}
+	if !sawPortlessTCP || !saw4317 {
+		t.Fatalf("expected both {protocol: TCP} (port omitted) and {port: 4317, protocol: TCP}, got %+v", rawDoc.Spec.Egress[0].Ports)
+	}
+}

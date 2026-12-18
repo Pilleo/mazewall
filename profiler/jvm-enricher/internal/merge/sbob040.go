@@ -68,9 +68,9 @@ type sbobNeighbor struct {
 }
 
 type sbobPort struct {
-	Name     string `yaml:"name,omitempty"`
-	Protocol string `yaml:"protocol,omitempty"`
-	Port     uint16 `yaml:"port"`
+	Name     string  `yaml:"name,omitempty"`
+	Protocol string  `yaml:"protocol,omitempty"`
+	Port     *uint16 `yaml:"port,omitempty"`
 }
 
 // BuildSBOB040 emits a standalone SBOB 0.4.0 RuntimeProfile YAML document (`profiles.sbob/v1beta1`).
@@ -157,22 +157,28 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 					}
 					netMap[nk] = na
 				}
+				proto := strings.ToUpper(strings.TrimSpace(o.NetProto))
+				if proto == "" || proto == "UNKNOWN" {
+					proto = ""
+				}
 				if o.NetPort != nil {
-					proto := strings.ToUpper(strings.TrimSpace(o.NetProto))
-					if proto == "" || proto == "UNKNOWN" {
-						proto = ""
-					}
-					portKey := fmt.Sprintf("%s:%d", proto, *o.NetPort)
+					p := *o.NetPort
+					portKey := fmt.Sprintf("%s:%d", proto, p)
 					if proto == "" {
 						na.ports[portKey] = sbobPort{
-							Port: *o.NetPort,
+							Port: &p,
 						}
 					} else {
 						na.ports[portKey] = sbobPort{
-							Name:     fmt.Sprintf("%s-%d", proto, *o.NetPort),
+							Name:     fmt.Sprintf("%s-%d", proto, p),
 							Protocol: proto,
-							Port:     *o.NetPort,
+							Port:     &p,
 						}
+					}
+				} else if proto != "" {
+					portKey := proto + ":*"
+					na.ports[portKey] = sbobPort{
+						Protocol: proto,
 					}
 				}
 			}
@@ -217,8 +223,12 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 			ports = append(ports, sp)
 		}
 		sort.Slice(ports, func(i, j int) bool {
-			if ports[i].Port != ports[j].Port {
-				return ports[i].Port < ports[j].Port
+			pi, pj := ports[i].Port, ports[j].Port
+			if (pi == nil) != (pj == nil) {
+				return pi != nil
+			}
+			if pi != nil && *pi != *pj {
+				return *pi < *pj
 			}
 			if ports[i].Protocol != ports[j].Protocol {
 				return ports[i].Protocol < ports[j].Protocol
@@ -291,7 +301,7 @@ func canonicalLinuxSyscall(raw string) (string, bool) {
 }
 
 func toSBOBPath(normPath string) (string, bool) {
-	if normPath == "" || normPath == "<empty-fd>" || strings.HasPrefix(normPath, "relative:") || strings.ContainsRune(normPath, '\x00') {
+	if normPath == "" || strings.HasPrefix(normPath, "relative:") || strings.ContainsRune(normPath, '\x00') {
 		return "", false
 	}
 	if !strings.HasPrefix(normPath, "/") {

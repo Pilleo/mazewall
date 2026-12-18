@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -20,16 +23,16 @@ import (
 )
 
 const (
-	mergerStateFileName           = ".merger-state.json"
-	DefaultMaxMergerPartitions    = 256
+	mergerStateFileName             = ".merger-state.json"
+	DefaultMaxMergerPartitions      = 256
 	DefaultMaxPartitionObservations = 4096
-	DefaultMaxUnpinnedRejections  = 1024
+	DefaultMaxPartitionOpen         = 2048
+	DefaultMaxPartitionExec         = 512
+	DefaultMaxPartitionNet          = 1536
+	DefaultMaxTotalObservations     = 16384
+	DefaultMaxUnpinnedRejections    = 1024
+	defaultIdentityRefreshInterval  = 5 * time.Minute
 )
-
-type obsDedupKey struct {
-	BehaviorKey       string `json:"behavior_key"`
-	NormalizedStackID string `json:"normalized_stack_id"`
-}
 
 type partitionAccum struct {
 	PartitionKey        string                             `json:"partition_key"`
@@ -57,16 +60,22 @@ type mergerState struct {
 
 // Config configures one unprivileged merge cycle.
 type Config struct {
-	DeltasDir                 string
-	OutputDir                 string
-	ProfilePath               string
-	NetworkNeighborhoodPath   string
-	ContainerMapPath          string
-	K8sResolver               *K8sHTTPResolver
-	EmitSBOB                  bool
-	Subject                   string
-	MaxPartitions             int
+	DeltasDir                   string
+	OutputDir                   string
+	ProfilePath                 string
+	NetworkNeighborhoodPath     string
+	ContainerMapPath            string
+	K8sResolver                 *K8sHTTPResolver
+	EmitSBOB                    bool
+	Subject                     string
+	MaxPartitions               int
 	MaxObservationsPerPartition int
+	MaxOpenPerPartition         int
+	MaxExecPerPartition         int
+	MaxNetPerPartition          int
+	MaxTotalObservations        int
+	SkipYAML                    bool
+	CompactJSON                 bool
 }
 
 // Validate checks required directories and SBOB subject options before reconciliation.
@@ -74,27 +83,86 @@ func (cfg Config) Validate() error {
 	if cfg.DeltasDir == "" || cfg.OutputDir == "" {
 		return errors.New("--deltas-dir and --output-dir are required")
 	}
-	if cfg.EmitSBOB || cfg.ProfilePath == "" {
-		return cfg.validateSubject()
-	}
-	return nil
+	return cfg.validateSubject()
 }
 
-// RunOnce idempotently ingests new `delta-*.v1.json` files from DeltasDir using `.merger-state.json`
-// and writes `jvm-stack-enrichment.v1.{json,yaml}` plus optional `runtime-profile.sbob040.yaml`.
-func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
+// Runner maintains in-memory merger state across continuous reconciliation ticks and avoids
+// redundant rewrites or K8s API polls when nothing has changed.
+type Runner struct {
+	cfg            Config
+	statePath      string
+	st             *mergerState
+	hasEmitted     bool
+	pendingFlush   bool
+	lastDoc        EnrichmentDocument
+	lastProfSig    string
+	lastNNSig      string
+	lastMapSig     string
+	lastK8sSync    time.Time
+}
+
+// NewRunner validates cfg, loads any persisted `.merger-state.json`, and returns a reusable Runner.
+func NewRunner(cfg Config) (*Runner, error) {
 	if err := cfg.Validate(); err != nil {
-		return EnrichmentDocument{}, err
+		return nil, err
 	}
 	if err := os.MkdirAll(cfg.OutputDir, 0755); err != nil {
-		return EnrichmentDocument{}, fmt.Errorf("create output-dir %s: %w", cfg.OutputDir, err)
+		return nil, fmt.Errorf("create output-dir %s: %w", cfg.OutputDir, err)
 	}
-
 	statePath := filepath.Join(cfg.OutputDir, mergerStateFileName)
 	st, err := loadMergerState(statePath)
 	if err != nil {
+		return nil, err
+	}
+	return &Runner{
+		cfg:       cfg,
+		statePath: statePath,
+		st:        st,
+	}, nil
+}
+
+// RunOnce idempotently ingests new `delta-*.v1.json` files from DeltasDir using `.merger-state.json`
+// and writes `jvm-stack-enrichment.v1.{json,yaml}` plus optional SBOB 0.4.0 YAML manifests.
+func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
+	r, err := NewRunner(cfg)
+	if err != nil {
 		return EnrichmentDocument{}, err
 	}
+	return r.Reconcile(ctx)
+}
+
+func fileSignature(p string) string {
+	if p == "" {
+		return ""
+	}
+	info, err := os.Stat(filepath.Clean(p))
+	if err != nil {
+		return "err:" + err.Error()
+	}
+	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+func outputsMissing(cfg Config) bool {
+	if _, err := os.Stat(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json")); err != nil {
+		return true
+	}
+	if !cfg.SkipYAML {
+		if _, err := os.Stat(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml")); err != nil {
+			return true
+		}
+	}
+	if cfg.EmitSBOB {
+		if _, err := os.Stat(filepath.Join(cfg.OutputDir, "sbob", "index.json")); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Reconcile ingests any unseen deltas, resolves workload identities when needed, and writes outputs only if dirty.
+func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
+	cfg := r.cfg
+	st := r.st
 
 	entries, err := os.ReadDir(cfg.DeltasDir)
 	if err != nil {
@@ -114,12 +182,21 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 	sort.Strings(deltaNames)
 
 	// Bound .merger-state.json processed_files to currently retained delta files on disk.
+	prunedFiles := false
 	for name := range st.ProcessedFiles {
 		if !presentFiles[name] {
 			delete(st.ProcessedFiles, name)
+			prunedFiles = true
 		}
 	}
 
+	profSig := fileSignature(cfg.ProfilePath)
+	nnSig := fileSignature(cfg.NetworkNeighborhoodPath)
+	mapSig := fileSignature(cfg.ContainerMapPath)
+	inputsChanged := profSig != r.lastProfSig || nnSig != r.lastNNSig || mapSig != r.lastMapSig
+
+	limits := newIngestLimits(cfg)
+	ingestedNew := len(deltaNames) > 0
 	for _, name := range deltaNames {
 		raw, err := os.ReadFile(filepath.Join(cfg.DeltasDir, name))
 		if err != nil {
@@ -129,7 +206,7 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return EnrichmentDocument{}, fmt.Errorf("decode delta %s: %w", name, err)
 		}
-		ingestDeltaDocument(st, &doc, cfg.MaxObservationsPerPartition)
+		ingestDeltaDocument(st, &doc, limits)
 		st.ProcessedFiles[name] = true
 	}
 
@@ -138,6 +215,31 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		maxPartitions = DefaultMaxMergerPartitions
 	}
 	evictOldestPartitions(st, maxPartitions)
+
+	unresolvedK8s := false
+	targetPodUIDs := make(map[string]bool)
+	targetCIDs := make(map[string]bool)
+	for _, pa := range st.Partitions {
+		if (pa.PodUID != "" || pa.ContainerID != "") && pa.Identity.WorkloadName == "" && pa.Identity.Namespace == "" {
+			unresolvedK8s = true
+		}
+		if pa.PodUID != "" {
+			targetPodUIDs[pa.PodUID] = true
+		}
+		if pa.ContainerID != "" {
+			targetCIDs[pa.ContainerID] = true
+		}
+	}
+
+	if ingestedNew || prunedFiles || inputsChanged {
+		r.pendingFlush = true
+	}
+
+	hasK8sTargets := len(targetPodUIDs) > 0 || len(targetCIDs) > 0
+	needK8sPoll := cfg.K8sResolver != nil && hasK8sTargets && (!r.hasEmitted || ingestedNew || r.pendingFlush || unresolvedK8s || time.Since(r.lastK8sSync) >= defaultIdentityRefreshInterval)
+	if r.hasEmitted && !ingestedNew && !prunedFiles && !inputsChanged && !r.pendingFlush && !needK8sPoll && !outputsMissing(cfg) {
+		return r.lastDoc, nil
+	}
 
 	prof, err := LoadKubescapeProfile(cfg.ProfilePath)
 	if err != nil {
@@ -156,12 +258,13 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		}
 		resolvers = append(resolvers, sr)
 	}
-	if cfg.K8sResolver != nil {
-		idx, err := cfg.K8sResolver.LoadPodIndex(ctx)
+	if needK8sPoll {
+		idx, err := cfg.K8sResolver.LoadPodIndexForTargets(ctx, targetPodUIDs, targetCIDs)
 		if err != nil {
 			return EnrichmentDocument{}, fmt.Errorf("resolve K8s pods: %w", err)
 		}
 		resolvers = append(resolvers, idx)
+		r.lastK8sSync = time.Now()
 	}
 
 	processedList := make([]string, 0, len(st.ProcessedFiles))
@@ -175,6 +278,30 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		partKeys = append(partKeys, pk)
 	}
 	sort.Strings(partKeys)
+
+	identityChanged := false
+	for _, pk := range partKeys {
+		pa := st.Partitions[pk]
+		for _, res := range resolvers {
+			if id, ok, rErr := res.Resolve(ctx, pa.PodUID, pa.ContainerID); rErr == nil && ok {
+				if pa.Identity != id {
+					pa.Identity = id
+					identityChanged = true
+				}
+				break
+			}
+		}
+	}
+	if identityChanged {
+		r.pendingFlush = true
+	}
+
+	if r.hasEmitted && !ingestedNew && !prunedFiles && !inputsChanged && !r.pendingFlush && !outputsMissing(cfg) {
+		r.lastProfSig = profSig
+		r.lastNNSig = nnSig
+		r.lastMapSig = mapSig
+		return r.lastDoc, nil
+	}
 
 	enrichDoc := EnrichmentDocument{
 		SchemaVersion:          1,
@@ -196,13 +323,6 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 	for _, pk := range partKeys {
 		pa := st.Partitions[pk]
 		identity := pa.Identity
-		for _, r := range resolvers {
-			if id, ok, rErr := r.Resolve(ctx, pa.PodUID, pa.ContainerID); rErr == nil && ok {
-				identity = id
-				pa.Identity = id
-				break
-			}
-		}
 
 		obsSlice := make([]schema.DeltaObservation, 0, len(pa.Observations))
 		for _, o := range pa.Observations {
@@ -242,15 +362,22 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		})
 	}
 
-	if err := atomicWriteJSON(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json"), enrichDoc, true); err != nil {
+	if err := atomicWriteJSON(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json"), enrichDoc, !cfg.CompactJSON); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
-	if err := atomicWriteYAML(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml"), enrichDoc); err != nil {
-		return EnrichmentDocument{}, err
+	yamlPath := filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml")
+	if cfg.SkipYAML {
+		if err := os.Remove(yamlPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return EnrichmentDocument{}, err
+		}
+	} else {
+		if err := atomicWriteYAML(yamlPath, enrichDoc); err != nil {
+			return EnrichmentDocument{}, err
+		}
 	}
 
-	if cfg.EmitSBOB || cfg.ProfilePath == "" {
+	if cfg.EmitSBOB {
 		if err := cfg.validateSubject(); err != nil {
 			return EnrichmentDocument{}, err
 		}
@@ -261,10 +388,16 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		enrichDoc.SBOBProfilesEmitted = sbobCount
 	}
 
-	if err := atomicWriteJSON(statePath, st, false); err != nil {
+	if err := atomicWriteJSON(r.statePath, st, false); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
+	r.hasEmitted = true
+	r.pendingFlush = false
+	r.lastDoc = enrichDoc
+	r.lastProfSig = profSig
+	r.lastNNSig = nnSig
+	r.lastMapSig = mapSig
 	return enrichDoc, nil
 }
 
@@ -477,12 +610,53 @@ func evictOldestPartitions(st *mergerState, maxPartitions int) {
 	}
 }
 
+type ingestLimits struct {
+	maxPartitionObs int
+	maxOpen         int
+	maxExec         int
+	maxNet          int
+	maxTotalObs     int
+}
+
+func newIngestLimits(cfg Config) ingestLimits {
+	lim := ingestLimits{
+		maxPartitionObs: cfg.MaxObservationsPerPartition,
+		maxOpen:         cfg.MaxOpenPerPartition,
+		maxExec:         cfg.MaxExecPerPartition,
+		maxNet:          cfg.MaxNetPerPartition,
+		maxTotalObs:     cfg.MaxTotalObservations,
+	}
+	if lim.maxPartitionObs <= 0 {
+		lim.maxPartitionObs = DefaultMaxPartitionObservations
+	}
+	if lim.maxOpen <= 0 {
+		lim.maxOpen = DefaultMaxPartitionOpen
+	}
+	if lim.maxExec <= 0 {
+		lim.maxExec = DefaultMaxPartitionExec
+	}
+	if lim.maxNet <= 0 {
+		lim.maxNet = DefaultMaxPartitionNet
+	}
+	if lim.maxTotalObs <= 0 {
+		lim.maxTotalObs = DefaultMaxTotalObservations
+	}
+	return lim
+}
+
 func appendUniqueRejections(dst, src []schema.UnpinnedRejection, limit int) []schema.UnpinnedRejection {
 	for _, rej := range src {
 		if limit > 0 && len(dst) >= limit {
 			break
 		}
-		if !slices.Contains(dst, rej) {
+		dup := false
+		for _, existing := range dst {
+			if existing.Reason == rej.Reason && existing.Error == rej.Error {
+				dup = true
+				break
+			}
+		}
+		if !dup {
 			dst = append(dst, rej)
 		}
 	}
@@ -500,11 +674,155 @@ func isNodeRejectionOnlyContainer(c schema.ContainerDelta) bool {
 		len(c.TruncatedCategories) == 0
 }
 
-func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument, maxObsPerPartition int) {
-	if maxObsPerPartition <= 0 {
-		maxObsPerPartition = DefaultMaxPartitionObservations
+func countTotalObservations(st *mergerState) int {
+	total := 0
+	for _, pa := range st.Partitions {
+		total += len(pa.Observations)
 	}
+	return total
+}
+
+func countClassObservations(pa *partitionAccum, class string) int {
+	count := 0
+	for _, o := range pa.Observations {
+		if o.Class == class {
+			count++
+		}
+	}
+	return count
+}
+
+func netObservationPeer(o schema.DeltaObservation) (dir, proto, collapsedKey, prefix string, ok bool) {
+	if o.Class != "net" || o.NetAddr == "" || o.NetProto == "unix" {
+		return "", "", "", "", false
+	}
+	dir = "egress"
+	if o.Syscall == "bind" {
+		dir = "ingress"
+	}
+	proto = o.NetProto
+	if proto == "" {
+		proto = "unknown"
+	}
+	peer := dir + ":" + proto + ":" + o.NetAddr
+	return dir, proto, "net:" + peer + ":<ephemeral>", "net:" + peer + ":", true
+}
+
+func coalescePartitionPeerEphemeral(pa *partitionAccum, prefix, collapsedKey string, totalObs *int) {
+	for k, cur := range pa.Observations {
+		if !strings.HasPrefix(cur.BehaviorKey, prefix) || cur.NetPort == nil || *cur.NetPort < schema.DefaultEphemeralPortMin {
+			continue
+		}
+		delete(pa.Observations, k)
+		*totalObs--
+		ck := collapsedKey + "|" + cur.NormalizedStackID
+		if target, exists := pa.Observations[ck]; exists {
+			target.Count += cur.Count
+			if cur.FirstSeenNS != 0 && (target.FirstSeenNS == 0 || cur.FirstSeenNS < target.FirstSeenNS) {
+				target.FirstSeenNS = cur.FirstSeenNS
+			}
+			if cur.LastSeenNS > target.LastSeenNS {
+				target.LastSeenNS = cur.LastSeenNS
+			}
+			pa.Observations[ck] = target
+		} else {
+			cur.BehaviorKey = collapsedKey
+			cur.NetPort = nil
+			pa.Observations[ck] = cur
+			*totalObs++
+		}
+	}
+}
+
+func collapsePartitionEphemeralPeer(pa *partitionAccum, o schema.DeltaObservation, totalObs *int) schema.DeltaObservation {
+	_, _, collapsedKey, prefix, ok := netObservationPeer(o)
+	if !ok {
+		return o
+	}
+	if o.NetPort == nil || *o.NetPort < schema.DefaultEphemeralPortMin {
+		return o
+	}
+
+	latched := false
+	distinctPorts := make(map[uint16]struct{})
+	distinctPorts[*o.NetPort] = struct{}{}
+	for _, cur := range pa.Observations {
+		if cur.BehaviorKey == collapsedKey {
+			latched = true
+			break
+		}
+		if strings.HasPrefix(cur.BehaviorKey, prefix) && cur.NetPort != nil && *cur.NetPort >= schema.DefaultEphemeralPortMin {
+			distinctPorts[*cur.NetPort] = struct{}{}
+		}
+	}
+
+	if !latched {
+		threshold := schema.DefaultRemoteEphemeralThreshold
+		if ip, err := netip.ParseAddr(o.NetAddr); err == nil && ip.IsLoopback() {
+			threshold = schema.DefaultLoopbackEphemeralThreshold
+		}
+		if len(distinctPorts) <= threshold {
+			return o
+		}
+	}
+	coalescePartitionPeerEphemeral(pa, prefix, collapsedKey, totalObs)
+	o.BehaviorKey = collapsedKey
+	o.NetPort = nil
+	return o
+}
+
+func reconcileLoadedPartitionEphemeralPorts(pa *partitionAccum) {
+	if pa == nil || len(pa.Observations) == 0 {
+		return
+	}
+	type peerInfo struct {
+		prefix       string
+		collapsedKey string
+		addr         string
+		latched      bool
+		ports        map[uint16]struct{}
+	}
+	peers := make(map[string]*peerInfo)
+	for _, o := range pa.Observations {
+		_, _, collapsedKey, prefix, ok := netObservationPeer(o)
+		if !ok {
+			continue
+		}
+		pi := peers[prefix]
+		if pi == nil {
+			pi = &peerInfo{
+				prefix:       prefix,
+				collapsedKey: collapsedKey,
+				addr:         o.NetAddr,
+				ports:        make(map[uint16]struct{}),
+			}
+			peers[prefix] = pi
+		}
+		if o.BehaviorKey == collapsedKey {
+			pi.latched = true
+		} else if o.NetPort != nil && *o.NetPort >= schema.DefaultEphemeralPortMin {
+			pi.ports[*o.NetPort] = struct{}{}
+		}
+	}
+
+	dummyTotal := len(pa.Observations)
+	for _, pi := range peers {
+		if len(pi.ports) == 0 {
+			continue
+		}
+		threshold := schema.DefaultRemoteEphemeralThreshold
+		if ip, err := netip.ParseAddr(pi.addr); err == nil && ip.IsLoopback() {
+			threshold = schema.DefaultLoopbackEphemeralThreshold
+		}
+		if pi.latched || len(pi.ports) > threshold {
+			coalescePartitionPeerEphemeral(pa, pi.prefix, pi.collapsedKey, &dummyTotal)
+		}
+	}
+}
+
+func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument, limits ingestLimits) {
 	st.UnpinnedRejections = appendUniqueRejections(st.UnpinnedRejections, doc.UnpinnedRejections, DefaultMaxUnpinnedRejections)
+	totalObs := countTotalObservations(st)
 
 	for _, c := range doc.Containers {
 		if isNodeRejectionOnlyContainer(c) {
@@ -542,8 +860,44 @@ func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument, maxObsPerPa
 		pa.UnpinnedRejections = appendUniqueRejections(pa.UnpinnedRejections, c.UnpinnedRejections, DefaultMaxUnpinnedRejections)
 
 		for _, o := range c.Observations {
-			ok := o.BehaviorKey + "|" + o.NormalizedStackID
-			if cur, exists := pa.Observations[ok]; exists {
+			ingestPartitionObservation(pa, o, limits, &totalObs)
+		}
+	}
+}
+
+func ingestPartitionObservation(pa *partitionAccum, o schema.DeltaObservation, limits ingestLimits, totalObs *int) {
+	o = collapsePartitionEphemeralPeer(pa, o, totalObs)
+	ok := o.BehaviorKey + "|" + o.NormalizedStackID
+	if cur, exists := pa.Observations[ok]; exists {
+		cur.Count += o.Count
+		if o.FirstSeenNS != 0 && (cur.FirstSeenNS == 0 || o.FirstSeenNS < cur.FirstSeenNS) {
+			cur.FirstSeenNS = o.FirstSeenNS
+		}
+		if o.LastSeenNS > cur.LastSeenNS {
+			cur.LastSeenNS = o.LastSeenNS
+		}
+		pa.Observations[ok] = cur
+		return
+	}
+
+	classLimit := 0
+	switch o.Class {
+	case "open":
+		classLimit = limits.maxOpen
+	case "exec":
+		classLimit = limits.maxExec
+	case "net":
+		classLimit = limits.maxNet
+	}
+	classFull := classLimit > 0 && countClassObservations(pa, o.Class) >= classLimit
+	partFull := limits.maxPartitionObs > 0 && len(pa.Observations) >= limits.maxPartitionObs
+	globalFull := limits.maxTotalObs > 0 && *totalObs >= limits.maxTotalObs
+
+	if o.Class == "open" && (classFull || partFull || globalFull) {
+		if collapsedPath, collapsed := schema.CollapseDeepestDynamicSegment(o.Path); collapsed {
+			collapsedKey := fmt.Sprintf("open:%s:%s", collapsedPath, strings.Join(o.OpenFlags, ","))
+			ck := collapsedKey + "|" + o.NormalizedStackID
+			if cur, exists := pa.Observations[ck]; exists {
 				cur.Count += o.Count
 				if o.FirstSeenNS != 0 && (cur.FirstSeenNS == 0 || o.FirstSeenNS < cur.FirstSeenNS) {
 					cur.FirstSeenNS = o.FirstSeenNS
@@ -551,21 +905,29 @@ func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument, maxObsPerPa
 				if o.LastSeenNS > cur.LastSeenNS {
 					cur.LastSeenNS = o.LastSeenNS
 				}
-				pa.Observations[ok] = cur
-			} else if len(pa.Observations) >= maxObsPerPartition {
-				cnt := o.Count
-				if cnt == 0 {
-					cnt = 1
-				}
-				pa.QualityCounts.Dropped += cnt
-				if o.Class != "" {
-					pa.TruncatedCategories[o.Class] = true
-				}
-			} else {
-				pa.Observations[ok] = o
+				pa.Observations[ck] = cur
+				return
 			}
+			o.Path = collapsedPath
+			o.BehaviorKey = collapsedKey
+			ok = ck
 		}
 	}
+
+	if classFull || partFull || globalFull {
+		cnt := o.Count
+		if cnt == 0 {
+			cnt = 1
+		}
+		pa.QualityCounts.Dropped += cnt
+		if o.Class != "" {
+			pa.TruncatedCategories[o.Class] = true
+		}
+		return
+	}
+
+	pa.Observations[ok] = o
+	*totalObs++
 }
 
 func partitionAccumKey(c schema.ContainerDelta) string {
@@ -599,6 +961,15 @@ func loadMergerState(path string) (*mergerState, error) {
 	}
 	if st.Partitions == nil {
 		st.Partitions = make(map[string]*partitionAccum)
+	}
+	for _, pa := range st.Partitions {
+		if pa.TruncatedCategories == nil {
+			pa.TruncatedCategories = make(map[string]bool)
+		}
+		if pa.Observations == nil {
+			pa.Observations = make(map[string]schema.DeltaObservation)
+		}
+		reconcileLoadedPartitionEphemeralPorts(pa)
 	}
 	return &st, nil
 }
