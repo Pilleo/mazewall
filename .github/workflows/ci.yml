@@ -118,7 +118,9 @@ jobs:
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: core-quality-junit
-                  path: '**/build/test-results/**/*.xml'
+                  path: |
+                      **/build/test-results/**/*.xml
+                      **/hs_err_pid*.log
                   if-no-files-found: ignore
 
     integrations-and-consumers:
@@ -175,7 +177,9 @@ jobs:
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: integrations-and-consumers-junit
-                  path: '**/build/test-results/**/*.xml'
+                  path: |
+                      **/build/test-results/**/*.xml
+                      **/hs_err_pid*.log
                   if-no-files-found: ignore
 
     native-and-agentless:
@@ -417,6 +421,7 @@ jobs:
                   test -s .cache/podman-image/mazewall-test-runner.tar
                   podman load -i .cache/podman-image/mazewall-test-runner.tar
             - name: Run Privileged Kernel Gate
+              id: baseline_kernel
               if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               env:
                   CACHE_HOME: ${{ steps.container_cache_key.outputs.cache_home }}
@@ -427,6 +432,8 @@ jobs:
                   test -f gradle/ci-cache-retention.init.gradle.kts
                   mkdir -p "${CACHE_HOME}/init.d"
                   cp gradle/ci-cache-retention.init.gradle.kts "${CACHE_HOME}/init.d/mazewall-ci-cache-retention.init.gradle.kts"
+                  bc_dir="${CACHE_HOME}/caches/build-cache-1"
+                  before_bc_hash="$(if [[ -d "$bc_dir" ]]; then find "$bc_dir" -maxdepth 1 -mindepth 1 -type f ! -name '*.lock' ! -name 'gc.properties' -printf '%f %s\n' | LC_ALL=C sort | sha256sum | awk '{print $1}'; else printf 'empty'; fi)"
                   read -r -a tasks <<< "$KERNEL_TASKS"
                   if [[ ${#tasks[@]} -eq 0 ]]; then
                       echo "ERROR: KERNEL_TASKS resolved empty while run == 'true'" >&2
@@ -456,6 +463,12 @@ jobs:
                           exit 1
                           ;;
                   esac
+                  after_bc_hash="$(if [[ -d "$bc_dir" ]]; then find "$bc_dir" -maxdepth 1 -mindepth 1 -type f ! -name '*.lock' ! -name 'gc.properties' -printf '%f %s\n' | LC_ALL=C sort | sha256sum | awk '{print $1}'; else printf 'empty'; fi)"
+                  if [[ "$before_bc_hash" != "$after_bc_hash" ]]; then
+                      printf 'cache_changed=true\n' >> "$GITHUB_OUTPUT"
+                  else
+                      printf 'cache_changed=false\n' >> "$GITHUB_OUTPUT"
+                  fi
             - name: Export Podman Runner Image
               id: export-podman
               if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-podman.outputs.cache-hit != 'true'
@@ -479,7 +492,7 @@ jobs:
                       ${{ steps.container_cache_key.outputs.cache_home }}/caches/modules-2/metadata-*
                   key: container-gradle-deps-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.deps }}
             - name: Save Container Gradle Task Outputs
-              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_outputs.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_outputs.outputs.cache-hit != 'true' && steps.baseline_kernel.outputs.cache_changed == 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
@@ -489,7 +502,9 @@ jobs:
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: baseline-kernel-junit
-                  path: '**/build/test-results/**/*.xml'
+                  path: |
+                      **/build/test-results/**/*.xml
+                      **/hs_err_pid*.log
                   if-no-files-found: ignore
 
     confined-helper-kernel:

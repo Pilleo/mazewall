@@ -42,6 +42,13 @@ class CiMainTest {
         }
         assertEquals(2, runCli(arrayOf("route", "--scope")).first)
         assertEquals(2, runCli(arrayOf("security-check", "--bogus")).first)
+        assertEquals(2, runCli(arrayOf("prune-caches", "--min-age-minutes", "-1")).first)
+        assertEquals(2, runCli(arrayOf("prune-caches", "--bogus")).first)
+        assertEquals(2, runCli(arrayOf("perf-report", "--runs", "0")).first)
+        assertEquals(2, runCli(arrayOf("perf-report", "--mode", "bogus")).first)
+        assertEquals(2, runCli(arrayOf("perf-report", "--fail-on", "bogus")).first)
+        assertEquals(2, runCli(arrayOf("perf-report", "--skip-if-idle-hours", "0")).first)
+        assertEquals(2, runCli(arrayOf("perf-report", "--bogus")).first)
     }
 
     @Test
@@ -113,6 +120,29 @@ class CiMainTest {
             "name: bad\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n",
         )
         assertEquals(1, runCli(arrayOf("security-check", badYaml.toString())).first)
+
+        val errWriter = PrintWriter(StringWriter(), true)
+        val pruneCmd =
+            CiMain.parseArgs(
+                arrayOf("prune-caches", "--repo", "o/r", "--branch", "main", "--apply"),
+                repo.root,
+                errWriter,
+            ) as CiCommand.PruneCaches
+        assertEquals("o/r", pruneCmd.repo)
+        assertEquals("main", pruneCmd.branch)
+        assertTrue(pruneCmd.apply)
+
+        val perfCmd =
+            CiMain.parseArgs(
+                arrayOf("perf-report", "--repo", "o/r", "--runs", "12", "--mode", "local", "--fail-on", "warn", "--skip-if-idle-hours", "6"),
+                repo.root,
+                errWriter,
+            ) as CiCommand.PerfReport
+        assertEquals("o/r", perfCmd.repo)
+        assertEquals(12, perfCmd.runs)
+        assertEquals(PerfReportMode.LOCAL, perfCmd.mode)
+        assertEquals(FailOnLevel.WARN, perfCmd.failOn)
+        assertEquals(6L, perfCmd.skipIfIdleHours)
     }
 }
 

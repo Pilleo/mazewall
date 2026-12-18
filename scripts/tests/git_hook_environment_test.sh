@@ -37,6 +37,7 @@ CONFIG
 export GIT_CONFIG_GLOBAL="$FIXTURE/global.gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
 export HOOK_ENV_SENTINEL=preserve-nonlocal-environment
+export MAZEWALL_PRECOMMIT_HISTORY_FILE="$FIXTURE/default-precommit-history.tsv"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -539,6 +540,93 @@ GRADLE
   echo "PASS: conditional build-logic and tools/ci pre-commit gates"
 }
 
+run_timing_history_cases() {
+  local case_dir="$FIXTURE/timing-history" status hist_file header expected_header last_row
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf '// placeholder\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${FAIL_MOCK_GRADLE:-0}" == "1" ]]; then
+  echo "mock gradle failure" >&2
+  exit 1
+fi
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  printf 'val ok = 1\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh Safe.kt
+  git -C "$case_dir/repo" -c core.hooksPath=/dev/null commit -qm baseline
+
+  cp "$HOOK" "$case_dir/hooks/pre-commit"
+  chmod +x "$case_dir/hooks/pre-commit"
+
+  hist_file="$case_dir/history.tsv"
+  expected_header=$'timestamp_utc\tbranch\toutcome\tfailed_stage\tstaged_files\ttotal_s\tlock_wait_s\taudit_s\tgradle_s\tconfined_mode\tconfined_s\tbuild_logic_s\ttools_ci_s'
+
+  # 1. Passing commit records header + 13-column pass row.
+  printf 'val ok = 2\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add Safe.kt
+  MAZEWALL_PRECOMMIT_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "pass commit" > "$case_dir/commit.log" 2>&1
+  [[ -s "$hist_file" ]] || fail "timing history file not created"
+  [[ "$(wc -l < "$hist_file")" == "2" ]] || fail "expected 2 lines after first commit, got $(wc -l < "$hist_file")"
+  header="$(head -n 1 "$hist_file")"
+  [[ "$header" == "$expected_header" ]] || fail "unexpected header: $header"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 13 && $2 == "main" && $3 == "pass" && $4 == "none" && $5 == "1" && $10 == "inline" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected pass timing row: $last_row"
+
+  # 2. Gradle failure records outcome=fail, failed_stage=gradle.
+  printf 'val ok = 3\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add Safe.kt
+  set +e
+  FAIL_MOCK_GRADLE=1 MAZEWALL_PRECOMMIT_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "fail gradle" > "$case_dir/commit.log" 2>&1
+  status=$?
+  set -e
+  [[ $status == 1 ]] || fail "expected gradle failure to exit 1, got $status"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 13 && $3 == "fail" && $4 == "gradle" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected gradle failure timing row: $last_row"
+
+  # 3. Audit failure records outcome=fail, failed_stage=audit, gradle_s=0.
+  printf 'import sun.misc.Unsafe\n' > "$case_dir/repo/Bad.kt"
+  git -C "$case_dir/repo" add Bad.kt
+  set +e
+  MAZEWALL_PRECOMMIT_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "fail audit" > "$case_dir/commit.log" 2>&1
+  status=$?
+  set -e
+  [[ $status == 1 ]] || fail "expected audit failure to exit 1, got $status"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 13 && $3 == "fail" && $4 == "audit" && $9 == "0" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected audit failure timing row: $last_row"
+  git -C "$case_dir/repo" reset -q HEAD -- Bad.kt
+  rm -f "$case_dir/repo/Bad.kt"
+
+  # 4. Rotation keeps header + at most MAZEWALL_PRECOMMIT_HISTORY_MAX_ROWS rows.
+  local rot_file="$case_dir/rotated.tsv" i
+  for i in 1 2 3 4 5; do
+    printf 'val ok = %s\n' "$((i + 10))" > "$case_dir/repo/Safe.kt"
+    git -C "$case_dir/repo" add Safe.kt
+    MAZEWALL_PRECOMMIT_HISTORY_FILE="$rot_file" MAZEWALL_PRECOMMIT_HISTORY_MAX_ROWS=3 \
+      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "rotate $i" > "$case_dir/commit.log" 2>&1
+  done
+  [[ "$(wc -l < "$rot_file")" == "4" ]] || fail "expected 4 lines (header + 3 rows) after rotation, got $(wc -l < "$rot_file")"
+  [[ "$(head -n 1 "$rot_file")" == "$expected_header" ]] || fail "rotation dropped header"
+
+  # 5. Unwritable history target is fail-open (commit still exits 0).
+  printf 'val ok = 99\n' > "$case_dir/repo/Safe.kt"
+  git -C "$case_dir/repo" add Safe.kt
+  MAZEWALL_PRECOMMIT_HISTORY_FILE="/dev/null/no-dir/history.tsv" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "unwritable history" > "$case_dir/commit.log" 2>&1
+
+  echo "PASS: pre-commit timing history telemetry and rotation"
+}
+
 run_case portal-success included 0 allow
 run_case build-verification-failure included 23 allow
 run_case excluded-portal excluded 0 allow
@@ -548,6 +636,7 @@ run_audit_v2_cases
 run_fixture_identity_cases
 run_banned_path_cases
 run_conditional_build_ci_cases
+run_timing_history_cases
 cap_eff=$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)
 if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   run_confined_case enforcer-confined-unavailable unavailable 0

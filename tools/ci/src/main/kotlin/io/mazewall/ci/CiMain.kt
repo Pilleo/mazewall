@@ -17,6 +17,22 @@ internal sealed interface CiCommand {
         val workflowFiles: List<Path>,
     ) : CiCommand
 
+    data class PruneCaches(
+        val repo: String?,
+        val branch: String,
+        val apply: Boolean,
+        val minAgeMinutes: Long,
+    ) : CiCommand
+
+    data class PerfReport(
+        val repo: String?,
+        val branch: String,
+        val runs: Int,
+        val mode: PerfReportMode,
+        val failOn: FailOnLevel,
+        val skipIfIdleHours: Long?,
+    ) : CiCommand
+
     data object Help : CiCommand
 }
 
@@ -39,6 +55,26 @@ internal object CiMain {
                 repoRoot = command.repoRoot,
                 env = env,
                 explicitWorkflowFiles = command.workflowFiles,
+                out = out,
+                err = err,
+            )
+            is CiCommand.PruneCaches -> MasterCachePruner.execute(
+                repoArg = command.repo,
+                branch = command.branch,
+                apply = command.apply,
+                minAgeMinutes = command.minAgeMinutes,
+                env = env,
+                out = out,
+                err = err,
+            )
+            is CiCommand.PerfReport -> PerfReporter.execute(
+                repoArg = command.repo,
+                branch = command.branch,
+                runsLimit = command.runs,
+                mode = command.mode,
+                failOn = command.failOn,
+                skipIfIdleHours = command.skipIfIdleHours,
+                env = env,
                 out = out,
                 err = err,
             )
@@ -76,7 +112,7 @@ internal object CiMain {
         return 0
     }
 
-    private fun parseArgs(
+    internal fun parseArgs(
         args: Array<String>,
         defaultRepoRoot: Path,
         err: PrintWriter,
@@ -91,6 +127,8 @@ internal object CiMain {
         return when (args[0]) {
             "route" -> parseRouteArgs(args, defaultRepoRoot, err)
             "security-check" -> parseSecurityCheckArgs(args, defaultRepoRoot, err)
+            "prune-caches" -> parsePruneCachesArgs(args, err)
+            "perf-report" -> parsePerfReportArgs(args, err)
             else -> {
                 err.println("Unknown subcommand: ${args[0]}")
                 printUsage(err)
@@ -176,9 +214,116 @@ internal object CiMain {
         return CiCommand.SecurityCheckCmd(repoRoot, workflowFiles)
     }
 
+    private fun parsePruneCachesArgs(
+        args: Array<String>,
+        err: PrintWriter,
+    ): CiCommand? {
+        var repo: String? = null
+        var branch = "master"
+        var apply = false
+        var minAgeMinutes = MasterCachePruner.DEFAULT_MIN_AGE_MINUTES
+        var index = 1
+        while (index < args.size) {
+            when (val token = args[index]) {
+                "--repo" -> {
+                    repo = args.getOrNull(++index) ?: return failMissingArg("--repo", err)
+                }
+                "--branch" -> {
+                    branch = args.getOrNull(++index) ?: return failMissingArg("--branch", err)
+                }
+                "--apply" -> apply = true
+                "--dry-run" -> apply = false
+                "--min-age-minutes" -> {
+                    val raw = args.getOrNull(++index) ?: return failMissingArg("--min-age-minutes", err)
+                    val parsed = raw.toLongOrNull()
+                    if (parsed == null || parsed < 0L) {
+                        err.println("Invalid --min-age-minutes: $raw")
+                        return null
+                    }
+                    minAgeMinutes = parsed
+                }
+                else -> {
+                    err.println("Unknown flag for prune-caches: $token")
+                    return null
+                }
+            }
+            index++
+        }
+        return CiCommand.PruneCaches(repo, branch, apply, minAgeMinutes)
+    }
+
+    private fun parsePerfReportArgs(
+        args: Array<String>,
+        err: PrintWriter,
+    ): CiCommand? {
+        var repo: String? = null
+        var branch = "master"
+        var runs = PerfReporter.DEFAULT_RUN_LIMIT
+        var mode = PerfReportMode.AUTO
+        var failOn = FailOnLevel.NONE
+        var skipIfIdleHours: Long? = null
+        var index = 1
+        while (index < args.size) {
+            when (val token = args[index]) {
+                "--repo" -> {
+                    repo = args.getOrNull(++index) ?: return failMissingArg("--repo", err)
+                }
+                "--branch" -> {
+                    branch = args.getOrNull(++index) ?: return failMissingArg("--branch", err)
+                }
+                "--runs" -> {
+                    val raw = args.getOrNull(++index) ?: return failMissingArg("--runs", err)
+                    val parsed = raw.toIntOrNull()
+                    if (parsed == null || parsed !in 1..PerfReporter.MAX_RUN_LIMIT) {
+                        err.println("Invalid --runs: $raw (expected 1..${PerfReporter.MAX_RUN_LIMIT})")
+                        return null
+                    }
+                    runs = parsed
+                }
+                "--mode" -> {
+                    val raw = args.getOrNull(++index) ?: return failMissingArg("--mode", err)
+                    mode = PerfReportMode.fromCliValue(raw) ?: run {
+                        err.println("Invalid --mode: $raw (expected auto, local, or ci)")
+                        return null
+                    }
+                }
+                "--fail-on" -> {
+                    val raw = args.getOrNull(++index) ?: return failMissingArg("--fail-on", err)
+                    failOn = FailOnLevel.fromCliValue(raw) ?: run {
+                        err.println("Invalid --fail-on: $raw (expected none, fail, or warn)")
+                        return null
+                    }
+                }
+                "--skip-if-idle-hours" -> {
+                    val raw = args.getOrNull(++index) ?: return failMissingArg("--skip-if-idle-hours", err)
+                    val parsed = raw.toLongOrNull()
+                    if (parsed == null || parsed < 1L) {
+                        err.println("Invalid --skip-if-idle-hours: $raw")
+                        return null
+                    }
+                    skipIfIdleHours = parsed
+                }
+                else -> {
+                    err.println("Unknown flag for perf-report: $token")
+                    return null
+                }
+            }
+            index++
+        }
+        return CiCommand.PerfReport(repo, branch, runs, mode, failOn, skipIfIdleHours)
+    }
+
+    private fun failMissingArg(
+        flag: String,
+        err: PrintWriter,
+    ): Nothing? {
+        err.println("Missing value for $flag")
+        return null
+    }
+
     private fun printUsage(writer: PrintWriter) {
         val allowed = RoutingScope.entries.joinToString("|") { it.cliValue }
-        writer.println("Usage: mazewall-ci <route --scope $allowed | security-check> [--repo-root <dir>]")
+        writer.println("Usage: mazewall-ci <route --scope $allowed | security-check | prune-caches | perf-report> [--repo-root <dir>]")
     }
 }
 

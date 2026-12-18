@@ -13,6 +13,94 @@
 
 set -euo pipefail
 
+PRECOMMIT_MAIN_PID="$BASHPID"
+PRECOMMIT_START_S="$(date +%s)"
+CURRENT_STAGE="identity"
+STAGED_COUNT=""
+LOCK_WAIT_S=0
+AUDIT_S=0
+GRADLE_S=0
+CONFINED_MODE="inline"
+CONFINED_S=0
+BUILD_LOGIC_S=0
+TOOLS_CI_S=0
+TIMED_STAGE_RUN_S=0
+TIMED_STAGE_WAIT_S=0
+
+record_precommit_timing() {
+  local exit_rc=$?
+  if [[ "${BASHPID:-}" != "$PRECOMMIT_MAIN_PID" ]]; then
+    exit "$exit_rc"
+  fi
+  trap - EXIT
+  set +e
+  {
+    local end_s total_s history_file history_dir history_lock max_rows branch outcome failed_stage staged_count line_count tmp_file
+    end_s="$(date +%s 2>/dev/null || echo "$PRECOMMIT_START_S")"
+    total_s=$((end_s - PRECOMMIT_START_S))
+    if (( total_s < 0 )); then total_s=0; fi
+    if [[ "$CURRENT_STAGE" == "identity" || "$CURRENT_STAGE" == "banned_path" || "$CURRENT_STAGE" == "audit" ]]; then
+      AUDIT_S=$total_s
+    fi
+    if (( exit_rc == 0 )); then
+      outcome="pass"
+      failed_stage="none"
+    else
+      outcome="fail"
+      failed_stage="$CURRENT_STAGE"
+    fi
+    staged_count="$STAGED_COUNT"
+    if [[ -z "$staged_count" ]]; then
+      staged_count="$(git --no-optional-locks diff --cached --name-only 2>/dev/null | wc -l | tr -d ' ' || echo 0)"
+    fi
+    [[ "$staged_count" =~ ^[0-9]+$ ]] || staged_count=0
+    branch="$(git --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+    branch="${branch//$'\t'/ }"
+    branch="${branch//$'\n'/ }"
+    [[ -n "$branch" ]] || branch="unknown"
+
+    history_file="${MAZEWALL_PRECOMMIT_HISTORY_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/mazewall/precommit-history.tsv}"
+    max_rows="${MAZEWALL_PRECOMMIT_HISTORY_MAX_ROWS:-500}"
+    [[ "$max_rows" =~ ^[0-9]+$ ]] || max_rows=500
+    if (( max_rows < 1 )); then max_rows=1; fi
+
+    history_dir="$(dirname "$history_file")"
+    mkdir -p "$history_dir" || return 0
+    history_lock="${history_file}.lock"
+
+    local ts_utc row header
+    ts_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "1970-01-01T00:00:00Z")"
+    header=$'timestamp_utc\tbranch\toutcome\tfailed_stage\tstaged_files\ttotal_s\tlock_wait_s\taudit_s\tgradle_s\tconfined_mode\tconfined_s\tbuild_logic_s\ttools_ci_s'
+    row="${ts_utc}"$'\t'"${branch}"$'\t'"${outcome}"$'\t'"${failed_stage}"$'\t'"${staged_count}"$'\t'"${total_s}"$'\t'"${LOCK_WAIT_S}"$'\t'"${AUDIT_S}"$'\t'"${GRADLE_S}"$'\t'"${CONFINED_MODE}"$'\t'"${CONFINED_S}"$'\t'"${BUILD_LOGIC_S}"$'\t'"${TOOLS_CI_S}"
+
+    (
+      flock -w 5 9 || exit 0
+      if [[ ! -s "$history_file" ]]; then
+        printf '%s\n' "$header" > "$history_file" || exit 0
+      fi
+      printf '%s\n' "$row" >> "$history_file" || exit 0
+
+      line_count="$(wc -l < "$history_file" 2>/dev/null | tr -d ' ' || echo 0)"
+      if [[ "$line_count" =~ ^[0-9]+$ ]] && (( line_count > max_rows + 1 )); then
+        tmp_file="$(mktemp "${history_file}.tmp.XXXXXX" 2>/dev/null || true)"
+        if [[ -n "$tmp_file" ]]; then
+          if {
+            printf '%s\n' "$header"
+            tail -n "$max_rows" "$history_file"
+          } > "$tmp_file" && mv -f "$tmp_file" "$history_file"; then
+            :
+          else
+            rm -f "$tmp_file"
+          fi
+        fi
+      fi
+    ) 9>"$history_lock"
+  } >/dev/null 2>&1 || true
+  exit "$exit_rc"
+}
+
+trap record_precommit_timing EXIT
+
 echo "==> Auditing codebase changes for security exceptions and bypasses..."
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -28,6 +116,7 @@ if grep -Eq 'Tier E Fixture|tier-e-test@example\.invalid|\bTest User\b' <<< "${A
 fi
 
 # 0b. Reject staged agent session dumps, retired cold docs, and temporary artifact paths
+CURRENT_STAGE="banned_path"
 BANNED_PATH_REGEX='^(\.(claude|codex|grok|omo|superpowers|taskplane|taskplane-kb|skillopt-sleep|worktrees|junie|codanna|codegraph|graphify)/|docs/(superpowers|internals/evidence|internals/reviews|internals/backlog/resolved)/|presentation-output/|generated_images/|W/)'
 BANNED_STAGED="$(git diff --cached --name-only --diff-filter=ACR | grep -E "$BANNED_PATH_REGEX" | grep -Ev '^\.codex/rules/' || true)"
 if [[ -n "$BANNED_STAGED" ]]; then
@@ -38,6 +127,7 @@ if [[ -n "$BANNED_STAGED" ]]; then
 fi
 
 # 1. Check for unauthorized seccomp/bypass modifications in source files
+CURRENT_STAGE="audit"
 FORBIDDEN_PATTERNS=(
   "FallbackBehavior.WARN_AND_BYPASS"
   "seccomp_filter_flag"
@@ -91,12 +181,14 @@ done
 
 # 2. Check for modifications to core Zone 0 security / native / architecture files
 STAGED_FILES="$(git diff --cached --name-only)"
+STAGED_COUNT="$(grep -c . <<< "$STAGED_FILES" || true)"
 CORE_FILES=$(grep -E '(platform|enforcer)/src/main/.*/(ffi|seccomp|landlock|supervisor)/|profiler/native/|BpfFilter\.kt|LinuxNative\.kt|ArchitectureTest\.kt|detekt-rules/' <<< "$STAGED_FILES" || true)
 if [ -n "$CORE_FILES" ]; then
   echo "WARNING: Modifications to core Zone 0 security/native files detected: $CORE_FILES"
   echo "Please ensure these changes are fully validated through './gradlew build'."
 fi
 
+AUDIT_S=$(( $(date +%s) - PRECOMMIT_START_S ))
 echo '==> Staged security audit passed.'
 
 # 3. Run the full build, including formatting, static analysis, tests and coverage.
@@ -141,8 +233,40 @@ run_without_git_local_environment() (
   "$@"
 )
 
-if ! run_without_git_local_environment \
-  flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-precommit-test.log 2>&1; then
+run_locked_timed() {
+  local stamp pre_s end_s start_s rc=0
+  stamp="$(mktemp /tmp/mazewall-precommit-stamp.XXXXXX 2>/dev/null || true)"
+  pre_s="$(date +%s)"
+  if ! run_without_git_local_environment \
+    flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -c '
+      stamp="$1"; shift
+      if [ -n "$stamp" ]; then date +%s > "$stamp" 2>/dev/null || true; fi
+      exec "$@"
+    ' _ "$stamp" "$@"; then
+    rc=1
+  fi
+  end_s="$(date +%s)"
+  start_s="$pre_s"
+  if [[ -n "$stamp" && -s "$stamp" ]]; then
+    read -r start_s < "$stamp" || start_s="$pre_s"
+  fi
+  rm -f "$stamp" 2>/dev/null || true
+  if [[ "$start_s" =~ ^[0-9]+$ ]] && (( start_s >= pre_s )); then
+    TIMED_STAGE_WAIT_S=$((start_s - pre_s))
+    TIMED_STAGE_RUN_S=$((end_s - start_s))
+  else
+    TIMED_STAGE_WAIT_S=0
+    TIMED_STAGE_RUN_S=$((end_s - pre_s))
+  fi
+  return "$rc"
+}
+
+CURRENT_STAGE="gradle"
+gradle_rc=0
+run_locked_timed ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-precommit-test.log 2>&1 || gradle_rc=$?
+LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
+GRADLE_S=$TIMED_STAGE_RUN_S
+if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
   grep -E "FAILED$|FAILED |e: " /tmp/mazewall-precommit-test.log | head -20 || true
   echo "-------------------"
@@ -152,6 +276,7 @@ fi
 
 if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
   if CONFINED_BLOCKER=$(confined_lane_blocker "$ROOT_DIR"); then
+    CONFINED_MODE="blocked"
     echo "!!! GATE DEGRADED: Skipping CONFINED kernel lane (CAP_CHECKPOINT_RESTORE absent on host; container lane unavailable: $CONFINED_BLOCKER)."
     echo "!!! CI's 'Confined Helper Kernel' job still enforces these tests before merge."
   else
@@ -160,12 +285,18 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
     fresh_evidence_lc="${MAZEWALL_FRESH_KERNEL_EVIDENCE:-0}"
     fresh_evidence_lc="${fresh_evidence_lc,,}"
     if [[ "$fresh_evidence_lc" != "1" && "$fresh_evidence_lc" != "true" && -s "$CONFINED_FP" && -s "$CONFINED_OK" ]] && cmp -s "$CONFINED_FP" "$CONFINED_OK"; then
+      CONFINED_MODE="fp-skip"
       echo "==> CONFINED kernel lane up-to-date (inputs unchanged since last passing run); skipping. Set MAZEWALL_FRESH_KERNEL_EVIDENCE=1 to force."
     else
       rm -f "$CONFINED_OK"
+      CONFINED_MODE="container"
+      CURRENT_STAGE="confined"
       echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
-      if ! run_without_git_local_environment \
-        flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1; then
+      confined_rc=0
+      run_locked_timed bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1 || confined_rc=$?
+      LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
+      CONFINED_S=$TIMED_STAGE_RUN_S
+      if (( confined_rc != 0 )); then
         echo "--- Confined helper lane failure ---"
         tail -30 /tmp/mazewall-precommit-confined.log || true
         echo "------------------------------------"
@@ -181,9 +312,13 @@ fi
 
 # 3b. Conditional fast checks for build-logic and CI tooling changes (0ms overhead otherwise)
 if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FILES"; then
+  CURRENT_STAGE="build_logic"
   echo "==> Staged changes touch build-logic/; running fast plugin validation and unit tests..."
-  if ! run_without_git_local_environment \
-    flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew -p build-logic validatePlugins test --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1; then
+  build_logic_rc=0
+  run_locked_timed ./gradlew -p build-logic validatePlugins test --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1 || build_logic_rc=$?
+  LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
+  BUILD_LOGIC_S=$TIMED_STAGE_RUN_S
+  if (( build_logic_rc != 0 )); then
     echo "--- build-logic check failures ---"
     tail -30 /tmp/mazewall-precommit-build-logic.log || true
     echo "----------------------------------"
@@ -193,9 +328,13 @@ if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FIL
 fi
 
 if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <<< "$STAGED_FILES"; then
+  CURRENT_STAGE="tools_ci"
   echo "==> Staged changes touch CI tooling/workflows/scripts/; running tools/ci check..."
-  if ! run_without_git_local_environment \
-    flock -w 900 "$PRECOMMIT_TEST_LOCK" ./gradlew -p tools/ci check --build-cache --configuration-cache > /tmp/mazewall-precommit-tools-ci.log 2>&1; then
+  tools_ci_rc=0
+  run_locked_timed ./gradlew -p tools/ci check --build-cache --configuration-cache > /tmp/mazewall-precommit-tools-ci.log 2>&1 || tools_ci_rc=$?
+  LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
+  TOOLS_CI_S=$TIMED_STAGE_RUN_S
+  if (( tools_ci_rc != 0 )); then
     echo "--- tools/ci check failures ---"
     tail -30 /tmp/mazewall-precommit-tools-ci.log || true
     echo "-------------------------------"
@@ -205,6 +344,7 @@ if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <
 fi
 
 # 4. Optional AST-grep structural verification (cleanly skips if ast-grep is unavailable)
+CURRENT_STAGE="ast_grep"
 AST_GREP_BIN=""
 if [ -f "$ROOT_DIR/scripts/find-tool.sh" ]; then
   # shellcheck source=scripts/find-tool.sh
@@ -219,5 +359,6 @@ if [ -n "$AST_GREP_BIN" ] && [ -x "$AST_GREP_BIN" ] && [ -f "$ROOT_DIR/sgconfig.
   "$AST_GREP_BIN" scan --no-repo-update || true
 fi
 
+CURRENT_STAGE="done"
 echo "==> Security audit and full Gradle build passed successfully."
 exit 0

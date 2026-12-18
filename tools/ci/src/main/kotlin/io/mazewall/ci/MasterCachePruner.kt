@@ -1,0 +1,599 @@
+package io.mazewall.ci
+
+import java.io.IOException
+import java.io.PrintWriter
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.time.Duration
+import java.time.Instant
+
+internal sealed interface CacheFamily {
+    val familyName: String
+
+    data class Partitioned(
+        override val familyName: String,
+        val bucketKey: String,
+        val keepPerBucket: Int,
+        val maxBuckets: Int?,
+        val deadBucketDays: Long?,
+    ) : CacheFamily
+
+    data class SingleActive(
+        override val familyName: String,
+        val keepCount: Int = 1,
+    ) : CacheFamily
+
+    data class OpaqueGradleSubcache(
+        override val familyName: String,
+    ) : CacheFamily
+
+    data class Unclassified(
+        override val familyName: String = "unclassified",
+    ) : CacheFamily
+}
+
+internal sealed interface PruneDecisionReason {
+    data class KeepLatest(
+        val detail: String,
+    ) : PruneDecisionReason
+
+    data class DeleteSuperseded(
+        val detail: String,
+    ) : PruneDecisionReason
+
+    data class SkipGraceWindow(
+        val detail: String,
+    ) : PruneDecisionReason
+
+    data class UnclassifiedKey(
+        val detail: String,
+    ) : PruneDecisionReason
+}
+
+internal data class CacheDecision(
+    val entry: ActionsCacheEntry,
+    val family: CacheFamily,
+    val delete: Boolean,
+    val reason: PruneDecisionReason,
+)
+
+internal data class PrefixSummary(
+    val familyName: String,
+    val totalCount: Int,
+    val totalBytes: Long,
+    val deleteCount: Int,
+    val deleteBytes: Long,
+)
+
+internal data class PrunePlan(
+    val defaultBranch: String,
+    val decisions: List<CacheDecision>,
+    val totalRepoBytesBefore: Long,
+    val totalDefaultBranchBytesBefore: Long,
+    val nonDefaultRefCount: Int,
+    val nonDefaultRefBytes: Long,
+    val reclaimableBytes: Long,
+    val projectedRepoBytesAfter: Long,
+    val summaryByFamily: List<PrefixSummary>,
+    val unclassifiedKeys: List<String>,
+)
+
+internal object MasterCachePruner {
+    const val DEFAULT_MIN_AGE_MINUTES = 120L
+    const val HIGH_WATER_MARK_BYTES = 7_500_000_000L
+    const val WARN_THRESHOLD_BYTES = 8_500_000_000L
+    const val OPAQUE_MIN_KEEP = 4
+    const val OPAQUE_MIN_AGE_HOURS = 6L
+
+    private val CONTAINER_BUILD_CACHE_RE =
+        Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
+    private val CONFINED_TASK_OUTPUTS_RE =
+        Regex("""^confined-task-outputs-v3-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]{40}$""")
+    private val CONFINED_CC_RE =
+        Regex("""^confined-cc-v1-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-([0-9a-f]{16})-([^-]+)-[0-9a-f]+$""")
+    private val GRADLE_HOME_RE =
+        Regex("""^gradle-home-v2\|([^|]+)\|([^\[]+)\[[0-9a-f]+]-[0-9a-f]{40}$""")
+    private val OPAQUE_GRADLE_RE =
+        Regex("""^(gradle-(?:build-cache|transforms|dependencies|generated-gradle-jars|instrumented-jars|kotlin-dsl|groovy-dsl|wrapper-zips)-v2)-[0-9a-f]{32}$""")
+
+    private val SINGLE_ACTIVE_PREFIXES = listOf(
+        "container-gradle-deps-v3-",
+        "confined-dependencies-v4-",
+        "podman-runner-v2-",
+        "confined-image-v1-",
+        "mazewall-ci-v1-",
+        "native-ccache-v1-",
+        "govulncheck-v1-",
+        "go-agentless-deps-v1-",
+        "go-build-cache-v3-",
+        "go-jvm-enricher-deps-v1-",
+        "go-jvm-enricher-build-cache-v1-",
+        "setup-go-",
+    )
+
+    private val ENTRY_RECENCY_DESC: Comparator<ActionsCacheEntry> =
+        compareByDescending<ActionsCacheEntry> { it.createdAt }
+            .thenByDescending { it.id }
+
+    private val OPAQUE_RECENCY_DESC: Comparator<ActionsCacheEntry> =
+        compareByDescending<ActionsCacheEntry> { it.lastAccessedAt }
+            .thenByDescending { it.createdAt }
+            .thenByDescending { it.id }
+
+    fun classifyMasterCacheKey(key: String): CacheFamily {
+        CONTAINER_BUILD_CACHE_RE.matchEntire(key)?.let { m ->
+            val (os, arch, kernel) = m.destructured
+            return CacheFamily.Partitioned(
+                familyName = "container-gradle-build-cache-v2",
+                bucketKey = "$os-$arch-$kernel",
+                keepPerBucket = 1,
+                maxBuckets = 2,
+                deadBucketDays = 7L,
+            )
+        }
+        CONFINED_TASK_OUTPUTS_RE.matchEntire(key)?.let { m ->
+            val (os, arch, imageId, kernel) = m.destructured
+            return CacheFamily.Partitioned(
+                familyName = "confined-task-outputs-v3",
+                bucketKey = "$os-$arch-$imageId-$kernel",
+                keepPerBucket = 1,
+                maxBuckets = 2,
+                deadBucketDays = 7L,
+            )
+        }
+        CONFINED_CC_RE.matchEntire(key)?.let { m ->
+            val (os, arch, imageId, kernel, ccMode) = m.destructured
+            return CacheFamily.Partitioned(
+                familyName = "confined-cc-v1",
+                bucketKey = "$os-$arch-$imageId-$kernel-$ccMode",
+                keepPerBucket = 1,
+                maxBuckets = 4,
+                deadBucketDays = 7L,
+            )
+        }
+        GRADLE_HOME_RE.matchEntire(key)?.let { m ->
+            val (osArch, job) = m.destructured
+            return CacheFamily.Partitioned(
+                familyName = "gradle-home-v2",
+                bucketKey = "$osArch|$job",
+                keepPerBucket = 1,
+                maxBuckets = null,
+                deadBucketDays = null,
+            )
+        }
+        OPAQUE_GRADLE_RE.matchEntire(key)?.let { m ->
+            return CacheFamily.OpaqueGradleSubcache(familyName = m.groupValues[1])
+        }
+        for (prefix in SINGLE_ACTIVE_PREFIXES) {
+            if (key.startsWith(prefix)) {
+                return CacheFamily.SingleActive(familyName = prefix.removeSuffix("-"))
+            }
+        }
+        return CacheFamily.Unclassified()
+    }
+
+    fun planPrune(
+        caches: List<ActionsCacheEntry>,
+        defaultBranch: String,
+        now: Instant,
+        minAgeMinutes: Long = DEFAULT_MIN_AGE_MINUTES,
+        highWaterMarkBytes: Long = HIGH_WATER_MARK_BYTES,
+    ): PrunePlan {
+        val defaultRef = "refs/heads/$defaultBranch"
+        val defaultCaches = caches.filter { it.ref == defaultRef }
+        val nonDefaultCaches = caches.filter { it.ref != defaultRef }
+        val totalRepoBytesBefore = caches.sumOf { it.sizeInBytes }
+        val totalDefaultBytesBefore = defaultCaches.sumOf { it.sizeInBytes }
+        val nonDefaultBytes = nonDefaultCaches.sumOf { it.sizeInBytes }
+
+        val classified = defaultCaches.map { it to classifyMasterCacheKey(it.key) }
+        val decisions = mutableListOf<CacheDecision>()
+
+        decisions.addAll(evaluateUnclassified(classified))
+        decisions.addAll(evaluateSingleActive(classified, now, minAgeMinutes))
+        decisions.addAll(evaluatePartitioned(classified, now, minAgeMinutes))
+
+        val explicitReclaimable = decisions.filter { it.delete }.sumOf { it.entry.sizeInBytes }
+        val bytesAfterExplicit = totalRepoBytesBefore - explicitReclaimable
+
+        decisions.addAll(
+            evaluateOpaqueGradleSubcaches(
+                classified = classified,
+                now = now,
+                bytesAfterExplicit = bytesAfterExplicit,
+                highWaterMarkBytes = highWaterMarkBytes,
+            ),
+        )
+
+        val reclaimableBytes = decisions.filter { it.delete }.sumOf { it.entry.sizeInBytes }
+        val projectedAfter = (totalRepoBytesBefore - reclaimableBytes).coerceAtLeast(0L)
+        val summaryByPrefix = buildFamilySummary(decisions)
+        val unclassifiedKeys = decisions.filter { it.family is CacheFamily.Unclassified }.map { it.entry.key }.sorted()
+
+        return PrunePlan(
+            defaultBranch = defaultBranch,
+            decisions = decisions.sortedBy { it.entry.key },
+            totalRepoBytesBefore = totalRepoBytesBefore,
+            totalDefaultBranchBytesBefore = totalDefaultBytesBefore,
+            nonDefaultRefCount = nonDefaultCaches.size,
+            nonDefaultRefBytes = nonDefaultBytes,
+            reclaimableBytes = reclaimableBytes,
+            projectedRepoBytesAfter = projectedAfter,
+            summaryByFamily = summaryByPrefix,
+            unclassifiedKeys = unclassifiedKeys,
+        )
+    }
+
+    private fun evaluateUnclassified(classified: List<Pair<ActionsCacheEntry, CacheFamily>>): List<CacheDecision> =
+        classified
+            .filter { it.second is CacheFamily.Unclassified }
+            .map { (entry, family) ->
+                CacheDecision(
+                    entry = entry,
+                    family = family,
+                    delete = false,
+                    reason = PruneDecisionReason.UnclassifiedKey("fail-closed: unrecognized key"),
+                )
+            }
+
+    private fun evaluateSingleActive(
+        classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
+        now: Instant,
+        minAgeMinutes: Long,
+    ): List<CacheDecision> {
+        val decisions = mutableListOf<CacheDecision>()
+        val byFamily =
+            classified
+                .mapNotNull { (entry, fam) -> (fam as? CacheFamily.SingleActive)?.let { Triple(entry, fam, it.familyName) } }
+                .groupBy { it.third }
+        for ((familyName, group) in byFamily) {
+            val keepCount = group.first().second.keepCount
+            val sorted = group.sortedWith { a, b -> ENTRY_RECENCY_DESC.compare(a.first, b.first) }
+            for ((idx, item) in sorted.withIndex()) {
+                val entry = item.first
+                val fam = item.second
+                if (idx < keepCount) {
+                    decisions.add(CacheDecision(entry, fam, delete = false, PruneDecisionReason.KeepLatest("newest $familyName")))
+                } else {
+                    decisions.add(graceCheckedDeletion(entry, fam, now, minAgeMinutes, "superseded $familyName"))
+                }
+            }
+        }
+        return decisions
+    }
+
+    private fun evaluatePartitioned(
+        classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
+        now: Instant,
+        minAgeMinutes: Long,
+    ): List<CacheDecision> {
+        val decisions = mutableListOf<CacheDecision>()
+        val byFamily =
+            classified
+                .mapNotNull { (entry, fam) -> (fam as? CacheFamily.Partitioned)?.let { entry to fam } }
+                .groupBy { it.second.familyName }
+
+        for ((familyName, items) in byFamily) {
+            val template = items.first().second
+            val byBucket = items.groupBy { it.second.bucketKey }
+            val bucketFittest =
+                byBucket.entries
+                    .sortedWith { a, b ->
+                        val aBest =
+                            a.value
+                                .map { it.first }
+                                .minWithOrNull(ENTRY_RECENCY_DESC)!!
+                        val bBest =
+                            b.value
+                                .map { it.first }
+                                .minWithOrNull(ENTRY_RECENCY_DESC)!!
+                        val cmp = bBest.lastAccessedAt.compareTo(aBest.lastAccessedAt)
+                        if (cmp != 0) cmp else ENTRY_RECENCY_DESC.compare(aBest, bBest)
+                    }
+            val liveBucketKeys = selectLiveBuckets(bucketFittest, template, now)
+
+            for ((bucketKey, bucketItems) in byBucket) {
+                val sorted = bucketItems.sortedWith { a, b -> ENTRY_RECENCY_DESC.compare(a.first, b.first) }
+                val bucketIsLive = bucketKey in liveBucketKeys
+                for ((idx, pair) in sorted.withIndex()) {
+                    val (entry, fam) = pair
+                    if (bucketIsLive && idx < fam.keepPerBucket) {
+                        decisions.add(
+                            CacheDecision(
+                                entry,
+                                fam,
+                                delete = false,
+                                PruneDecisionReason.KeepLatest("newest in $familyName[$bucketKey]"),
+                            ),
+                        )
+                    } else {
+                        val reason =
+                            if (!bucketIsLive) {
+                                "retired bucket $familyName[$bucketKey]"
+                            } else {
+                                "superseded in $familyName[$bucketKey]"
+                            }
+                        decisions.add(graceCheckedDeletion(entry, fam, now, minAgeMinutes, reason))
+                    }
+                }
+            }
+        }
+        return decisions
+    }
+
+    private fun selectLiveBuckets(
+        bucketFittest: List<Map.Entry<String, List<Pair<ActionsCacheEntry, CacheFamily.Partitioned>>>>,
+        template: CacheFamily.Partitioned,
+        now: Instant,
+    ): Set<String> {
+        val live = linkedSetOf<String>()
+        val deadCutoff = template.deadBucketDays?.let { now.minus(Duration.ofDays(it)) }
+        for (bucket in bucketFittest) {
+            val newestAccess = bucket.value.maxOf { it.first.lastAccessedAt }
+            val withinMax = template.maxBuckets == null || live.size < template.maxBuckets
+            val stillFresh = deadCutoff == null || !newestAccess.isBefore(deadCutoff) || live.isEmpty()
+            if (withinMax && stillFresh) {
+                live.add(bucket.key)
+            }
+        }
+        return live
+    }
+
+    private fun evaluateOpaqueGradleSubcaches(
+        classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
+        now: Instant,
+        bytesAfterExplicit: Long,
+        highWaterMarkBytes: Long,
+    ): List<CacheDecision> {
+        val decisions = mutableListOf<CacheDecision>()
+        val byFamily =
+            classified
+                .mapNotNull { (entry, fam) -> (fam as? CacheFamily.OpaqueGradleSubcache)?.let { entry to fam } }
+                .groupBy { it.second.familyName }
+
+        val protectedKeys = linkedSetOf<Long>()
+        val overflowCandidates = mutableListOf<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>>()
+        val minOpaqueAge = Duration.ofHours(OPAQUE_MIN_AGE_HOURS)
+
+        for ((familyName, items) in byFamily) {
+            val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
+            for ((idx, pair) in sorted.withIndex()) {
+                val (entry, fam) = pair
+                if (idx < OPAQUE_MIN_KEEP || !isOlderThan(entry, now, minOpaqueAge)) {
+                    protectedKeys.add(entry.id)
+                    decisions.add(
+                        CacheDecision(
+                            entry,
+                            fam,
+                            delete = false,
+                            PruneDecisionReason.KeepLatest(
+                                if (idx < OPAQUE_MIN_KEEP) "top-$OPAQUE_MIN_KEEP in $familyName" else "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName",
+                            ),
+                        ),
+                    )
+                } else {
+                    overflowCandidates.add(pair)
+                }
+            }
+        }
+
+        // Only trim eligible old opaque sub-caches (oldest-accessed first) if still above high-water mark.
+        var projected = bytesAfterExplicit
+        val orderedOverflow =
+            overflowCandidates.sortedWith(
+                compareBy<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>> { it.first.lastAccessedAt }
+                    .thenBy { it.first.createdAt }
+                    .thenBy { it.first.id },
+            )
+        for ((entry, fam) in orderedOverflow) {
+            if (entry.id in protectedKeys) continue
+            if (projected > highWaterMarkBytes) {
+                decisions.add(
+                    CacheDecision(
+                        entry,
+                        fam,
+                        delete = true,
+                        reason = PruneDecisionReason.DeleteSuperseded("opaque ${fam.familyName} overflow > ${formatGiB(highWaterMarkBytes)} threshold"),
+                    ),
+                )
+                projected -= entry.sizeInBytes
+            } else {
+                decisions.add(
+                    CacheDecision(
+                        entry,
+                        fam,
+                        delete = false,
+                        reason = PruneDecisionReason.KeepLatest("within ${formatGiB(highWaterMarkBytes)} target"),
+                    ),
+                )
+            }
+        }
+        return decisions
+    }
+
+    private fun graceCheckedDeletion(
+        entry: ActionsCacheEntry,
+        family: CacheFamily,
+        now: Instant,
+        minAgeMinutes: Long,
+        reasonText: String,
+    ): CacheDecision {
+        val grace = Duration.ofMinutes(minAgeMinutes)
+        return if (isOlderThan(entry, now, grace)) {
+            CacheDecision(entry, family, delete = true, reason = PruneDecisionReason.DeleteSuperseded(reasonText))
+        } else {
+            CacheDecision(
+                entry,
+                family,
+                delete = false,
+                reason = PruneDecisionReason.SkipGraceWindow("< ${minAgeMinutes}m grace window ($reasonText)"),
+            )
+        }
+    }
+
+    private fun isOlderThan(
+        entry: ActionsCacheEntry,
+        now: Instant,
+        minAge: Duration,
+    ): Boolean {
+        val cutoff = now.minus(minAge)
+        return !entry.createdAt.isAfter(cutoff) && !entry.lastAccessedAt.isAfter(cutoff)
+    }
+
+    private fun buildFamilySummary(decisions: List<CacheDecision>): List<PrefixSummary> =
+        decisions
+            .groupBy { it.family.familyName }
+            .entries
+            .map { (family, items) ->
+                PrefixSummary(
+                    familyName = family,
+                    totalCount = items.size,
+                    totalBytes = items.sumOf { it.entry.sizeInBytes },
+                    deleteCount = items.count { it.delete },
+                    deleteBytes = items.filter { it.delete }.sumOf { it.entry.sizeInBytes },
+                )
+            }.sortedByDescending { it.totalBytes }
+
+    fun execute(
+        repoArg: String?,
+        branch: String,
+        apply: Boolean,
+        minAgeMinutes: Long = DEFAULT_MIN_AGE_MINUTES,
+        client: GitHubApiClient = GhCliClient,
+        now: Instant = Instant.now(),
+        env: Map<String, String> = System.getenv(),
+        out: PrintWriter,
+        err: PrintWriter,
+    ): Int {
+        val repo =
+            repoArg?.takeIf { it.isNotBlank() }
+                ?: env["GITHUB_REPOSITORY"]?.takeIf { it.isNotBlank() }
+                ?: client.resolveDefaultRepo().getOrElse { failure ->
+                    err.println("ERROR: Unable to resolve repository: ${failure.message}")
+                    return 1
+                }
+
+        val activeRuns =
+            client.countActiveRuns(repo, branch).getOrElse { failure ->
+                err.println("ERROR: Active-run safety check failed: ${failure.message}")
+                return 1
+            }
+        if (activeRuns > 0) {
+            val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) on '$branch'."
+            out.println(msg)
+            appendSummaryIfConfigured(env, "## Master Cache Prune Skipped\n\n$msg\n", err)
+            return 0
+        }
+
+        val caches =
+            client.listCaches(repo).getOrElse { failure ->
+                err.println("ERROR: Unable to list Actions caches for $repo: ${failure.message}")
+                return 1
+            }
+        val plan = planPrune(caches, branch, now, minAgeMinutes)
+        val candidates = plan.decisions.filter { it.delete }
+
+        var deletedCount = 0
+        var alreadyGoneCount = 0
+        var deletedBytes = 0L
+        val deleteErrors = mutableListOf<String>()
+
+        if (apply) {
+            for (item in candidates) {
+                when (val result = client.deleteCache(repo, item.entry.id)) {
+                    DeleteCacheResult.Deleted -> {
+                        deletedCount++
+                        deletedBytes += item.entry.sizeInBytes
+                    }
+                    DeleteCacheResult.AlreadyGone -> {
+                        alreadyGoneCount++
+                    }
+                    is DeleteCacheResult.Failed -> {
+                        deleteErrors.add("cache ${item.entry.id} (${item.entry.key}): ${result.message}")
+                    }
+                }
+            }
+        }
+
+        val md = renderMarkdown(repo, plan, apply, deletedCount, alreadyGoneCount, deletedBytes, deleteErrors)
+        out.println(md)
+        appendSummaryIfConfigured(env, md, err)
+
+        val remainingBytes =
+            if (apply) {
+                (plan.totalRepoBytesBefore - deletedBytes).coerceAtLeast(0L)
+            } else {
+                plan.totalRepoBytesBefore
+            }
+        if (remainingBytes >= WARN_THRESHOLD_BYTES && env["GITHUB_ACTIONS"] == "true") {
+            out.println("::warning::GitHub Actions cache usage for $repo is ${formatGiB(remainingBytes)} (>= ${formatGiB(WARN_THRESHOLD_BYTES)})")
+        }
+        if (deleteErrors.isNotEmpty()) {
+            deleteErrors.forEach { err.println("ERROR: $it") }
+            return 1
+        }
+        return 0
+    }
+
+    internal fun renderMarkdown(
+        repo: String,
+        plan: PrunePlan,
+        apply: Boolean,
+        deletedCount: Int,
+        alreadyGoneCount: Int,
+        deletedBytes: Long,
+        deleteErrors: List<String>,
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("## Master Cache Pruning (${if (apply) "APPLY" else "DRY-RUN"}): `$repo` (`refs/heads/${plan.defaultBranch}`)")
+        sb.appendLine()
+        sb.appendLine(
+            "- **Total cache before**: ${formatGiB(plan.totalRepoBytesBefore)} " +
+                "(`refs/heads/${plan.defaultBranch}`: ${formatGiB(plan.totalDefaultBranchBytesBefore)}, " +
+                "other refs: ${plan.nonDefaultRefCount} entries / ${formatGiB(plan.nonDefaultRefBytes)})",
+        )
+        sb.appendLine("- **Reclaimable candidates**: ${plan.decisions.count { it.delete }} entries (${formatGiB(plan.reclaimableBytes)})")
+        if (apply) {
+            sb.appendLine("- **Deleted**: $deletedCount entries (${formatGiB(deletedBytes)}), already evicted: $alreadyGoneCount, errors: ${deleteErrors.size}")
+            sb.appendLine("- **Remaining estimate**: ${formatGiB((plan.totalRepoBytesBefore - deletedBytes).coerceAtLeast(0L))}")
+        } else {
+            sb.appendLine("- **Projected after apply**: ${formatGiB(plan.projectedRepoBytesAfter)}")
+        }
+        sb.appendLine()
+        sb.appendLine("| Cache Family | Entries | Current Size | Prune Candidates | Reclaimable |")
+        sb.appendLine("|---|---:|---:|---:|---:|")
+        for (row in plan.summaryByFamily) {
+            sb.appendLine("| `${row.familyName}` | ${row.totalCount} | ${formatMiB(row.totalBytes)} | ${row.deleteCount} | ${formatMiB(row.deleteBytes)} |")
+        }
+        if (plan.unclassifiedKeys.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("> Unclassified keys preserved fail-closed (${plan.unclassifiedKeys.size}): ${plan.unclassifiedKeys.joinToString(", ") { "`$it`" }}")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    internal fun appendSummaryIfConfigured(
+        env: Map<String, String>,
+        markdown: String,
+        err: PrintWriter,
+    ) {
+        val summaryPath = env["GITHUB_STEP_SUMMARY"]?.trim().orEmpty()
+        if (summaryPath.isEmpty()) return
+        try {
+            Files.writeString(
+                Path.of(summaryPath),
+                "$markdown\n\n",
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND,
+            )
+        } catch (failure: IOException) {
+            err.println("WARNING: Failed writing GITHUB_STEP_SUMMARY ($summaryPath): ${failure.message ?: "I/O error"}")
+        }
+    }
+
+    internal fun formatGiB(bytes: Long): String = "%.2f GB".format(java.util.Locale.US, bytes / 1_000_000_000.0)
+
+    internal fun formatMiB(bytes: Long): String = "%.1f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
+}

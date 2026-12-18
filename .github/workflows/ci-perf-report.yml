@@ -1,0 +1,77 @@
+name: CI Performance Report
+
+on:
+    schedule:
+        - cron: '0 */6 * * *'
+    workflow_dispatch:
+        inputs:
+            runs:
+                description: Number of recent CI runs to analyze (1-50)
+                required: false
+                type: string
+                default: '30'
+
+permissions: {}
+
+concurrency:
+    group: ci-perf-report
+    cancel-in-progress: true
+
+jobs:
+    perf-report:
+        name: CI Performance Scorecard
+        runs-on: ubuntu-26.04
+        timeout-minutes: 10
+        permissions:
+            actions: read
+            contents: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Restore Cached CI Tool
+              id: cache
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/mazewall-ci-tool
+                  key: mazewall-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/src/main/**', 'tools/ci/build.gradle.kts', 'tools/ci/settings.gradle.kts', 'tools/ci/*.lockfile', 'tools/ci/gradle/verification-metadata.xml', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+            - name: Setup JDK 25 & Gradle
+              if: steps.cache.outputs.cache-hit != 'true'
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-read-only: "true"
+            - name: Build CI Tool Jar
+              if: steps.cache.outputs.cache-hit != 'true'
+              run: |
+                  set -euo pipefail
+                  ./gradlew -p tools/ci fatJar --build-cache --no-daemon --console=plain
+                  mkdir -p "${RUNNER_TEMP}/mazewall-ci-tool"
+                  cp tools/ci/build/libs/mazewall-ci.jar tools/ci/build/libs/mazewall-ci.jar.sha256 "${RUNNER_TEMP}/mazewall-ci-tool/"
+            - name: Generate CI Performance Report
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  EVENT_NAME: ${{ github.event_name }}
+                  INPUT_RUNS: ${{ inputs.runs }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
+              run: |
+                  set -euo pipefail
+                  tool_dir="${RUNNER_TEMP}/mazewall-ci-tool"
+                  (cd "$tool_dir" && sha256sum -c mazewall-ci.jar.sha256)
+                  runs_arg="${INPUT_RUNS:-30}"
+                  if [[ ! "$runs_arg" =~ ^[0-9]+$ ]]; then
+                      echo "ERROR: Invalid runs value: $runs_arg" >&2
+                      exit 2
+                  fi
+                  idle_args=()
+                  if [[ "$EVENT_NAME" == "schedule" ]]; then
+                      idle_args+=(--skip-if-idle-hours 6)
+                  fi
+                  exec java -Xms32m -Xmx128m -XX:TieredStopAtLevel=1 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+                      -jar "${tool_dir}/mazewall-ci.jar" perf-report \
+                      --repo "$GITHUB_REPOSITORY" \
+                      --branch "$DEFAULT_BRANCH" \
+                      --runs "$runs_arg" \
+                      --mode ci \
+                      --fail-on fail \
+                      "${idle_args[@]}"

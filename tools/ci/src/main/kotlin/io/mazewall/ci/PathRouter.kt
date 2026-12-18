@@ -139,6 +139,7 @@ internal object PathRouter {
     private val CI_TOOLING_TRIGGER_EXACT = setOf(
         ".github/workflows/ci.yml",
         ".github/workflows/cache-cleanup.yml",
+        ".github/workflows/ci-perf-report.yml",
     )
 
     private val INTEGRATIONS_SAFE_SKIP_PREFIXES = listOf(
