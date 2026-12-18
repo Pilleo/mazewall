@@ -1,0 +1,49 @@
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipFile
+
+plugins {
+    id 'io.mazewall.sbob'
+}
+
+sbob {
+    inputJar.set(file(providers.gradleProperty('sampleInputJar').get()))
+    profileName.set('consumer-orders')
+    assertVendor.set(true)
+}
+
+def requiredSbobEntries = [
+    'META-INF/sbob/sbob.base.yaml',
+    'META-INF/sbob/sbob-jvm.yaml',
+    'META-INF/sbob/sbob-classes.allow',
+    'META-INF/sbob/sbob-proxies.allow',
+    'META-INF/sbob/sbob-loader.sha256',
+    'META-INF/sbob/sbob-seal.yaml',
+]
+
+tasks.register('verifySealedConsumerJar') {
+    dependsOn tasks.named('sealSbob')
+    def sealedJarFile = sbob.sealedOutputJar
+    inputs.file(sealedJarFile)
+    doLast {
+        def jarFile = sealedJarFile.get().asFile
+        if (!jarFile.isFile()) {
+            throw new GradleException("Expected sealed consumer JAR at ${jarFile}")
+        }
+        new ZipFile(jarFile).withCloseable { zip ->
+            requiredSbobEntries.each { entryName ->
+                if (zip.getEntry(entryName) == null) {
+                    throw new GradleException("Missing required SBoB entry '${entryName}' in ${jarFile}")
+                }
+            }
+            def springProps = zip.getEntry('BOOT-INF/classes/spring.properties')
+            if (springProps == null) {
+                throw new GradleException("Missing BOOT-INF/classes/spring.properties in ${jarFile}")
+            }
+            def propsText = new String(zip.getInputStream(springProps).readAllBytes(), StandardCharsets.UTF_8)
+            if (!propsText.contains('spring.aot.enabled=true')) {
+                throw new GradleException("Expected spring.aot.enabled=true in BOOT-INF/classes/spring.properties")
+            }
+        }
+        println 'SBOB_PACKAGED_CONSUMER_OK'
+    }
+}

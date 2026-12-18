@@ -5,8 +5,10 @@ import io.mazewall.sbob.core.JarSealer
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.schema.EscapeKind
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.LandlockTsyncPolicy
+import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobWaivers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -57,10 +59,67 @@ class SbobRealSpringBootJdbcIntegrationTest {
         verifyRealSpringBootApp(tmp = tmp, requireLandlock = true)
     }
 
+    @Test
+    fun `runs real Spring Boot 4_2 AOT EXTRACTED_LAUNCHER via jarmode tools under live Seccomp and rejects writable mount by default`(
+        @TempDir tmp: Path,
+    ) {
+        val caps = assumeKernelReady(requireLandlock = false)
+        assertTrue(caps.seccompTsyncSupported)
+        val agentJar = requireAgentJar()
+        val unsealedFatJar = buildRealSpringAotFatJar(tmp, resolveAppLibraries())
+        val sealedFatJar = tmp.resolve("real-orders-extracted-sealed.jar")
+        val result =
+            JarSealer.sealFatJar(
+                inputJar = unsealedFatJar,
+                outputJar = sealedFatJar,
+                options = fixtureGeneratorOptions(PackagingLayout.EXTRACTED_LAUNCHER),
+            )
+        val extractedDir = extractWithSpringBootTools(sealedFatJar, tmp.resolve("extracted-app"))
+        val verified = SealVerifier.loadVerifiedExtractedLauncher(extractedDir, requireReadOnlyMount = false)
+        assertEquals(result.canonicalContentSha256, verified.sealManifest.subject.canonicalContentSha256)
+        assertEquals(listOf(PackagingLayout.EXTRACTED_LAUNCHER), verified.jvmProfile.runtimeInvariants.allowedPackagingLayouts)
+        verifySealedProfile(verified, result.callGraph.reachableClasses)
+
+        val paths = createFixturePaths(tmp)
+        if (!Files.getFileStore(extractedDir).isReadOnly) {
+            assertWritableExtractedMountRejected(agentJar, extractedDir, paths)
+        }
+        exerciseLiveServer(
+            agentJar = agentJar,
+            agentExtraArgs = ",requireReadOnlyMount=false",
+            launchArgs = listOf("-cp", extractedDir.toString(), "org.springframework.boot.loader.launch.JarLauncher"),
+            paths = paths,
+            requireLandlock = false,
+        )
+    }
+
     private fun verifyRealSpringBootApp(
         tmp: Path,
         requireLandlock: Boolean,
     ) {
+        assumeKernelReady(requireLandlock)
+        val agentJar = requireAgentJar()
+        val unsealedFatJar = buildRealSpringAotFatJar(tmp, resolveAppLibraries())
+        val sealedFatJar = tmp.resolve("real-orders-sealed.jar")
+        val result =
+            JarSealer.sealFatJar(
+                inputJar = unsealedFatJar,
+                outputJar = sealedFatJar,
+                options = fixtureGeneratorOptions(PackagingLayout.FAT_JAR),
+            )
+        verifySealedProfile(SealVerifier.loadVerifiedFatJar(sealedFatJar), result.callGraph.reachableClasses)
+
+        val paths = createFixturePaths(tmp)
+        exerciseLiveServer(
+            agentJar = agentJar,
+            agentExtraArgs = "",
+            launchArgs = listOf("-jar", sealedFatJar.toString()),
+            paths = paths,
+            requireLandlock = requireLandlock,
+        )
+    }
+
+    private fun assumeKernelReady(requireLandlock: Boolean): io.mazewall.sbob.runtime.KernelCapabilities {
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
         val kernelReady =
             if (requireLandlock) {
@@ -73,49 +132,104 @@ class SbobRealSpringBootJdbcIntegrationTest {
             "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
                 "seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
         )
+        return caps
+    }
 
+    private fun requireAgentJar(): Path {
         val agentJar = Path.of(requireNotNull(System.getProperty("sbob.agent.bundleJar")) { "Missing sbob.agent.bundleJar" })
         assertTrue(Files.isRegularFile(agentJar), "Missing built agent JAR: $agentJar")
+        return agentJar
+    }
 
-        val appLibs = resolveAppLibraries()
-        val unsealedFatJar = buildRealSpringAotFatJar(tmp, appLibs)
-        val sealedFatJar = tmp.resolve("real-orders-sealed.jar")
+    // ALLOW_SECCOMP_FALLBACK_PRE_V8 is strictly a test-fixture opt-in for Linux 6.x devboxes and CI runners;
+    // production W2 path-scoped Stage K1 defaults to REQUIRE_TSYNC_FOR_PATH_SCOPED_K1 (Linux 7.0+ Landlock ABI v8+).
+    private fun fixtureGeneratorOptions(layout: PackagingLayout): GeneratorOptions =
+        GeneratorOptions(
+            packagingLayout = layout,
+            profileName = "real-orders-sqlite",
+            landlockTsyncPolicy = LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8,
+            waivers = sqliteJniWaivers(),
+            referenceDateUtc = LocalDate.of(2026, 12, 18),
+            assertVendor = true,
+        )
 
-        val waivers = sqliteJniWaivers()
-        val result =
-            JarSealer.sealFatJar(
-                inputJar = unsealedFatJar,
-                outputJar = sealedFatJar,
-                options =
-                    GeneratorOptions(
-                        profileName = "real-orders-sqlite",
-                        landlockTsyncPolicy = LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8,
-                        waivers = waivers,
-                        referenceDateUtc = LocalDate.of(2026, 12, 18),
-                        assertVendor = true,
-                    ),
-            )
-        verifySealedContract(sealedFatJar, result.callGraph.reachableClasses)
-
+    private fun createFixturePaths(tmp: Path): FixturePaths {
         val allowedTmpDir = Files.createDirectories(tmp.resolve("sqlite-tmp"))
         val allowedDbDir = Files.createDirectories(tmp.resolve("sqlite-db"))
         val deniedDir = Files.createDirectories(tmp.resolve("denied-dir"))
         val readableFile = tmp.resolve("host-secret.txt")
         Files.writeString(readableFile, "HOST_CONTEXT_READ_OK", StandardCharsets.UTF_8)
-        val dbFile = allowedDbDir.resolve("orders.db")
-        val deniedWriteFile = deniedDir.resolve("escape.txt")
-
-        exerciseLiveServer(
-            agentJar = agentJar,
-            sealedJar = sealedFatJar,
+        return FixturePaths(
             allowedTmpDir = allowedTmpDir,
             allowedDbDir = allowedDbDir,
-            dbFile = dbFile,
+            dbFile = allowedDbDir.resolve("orders.db"),
             readableFile = readableFile,
-            deniedWriteFile = deniedWriteFile,
-            requireLandlock = requireLandlock,
+            deniedWriteFile = deniedDir.resolve("escape.txt"),
         )
     }
+
+    private fun extractWithSpringBootTools(
+        sealedJar: Path,
+        destDir: Path,
+    ): Path {
+        val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val cmd =
+            listOf(
+                javaBin,
+                "-Djarmode=tools",
+                "-jar",
+                sealedJar.toString(),
+                "extract",
+                "--launcher",
+                "--destination",
+                destDir.toString(),
+            )
+        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val out = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+        assertTrue(proc.waitFor(30, TimeUnit.SECONDS), "Timed out running jarmode=tools extract")
+        assertEquals(0, proc.exitValue(), "jarmode=tools extract failed:\n$out")
+        assertTrue(Files.isDirectory(destDir.resolve("BOOT-INF")), "Expected BOOT-INF directory in $destDir")
+        return destDir
+    }
+
+    private fun assertWritableExtractedMountRejected(
+        agentJar: Path,
+        extractedDir: Path,
+        paths: FixturePaths,
+    ) {
+        val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val writablePaths = listOf(paths.allowedTmpDir, paths.allowedDbDir).joinToString(File.pathSeparator)
+        val cmd =
+            listOf(
+                javaBin,
+                "--enable-native-access=ALL-UNNAMED",
+                "-Dspring.aot.enabled=true",
+                "-javaagent:$agentJar=kernelMode=enforce,haltOnFailure=true,writablePaths=$writablePaths",
+                "-cp",
+                extractedDir.toString(),
+                "org.springframework.boot.loader.launch.JarLauncher",
+            )
+        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val out = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+        assertTrue(proc.waitFor(30, TimeUnit.SECONDS), "Timed out waiting for ST_RDONLY rejection")
+        assertEquals(
+            ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code,
+            proc.exitValue(),
+            "Expected Exit Code 21 on writable EXTRACTED_LAUNCHER root:\n$out",
+        )
+        assertTrue(
+            out.contains("ST_RDONLY") || out.contains("read-only", ignoreCase = true),
+            "Expected ST_RDONLY diagnostic on writable EXTRACTED_LAUNCHER root:\n$out",
+        )
+    }
+
+    private data class FixturePaths(
+        val allowedTmpDir: Path,
+        val allowedDbDir: Path,
+        val dbFile: Path,
+        val readableFile: Path,
+        val deniedWriteFile: Path,
+    )
 
     private fun sqliteJniWaivers(): SbobWaivers =
         SbobWaivers(
@@ -153,11 +267,10 @@ class SbobRealSpringBootJdbcIntegrationTest {
                 ),
         )
 
-    private fun verifySealedContract(
-        sealedJar: Path,
+    private fun verifySealedProfile(
+        verified: io.mazewall.sbob.core.VerifiedSealBundle,
         reachableClasses: Set<String>,
     ) {
-        val verified = SealVerifier.loadVerifiedFatJar(sealedJar)
         val profile = verified.jvmProfile
         assertFalse("com/acme/orders/DeadRceGadget" in reachableClasses, "DeadRceGadget must be pruned from C_AOT")
         assertFalse("com/acme/orders/DeadRceGadget" in verified.allowedClasses, "DeadRceGadget must not be in sbob-classes.allow")
@@ -184,31 +297,27 @@ class SbobRealSpringBootJdbcIntegrationTest {
 
     private fun exerciseLiveServer(
         agentJar: Path,
-        sealedJar: Path,
-        allowedTmpDir: Path,
-        allowedDbDir: Path,
-        dbFile: Path,
-        readableFile: Path,
-        deniedWriteFile: Path,
+        agentExtraArgs: String,
+        launchArgs: List<String>,
+        paths: FixturePaths,
         requireLandlock: Boolean,
     ) {
         val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val writablePaths = listOf(allowedTmpDir, allowedDbDir).joinToString(File.pathSeparator)
+        val writablePaths = listOf(paths.allowedTmpDir, paths.allowedDbDir).joinToString(File.pathSeparator)
         val cmd =
-            listOf(
-                javaBin,
-                "--enable-native-access=ALL-UNNAMED",
-                "-Djava.io.tmpdir=$allowedTmpDir",
-                "-Dorg.sqlite.tmpdir=$allowedTmpDir",
-                "-Dspring.aot.enabled=true",
-                "-Dserver.port=0",
-                "-Dapp.db.path=$dbFile",
-                "-Dspring.datasource.url=jdbc:sqlite:$dbFile",
-                "-Dspring.datasource.driver-class-name=org.sqlite.JDBC",
-                "-javaagent:$agentJar=kernelMode=enforce,haltOnFailure=true,writablePaths=$writablePaths",
-                "-jar",
-                sealedJar.toString(),
-            )
+            buildList {
+                add(javaBin)
+                add("--enable-native-access=ALL-UNNAMED")
+                add("-Djava.io.tmpdir=${paths.allowedTmpDir}")
+                add("-Dorg.sqlite.tmpdir=${paths.allowedTmpDir}")
+                add("-Dspring.aot.enabled=true")
+                add("-Dserver.port=0")
+                add("-Dapp.db.path=${paths.dbFile}")
+                add("-Dspring.datasource.url=jdbc:sqlite:${paths.dbFile}")
+                add("-Dspring.datasource.driver-class-name=org.sqlite.JDBC")
+                add("-javaagent:$agentJar=kernelMode=enforce,haltOnFailure=true$agentExtraArgs,writablePaths=$writablePaths")
+                addAll(launchArgs)
+            }
         val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
         val outputLines = mutableListOf<String>()
         try {
@@ -219,30 +328,63 @@ class SbobRealSpringBootJdbcIntegrationTest {
 
             val baseUrl = "http://127.0.0.1:$port"
             val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
-
-            assertEquals("OK", httpGet(http, "$baseUrl/health"))
-            assertEquals("INSERTED:alpha", httpPost(http, "$baseUrl/items?name=alpha"))
-            assertEquals("INSERTED:beta", httpPost(http, "$baseUrl/items?name=beta"))
-            assertEquals("alpha,beta", httpGet(http, "$baseUrl/items"))
-
-            val encodedRead = URLEncoder.encode(readableFile.toString(), StandardCharsets.UTF_8)
-            assertEquals(
-                "COMPUTE=HELLO|ENCLAVE_READ_BLOCKED|HOST_READ=HOST_CONTEXT_READ_OK",
-                httpGet(http, "$baseUrl/enclave?value=hello&readPath=$encodedRead"),
-            )
-
-            assertEquals("EXEC_BLOCKED", httpGet(http, "$baseUrl/probe/exec"))
-            val encodedPoisonClass = URLEncoder.encode("com.acme.orders.DeadRceGadget", StandardCharsets.UTF_8)
-            assertEquals("POISON_BLOCKED", httpGet(http, "$baseUrl/probe/poison?className=$encodedPoisonClass"))
-
-            if (requireLandlock) {
-                val encodedDenied = URLEncoder.encode(deniedWriteFile.toString(), StandardCharsets.UTF_8)
-                assertEquals("WRITE_BLOCKED", httpGet(http, "$baseUrl/probe/write-denied?path=$encodedDenied"))
-                assertFalse(Files.exists(deniedWriteFile), "Denied Landlock write must not create file")
-            }
+            verifyHttpAndJsonEndpoints(http, baseUrl)
+            verifySecurityProbes(http, baseUrl, paths, requireLandlock)
         } finally {
             proc.destroyForcibly()
             proc.waitFor(10, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun verifyHttpAndJsonEndpoints(
+        http: HttpClient,
+        baseUrl: String,
+    ) {
+        assertEquals("OK", httpGet(http, "$baseUrl/health"))
+        assertEquals("INSERTED:alpha", httpPost(http, "$baseUrl/items?name=alpha"))
+        assertEquals("INSERTED:beta", httpPost(http, "$baseUrl/items?name=beta"))
+        assertEquals("alpha,beta", httpGet(http, "$baseUrl/items"))
+
+        val createdRes = httpPostJson(http, "$baseUrl/api/items", """{"name":"gamma"}""")
+        assertEquals(200, createdRes.statusCode(), "Unexpected status for POST /api/items: ${createdRes.body()}")
+        assertTrue(createdRes.body().contains("\"name\":\"gamma\""), "Expected gamma DTO: ${createdRes.body()}")
+        assertTrue(createdRes.body().contains("\"id\":"), "Expected generated id in DTO: ${createdRes.body()}")
+
+        val listJson = httpGet(http, "$baseUrl/api/items")
+        assertTrue(
+            listJson.contains("\"alpha\"") && listJson.contains("\"beta\"") && listJson.contains("\"gamma\""),
+            "Expected all items in JSON list response: $listJson",
+        )
+
+        val badReqRes = httpPostJson(http, "$baseUrl/api/items", """{"name":"   "}""")
+        assertEquals(400, badReqRes.statusCode(), "Expected HTTP 400 ProblemDetail: ${badReqRes.body()}")
+        val contentType = badReqRes.headers().firstValue("content-type").orElse("")
+        assertTrue(contentType.contains("application/problem+json"), "Expected problem+json Content-Type, got '$contentType'")
+        assertTrue(
+            badReqRes.body().contains("Item name must not be blank") && badReqRes.body().contains("400"),
+            "Expected ProblemDetail payload: ${badReqRes.body()}",
+        )
+    }
+
+    private fun verifySecurityProbes(
+        http: HttpClient,
+        baseUrl: String,
+        paths: FixturePaths,
+        requireLandlock: Boolean,
+    ) {
+        val encodedRead = URLEncoder.encode(paths.readableFile.toString(), StandardCharsets.UTF_8)
+        assertEquals(
+            "COMPUTE=HELLO|ENCLAVE_READ_BLOCKED|HOST_READ=HOST_CONTEXT_READ_OK",
+            httpGet(http, "$baseUrl/enclave?value=hello&readPath=$encodedRead"),
+        )
+        assertEquals("EXEC_BLOCKED", httpGet(http, "$baseUrl/probe/exec"))
+        val encodedPoisonClass = URLEncoder.encode("com.acme.orders.DeadRceGadget", StandardCharsets.UTF_8)
+        assertEquals("POISON_BLOCKED", httpGet(http, "$baseUrl/probe/poison?className=$encodedPoisonClass"))
+
+        if (requireLandlock) {
+            val encodedDenied = URLEncoder.encode(paths.deniedWriteFile.toString(), StandardCharsets.UTF_8)
+            assertEquals("WRITE_BLOCKED", httpGet(http, "$baseUrl/probe/write-denied?path=$encodedDenied"))
+            assertFalse(Files.exists(paths.deniedWriteFile), "Denied Landlock write must not create file")
         }
     }
 
@@ -302,6 +444,21 @@ class SbobRealSpringBootJdbcIntegrationTest {
         return res.body()
     }
 
+    private fun httpPostJson(
+        client: HttpClient,
+        url: String,
+        body: String,
+    ): HttpResponse<String> {
+        val req =
+            HttpRequest
+                .newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build()
+        return client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+    }
+
     private fun resolveAppLibraries(): List<Path> {
         val raw =
             requireNotNull(System.getProperty("sbob.spring.realAppClasspath")) {
@@ -328,6 +485,9 @@ class SbobRealSpringBootJdbcIntegrationTest {
             listOf(
                 writeJava(srcDir, "com/acme/orders/RealOrdersApplication.java", realOrdersApplicationJava()),
                 writeJava(srcDir, "com/acme/orders/PureComputeEnclave.java", pureComputeEnclaveJava()),
+                writeJava(srcDir, "com/acme/orders/CreateItemRequest.java", createItemRequestJava()),
+                writeJava(srcDir, "com/acme/orders/ItemDto.java", itemDtoJava()),
+                writeJava(srcDir, "com/acme/orders/ItemsResponse.java", itemsResponseJava()),
                 writeJava(srcDir, "com/acme/orders/ItemController.java", itemControllerJava()),
                 writeJava(srcDir, "com/acme/orders/DeadRceGadget.java", deadRceGadgetJava()),
             )
@@ -547,9 +707,13 @@ class SbobRealSpringBootJdbcIntegrationTest {
 
         import io.mazewall.sbob.spring.SbobEnclaveDispatcher;
         import io.mazewall.sbob.spring.SbobRuntimeContext;
+        import org.springframework.http.HttpStatus;
+        import org.springframework.http.ProblemDetail;
+        import org.springframework.http.ResponseEntity;
         import org.springframework.jdbc.core.JdbcTemplate;
         import org.springframework.web.bind.annotation.GetMapping;
         import org.springframework.web.bind.annotation.PostMapping;
+        import org.springframework.web.bind.annotation.RequestBody;
         import org.springframework.web.bind.annotation.RequestParam;
         import org.springframework.web.bind.annotation.RestController;
         import java.io.IOException;
@@ -595,6 +759,34 @@ class SbobRealSpringBootJdbcIntegrationTest {
             public String listItems() {
                 List<String> rows = jdbcTemplate.queryForList("SELECT name FROM items ORDER BY id", String.class);
                 return String.join(",", rows);
+            }
+
+            @PostMapping("/api/items")
+            public ResponseEntity<?> createItemJson(@RequestBody CreateItemRequest request) {
+                if (request == null || request.name() == null || request.name().isBlank()) {
+                    ProblemDetail problem =
+                        ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Item name must not be blank");
+                    return ResponseEntity.of(problem).build();
+                }
+                String trimmed = request.name().trim();
+                jdbcTemplate.update("INSERT INTO items(name) VALUES (?)", trimmed);
+                ItemDto created =
+                    jdbcTemplate.queryForObject(
+                        "SELECT id, name FROM items WHERE name = ? ORDER BY id DESC LIMIT 1",
+                        (rs, rowNum) -> new ItemDto(rs.getLong("id"), rs.getString("name")),
+                        trimmed
+                    );
+                return ResponseEntity.ok(created);
+            }
+
+            @GetMapping("/api/items")
+            public ItemsResponse listItemsJson() {
+                List<ItemDto> rows =
+                    jdbcTemplate.query(
+                        "SELECT id, name FROM items ORDER BY id",
+                        (rs, rowNum) -> new ItemDto(rs.getLong("id"), rs.getString("name"))
+                    );
+                return new ItemsResponse(rows);
             }
 
             @GetMapping("/enclave")
@@ -653,6 +845,29 @@ class SbobRealSpringBootJdbcIntegrationTest {
                 }
             }
         }
+        """.trimIndent()
+
+    private fun createItemRequestJava(): String =
+        """
+        package com.acme.orders;
+
+        public record CreateItemRequest(String name) {}
+        """.trimIndent()
+
+    private fun itemDtoJava(): String =
+        """
+        package com.acme.orders;
+
+        public record ItemDto(long id, String name) {}
+        """.trimIndent()
+
+    private fun itemsResponseJava(): String =
+        """
+        package com.acme.orders;
+
+        import java.util.List;
+
+        public record ItemsResponse(List<ItemDto> items) {}
         """.trimIndent()
 
     private fun deadRceGadgetJava(): String =

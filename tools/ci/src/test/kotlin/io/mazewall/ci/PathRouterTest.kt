@@ -187,6 +187,10 @@ class PathRouterTest {
         assertFalse(sbobCore.runBuildLogic || sbobCore.runToolsCi || sbobCore.runConsumers)
         assertTrue(sbobCore.runSpringDemos)
 
+        val sbobConsumer = PathRouter.classifyPaths(listOf("tests/consumers/sbob-plugin/build.gradle"))
+        assertTrue(sbobConsumer.runSpringDemos)
+        assertFalse(sbobConsumer.runBuildLogic || sbobConsumer.runToolsCi || sbobConsumer.runConsumers)
+
         val d = PathRouter.classifyPaths(listOf("portals/runtime/Codec.kt", "profiler/src/main/kotlin/Profiler.kt"))
         assertEquals(listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME), d.mutationTasks)
         assertFalse(d.runConfined)

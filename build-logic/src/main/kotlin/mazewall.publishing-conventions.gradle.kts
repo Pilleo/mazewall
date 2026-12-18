@@ -60,6 +60,18 @@ extensions.configure<PublishingExtension> {
                 url = uri(rootProject.file(stagingRepository))
             }
         }
+        if (modulePath.startsWith(":sbob:")) {
+            maven {
+                name = "SbobConsumerLocal"
+                url =
+                    uri(
+                        rootProject.layout.buildDirectory
+                            .dir("sbob-consumer-m2")
+                            .get()
+                            .asFile,
+                    )
+            }
+        }
     }
     publications.withType<MavenPublication>().configureEach {
         pom {
