@@ -242,11 +242,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             .apply { isAccessible = true }
             .get(work)
 
-    protected fun canonicalOwnerHelperManager(owner: Any): Any? =
-        owner.javaClass
-            .getDeclaredField("helperManager")
-            .apply { isAccessible = true }
-            .get(owner)
+    protected fun canonicalOwnerHelperManager(owner: CanonicalAcquisition): Any? = owner.helperManager
 
     protected fun confinedHelperManagerOriginalContext(manager: Any): Any? =
         manager.javaClass

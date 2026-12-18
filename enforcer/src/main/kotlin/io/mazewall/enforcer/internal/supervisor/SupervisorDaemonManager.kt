@@ -40,11 +40,17 @@ internal data class SupervisorContext(
 /**
  * Manages the lifecycle of the shared Supervisor Daemon.
  */
-internal class SupervisorDaemonManager(
+internal class SupervisorDaemonManager
+    @JvmOverloads
+    internal constructor(
     private val engine: NativeEngine = LinuxNative.snapshot(),
     private val socketManager: SocketManager = RealSocketManager.capture(engine),
     private val processLauncher: ProcessLauncher = RealProcessLauncher,
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),
+    private val onUnexpectedExit: (exitCode: Int) -> Unit = { _ ->
+        // The halt itself is non-negotiable: stranded USER_NOTIF waiters cannot be resumed.
+        Runtime.getRuntime().halt(1)
+    },
 ) {
     private val logger = Logger.getLogger(SupervisorDaemonManager::class.java.name)
     private val daemonLock = Any()
@@ -82,12 +88,6 @@ internal class SupervisorDaemonManager(
     private var confinedMetadataFailure: Throwable? = null
     private var provisioning = PoolProvisioning.Legacy
     private var confinedAttempted = false
-
-    // Visible for testing: allows test suites to intercept unexpected exit without terminating the JVM
-    internal var onUnexpectedExit: (exitCode: Int) -> Unit = { exitCode ->
-        // The halt itself is non-negotiable: stranded USER_NOTIF waiters cannot be resumed.
-        Runtime.getRuntime().halt(1)
-    }
 
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'

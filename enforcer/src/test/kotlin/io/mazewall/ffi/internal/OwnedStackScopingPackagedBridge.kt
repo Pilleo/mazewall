@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.CanonicalAcquisition
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ManagedRuntime
@@ -68,7 +69,7 @@ internal object OwnedStackScopingPackagedBridge {
     }
 
     private data class OriginalHelperObservation(
-        val protocol: Any,
+        val protocol: CanonicalAcquisition,
         val manager: SupervisorDaemonManager,
         val context: SupervisorContext,
         val view: HelperSecurityObservation.RetirementView,
@@ -335,7 +336,7 @@ internal object OwnedStackScopingPackagedBridge {
         println("PROTECTED_MAIN_PRODUCER_B6_REFUSED_ORIGINAL_RETIRED")
         verifyHistoryHelperStopRace(owner, refusal, timeout, stopSync) { runState.stopper = it }
         reportOriginalHelper(helper)
-        check(observedField(helper.protocol, "helperStarted") == false)
+        check(!helper.protocol.helperStarted)
         check(!helper.context.daemonProcess.isAlive)
         runState.completedHistoryCheck = true
         println("T4_HISTORY_HELPER_RETIRED_OK")
@@ -669,13 +670,13 @@ internal object OwnedStackScopingPackagedBridge {
         }
 
     private fun captureOriginalHelper(owner: ManagedRuntimeAcquisitionOwner): OriginalHelperObservation {
-        val protocol = observedField(owner, "protocol")
-        val manager = observedField(protocol, "helperManager") as SupervisorDaemonManager
-        val context = observedField(protocol, "startedHelperContext") as SupervisorContext
-        val association = observedField(protocol, "originalAssociation")
-        check(observedField(association, "helperContext") === context)
+        val protocol = observedField(owner, "protocol") as CanonicalAcquisition
+        val manager = checkNotNull(protocol.helperManager)
+        val context = checkNotNull(protocol.startedHelperContext)
+        val association = checkNotNull(protocol.originalAssociation)
+        check(association.helperContext === context)
         check(observedField(manager, "confinedOriginalContext") === context)
-        check(observedField(protocol, "helperStarted") == true)
+        check(protocol.helperStarted)
         val view = observedField(manager, "confinedRetirementView") as HelperSecurityObservation.RetirementView
         val daemon = checkNotNull(context.confinedBootstrap).child.identity
         val helper = checkNotNull(context.confinedHelper).identity
@@ -689,7 +690,7 @@ internal object OwnedStackScopingPackagedBridge {
     private fun reportOriginalHelper(original: OriginalHelperObservation) {
         check(observedField(original.manager, "confinedOriginalContext") === original.context)
         check(observedField(original.manager, "confinedRetirementView") === original.view)
-        val attempted = observedField(original.protocol, "helperStarted") == false
+        val attempted = !original.protocol.helperStarted
         println("PROTECTED_ORIGINAL_HELPER_STOP_ATTEMPTED:$attempted")
         if (!attempted) return
         try {

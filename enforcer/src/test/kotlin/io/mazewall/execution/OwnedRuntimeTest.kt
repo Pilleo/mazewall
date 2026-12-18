@@ -47,10 +47,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         val owner = ManagedRuntime.newCanonicalAcquisition()
         try {
             owner.start(timeout, timeout)
-            val field = owner.javaClass
-                .getDeclaredField("helperManager")
-                .apply { isAccessible = true }
-            assertNull(field.get(owner))
+            assertNull(owner.helperManager)
         } finally {
             owner.close()
         }
@@ -69,22 +66,11 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         }
         val daemon = SupervisorDaemonManager(engine, MockSocketManager(), launcher)
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        val state = owner.javaClass
-            .getDeclaredField("state")
-            .apply { isAccessible = true }
-        val starting = CanonicalAcquisitionState.Starting
-        state.set(owner, starting)
-        owner.javaClass
-            .getDeclaredField("startActor")
-            .apply { isAccessible = true }
-            .set(owner, Thread.currentThread())
-        val start = owner.javaClass
-            .getDeclaredMethod("startHelper", daemon.javaClass)
-            .apply { isAccessible = true }
+        owner.state = CanonicalAcquisitionState.Starting
+        owner.startActor = Thread.currentThread()
         try {
             System.setProperty(property, "15001")
-            val failure = assertFailsWith<InvocationTargetException> { start.invoke(owner, daemon) }
-            assertIs<IllegalArgumentException>(failure.cause)
+            assertFailsWith<IllegalArgumentException> { owner.startHelperForBootstrap(daemon) }
             assertFalse(launcher.startProcessCalled)
             val rollbackCalls = cleanupCalls.get()
             assertTrue(rollbackCalls > 0)

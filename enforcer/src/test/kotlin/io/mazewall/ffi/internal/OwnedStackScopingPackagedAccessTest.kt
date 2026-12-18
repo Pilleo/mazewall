@@ -29,8 +29,7 @@ class OwnedStackScopingPackagedAccessTest {
                 throw IllegalStateException("simulated check timeout")
             }
         }
-        val swallowedManager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), swallowedLauncher)
-        swallowedManager.onUnexpectedExit = {}
+        val swallowedManager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), swallowedLauncher) {}
         val swallowedContext = swallowedManager.getOrSpawnSharedDaemon()
         swallowedManager.stop()
         assertFalse(swallowedContext.daemonProcess.isAlive)
@@ -43,8 +42,7 @@ class OwnedStackScopingPackagedAccessTest {
             }
         }
         val originalLauncher = MockProcessLauncher(gatedProcess)
-        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), originalLauncher)
-        manager.onUnexpectedExit = {}
+        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), originalLauncher) {}
         manager.getOrSpawnSharedDaemon()
         val managerLauncherField = manager.javaClass
             .getDeclaredField("processLauncher")

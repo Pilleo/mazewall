@@ -5,6 +5,8 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockProcess
 import io.mazewall.enforcer.api.MockProcessLauncher
 import io.mazewall.enforcer.api.MockSocketManager
+import io.mazewall.enforcer.api.execution.CanonicalAcquisition
+import io.mazewall.enforcer.api.execution.CanonicalAcquisitionState
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
@@ -29,7 +31,6 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.lang.reflect.InvocationTargetException
 import java.nio.file.Path
 import java.nio.file.attribute.FileAttribute
 import java.time.Duration
@@ -72,29 +73,17 @@ class SupervisorDaemonManagerTest {
             supervisorBootstrapObservations(mutableListOf()),
         )
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        val state = owner.javaClass
-            .getDeclaredField("state")
-            .apply { isAccessible = true }
-        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
-        val inFlight = owner.javaClass
-            .getDeclaredField("setupInFlight")
-            .apply { isAccessible = true }
-        inFlight.setBoolean(owner, true)
-        val actor = owner.javaClass
-            .getDeclaredField("startActor")
-            .apply { isAccessible = true }
-        val start = owner.javaClass
-            .getDeclaredMethod("startHelper", SupervisorDaemonManager::class.java)
-            .apply { isAccessible = true }
+        owner.state = CanonicalAcquisitionState.Starting
+        owner.setupInFlight = true
         val observed = AtomicReference<Throwable>()
         val starter = Thread {
-            actor.set(owner, Thread.currentThread())
+            owner.startActor = Thread.currentThread()
             try {
-                start.invoke(owner, manager)
-            } catch (failure: InvocationTargetException) {
-                observed.set(failure.cause)
+                owner.startHelperForBootstrap(manager)
+            } catch (failure: Throwable) {
+                observed.set(failure)
             } finally {
-                inFlight.setBoolean(owner, false)
+                owner.setupInFlight = false
             }
         }
         try {
@@ -117,37 +106,21 @@ class SupervisorDaemonManagerTest {
     @Test
     fun `unknown acquisition is not reported pending while setup is still marked in flight`() {
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        val state = owner.javaClass.getDeclaredField("state").apply { isAccessible = true }
-        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Unknown)
-        owner.javaClass
-            .getDeclaredField("setupInFlight")
-            .apply { isAccessible = true }
-            .setBoolean(owner, true)
+        owner.state = CanonicalAcquisitionState.Unknown
+        owner.setupInFlight = true
         val cause = IllegalStateException("helper cleanup failed")
-        owner.javaClass
-            .getDeclaredField("primary")
-            .apply { isAccessible = true }
-            .set(owner, cause)
+        owner.failures.seedPrimaryForTest(cause)
 
         val status = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.status())
 
         assertSame(cause, status.history)
     }
 
-    private fun startedCanonicalHelper(manager: SupervisorDaemonManager): io.mazewall.enforcer.api.execution.CanonicalAcquisition {
+    private fun startedCanonicalHelper(manager: SupervisorDaemonManager): CanonicalAcquisition {
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        val state = owner.javaClass
-            .getDeclaredField("state")
-            .apply { isAccessible = true }
-        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
-        owner.javaClass
-            .getDeclaredField("startActor")
-            .apply { isAccessible = true }
-            .set(owner, Thread.currentThread())
-        owner.javaClass
-            .getDeclaredMethod("startHelper", SupervisorDaemonManager::class.java)
-            .apply { isAccessible = true }
-            .invoke(owner, manager)
+        owner.state = CanonicalAcquisitionState.Starting
+        owner.startActor = Thread.currentThread()
+        owner.startHelperForBootstrap(manager)
         return owner
     }
 
@@ -162,7 +135,7 @@ class SupervisorDaemonManagerTest {
 
     // Test-only composition; the simulated process is not an OS-owned helper.
     internal fun attachSyntheticHistoryHelper(
-        owner: io.mazewall.enforcer.api.execution.CanonicalAcquisition,
+        owner: CanonicalAcquisition,
         relayContext: SupervisorContext,
     ): SyntheticHistoryHelper {
         val entered = CountDownLatch(1)
@@ -190,27 +163,18 @@ class SupervisorDaemonManagerTest {
                 helperPid = helperPid,
                 daemonPid = Pid(process.pid().toInt()),
             ),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
-        val state = owner.javaClass
-            .getDeclaredField("state")
-            .apply { isAccessible = true }
-        val prior = state.get(owner)
-        state.set(owner, io.mazewall.enforcer.api.execution.CanonicalAcquisitionState.Starting)
-        owner.javaClass
-            .getDeclaredField("startActor")
-            .apply { isAccessible = true }
-            .set(owner, Thread.currentThread())
+        val prior = owner.state
+        owner.state = CanonicalAcquisitionState.Starting
+        owner.startActor = Thread.currentThread()
         val previousProcessState = ContainmentStateRegistry.processState
         try {
             ContainmentStateRegistry.processState = ContainerState()
-            owner.javaClass
-                .getDeclaredMethod("startHelper", SupervisorDaemonManager::class.java)
-                .apply { isAccessible = true }
-                .invoke(owner, manager)
+            owner.startHelperForBootstrap(manager)
         } finally {
             ContainmentStateRegistry.processState = previousProcessState
-            state.set(owner, prior)
+            owner.state = prior
         }
         val context = relayContext.copy(daemonProcess = process)
         val handleField = manager.javaClass
@@ -230,10 +194,7 @@ class SupervisorDaemonManagerTest {
             .getDeclaredField("confinedOriginalContext")
             .apply { isAccessible = true }
             .set(manager, context)
-        owner.javaClass
-            .getDeclaredField("startedHelperContext")
-            .apply { isAccessible = true }
-            .set(owner, context)
+        owner.overrideStartedHelperContextForTest(context)
         gone.set(true)
         return SyntheticHistoryHelper(manager, process, context, entered, release, stops)
     }
@@ -256,8 +217,8 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf(), helperGone = helperGone),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         helperGone.set(true)
@@ -292,32 +253,21 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf(), helperGone = helperGone),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
-        for (name in listOf("returned", "finished")) {
-            owner.javaClass
-                .getDeclaredField(name)
-                .apply { isAccessible = true }
-                .setBoolean(owner, true)
-        }
-        val publish = owner.javaClass
-            .getDeclaredMethod("publishRetirement", DrainReport::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }
-        publish.invoke(owner, DrainReport.Complete, false)
+        owner.markReturnedAndFinishedForTest()
+        owner.publishRetirementOutcome(DrainReport.Complete, false)
         assertIs<ManagedRuntimeAcquisitionStatus.Pending>(owner.status())
         assertEquals(0, stops.get())
-        publish.invoke(owner, DrainReport.Complete, true)
+        owner.publishRetirementOutcome(DrainReport.Complete, true)
         assertIs<ManagedRuntimeAcquisitionStatus.Pending>(owner.status())
         assertEquals(0, stops.get())
         helperGone.set(true)
-        owner.javaClass
-            .getDeclaredMethod("retireStartedHelper")
-            .apply { isAccessible = true }
-            .invoke(owner)
+        owner.retireStartedHelperNow()
         assertEquals(1, stops.get())
-        publish.invoke(owner, DrainReport.Complete, true)
+        owner.publishRetirementOutcome(DrainReport.Complete, true)
         assertIs<ManagedRuntimeAcquisitionStatus.Complete>(owner.status())
     }
 
@@ -336,8 +286,8 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf()),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(Duration.ofSeconds(5)))
@@ -364,8 +314,8 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             observations,
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         deny.set(true)
@@ -391,8 +341,8 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf(), helperMalformed = malformed),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         malformed.set(true)
@@ -422,8 +372,8 @@ class SupervisorDaemonManagerTest {
                 MockSocketManager(),
                 launcher,
                 observations,
+                onUnexpectedExit = {},
             )
-            manager.onUnexpectedExit = {}
             val owner = startedCanonicalHelper(manager)
             child.setAlive(false)
             mode.set(scenario)
@@ -455,8 +405,8 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf()),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         val first = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(Duration.ofSeconds(5)))
@@ -481,15 +431,12 @@ class SupervisorDaemonManagerTest {
             MockSocketManager(),
             launcher,
             supervisorBootstrapObservations(mutableListOf()),
+            onUnexpectedExit = {},
         )
-        manager.onUnexpectedExit = {}
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         assertSame(fatal, assertFailsWith<AssertionError> { owner.retire(Duration.ofSeconds(5)) })
-        val inFlight = owner.javaClass
-            .getDeclaredField("retirementInFlight")
-            .apply { isAccessible = true }
-        assertFalse(inFlight.getBoolean(owner))
+        assertFalse(owner.retirementInFlight)
         val unknown = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(Duration.ofSeconds(5)))
         assertSame(fatal, unknown.history)
         assertEquals(1, attempts.get())
@@ -731,12 +678,10 @@ class SupervisorDaemonManagerTest {
         mockLauncher.mockProcess = mockProcess
         val mockSocket = MockSocketManager()
 
-        val manager = SupervisorDaemonManager(mockEngine, mockSocket, mockLauncher)
-
         val exitLatch = CountDownLatch(1)
         val exitCodeReceived = java.util.concurrent.atomic
             .AtomicInteger(-1)
-        manager.onUnexpectedExit = { exitCode ->
+        val manager = SupervisorDaemonManager(mockEngine, mockSocket, mockLauncher) { exitCode ->
             exitCodeReceived.set(exitCode)
             exitLatch.countDown()
         }
@@ -794,9 +739,8 @@ class SupervisorDaemonManagerTest {
                 return super.startProcess(args, redirectErrorStream)
             }
         }
-        val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), mockLauncher)
         val exits = AtomicInteger(0)
-        manager.onUnexpectedExit = { exits.incrementAndGet() }
+        val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), mockLauncher) { exits.incrementAndGet() }
 
         val initial = manager.getOrSpawnSharedDaemon()
         first.setAlive(false)

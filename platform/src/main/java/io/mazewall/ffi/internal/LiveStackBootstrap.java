@@ -105,7 +105,7 @@ final class LiveStackBootstrap {
         checkSeal0(installationId, generation);
     }
 
-    private static void checkManagedWitness(Class<?> type, String path) throws java.io.IOException, java.net.URISyntaxException {
+    static void checkManagedWitness(Class<?> type, String path) throws java.io.IOException, java.net.URISyntaxException {
         var location = type.getProtectionDomain().getCodeSource();
         if (type.getClassLoader() != ClassLoader.getSystemClassLoader()
                 || type.getModule() != ClassLoader.getSystemClassLoader().getUnnamedModule()
@@ -115,11 +115,11 @@ final class LiveStackBootstrap {
         }
     }
 
-    private static void checkFixtureSignature(Class<?> type) throws NoSuchMethodException {
+    static void checkFixtureSignature(Class<?> type) throws NoSuchMethodException {
         checkStaticVoid(type.getDeclaredMethod("main", String[].class), "live deployment: managed fixture main");
     }
 
-    private static void checkBridgeSignature(Class<?> type) throws NoSuchMethodException {
+    static void checkBridgeSignature(Class<?> type) throws NoSuchMethodException {
         checkStaticVoid(type.getDeclaredMethod("run", String[].class), "live deployment: managed bridge signature");
     }
 
@@ -129,7 +129,7 @@ final class LiveStackBootstrap {
         }
     }
 
-    private static String[] nativeProjection(java.util.Map<String, ArtifactIdentity> artifacts, List<Integer> routes) {
+    static String[] nativeProjection(java.util.Map<String, ArtifactIdentity> artifacts, List<Integer> routes) {
         var result = new java.util.ArrayList<String>();
         for (String role : List.of("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader")) {
             result.add(artifacts.get(role).canonicalPath());
@@ -139,7 +139,7 @@ final class LiveStackBootstrap {
         return result.toArray(String[]::new);
     }
 
-    private static String[] nativeProjectionV1(java.util.Map<String, ArtifactIdentity> artifacts, Profile profile,
+    static String[] nativeProjectionV1(java.util.Map<String, ArtifactIdentity> artifacts, Profile profile,
             int routeMask, boolean zipPresent, boolean simdPresent) {
         if (profile == null || routeMask < 1 || routeMask > 3) throw new UnsupportedOperationException("live projection: profile/routes");
         var roles = new java.util.ArrayList<>(List.of("agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libstdc++", "libgcc_s", "libm", "libdl", "libpthread", "librt", "libnet", "libjli", "libjimage", "libmanagement", "libmanagement_ext"));
@@ -172,7 +172,7 @@ final class LiveStackBootstrap {
         return List.of("helper", "enforcer", "kotlin_stdlib", "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture");
     }
 
-    private static void checkManagedPrefix(LiveDeploymentIdentity identity, java.util.Map<String, ArtifactIdentity> artifacts, List<String> classpath) {
+    static void checkManagedPrefix(LiveDeploymentIdentity identity, java.util.Map<String, ArtifactIdentity> artifacts, List<String> classpath) {
         var expected = new java.util.HashSet<>(List.of("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader"));
         expected.addAll(managedRoles());
         if (identity.artifacts().size() != expected.size() || artifacts.size() != expected.size() || !artifacts.keySet().equals(expected)) {
@@ -277,8 +277,8 @@ final class LiveStackBootstrap {
         return ProductionDeploymentVerifier.observe(identity);
     }
 
-    // Invoked only by the registered preparation native, before any enrollment gate.
-    private static String[] deploymentInputs(LiveDeploymentIdentity identity, int startupVariant) {
+    // Invoked by the registered preparation native, before any enrollment gate.
+    static String[] deploymentInputs(LiveDeploymentIdentity identity, int startupVariant) {
         try {
             boolean retransform = identity != null && identity.profile() == Profile.RETRANSFORM_TEST_V1;
             var fixture = retransform ? identity.retransformFixture().orElse(null) : null;
