@@ -261,10 +261,11 @@ internal class ContainmentStateRegistryTest {
         processEngineState: SeccompInstallationState,
         expectedMergedEngineState: SeccompInstallationState,
     ) {
-        ContainmentStateRegistry.threadState = ContainerState(engineState = threadEngineState)
-        ContainmentStateRegistry.processState = ContainerState(engineState = processEngineState)
-
-        val resolved = ContainmentStateRegistry.resolveCurrentState()
+        val resolved =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(engineState = threadEngineState),
+                ContainerState(engineState = processEngineState),
+            )
         assertEquals(
             expectedMergedEngineState,
             resolved.engineState,
@@ -284,18 +285,19 @@ internal class ContainmentStateRegistryTest {
         processAllows: Boolean,
         expectedMergedAllows: Boolean,
     ) {
-        ContainmentStateRegistry.threadState = ContainerState(
-            allowsMmapExec = threadAllows,
-            allowsNonThreadClone = threadAllows,
-            allowsUnsafePrctl = threadAllows,
-        )
-        ContainmentStateRegistry.processState = ContainerState(
-            allowsMmapExec = processAllows,
-            allowsNonThreadClone = processAllows,
-            allowsUnsafePrctl = processAllows,
-        )
-
-        val resolved = ContainmentStateRegistry.resolveCurrentState()
+        val resolved =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(
+                    allowsMmapExec = threadAllows,
+                    allowsNonThreadClone = threadAllows,
+                    allowsUnsafePrctl = threadAllows,
+                ),
+                ContainerState(
+                    allowsMmapExec = processAllows,
+                    allowsNonThreadClone = processAllows,
+                    allowsUnsafePrctl = processAllows,
+                ),
+            )
         assertEquals(expectedMergedAllows, resolved.allowsMmapExec)
         assertEquals(expectedMergedAllows, resolved.allowsNonThreadClone)
         assertEquals(expectedMergedAllows, resolved.allowsUnsafePrctl)
@@ -318,10 +320,11 @@ internal class ContainmentStateRegistryTest {
                 )
             }
 
-        ContainmentStateRegistry.threadState = allowListState(threadAllowed)
-        ContainmentStateRegistry.processState = allowListState(processAllowed)
-
-        val resolved = ContainmentStateRegistry.resolveCurrentState()
+        val resolved =
+            ContainmentStateRegistry.mergeStates(
+                allowListState(threadAllowed),
+                allowListState(processAllowed),
+            )
         assertEquals(expectedMerged, resolved.allowedSyscalls)
     }
 
@@ -355,16 +358,17 @@ internal class ContainmentStateRegistryTest {
         val processAction = parseAction(processActionName)
         val expectedMergedAction = parseAction(expectedMergedActionName)
 
-        ContainmentStateRegistry.threadState = ContainerState(
-            defaultAction = threadAction,
-            syscallActions = mapOf(io.mazewall.platform.syscall.Syscall.READ to threadAction),
-        )
-        ContainmentStateRegistry.processState = ContainerState(
-            defaultAction = processAction,
-            syscallActions = mapOf(io.mazewall.platform.syscall.Syscall.READ to processAction),
-        )
-
-        val resolved = ContainmentStateRegistry.resolveCurrentState()
+        val resolved =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(
+                    defaultAction = threadAction,
+                    syscallActions = mapOf(io.mazewall.platform.syscall.Syscall.READ to threadAction),
+                ),
+                ContainerState(
+                    defaultAction = processAction,
+                    syscallActions = mapOf(io.mazewall.platform.syscall.Syscall.READ to processAction),
+                ),
+            )
         assertEquals(expectedMergedAction, resolved.defaultAction)
         assertEquals(expectedMergedAction, resolved.syscallActions[io.mazewall.platform.syscall.Syscall.READ])
     }
@@ -384,17 +388,17 @@ internal class ContainmentStateRegistryTest {
                 Triple(errno, notify, errno),
             )
         for ((threadAction, processAction, expected) in pairs) {
-            ContainmentStateRegistry.threadState =
-                ContainerState(
-                    defaultAction = threadAction,
-                    syscallActions = mapOf(Syscall.GETPPID to threadAction),
+            val resolved =
+                ContainmentStateRegistry.mergeStates(
+                    ContainerState(
+                        defaultAction = threadAction,
+                        syscallActions = mapOf(Syscall.GETPPID to threadAction),
+                    ),
+                    ContainerState(
+                        defaultAction = processAction,
+                        syscallActions = mapOf(Syscall.GETPPID to processAction),
+                    ),
                 )
-            ContainmentStateRegistry.processState =
-                ContainerState(
-                    defaultAction = processAction,
-                    syscallActions = mapOf(Syscall.GETPPID to processAction),
-                )
-            val resolved = ContainmentStateRegistry.resolveCurrentState()
             assertEquals(expected, resolved.defaultAction, "default merge $threadAction vs $processAction")
             assertEquals(
                 expected,
@@ -405,13 +409,14 @@ internal class ContainmentStateRegistryTest {
 
         // Tie control on explicit syscallActions preserves the thread-local action payload.
         val eperm = SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
-        ContainmentStateRegistry.threadState =
-            ContainerState(syscallActions = mapOf(Syscall.GETPPID to eperm))
-        ContainmentStateRegistry.processState =
-            ContainerState(syscallActions = mapOf(Syscall.GETPPID to errno))
+        val tieResolved =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(syscallActions = mapOf(Syscall.GETPPID to eperm)),
+                ContainerState(syscallActions = mapOf(Syscall.GETPPID to errno)),
+            )
         assertEquals(
             eperm,
-            ContainmentStateRegistry.resolveCurrentState().syscallActions[Syscall.GETPPID],
+            tieResolved.syscallActions[Syscall.GETPPID],
         )
     }
 
@@ -420,43 +425,43 @@ internal class ContainmentStateRegistryTest {
         val eperm = SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
 
         // Restrictive process default + thread LOG/ALLOW exceptions.
-        ContainmentStateRegistry.processState =
-            ContainerState(
-                defaultAction = eperm,
-                syscallActions = mapOf(Syscall.READ to SeccompAction.ACT_ALLOW),
+        val processRestrictiveMerged =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(
+                    defaultAction = SeccompAction.ACT_ALLOW,
+                    syscallActions =
+                        mapOf(
+                            Syscall.WRITE to SeccompAction.ACT_LOG,
+                            Syscall.GETPPID to SeccompAction.ACT_ALLOW,
+                            Syscall.READ to SeccompAction.ACT_LOG,
+                        ),
+                ),
+                ContainerState(
+                    defaultAction = eperm,
+                    syscallActions = mapOf(Syscall.READ to SeccompAction.ACT_ALLOW),
+                ),
             )
-        ContainmentStateRegistry.threadState =
-            ContainerState(
-                defaultAction = SeccompAction.ACT_ALLOW,
-                syscallActions =
-                    mapOf(
-                        Syscall.WRITE to SeccompAction.ACT_LOG,
-                        Syscall.GETPPID to SeccompAction.ACT_ALLOW,
-                        Syscall.READ to SeccompAction.ACT_LOG,
-                    ),
-            )
-        val processRestrictiveMerged = ContainmentStateRegistry.resolveCurrentState()
         assertEquals(eperm, processRestrictiveMerged.effectiveAction(Syscall.WRITE))
         assertEquals(eperm, processRestrictiveMerged.effectiveAction(Syscall.GETPPID))
         assertEquals(SeccompAction.ACT_LOG, processRestrictiveMerged.effectiveAction(Syscall.READ))
         assertEquals(emptySet<Syscall>(), processRestrictiveMerged.allowedSyscalls)
 
         // Reverse direction: restrictive thread default + process LOG/ALLOW exceptions.
-        ContainmentStateRegistry.threadState =
-            ContainerState(
-                defaultAction = eperm,
-                syscallActions = mapOf(Syscall.READ to SeccompAction.ACT_ALLOW),
+        val threadRestrictiveMerged =
+            ContainmentStateRegistry.mergeStates(
+                ContainerState(
+                    defaultAction = eperm,
+                    syscallActions = mapOf(Syscall.READ to SeccompAction.ACT_ALLOW),
+                ),
+                ContainerState(
+                    defaultAction = SeccompAction.ACT_ALLOW,
+                    syscallActions =
+                        mapOf(
+                            Syscall.WRITE to SeccompAction.ACT_LOG,
+                            Syscall.GETPPID to SeccompAction.ACT_ALLOW,
+                        ),
+                ),
             )
-        ContainmentStateRegistry.processState =
-            ContainerState(
-                defaultAction = SeccompAction.ACT_ALLOW,
-                syscallActions =
-                    mapOf(
-                        Syscall.WRITE to SeccompAction.ACT_LOG,
-                        Syscall.GETPPID to SeccompAction.ACT_ALLOW,
-                    ),
-            )
-        val threadRestrictiveMerged = ContainmentStateRegistry.resolveCurrentState()
         assertEquals(eperm, threadRestrictiveMerged.effectiveAction(Syscall.WRITE))
         assertEquals(eperm, threadRestrictiveMerged.effectiveAction(Syscall.GETPPID))
         assertEquals(SeccompAction.ACT_ALLOW, threadRestrictiveMerged.effectiveAction(Syscall.READ))

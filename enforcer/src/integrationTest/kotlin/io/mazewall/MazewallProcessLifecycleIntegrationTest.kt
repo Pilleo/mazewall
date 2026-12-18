@@ -87,6 +87,53 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         return res.getOrThrow("prctl(PR_GET_DUMPABLE)")
     }
 
+    private data class ThreadSeccompBaseline(
+        val seccomp: Long,
+        val noNewPrivs: Long,
+        val dumpable: Long,
+        val filters: Int?,
+    )
+
+    private fun currentThreadSeccompFilters(): Int? =
+        Files
+            .readAllLines(Path.of("/proc/thread-self/status"))
+            .firstOrNull { it.startsWith("Seccomp_filters:") }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.toIntOrNull()
+
+    // Warm subprocess FFM downcalls past OpenJDK 25's 127-call LambdaForm.customize() threshold
+    // before JFR pinning recording so concurrent virtual threads never synchronize on cold handles.
+    private fun warmUpSubprocessDowncalls() {
+        val cat = MazewallProcess.builder(Path.of("/bin/cat")).start()
+        cat.outputStream.use { out ->
+            repeat(160) { index ->
+                out.write('a'.code + (index % 26))
+            }
+        }
+        val readBack = ByteArray(160)
+        var offset = 0
+        cat.inputStream.use { input ->
+            while (offset < readBack.size) {
+                val b = input.read()
+                if (b < 0) break
+                readBack[offset++] = b.toByte()
+            }
+            assertEquals(-1, input.read())
+        }
+        assertEquals(160, offset)
+        assertEquals("", cat.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+        assertEquals(0, cat.waitFor())
+
+        repeat(45) {
+            val proc = MazewallProcess.builder(Path.of("/bin/true")).start()
+            proc.outputStream.close()
+            assertEquals("", proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            assertEquals("", proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            assertEquals(0, proc.waitFor())
+        }
+    }
+
     @Test
     fun `T-01 virtual threads never pin across 50 concurrent launches and host remains unrestricted`() {
         val commonPoolBaseline =
@@ -95,20 +142,21 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                 val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                 val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
                 val dumpable = prctlDumpable()
-                Triple(seccomp, nnp, dumpable)
+                val filters = currentThreadSeccompFilters()
+                ThreadSeccompBaseline(seccomp, nnp, dumpable, filters)
             }, ForkJoinPool.commonPool())
                 .get(10, TimeUnit.SECONDS)
 
-        // Warm up VirtualThread / MazewallProcess cold classloading before starting JFR recording.
         val warmup = CompletableFuture<Unit>()
         Thread.ofVirtual().start {
-            val p = MazewallProcess.builder(Path.of("/bin/cat")).start()
-            p.outputStream.use { it.write("warmup\n".toByteArray(StandardCharsets.UTF_8)) }
-            assertEquals("warmup\n", p.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
-            assertEquals(0, p.waitFor())
-            warmup.complete(Unit)
+            try {
+                warmUpSubprocessDowncalls()
+                warmup.complete(Unit)
+            } catch (failure: Throwable) {
+                warmup.completeExceptionally(failure)
+            }
         }
-        warmup.get(15, TimeUnit.SECONDS)
+        warmup.get(30, TimeUnit.SECONDS)
 
         val jfrPath = Files.createTempFile("mazewall-t01-pinning", ".jfr")
         try {
@@ -120,15 +168,19 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                     (0 until 50).map { idx ->
                         val future = CompletableFuture<Unit>()
                         Thread.ofVirtual().start {
-                            val payload = "vt-payload-$idx\n"
-                            val proc = MazewallProcess.builder(Path.of("/bin/cat")).start()
-                            proc.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
-                            val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-                            val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
-                            assertEquals(payload, stdout)
-                            assertEquals("", stderr)
-                            assertEquals(0, proc.waitFor())
-                            future.complete(Unit)
+                            try {
+                                val payload = "vt-payload-$idx\n"
+                                val proc = MazewallProcess.builder(Path.of("/bin/cat")).start()
+                                proc.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
+                                val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                                val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                                assertEquals(payload, stdout)
+                                assertEquals("", stderr)
+                                assertEquals(0, proc.waitFor())
+                                future.complete(Unit)
+                            } catch (failure: Throwable) {
+                                future.completeExceptionally(failure)
+                            }
                         }
                         future
                     }
@@ -154,6 +206,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                 }
             }
             assertTrue(pinnedInLauncher.isEmpty(), "Pinned virtual threads detected: $pinnedInLauncher")
+            assertVirtualThreadCarriersClean(commonPoolBaseline)
 
             val commonPoolAfter =
                 CompletableFuture
@@ -161,8 +214,9 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                     val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                     val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
                     val dumpable = prctlDumpable()
+                    val filters = currentThreadSeccompFilters()
                     assertEquals(0, ProcessBuilder("/bin/true").start().waitFor())
-                    Triple(seccomp, nnp, dumpable)
+                    ThreadSeccompBaseline(seccomp, nnp, dumpable, filters)
                 }, ForkJoinPool.commonPool())
                     .get(10, TimeUnit.SECONDS)
 
@@ -171,6 +225,27 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         } finally {
             Files.deleteIfExists(jfrPath)
         }
+    }
+
+    private fun assertVirtualThreadCarriersClean(baseline: ThreadSeccompBaseline) {
+        val checks =
+            (0 until 50).map {
+                val future = CompletableFuture<Unit>()
+                Thread.ofVirtual().start {
+                    try {
+                        val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
+                        val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
+                        assertEquals(baseline.seccomp, seccomp, "Virtual thread carrier seccomp must match baseline")
+                        assertEquals(baseline.noNewPrivs, nnp, "Virtual thread carrier no_new_privs must match baseline")
+                        assertEquals(baseline.filters, currentThreadSeccompFilters(), "Virtual thread carrier Seccomp_filters depth must match baseline")
+                        future.complete(Unit)
+                    } catch (failure: Throwable) {
+                        future.completeExceptionally(failure)
+                    }
+                }
+                future
+            }
+        checks.forEach { it.get(30, TimeUnit.SECONDS) }
     }
 
     @Test

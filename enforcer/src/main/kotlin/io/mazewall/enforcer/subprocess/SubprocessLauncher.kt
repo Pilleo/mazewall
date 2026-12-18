@@ -513,8 +513,9 @@ internal object SubprocessLauncher {
             .ofPlatform()
             .name("mazewall-spawn-$spawnId")
             .daemon(true)
-            .uncaughtExceptionHandler { _, error -> future.completeExceptionally(error) }
-            .start {
+            .uncaughtExceptionHandler { _, error ->
+                inputs.poller.enqueueUnrestrictedTask { future.completeExceptionally(error) }
+            }.start {
                 var outcome: SpawnThreadOutcome? = null
                 try {
                     outcome = SpawnThreadOutcome.Spawned(executeEphemeralSpawnStages(inputs))
@@ -612,13 +613,18 @@ internal object SubprocessLauncher {
             when (handoff.get()) {
                 HandoffState.Pending ->
                     if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
-                        future.complete(outcome)
+                        inputs.poller.enqueueUnrestrictedTask { future.complete(outcome) }
                         settled = true
                     }
                 HandoffState.CallerAbandoned ->
                     if (handoff.compareAndSet(HandoffState.CallerAbandoned, HandoffState.Consumed)) {
-                        inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome) }
-                        future.complete(outcome)
+                        inputs.poller.enqueueUnrestrictedTask {
+                            try {
+                                cleanupAbandonedSpawn(inputs, outcome)
+                            } finally {
+                                future.complete(outcome)
+                            }
+                        }
                         settled = true
                     }
                 is HandoffState.Completed, HandoffState.Consumed -> settled = true

@@ -58,16 +58,58 @@ public object InstallationAssessor {
     public fun assess(
         policy: PolicyDefinition<*>,
         processWide: Boolean,
+    ): InstallationAssessment =
+        assess(
+            policy = policy,
+            processWide = processWide,
+            isLinux = Platform.isLinux,
+            seccompSupported = Platform.isSupported(),
+            snapshot = featureSnapshot(),
+            fallback = Platform.configuredFallback(),
+            virtualThread = Thread.currentThread().isVirtual,
+        )
+
+    internal fun assess(
+        policy: PolicyDefinition<*>,
+        processWide: Boolean,
+        provider: PlatformProvider,
+        fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
+        virtualThread: Boolean = Thread.currentThread().isVirtual,
     ): InstallationAssessment {
+        val linux = Platform.isLinux(provider)
+        return assess(
+            policy = policy,
+            processWide = processWide,
+            isLinux = linux,
+            seccompSupported = Platform.isSupported(provider),
+            snapshot = if (linux) Platform.featureSnapshot(provider) else unsupportedSnapshot(),
+            fallback = fallback,
+            virtualThread = virtualThread,
+        )
+    }
+
+    internal fun assess(
+        policy: PolicyDefinition<*>,
+        processWide: Boolean,
+        isLinux: Boolean,
+        seccompSupported: Boolean,
+        snapshot: KernelFeatureSnapshot,
+        fallback: Platform.FallbackBehavior,
+        virtualThread: Boolean = Thread.currentThread().isVirtual,
+    ): InstallationAssessment {
+        val env =
+            AssessmentEnvironment(
+                isLinux = isLinux,
+                seccompSupported = seccompSupported,
+                virtualThread = virtualThread,
+                snapshot = snapshot,
+            )
         val scope = if (processWide) InstallationScope.PROCESS else InstallationScope.THREAD
-        val virtual = Thread.currentThread().isVirtual
-        val fallback = Platform.configuredFallback()
-        val snapshot = featureSnapshot()
         val matrix = snapshot.matrix
         val tsyncRequired = processWide
         val userNotifRequired = policy.hasSupervisedSyscalls
         val landlockRequired = policy.enforceLandlock
-        val blockers = blockers(policy, processWide, virtual, snapshot, userNotifRequired, landlockRequired)
+        val blockers = blockers(policy, processWide, env, userNotifRequired, landlockRequired)
         val warnings = warnings(fallback, policy, processWide)
 
         return InstallationAssessment(
@@ -83,24 +125,24 @@ public object InstallationAssessor {
             landlockAbi = matrix.landlockAbiVersion,
             userNotifRequired = userNotifRequired,
             tsyncRequired = tsyncRequired,
-            virtualThread = virtual,
-            seccompSupported = Platform.isSupported(),
+            virtualThread = virtualThread,
+            seccompSupported = seccompSupported,
         )
     }
 
     private fun blockers(
         policy: PolicyDefinition<*>,
         processWide: Boolean,
-        virtualThread: Boolean,
-        snapshot: KernelFeatureSnapshot,
+        env: AssessmentEnvironment,
         userNotifRequired: Boolean,
         landlockRequired: Boolean,
     ): List<InstallationBlocker> {
+        val snapshot = env.snapshot
         val matrix = snapshot.matrix
         return listOfNotNull(
-            InstallationBlocker(InstallationStage.PLATFORM, !Platform.isLinux, "not Linux"),
-            InstallationBlocker(InstallationStage.SECCOMP, !Platform.isSupported(), "seccomp is not available or sanity check failed"),
-            InstallationBlocker(InstallationStage.VIRTUAL_THREAD, virtualThread, "current thread is virtual; seccomp would poison the carrier"),
+            InstallationBlocker(InstallationStage.PLATFORM, !env.isLinux, "not Linux"),
+            InstallationBlocker(InstallationStage.SECCOMP, !env.seccompSupported, "seccomp is not available or sanity check failed"),
+            InstallationBlocker(InstallationStage.VIRTUAL_THREAD, env.virtualThread, "current thread is virtual; seccomp would poison the carrier"),
             InstallationBlocker(InstallationStage.TSYNC, processWide && !matrix.seccompTsyncSupported, "process-wide install needs SECCOMP_FILTER_FLAG_TSYNC"),
             InstallationBlocker(InstallationStage.USER_NOTIF, userNotifRequired && !matrix.seccompUserNotifSupported, "policy uses USER_NOTIF but the kernel probe failed"),
             InstallationBlocker(InstallationStage.USER_NOTIF, processWide && userNotifRequired, "process-wide USER_NOTIF is unsupported (NEW_LISTENER cannot combine with TSYNC)"),
@@ -147,20 +189,30 @@ public object InstallationAssessor {
         if (Platform.isLinux) {
             Platform.featureSnapshot
         } else {
-            KernelFeatureSnapshot(
-                matrix =
-                    KernelFeatureMatrix(
-                        seccompSupported = false,
-                        seccompTsyncSupported = false,
-                        seccompUserNotifSupported = false,
-                        landlockAbiVersion = 0,
-                        cetSupported = false,
-                    ),
-                landlockCapability = KernelCapability.Unsupported,
-            )
+            unsupportedSnapshot()
         }
 
+    private fun unsupportedSnapshot(): KernelFeatureSnapshot =
+        KernelFeatureSnapshot(
+            matrix =
+                KernelFeatureMatrix(
+                    seccompSupported = false,
+                    seccompTsyncSupported = false,
+                    seccompUserNotifSupported = false,
+                    landlockAbiVersion = 0,
+                    cetSupported = false,
+                ),
+            landlockCapability = KernelCapability.Unsupported,
+        )
+
     private fun policyMode(policy: PolicyDefinition<*>): PolicyMode = if (policy.defaultAction is io.mazewall.platform.syscall.SeccompAction.ACT_ERRNO) PolicyMode.ALLOW_LIST else PolicyMode.DENY_LIST
+
+    private data class AssessmentEnvironment(
+        val isLinux: Boolean,
+        val seccompSupported: Boolean,
+        val virtualThread: Boolean,
+        val snapshot: KernelFeatureSnapshot,
+    )
 
     private data class InstallationBlocker(
         val stage: InstallationStage,

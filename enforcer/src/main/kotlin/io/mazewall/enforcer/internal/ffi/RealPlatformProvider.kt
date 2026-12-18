@@ -20,6 +20,8 @@ internal object RealPlatformProvider : PlatformProvider by NativePlatformProvide
         val path = yamaPath
         return NativePlatformProvider(native) { path }
     }
+
+    internal fun withYamaPath(path: String): PlatformProvider = NativePlatformProvider(LinuxNative) { path }
 }
 
 /** Probe implementation shared by live diagnostics and immutable installation selection. */

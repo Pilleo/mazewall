@@ -8,12 +8,10 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.parallel.Isolated
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@Isolated
 class PlatformTest {
     @Test
     fun `test Platform support`() {
@@ -99,18 +97,12 @@ class PlatformTest {
             override fun isContainer(): Boolean = false
         }
 
-        try {
-            Platform.setProvider(mockProvider)
+        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+            Platform.validateLinux(mockProvider)
+        }
 
-            org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
-                Platform.validateLinux()
-            }
-
-            org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
-                Platform.validateSupported()
-            }
-        } finally {
-            Platform.resetToDefault()
+        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+            Platform.validateSupported(mockProvider)
         }
     }
 
@@ -125,17 +117,11 @@ class PlatformTest {
             mockCetSupported = false
         }
 
-        try {
-            Platform.setProvider(mockProviderWithCet)
-            val matrixWithCet = Platform.featureMatrix
-            assertTrue(matrixWithCet.cetSupported)
+        val matrixWithCet = Platform.featureMatrix(mockProviderWithCet)
+        assertTrue(matrixWithCet.cetSupported)
 
-            Platform.setProvider(mockProviderWithoutCet)
-            val matrixWithoutCet = Platform.featureMatrix
-            assertFalse(matrixWithoutCet.cetSupported)
-        } finally {
-            Platform.resetToDefault()
-        }
+        val matrixWithoutCet = Platform.featureMatrix(mockProviderWithoutCet)
+        assertFalse(matrixWithoutCet.cetSupported)
     }
 
     @Test
@@ -147,18 +133,18 @@ class PlatformTest {
             mockCetSupported = false
         }
 
-        try {
-            Platform.setProvider(mockProvider)
+        val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(
+            lockIntelCet = true,
+        )
 
-            val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(
-                lockIntelCet = true,
+        val assessment =
+            InstallationAssessor.assess(
+                policy,
+                processWide = false,
+                provider = mockProvider,
+                fallback = Platform.FallbackBehavior.FAIL,
             )
-
-            val assessment = InstallationAssessor.assess(policy, processWide = false)
-            assertTrue(assessment.blockedStages.contains(InstallationStage.INTEL_CET))
-            assertTrue(assessment.blockingReasons.any { it.contains("Intel CET") })
-        } finally {
-            Platform.resetToDefault()
-        }
+        assertTrue(assessment.blockedStages.contains(InstallationStage.INTEL_CET))
+        assertTrue(assessment.blockingReasons.any { it.contains("Intel CET") })
     }
 }
