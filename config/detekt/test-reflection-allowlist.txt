@@ -18,11 +18,11 @@ enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorDaemonManager
 enforcer/src/test/kotlin/io/mazewall/enforcer/supervisor/SupervisorListenerHealthTest.kt = 1
 enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeDrainTest.kt = 374
 enforcer/src/test/kotlin/io/mazewall/execution/DirectResolutionCaptureTest.kt = 15
-enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 99
+enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 96
 enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 197
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingBootstrapTest.kt = 14
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedAccessTest.kt = 6
-enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 28
+enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 23
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 43
 enforcer/src/test/kotlin/io/mazewall/testing/GlobalTestStateExtensionTest.kt = 4
 platform/src/test/java/io/mazewall/ffi/networking/NativeDescriptorConstructorContract.java = 4
