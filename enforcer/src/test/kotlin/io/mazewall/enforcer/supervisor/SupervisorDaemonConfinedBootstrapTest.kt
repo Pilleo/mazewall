@@ -241,8 +241,7 @@ class SupervisorDaemonConfinedBootstrapTest {
                 registered.set(true)
             }
         }
-        val manager = SupervisorDaemonManager(native, MockSocketManager(), launcher, supervisorBootstrapObservations(mutableListOf()))
-        manager.onUnexpectedExit = {}
+        val manager = SupervisorDaemonManager(native, MockSocketManager(), launcher, supervisorBootstrapObservations(mutableListOf()), onUnexpectedExit = {})
         starter = Thread {
             try {
                 outcome.set(manager.prepareConfinedReadBootstrap())
@@ -444,8 +443,7 @@ class SupervisorDaemonConfinedBootstrapTest {
 
             override fun deleteIfExists(path: Path): Boolean = deleted.add(path)
         }
-        val manager = SupervisorDaemonManager(native, MockSocketManager(), launcher, supervisorBootstrapObservations(mutableListOf()))
-        manager.onUnexpectedExit = {}
+        val manager = SupervisorDaemonManager(native, MockSocketManager(), launcher, supervisorBootstrapObservations(mutableListOf()), onUnexpectedExit = {})
         try {
             manager.prepareConfinedReadBootstrap()
             failBookkeeping = true

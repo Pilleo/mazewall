@@ -345,15 +345,8 @@ class ContainedExecutorsStateTest {
                     return mutableHandlers
                 }
         }
-        val capture = ContainedExecutors::class.java.getDeclaredMethod(
-            "captureSupportedScoping",
-            PolicyDefinition::class.java,
-            StacktraceScopingPolicy::class.java,
-            InstallationEnvironment::class.java,
-        )
-        capture.isAccessible = true
         val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>()
-        val captured = capture.invoke(ContainedExecutors, policy, scoping, InstallationEnvironment.capture()) as io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy
+        val captured = checkNotNull(ContainedExecutors.captureSupportedScoping(policy, scoping, InstallationEnvironment.capture()))
         mutableHandlers[Syscall.CONNECT] = replacement
         mutableHandlers[Syscall.OPEN] = replacement
         assertEquals(1, reads)
@@ -395,13 +388,11 @@ class ContainedExecutorsStateTest {
 
     @Test
     fun `conservative audit check rejects absent architecture routes before planner`() {
-        val check = ContainedExecutors::class.java.getDeclaredMethod("validateSpawnComposition", PolicyDefinition::class.java)
-        check.isAccessible = true
         val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(
             defaultAction = SeccompAction.ACT_LOG,
             syscallActions = mapOf(Syscall.EXECVE to SeccompAction.ACT_NOTIFY, Syscall.CLONE to SeccompAction.ACT_ALLOW),
         )
-        assertFailsWith<java.lang.reflect.InvocationTargetException> { check.invoke(ContainedExecutors, policy) }
+        assertFailsWith<IllegalArgumentException> { ContainedExecutors.validateSpawnComposition(policy) }
         val state = ContainerState()
         val plan = io.mazewall.enforcer.engine.FilterInstallationPlanner
             .calculateNewFilter(policy, state)
@@ -420,7 +411,7 @@ class ContainedExecutorsStateTest {
             .calculateNewFilter(policy, alreadyApplied.copy(syscallActions = emptyMap()))
         assertEquals(true, delta.needsNewFilter)
         assertEquals(SeccompAction.ACT_ALLOW, delta.toInstall.defaultAction)
-        assertFailsWith<java.lang.reflect.InvocationTargetException> { check.invoke(ContainedExecutors, policy) }
+        assertFailsWith<IllegalArgumentException> { ContainedExecutors.validateSpawnComposition(policy) }
     }
 
     @Test
@@ -429,13 +420,7 @@ class ContainedExecutorsStateTest {
         val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(syscallActions = actions)
         val captured = io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy
             .capture(DefaultStacktraceScopingPolicy)
-        val method = ContainedExecutors::class.java.getDeclaredMethod(
-            "prepareSpawnPolicy",
-            PolicyDefinition::class.java,
-            io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy::class.java,
-        )
-        method.isAccessible = true
-        val prepared = method.invoke(ContainedExecutors, policy, captured) as PolicyDefinition<*>
+        val prepared = checkNotNull(ContainedExecutors.prepareSpawnPolicy(policy, captured))
         actions[Syscall.EXECVE] = SeccompAction.ACT_ALLOW
         assertEquals(SeccompAction.ACT_NOTIFY, prepared.syscallActions[Syscall.EXECVE])
     }

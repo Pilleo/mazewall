@@ -372,7 +372,7 @@ public object ContainedExecutors {
         )
     }
 
-    private fun captureSupportedScoping(
+    internal fun captureSupportedScoping(
         policy: PolicyDefinition<*>,
         scopingPolicy: StacktraceScopingPolicy,
         environment: InstallationEnvironment,
@@ -399,7 +399,7 @@ public object ContainedExecutors {
         }
     }
 
-    private fun prepareSpawnPolicy(
+    internal fun prepareSpawnPolicy(
         policy: PolicyDefinition<*>,
         captured: io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy?,
     ): PolicyDefinition<*>? {
@@ -408,7 +408,7 @@ public object ContainedExecutors {
         return augmentForScoping(snapshot, captured.dispatch).also(::validateSpawnComposition)
     }
 
-    private fun validateSpawnComposition(policy: PolicyDefinition<*>) {
+    internal fun validateSpawnComposition(policy: PolicyDefinition<*>) {
         val auditDefault = policy.defaultAction == SeccompAction.ACT_LOG || policy.defaultAction is SeccompAction.ACT_TRACE
         val supervisedExec = listOf(Syscall.EXECVE, Syscall.EXECVEAT).any { policy.syscallActions[it] == SeccompAction.ACT_NOTIFY }
         val missingSpawn = listOf(Syscall.FORK, Syscall.VFORK, Syscall.CLONE).any { it !in policy.syscallActions }
