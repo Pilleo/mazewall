@@ -193,6 +193,8 @@ class PureJavaBpfEngineReproductionTest {
                 is PrctlCommand.SetName,
                 is PrctlCommand.GetName,
                 is PrctlCommand.SetPdeathsig,
+                PrctlCommand.GetDumpable,
+                is PrctlCommand.SetDumpable,
                 is PrctlCommand.SetMm,
                 is PrctlCommand.CapAmbient,
                 is PrctlCommand.SetPtracer,

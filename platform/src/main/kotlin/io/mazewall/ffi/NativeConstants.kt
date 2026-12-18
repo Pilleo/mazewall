@@ -21,6 +21,8 @@ internal object NativeConstants {
 
     // prctl options
     const val PR_SET_PDEATHSIG = 1
+    const val PR_GET_DUMPABLE = 3
+    const val PR_SET_DUMPABLE = 4
     const val PR_SET_NAME = 15
     const val PR_GET_NAME = 16
     const val PR_SET_MM = 25
@@ -93,8 +95,12 @@ internal object NativeConstants {
     // File options
     const val O_PATH = 0x00200000
     const val MSG_CMSG_CLOEXEC = 0x40000000
+    const val MSG_DONTWAIT = 0x40
     const val MSG_CTRUNC = 0x08
     const val MSG_TRUNC = 0x20
+    const val MSG_EOR = 0x80
+    const val MSG_NOSIGNAL = 0x4000
+    const val SCM_RIGHTS = 1
     const val O_CLOEXEC = 0x00080000
     const val O_NOFOLLOW = 0x00020000
     const val O_RDONLY = 0
@@ -109,6 +115,7 @@ internal object NativeConstants {
     const val PIDFD_THREAD = 0x80
 
     /** openat2(2) RESOLVE_BENEATH: path must stay under dirfd. */
+    const val RESOLVE_NO_SYMLINKS = 0x04L
     const val RESOLVE_BENEATH = 0x08L
     const val RESOLVE_IN_ROOT = 0x10L
     const val EXDEV = 18

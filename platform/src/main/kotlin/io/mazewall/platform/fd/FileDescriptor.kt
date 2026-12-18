@@ -131,6 +131,33 @@ internal object FdEpoch {
         }
     }
 
+    /** Pins all supplied tracked generations in ascending order for one native operation. */
+    fun <T : Any> withLiveDescriptors(
+        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+        operation: () -> T,
+    ): T? {
+        val ordered =
+            descriptors
+                .map { liveSlot(it) ?: return null }
+                .distinctBy { it.generation }
+                .sortedBy { it.generation }
+        return acquireLiveSlots(ordered, 0, descriptors, operation)
+    }
+
+    private fun <T : Any> acquireLiveSlots(
+        ordered: List<Slot>,
+        index: Int,
+        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+        operation: () -> T,
+    ): T? =
+        if (index == ordered.size) {
+            if (descriptors.all { it.isLiveForIo() }) operation() else null
+        } else {
+            synchronized(ordered[index]) {
+                acquireLiveSlots(ordered, index + 1, descriptors, operation)
+            }
+        }
+
     private fun liveSlot(fd: FileDescriptor<*, FdState.Open, FdOwnership>): Slot? = table[fd.value]?.takeIf { it.generation == fd.generation }
 
     fun isLive(

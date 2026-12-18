@@ -363,4 +363,46 @@ internal class SubprocessSeccompComposerTest {
             assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.IOCTL, 3L, req, 0L), "Expected ALLOW for ioctl=$req")
         }
     }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `additionalProtectedTargets blocks signaling both host and helper and denyChildProcessFork restricts non-thread forks`(arch: Arch) {
+        val hostTgid = 22222
+        val hostPgid = 22200
+        val insns =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                    additionalProtectedTargets = listOf(ProtectedProcessTarget(hostTgid, hostPgid)),
+                    denyChildProcessFork = true,
+                ).instructions
+
+        // Helper target blocked
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, parentTgid.toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (-parentPgid).toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, parentTgid.toLong(), parentTgid.toLong(), 9L))
+
+        // Host JVM target blocked
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, hostTgid.toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (-hostPgid).toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, hostTgid.toLong(), hostTgid.toLong(), 9L))
+
+        // Unrelated target still allowed
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.KILL, 99999L, 9L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.TGKILL, 99999L, 99999L, 9L))
+
+        // denyChildProcessFork blocks fork, vfork (when present on arch), and non-thread clone while allowing CLONE_THREAD
+        if (Syscall.FORK.numberFor(arch) >= 0) {
+            assertEquals(eperm(), simulate(insns, arch, Syscall.FORK))
+        }
+        if (Syscall.VFORK.numberFor(arch) >= 0) {
+            assertEquals(eperm(), simulate(insns, arch, Syscall.VFORK))
+        }
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 17L)) // SIGCHLD without CLONE_THREAD
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00010F00L)) // CLONE_THREAD
+    }
 }
