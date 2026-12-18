@@ -1,7 +1,7 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.graalvm", "io.mazewall.platform", "io.mazewall.spring"]
-last_verified: 2026-12-17
+owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.graalvm", "io.mazewall.sbob.runtime", "io.mazewall.sbob.spring", "io.mazewall.platform"]
+last_verified: 2026-12-18
 ---
 
 # GraalVM Native Image SBoB Architecture (Path A & Path B)
@@ -64,11 +64,11 @@ All four integration seams are built directly into Mazewall's module architectur
 - Under **Path A**, bytecode analysis against `jrt:/` uses `:sbob:core`'s existing OpenJDK 25 `SinkCatalog` unchanged because GraalVM's POSIX substitutions sit below `Files.*`, `Net.*`, and `ProcessBuilder`.
 - Under **Path B** (`Feature.afterAnalysis`), SubstrateVM has already replaced `java.base` native methods (`ProcessImpl`, `UnixNativeDispatcher`) with `@TargetClass` / `@Substitute` methods calling `com.oracle.svm.core.posix.headers.*` `@CFunction` leaves. `:sbob:graalvm-feature` pairs `OpenJDK SinkCatalog` with **`SvmCFunctionSinkCatalog`**, mapping verified GraalVM `25.6.5.1` POSIX headers (`Unistd`, `Fcntl`, `Dlfcn`, `Dirent`, `Mman`, `linux.LinuxStat`, `PosixNativeLibrarySupport`, `PosixProcessPropertiesSupport`, `PosixPerfMemoryProvider`) cleanly onto the 12 `JVM_EFFECT_*` domains (and failing closed with `Exit Code 15` on unmodeled native leaves).
 
-### 4.2 Decouple Stage K0 Out of `premain` (`SbobKernelLockdown`)
+### 4.2 Decouple Stage K0 Out of `premain` (`SbobKernelLockdown` & Self-Verifying Native Bootstrap)
 
-Native executables ignore `-javaagent`. Stage K0 kernel enforcement (`ADR-001` order: platform-thread check → Landlock → `PR_SET_NO_NEW_PRIVS` → `landlock_restrict_self` → [optional `io_uring_register(-1)`] → Stage K0 `seccomp(TSYNC)`) lives inside `:enforcer`'s shared **`SbobKernelLockdown`** with zero `java.lang.instrument` coupling:
+Native executables ignore `-javaagent`. Stage K0 kernel enforcement (`ADR-001` order: platform-thread check → Landlock → `PR_SET_NO_NEW_PRIVS` → `landlock_restrict_self` → [optional `io_uring_register(-1)`] → Stage K0 `seccomp(TSYNC)`) lives inside `:sbob:runtime`'s shared **`SbobKernelLockdown`** with zero `java.lang.instrument` coupling:
 - **HotSpot AOT:** Invoked from `:sbob:agent` `SbobAgent.premain(...)` with `RuntimeProfile.HOTSPOT_JIT`.
-- **GraalVM Native Image:** Invoked from a `VMRuntime` startup hook, `main()` wrapper, or `NativeImageStageK0RunListener` (`SpringApplicationRunListener.starting()`) with `RuntimeProfile.NATIVE_IMAGE` (enabling `W^X` `PROT_EXEC` denial).
+- **GraalVM Native Image:** Invoked from a `main()` / startup hook via **`SbobNativeBootstrap.engageFromSelfExecutable(...)`** (verifying `/proc/self/exe` `.note.sbob` or symlink-resolved `<realPath>.sbob-seal` sidecar via `SealVerifier.loadVerifiedNativeBinary` before engaging Stage K0) or registered directly via **`SbobNativeApplicationContextInitializer`** (`ApplicationContextInitializer`) with `RuntimeProfile.NATIVE_IMAGE` (enabling `W^X` `PROT_EXEC` denial).
 
 ### 4.3 Pre-Register Mazewall's JDK FFM Downcalls for Native Image
 
@@ -88,4 +88,4 @@ After `nativeCompile` links an ELF64 executable, `NativeBinarySealer` rebinds th
 - **Dual Delivery Modes:**
   1. **Embedded ELF Section (`EMBEDDED_ELF_SECTION`, default):** Packages the 6 `META-INF/sbob/` artifacts into a deterministic ZIP stored inside `.note.sbob` via `objcopy` (fails cleanly with `Exit Code 10` suggesting `--detached-seal` when `objcopy` is unavailable). `Elf64Support` rejects `SHF_ALLOC`, `SHT_NOBITS`, duplicate `.note.sbob` sections, or segments overlapping `PT_LOAD`.
   2. **Detached Sidecar (`DETACHED_SIDECAR`):** Writes the identical deterministic ZIP to `<binary>.sbob-seal` (or an explicit `--detached-seal <file>`).
-- **Fail-Closed Verification (`SealVerifier.verifyNativeBinary`):** Rejects symlinked sidecars, enforces ZIP Central-Directory vs. Local-File-Header consistency and closed `META-INF/sbob/` membership, and verifies all five digest links plus the ELF64 `SBOB-ELF64-V1` digest. Exposed via CLI (`sbob seal-native`, `sbob verify-digest --native-binary`) and Gradle (`sealNativeSbob`).
+- **Fail-Closed Verification (`SealVerifier.verifyNativeBinary`):** Resolves `/proc/self/exe`-style symlinks on `binaryPath` when locating default `<realPath>.sbob-seal` sidecars while still rejecting symlinked sidecars themselves, enforces ZIP Central-Directory vs. Local-File-Header consistency and closed `META-INF/sbob/` membership, and verifies all five digest links plus the ELF64 `SBOB-ELF64-V1` digest. Exposed via CLI (`sbob seal-native`, `sbob verify-digest --native-binary`), Gradle (`sealNativeSbob`), and Spring Boot (`SbobNativeBootstrap.engageFromSelfExecutable`).

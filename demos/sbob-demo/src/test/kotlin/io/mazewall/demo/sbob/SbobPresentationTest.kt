@@ -47,6 +47,8 @@ class SbobPresentationTest {
         assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), report.act4.stageK1KernelEvents)
 
         assertEquals(JvmEffect.entries.size, report.act5.aiToolDeniedEffectCount)
+        assertTrue(report.act5.aiToolEnclaveDispatched)
+        assertEquals("ok", report.act5.aiToolEnclaveOutput)
         assertTrue(report.act5.processRetainsTcpConnect)
         assertTrue(report.act5.graalBenchmarkReport.isSound)
         assertTrue(

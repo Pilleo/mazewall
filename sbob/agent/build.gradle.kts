@@ -1,8 +1,11 @@
+import io.mazewall.build.configureJpmsModule
+import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.bundling.Jar
+import org.gradle.api.tasks.testing.Test
 import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
@@ -10,9 +13,14 @@ plugins {
     id("mazewall.publishing-conventions")
 }
 
+base {
+    archivesName.set("sbob-${project.name}")
+}
+
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            artifactId = "sbob-${project.name}"
             from(components["java"])
         }
     }
@@ -28,6 +36,9 @@ kotlin {
     abiValidation()
 }
 
+configureJpmsModule("io.mazewall.sbob.agent")
+registerKernelSourceSet("integrationTest")
+
 afterEvaluate {
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         val cleanArgs =
@@ -42,7 +53,6 @@ afterEvaluate {
 
 val agentManifestAttributes =
     mapOf(
-        "Automatic-Module-Name" to "io.mazewall.sbob.agent",
         "Premain-Class" to "io.mazewall.sbob.agent.SbobPremain",
         "Can-Retransform-Classes" to "true",
         "Can-Redefine-Classes" to "false",
@@ -90,13 +100,26 @@ abstract class AgentBundleArgumentProvider : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> = listOf("-Dsbob.agent.bundleJar=${agentJar.get().asFile.absolutePath}")
 }
 
+val agentBundleProvider =
+    objects.newInstance(AgentBundleArgumentProvider::class.java).apply {
+        agentJar.set(agentBundleJar.flatMap { it.archiveFile })
+    }
+
 tasks.named<Test>("test") {
     dependsOn(agentBundleJar)
-    jvmArgumentProviders.add(
-        objects.newInstance(AgentBundleArgumentProvider::class.java).apply {
-            agentJar.set(agentBundleJar.flatMap { it.archiveFile })
-        },
-    )
+    jvmArgumentProviders.add(agentBundleProvider)
+}
+
+tasks.register<Test>("integrationTest") {
+    group = "verification"
+    description = "Privileged Linux kernel integration tests for live SBoB -javaagent kernelMode=enforce"
+    val integrationSourceSet = sourceSets.named("integrationTest")
+    testClassesDirs = integrationSourceSet.get().output.classesDirs
+    classpath = integrationSourceSet.get().runtimeClasspath
+    useJUnitPlatform()
+    dependsOn(agentBundleJar)
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgumentProviders.add(agentBundleProvider)
 }
 
 dependencies {

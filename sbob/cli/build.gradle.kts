@@ -4,9 +4,14 @@ plugins {
     application
 }
 
+base {
+    archivesName.set("sbob-${project.name}")
+}
+
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            artifactId = "sbob-${project.name}"
             from(components["java"])
         }
     }

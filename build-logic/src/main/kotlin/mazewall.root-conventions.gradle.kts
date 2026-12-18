@@ -336,6 +336,12 @@ val detektWarningTargets =
         DetektInventoryTarget("tests-sbob-gradle-plugin", ":sbob:gradle-plugin", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-runtime", ":sbob:runtime", "detektTest", "reports/detekt/test.xml"),
         DetektInventoryTarget("tests-sbob-agent", ":sbob:agent", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget(
+            "tests-sbob-agent-integration",
+            ":sbob:agent",
+            "detektIntegrationTest",
+            "reports/detekt/integrationTest.xml",
+        ),
         DetektInventoryTarget("tests-sbob-spring-boot", ":sbob:spring-boot", "detektTest", "reports/detekt/test.xml"),
     )
 
@@ -432,7 +438,28 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
     repositoryRoot.set(layout.projectDirectory)
 }
 
-val jpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
+val coreJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
+val sbobJpmsModulePaths = setOf(":sbob:annotations", ":sbob:core", ":sbob:runtime", ":sbob:agent")
+val sbobJpmsModules =
+    configurations.create("sbobJpmsModules") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        resolutionStrategy.deactivateDependencyLocking()
+        attributes.attribute(
+            org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE,
+            objects.named(org.gradle.api.attributes.Usage::class.java, org.gradle.api.attributes.Usage.JAVA_RUNTIME),
+        )
+        attributes.attribute(
+            org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+            objects.named(org.gradle.api.attributes.LibraryElements::class.java, org.gradle.api.attributes.LibraryElements.JAR),
+        )
+    }
+for (path in sbobJpmsModulePaths) {
+    findProject(path)?.let { targetProject ->
+        dependencies.add(sbobJpmsModules.name, targetProject)
+    }
+}
 val verifyJpmsModules =
     tasks.register<VerifyJpmsModules>("verifyJpmsModules") {
         group = "verification"
@@ -445,16 +472,17 @@ val verifyJpmsModules =
                     attributes.attribute(org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, jarElement)
                     componentFilter { id ->
                         id is org.gradle.api.artifacts.component.ProjectComponentIdentifier &&
-                            id.projectPath in jpmsModulePaths
+                            id.projectPath in coreJpmsModulePaths
                     }
                 }.files,
         )
+        libraryJars.from(sbobJpmsModules)
         runtimeDependencies.from(
             runtimeConfig.incoming
                 .artifactView {
                     attributes.attribute(org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, jarElement)
                     componentFilter { id ->
-                        (id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath in jpmsModulePaths) ||
+                        (id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath in coreJpmsModulePaths) ||
                             (
                                 id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
                                     id.group in setOf("org.jetbrains.kotlin", "org.jetbrains.kotlinx", "org.jetbrains", "org.snakeyaml")
@@ -462,6 +490,7 @@ val verifyJpmsModules =
                     }
                 }.files,
         )
+        runtimeDependencies.from(sbobJpmsModules)
         expectedPublicExports.set(
             mapOf(
                 "io.mazewall.platform" to
@@ -485,7 +514,11 @@ val verifyJpmsModules =
                     ),
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
+                "io.mazewall.sbob.annotations" to setOf("io.mazewall.sbob.annotations"),
                 "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),
+                "io.mazewall.sbob.core" to setOf("io.mazewall.sbob.core"),
+                "io.mazewall.sbob.runtime" to setOf("io.mazewall.sbob.runtime"),
+                "io.mazewall.sbob.agent" to setOf("io.mazewall.sbob.agent"),
             ),
         )
         val launcher =

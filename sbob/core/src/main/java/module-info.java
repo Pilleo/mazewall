@@ -1,0 +1,11 @@
+module io.mazewall.sbob.core {
+    requires transitive kotlin.stdlib;
+    requires transitive io.mazewall.sbob.annotations;
+    requires transitive io.mazewall.sbob.schema;
+    requires java.xml;
+    requires kotlinx.serialization.core;
+    requires kotlinx.serialization.json;
+    requires org.snakeyaml.engine;
+
+    exports io.mazewall.sbob.core;
+}

@@ -43,6 +43,37 @@ public final class io/mazewall/sbob/runtime/ClassLoadRequest {
 	public final fun isRedefinition ()Z
 }
 
+public final class io/mazewall/sbob/runtime/ContainedThreadEnclaveExecutor : io/mazewall/sbob/runtime/SbobEnclaveExecutor {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Ljava/lang/String;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun execute (Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;Lio/mazewall/enforcer/api/Policy;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+}
+
+public final class io/mazewall/sbob/runtime/DryRunEnclaveExecutor : io/mazewall/sbob/runtime/SbobEnclaveExecutor {
+	public fun <init> ()V
+	public fun execute (Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;Lio/mazewall/enforcer/api/Policy;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public final fun recordedExecutions ()Ljava/util/List;
+}
+
+public final class io/mazewall/sbob/runtime/EnclaveExecutionRecord {
+	public fun <init> (Ljava/lang/String;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/List;Lio/mazewall/enforcer/api/Policy;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/mazewall/sbob/schema/TriggerType;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Lio/mazewall/enforcer/api/Policy;
+	public final fun copy (Ljava/lang/String;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/List;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/sbob/runtime/EnclaveExecutionRecord;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/EnclaveExecutionRecord;Ljava/lang/String;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/List;Lio/mazewall/enforcer/api/Policy;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/EnclaveExecutionRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDeniedEffects ()Ljava/util/List;
+	public final fun getEntrypointId ()Ljava/lang/String;
+	public final fun getPolicy ()Lio/mazewall/enforcer/api/Policy;
+	public final fun getTriggerType ()Lio/mazewall/sbob/schema/TriggerType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/runtime/JvmRuntimeFlagValidator {
 	public static final field INSTANCE Lio/mazewall/sbob/runtime/JvmRuntimeFlagValidator;
 	public final fun isFileWriterVmFlag (Ljava/lang/String;)Z
@@ -146,6 +177,21 @@ public final class io/mazewall/sbob/runtime/PreRatchetGateController {
 	public final fun failure ()Ljava/lang/Throwable;
 	public final fun isReleased ()Z
 	public final fun release ()V
+}
+
+public abstract interface class io/mazewall/sbob/runtime/SbobEnclaveExecutor {
+	public abstract fun execute (Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;Lio/mazewall/enforcer/api/Policy;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+}
+
+public final class io/mazewall/sbob/runtime/SbobEnclaveRunner {
+	public fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;)V
+	public fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/runtime/SbobEnclaveExecutor;)V
+	public fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/runtime/SbobEnclaveExecutor;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/runtime/SbobEnclaveExecutor;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun declaredEntrypointIds ()Ljava/util/Set;
+	public final fun execute (Ljava/lang/String;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public final fun getProfile ()Lio/mazewall/sbob/schema/SbobJvmProfile;
+	public final fun policyFor (Ljava/lang/String;)Lio/mazewall/enforcer/api/Policy;
 }
 
 public final class io/mazewall/sbob/runtime/SbobKernelLockdown {

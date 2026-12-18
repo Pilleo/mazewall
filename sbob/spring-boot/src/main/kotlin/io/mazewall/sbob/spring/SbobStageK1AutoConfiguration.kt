@@ -69,4 +69,9 @@ public open class SbobStageK1AutoConfiguration {
     @Conditional(SbobContextAvailableCondition::class)
     @ConditionalOnMissingBean(SbobStageK1RatchetListener::class)
     public open fun sbobStageK1RatchetListener(runtimeContext: SbobRuntimeContext): SbobStageK1RatchetListener = SbobStageK1RatchetListener(runtimeContext)
+
+    @Bean
+    @Conditional(SbobContextAvailableCondition::class)
+    @ConditionalOnMissingBean(SbobEnclaveDispatcher::class)
+    public open fun sbobEnclaveDispatcher(runtimeContext: SbobRuntimeContext): SbobEnclaveDispatcher = SbobEnclaveDispatcher(runtimeContext)
 }

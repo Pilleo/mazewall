@@ -1,12 +1,19 @@
+import io.mazewall.build.configureJpmsModule
+
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
+base {
+    archivesName.set("sbob-${project.name}")
+}
+
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            artifactId = "sbob-${project.name}"
             from(components["java"])
         }
     }
@@ -22,6 +29,8 @@ kotlin {
     abiValidation()
 }
 
+configureJpmsModule("io.mazewall.sbob.core")
+
 afterEvaluate {
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         val cleanArgs =
@@ -31,12 +40,6 @@ afterEvaluate {
                 .filterNot { it.contains("MazewallInternal") }
         compilerOptions.freeCompilerArgs.set(cleanArgs)
         compilerOptions.optIn.set(emptyList())
-    }
-}
-
-tasks.withType<Jar>().configureEach {
-    manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.core")
     }
 }
 
