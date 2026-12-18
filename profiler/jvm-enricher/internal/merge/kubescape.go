@@ -102,6 +102,7 @@ type EnrichmentDocument struct {
 	NetworkNeighborhoodRef  string               `json:"network_neighborhood_ref,omitempty" yaml:"network_neighborhood_ref,omitempty"`
 	ProcessedDeltaFiles     []string             `json:"processed_delta_files" yaml:"processed_delta_files"`
 	Workloads               []WorkloadEnrichment `json:"workloads" yaml:"workloads"`
+	SBOBProfilesEmitted     int                  `json:"-" yaml:"-"`
 }
 
 // WorkloadEnrichment captures matched and unmatched JVM call-stack observations for one container partition.

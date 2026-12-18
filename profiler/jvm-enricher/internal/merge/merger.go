@@ -2,6 +2,8 @@ package merge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,16 +77,25 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 	if err != nil {
 		return EnrichmentDocument{}, fmt.Errorf("read deltas-dir %s: %w", cfg.DeltasDir, err)
 	}
+	presentFiles := make(map[string]bool)
 	var deltaNames []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "delta-") || !strings.HasSuffix(e.Name(), ".v1.json") {
 			continue
 		}
+		presentFiles[e.Name()] = true
 		if !st.ProcessedFiles[e.Name()] {
 			deltaNames = append(deltaNames, e.Name())
 		}
 	}
 	sort.Strings(deltaNames)
+
+	// Bound .merger-state.json processed_files to currently retained delta files on disk.
+	for name := range st.ProcessedFiles {
+		if !presentFiles[name] {
+			delete(st.ProcessedFiles, name)
+		}
+	}
 
 	for _, name := range deltaNames {
 		raw, err := os.ReadFile(filepath.Join(cfg.DeltasDir, name))
@@ -217,17 +228,14 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 	}
 
 	if cfg.EmitSBOB || cfg.ProfilePath == "" {
-		sbobName := "jvm-runtime-observed"
-		if len(enrichDoc.Workloads) > 0 && enrichDoc.Workloads[0].Identity.WorkloadName != "" {
-			sbobName = enrichDoc.Workloads[0].Identity.WorkloadName
+		if err := cfg.validateSubject(); err != nil {
+			return EnrichmentDocument{}, err
 		}
-		sbobBytes, err := BuildSBOB040(sbobName, cfg.Subject, enrichDoc.Workloads)
+		sbobCount, err := emitSBOBManifests(cfg.OutputDir, cfg.Subject, enrichDoc.Workloads)
 		if err != nil {
 			return EnrichmentDocument{}, err
 		}
-		if err := atomicWriteFile(filepath.Join(cfg.OutputDir, "runtime-profile.sbob040.yaml"), sbobBytes); err != nil {
-			return EnrichmentDocument{}, err
-		}
+		enrichDoc.SBOBProfilesEmitted = sbobCount
 	}
 
 	stateBytes, err := json.MarshalIndent(st, "", "  ")
@@ -239,6 +247,188 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 	}
 
 	return enrichDoc, nil
+}
+
+// SBOBIndexDocument catalogs per-workload SBOB 0.4.0 profiles emitted under `<output-dir>/sbob/`.
+type SBOBIndexDocument struct {
+	SchemaVersion     int                     `json:"schema_version"`
+	PolicyEligibility bool                    `json:"policy_eligibility"`
+	CoverageComplete  bool                    `json:"coverage_complete"`
+	Profiles          []SBOBProfileIndexEntry `json:"profiles"`
+}
+
+// SBOBProfileIndexEntry describes one isolated per-workload SBOB 0.4.0 YAML artifact.
+type SBOBProfileIndexEntry struct {
+	Slug          string `json:"slug"`
+	File          string `json:"file"`
+	Name          string `json:"name"`
+	Namespace     string `json:"namespace,omitempty"`
+	WorkloadKind  string `json:"workload_kind,omitempty"`
+	WorkloadName  string `json:"workload_name,omitempty"`
+	ContainerName string `json:"container_name,omitempty"`
+}
+
+func (cfg Config) validateSubject() error {
+	if cfg.Subject == "" || cfg.Subject == "container" || cfg.Subject == "host" {
+		return nil
+	}
+	return fmt.Errorf("invalid SBOB subject %q (expected \"container\" or \"host\")", cfg.Subject)
+}
+
+func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment) (int, error) {
+	sbobDir := filepath.Join(outputDir, "sbob")
+	if err := os.MkdirAll(sbobDir, 0755); err != nil {
+		return 0, fmt.Errorf("create sbob dir %s: %w", sbobDir, err)
+	}
+
+	type workloadGroup struct {
+		key       string
+		sbobName  string
+		slug      string
+		identity  WorkloadIdentity
+		workloads []WorkloadEnrichment
+	}
+	groupMap := make(map[string]*workloadGroup)
+	for _, w := range workloads {
+		var key, sbobName, baseLabel string
+		if w.Identity.WorkloadName != "" {
+			key = strings.Join([]string{w.Identity.Namespace, w.Identity.WorkloadKind, w.Identity.WorkloadName, w.Identity.ContainerName}, "|")
+			sbobName = w.Identity.WorkloadName
+			if w.Identity.ContainerName != "" && w.Identity.ContainerName != w.Identity.WorkloadName {
+				baseLabel = w.Identity.WorkloadName + "-" + w.Identity.ContainerName
+			} else {
+				baseLabel = w.Identity.WorkloadName
+			}
+		} else {
+			key = "partition|" + w.PartitionKey
+			sbobName = w.PartitionKey
+			if strings.TrimSpace(sbobName) == "" {
+				sbobName = "jvm-runtime-observed"
+			}
+			baseLabel = sbobName
+		}
+
+		g := groupMap[key]
+		if g == nil {
+			g = &workloadGroup{
+				key:      key,
+				sbobName: sbobName,
+				slug:     sanitizeSBOBSlug(baseLabel, key),
+				identity: w.Identity,
+			}
+			groupMap[key] = g
+		}
+		g.workloads = append(g.workloads, w)
+	}
+
+	keys := make([]string, 0, len(groupMap))
+	for k := range groupMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	keepFiles := make(map[string]bool, len(keys))
+	indexDoc := SBOBIndexDocument{
+		SchemaVersion:     1,
+		PolicyEligibility: false,
+		CoverageComplete:  false,
+		Profiles:          make([]SBOBProfileIndexEntry, 0, len(keys)),
+	}
+
+	var singleYAML []byte
+	for _, k := range keys {
+		g := groupMap[k]
+		sbobBytes, err := BuildSBOB040(g.sbobName, subject, g.workloads)
+		if err != nil {
+			return 0, err
+		}
+		fileName := g.slug + ".sbob040.yaml"
+		if err := atomicWriteFile(filepath.Join(sbobDir, fileName), sbobBytes); err != nil {
+			return 0, err
+		}
+		keepFiles[fileName] = true
+		if len(keys) == 1 {
+			singleYAML = sbobBytes
+		}
+		indexDoc.Profiles = append(indexDoc.Profiles, SBOBProfileIndexEntry{
+			Slug:          g.slug,
+			File:          fileName,
+			Name:          g.sbobName,
+			Namespace:     g.identity.Namespace,
+			WorkloadKind:  g.identity.WorkloadKind,
+			WorkloadName:  g.identity.WorkloadName,
+			ContainerName: g.identity.ContainerName,
+		})
+	}
+	sort.Slice(indexDoc.Profiles, func(i, j int) bool {
+		return indexDoc.Profiles[i].Slug < indexDoc.Profiles[j].Slug
+	})
+
+	existing, err := os.ReadDir(sbobDir)
+	if err != nil {
+		return 0, fmt.Errorf("read sbob dir %s: %w", sbobDir, err)
+	}
+	for _, e := range existing {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sbob040.yaml") {
+			continue
+		}
+		if !keepFiles[e.Name()] {
+			_ = os.Remove(filepath.Join(sbobDir, e.Name()))
+		}
+	}
+
+	idxBytes, err := json.MarshalIndent(indexDoc, "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	if err := atomicWriteFile(filepath.Join(sbobDir, "index.json"), append(idxBytes, '\n')); err != nil {
+		return 0, err
+	}
+
+	topLevelPath := filepath.Join(outputDir, "runtime-profile.sbob040.yaml")
+	if len(keys) == 1 {
+		if err := atomicWriteFile(topLevelPath, singleYAML); err != nil {
+			return 0, err
+		}
+	} else {
+		// Never leave a mixed or stale single-workload top-level profile when 0 or >1 workloads exist.
+		if err := os.Remove(topLevelPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+	}
+	return len(keys), nil
+}
+
+func sanitizeSBOBSlug(rawName, groupKey string) string {
+	low := strings.ToLower(strings.TrimSpace(rawName))
+	var b strings.Builder
+	prevDash := false
+	for i := 0; i < len(low) && b.Len() < 80; i++ {
+		c := low[i]
+		allowed := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+		if !allowed {
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+			continue
+		}
+		if c == '-' {
+			if prevDash || b.Len() == 0 {
+				continue
+			}
+			prevDash = true
+		} else {
+			prevDash = false
+		}
+		b.WriteByte(c)
+	}
+	stem := strings.TrimRight(b.String(), ".-_")
+	if stem == "" {
+		stem = "workload"
+	}
+	sum := sha256.Sum256([]byte(groupKey))
+	return stem + "-" + hex.EncodeToString(sum[:4])
 }
 
 func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {

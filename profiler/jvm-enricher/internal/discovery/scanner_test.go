@@ -259,3 +259,62 @@ func TestScannerDiscoveryRetryRejectionAndExitCleanup(t *testing.T) {
 	cancel()
 	s.Wait()
 }
+
+func TestScannerCachesRejectedPIDUntilStartTicksChanges(t *testing.T) {
+	procRoot := t.TempDir()
+	cgRoot := t.TempDir()
+
+	pinnedELF := buildTestELF(allowlist.Temurin25BuildID)
+	pinnedSum := sha256.Sum256(pinnedELF)
+	unpinnedELF := buildTestELF(strings.Repeat("c", 40))
+
+	al, err := allowlist.NewWithRoots(allowlist.Config{
+		SchemaVersion: 1,
+		Entries: []allowlist.Entry{{
+			Label:      "test-temurin-25",
+			JVMBuildID: allowlist.Temurin25BuildID,
+			JVMSHA256:  hex.EncodeToString(pinnedSum[:]),
+		}},
+	}, procRoot, cgRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	host := preflight.HostInfo{RootCgroupID: 1, SelfPID: 999, SelfCgroupID: 2}
+	cgPath := "/system.slice/docker-" + strings.Repeat("3", 64) + ".scope"
+	writeFakeProcProcess(t, procRoot, cgRoot, 102, 1000, 600, cgPath, unpinnedELF)
+
+	reg := &fakeRegistrar{}
+	s := NewScanner(al, host, reg, nil)
+	s.procRoot = procRoot
+	if err := s.ScanOnce(); err != nil {
+		t.Fatalf("initial ScanOnce failed: %v", err)
+	}
+	_, rej := s.Snapshot()
+	if len(rej) != 1 || rej[0].StartTicks != 600 {
+		t.Fatalf("expected unpinned rejection for pid 102, got %+v", rej)
+	}
+
+	// Corrupt map_files while keeping StartTicks=600: cached rejection prevents re-hashing libjvm.so.
+	mapFile := filepath.Join(procRoot, "102", "map_files", "7f0000000000-7f0000001000")
+	if err := os.WriteFile(mapFile, []byte("not-elf"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ScanOnce(); err != nil {
+		t.Fatalf("second ScanOnce failed: %v", err)
+	}
+	_, rej2 := s.Snapshot()
+	if len(rej2) != 1 || rej2[0].Error != rej[0].Error {
+		t.Fatalf("expected cached rejection preserved without re-inspecting, got %+v", rej2)
+	}
+
+	// PID reuse with StartTicks=601 + pinned ELF invalidates the rejection cache and admits the target.
+	writeFakeProcProcess(t, procRoot, cgRoot, 102, 1000, 601, cgPath, pinnedELF)
+	if err := s.ScanOnce(); err != nil {
+		t.Fatalf("ScanOnce after PID reuse failed: %v", err)
+	}
+	act, rej3 := s.Snapshot()
+	if len(act) != 1 || act[0].Target.PID != 102 || act[0].Target.StartTicks != 601 || len(rej3) != 0 {
+		t.Fatalf("expected reused pid 102 admitted and rejection cleared: act=%+v rej=%+v", act, rej3)
+	}
+}
