@@ -3,6 +3,8 @@ package io.mazewall.enforcer.api
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.exists
@@ -438,8 +440,12 @@ class IsolatedProcessTesterLifecycleTest {
     private fun assertEventuallyDead(pidFile: java.nio.file.Path) {
         waitFor(pidFile)
         val pid = Files.readString(pidFile).trim().toLong()
-        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
-        while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < deadline) Thread.sleep(20)
+        ProcessHandle.of(pid).ifPresent { handle ->
+            try {
+                handle.onExit().get(3, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+            }
+        }
         assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "process $pid was not reaped")
     }
 }

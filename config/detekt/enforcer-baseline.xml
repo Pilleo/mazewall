@@ -12,8 +12,5 @@
     <ID>ThrowsCount:TraceeAuthorityProtocol.kt:TraceeAuthorityProtocol$fun readRequest: Pair&lt;SeccompNotification, List&lt;String&gt;&gt;</ID>
     <ID>ThrowsCount:TraceeProcAuthority.kt:TraceeProcAuthority$context(arena: NativeArena) private fun readable</ID>
   </ManuallySuppressedIssues>
-  <CurrentIssues>
-    <ID>TooManyFunctions:ContainedExecutors.kt:ContainedExecutors$ContainedExecutorWrapper : ExecutorService</ID>
-    <ID>TooManyFunctions:Policy.kt:Policy$Builder</ID>
-  </CurrentIssues>
+  <CurrentIssues/>
 </SmellBaseline>

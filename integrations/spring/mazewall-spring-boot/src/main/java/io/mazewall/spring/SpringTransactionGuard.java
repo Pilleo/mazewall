@@ -213,7 +213,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         private final DataSourceTransactionManager qualifiedManager;
         private final String qualifier;
         QualifiedJdbcTransactionInterceptor(DataSourceTransactionManager manager, String qualifier) {
-            super(manager, new AnnotationTransactionAttributeSource());
+            super((TransactionManager) manager, new AnnotationTransactionAttributeSource());
             qualifiedManager = manager;
             this.qualifier = qualifier;
         }

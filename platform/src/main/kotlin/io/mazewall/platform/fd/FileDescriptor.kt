@@ -365,18 +365,18 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
     /**
      * Closes the arena on terminal paths; its failure cannot replace the close failure.
      *
-     * SUPPRESSION-RATIONALE: Arena close failure must be folded as suppressed evidence rather than replacing a close failure.
+     * SUPPRESSION-RATIONALE: [cleanup-boundary] Arena close failure must be merged via
+     * CleanupFailures.merge (promoting fatal Error, avoiding self-suppression) rather than dropping evidence.
      */
     @Suppress("TooGenericExceptionCaught")
     private fun closeArena(closeFailure: Throwable?): Throwable? {
         val arena = lifecycle.arena
         if (arena == null || !arena.isAlive) return closeFailure
-        val primary = closeFailure
         return try {
             arena.close()
-            primary
+            closeFailure
         } catch (arenaFailure: Throwable) {
-            if (primary == null) arenaFailure else primary.also { it.addSuppressed(arenaFailure) }
+            CleanupFailures.merge(closeFailure, arenaFailure)
         }
     }
 
@@ -655,28 +655,32 @@ internal fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdO
 /**
  * Executes the given [block] with this file descriptor and then closes it correctly,
  * even if an exception is thrown. A close failure (native [NativeCloseFailure] or an
- * adapter throw) is attached as suppressed evidence when a block failure already
- * exists; otherwise it propagates from [use].
+ * adapter throw) is merged via [CleanupFailures.merge] when a block failure already
+ * exists (promoting fatal [Error]s and avoiding self-suppression); otherwise it propagates from [use].
+ *
+ * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary failure and promote fatal close Error
+ * via CleanupFailures.merge without allocating an AutoCloseable wrapper.
  */
-@Suppress("TooGenericExceptionCaught", "ThrowingExceptionFromFinally") // Preserve the primary failure and attach a native-close failure as evidence.
+@Suppress("TooGenericExceptionCaught")
 internal fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, FdOwnership.Owned>.use(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
     block: (FileDescriptor<R, S, FdOwnership.Owned>) -> T,
 ): T {
-    var blockFailure: Throwable? = null
-    try {
-        return block(this)
-    } catch (failure: Throwable) {
-        blockFailure = failure
-        throw failure
-    } finally {
+    val result =
         try {
-            close(native)
-        } catch (closeFailure: Throwable) {
-            val prior = blockFailure
-            if (prior != null) prior.addSuppressed(closeFailure) else throw closeFailure
+            block(this)
+        } catch (blockFailure: Throwable) {
+            val merged =
+                try {
+                    close(native)
+                    blockFailure
+                } catch (closeFailure: Throwable) {
+                    CleanupFailures.merge(blockFailure, closeFailure)
+                }
+            throw merged
         }
-    }
+    close(native)
+    return result
 }
 
 /** Java try-with-resources adapter for an owned open descriptor. */

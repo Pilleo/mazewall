@@ -52,7 +52,6 @@ internal class SyscallNumberResolverTest {
         arch: Arch,
         expected: Int,
     ) {
-        assertEquals(expected, SyscallNumberResolver.numberFor(syscall, arch), description)
         assertEquals(expected, syscall.numberFor(arch), description)
     }
 }

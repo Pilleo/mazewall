@@ -219,6 +219,60 @@ class FileDescriptorTest {
         }
 
     @Test
+    fun `use promotes a fatal close Error over an ordinary block failure`(): Unit =
+        withArena {
+            val fd = TestFileDescriptors.adopt(realFd(), FileDescriptorRole.Generic)
+            val real = LinuxNative.snapshot()
+            val fatalError = AssertionError("injected fatal close error")
+            val fileSystem = object : NativeFileSystem by real.fileSystem {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    throw fatalError
+                }
+            }
+            LinuxNative.setEngine(
+                object : NativeEngine by real {
+                    override val fileSystem = fileSystem
+                },
+            )
+            try {
+                val thrown = org.junit.jupiter.api.assertThrows<AssertionError> {
+                    fd.use { throw java.io.IOException("block io failure") }
+                }
+                assertSame(fatalError, thrown)
+                assertTrue(thrown.suppressed.any { it is java.io.IOException && it.message == "block io failure" })
+            } finally {
+                LinuxNative.resetToDefault()
+            }
+        }
+
+    @Test
+    fun `use handles identical block and close throwable without self-suppression`(): Unit =
+        withArena {
+            val fd = TestFileDescriptors.adopt(realFd(), FileDescriptorRole.Generic)
+            val real = LinuxNative.snapshot()
+            val sharedError = OutOfMemoryError("shared singleton")
+            val fileSystem = object : NativeFileSystem by real.fileSystem {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    throw sharedError
+                }
+            }
+            LinuxNative.setEngine(
+                object : NativeEngine by real {
+                    override val fileSystem = fileSystem
+                },
+            )
+            try {
+                val thrown = org.junit.jupiter.api.assertThrows<OutOfMemoryError> {
+                    fd.use { throw sharedError }
+                }
+                assertSame(sharedError, thrown)
+                assertEquals(0, thrown.suppressed.size)
+            } finally {
+                LinuxNative.resetToDefault()
+            }
+        }
+
+    @Test
     fun `asAutoCloseable closes the owned descriptor`() {
         withArena {
             val fd = TestFileDescriptors.adopt(realFd(), FileDescriptorRole.Generic)

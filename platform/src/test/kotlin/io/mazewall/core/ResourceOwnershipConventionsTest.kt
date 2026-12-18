@@ -91,7 +91,7 @@ class ResourceOwnershipConventionsTest {
 
     @Test
     fun `production bpf syscall numbers go through NativeBpf`() {
-        val allow = setOf("NativeBpf.kt", "Arch.kt", "SyscallNumberResolver.kt", "RawNativeTransfer.kt")
+        val allow = setOf("NativeBpf.kt", "Arch.kt", "RawNativeTransfer.kt")
         val violations = scanMainSources { path, source ->
             if (allow.any { path.toString().endsWith(it) }) return@scanMainSources emptyList()
             HARDCODED_BPF
