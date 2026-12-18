@@ -35,6 +35,22 @@ internal object SubprocessSeccompComposer {
             Syscall.SCHED_SETATTR,
         )
 
+    private val DENIED_FCNTL_COMMANDS: List<Int> =
+        listOf(
+            NativeConstants.F_SETOWN,
+            NativeConstants.F_SETSIG,
+            NativeConstants.F_SETOWN_EX,
+            NativeConstants.F_SETLEASE,
+            NativeConstants.F_NOTIFY,
+        )
+
+    private val DENIED_IOCTL_REQUESTS: List<Int> =
+        listOf(
+            NativeConstants.FIOSETOWN,
+            NativeConstants.SIOCSPGRP,
+            NativeConstants.FIOASYNC,
+        )
+
     private val STRICT_SOCKET_CONFINEMENT_DENYLIST: List<Syscall> =
         listOf(
             Syscall.CONNECT,
@@ -111,6 +127,7 @@ internal object SubprocessSeccompComposer {
         emitCloneRules(builder, arch)
         emitExecRules(builder, arch)
         emitSignalingRules(builder, arch, parentTgid, parentPgid)
+        emitAsyncSignalRules(builder, arch)
         emitResourceSchedulerRules(builder, arch)
         emitSocketRules(builder, arch, networkPolicy, degradedPolicy)
         emitUnconditionalDenylist(builder, arch, networkPolicy)
@@ -213,6 +230,39 @@ internal object SubprocessSeccompComposer {
             jumpIfEqual(parentTgid, jt = denyLabel)
             jumpIfEqual(0, jt = denyLabel)
             jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+    }
+
+    private fun emitAsyncSignalRules(
+        builder: BpfBuilder.Active,
+        arch: Arch,
+    ) {
+        builder.expect(Syscall.FCNTL, arch) {
+            val allowLabel = nextLabel("subprocess_fcntl_allow")
+            val denyLabel = nextLabel("subprocess_fcntl_deny")
+            val checkSetfl = nextLabel("subprocess_fcntl_setfl")
+            loadAbsolute(argLo(1))
+            for (cmd in DENIED_FCNTL_COMMANDS) {
+                jumpIfEqual(cmd, jt = denyLabel)
+            }
+            jumpIfEqual(NativeConstants.F_SETFL, jt = checkSetfl, jf = allowLabel)
+            mark(checkSetfl)
+            loadAbsolute(argLo(2))
+            jumpIfSet(NativeConstants.O_ASYNC, jt = denyLabel, jf = allowLabel)
+            mark(allowLabel)
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+        builder.expect(Syscall.IOCTL, arch) {
+            val denyLabel = nextLabel("subprocess_ioctl_deny")
+            loadAbsolute(argLo(1))
+            for (req in DENIED_IOCTL_REQUESTS) {
+                jumpIfEqual(req, jt = denyLabel)
+            }
             allow()
             mark(denyLabel)
             deny(NativeConstants.EPERM)

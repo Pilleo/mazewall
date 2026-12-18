@@ -276,4 +276,91 @@ internal class SubprocessSeccompComposerTest {
         assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, 17L, NativeConstants.SOCK_RAW.toLong(), 0L)) // AF_PACKET
         assertEquals(eperm(), simulate(unrestricted, arch, Syscall.SOCKET, 40L, NativeConstants.SOCK_STREAM.toLong(), 0L)) // AF_VSOCK
     }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `blocks fcntl and ioctl async SIGIO signaling while keeping normal fd ops and non-async flags allowed`(arch: Arch) {
+        val insns =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                ).instructions
+
+        val blockedFcntlCmds =
+            listOf(
+                NativeConstants.F_SETOWN.toLong(),
+                NativeConstants.F_SETSIG.toLong(),
+                NativeConstants.F_SETOWN_EX.toLong(),
+                NativeConstants.F_SETLEASE.toLong(),
+                NativeConstants.F_NOTIFY.toLong(),
+                (1L shl 32) or NativeConstants.F_SETOWN.toLong(),
+            )
+        for (cmd in blockedFcntlCmds) {
+            assertEquals(eperm(), simulate(insns, arch, Syscall.FCNTL, 3L, cmd, parentTgid.toLong()), "Expected EPERM for cmd=$cmd")
+        }
+        assertEquals(
+            eperm(),
+            simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_SETFL.toLong(), NativeConstants.O_ASYNC.toLong()),
+        )
+        assertEquals(
+            eperm(),
+            simulate(
+                insns,
+                arch,
+                Syscall.FCNTL,
+                3L,
+                NativeConstants.F_SETFL.toLong(),
+                NativeConstants.O_NONBLOCK or NativeConstants.O_ASYNC.toLong(),
+            ),
+        )
+        assertEquals(
+            eperm(),
+            simulate(
+                insns,
+                arch,
+                Syscall.FCNTL,
+                3L,
+                (1L shl 32) or NativeConstants.F_SETFL.toLong(),
+                NativeConstants.O_ASYNC.toLong(),
+            ),
+        )
+
+        val allowedFcntlCmds =
+            listOf(
+                NativeConstants.F_GETFD.toLong() to 0L,
+                NativeConstants.F_SETFD.toLong() to NativeConstants.FD_CLOEXEC.toLong(),
+                NativeConstants.F_GETFL.toLong() to 0L,
+                NativeConstants.F_DUPFD_CLOEXEC.toLong() to 4L,
+                NativeConstants.F_SETFL.toLong() to NativeConstants.O_NONBLOCK,
+            )
+        for ((cmd, arg) in allowedFcntlCmds) {
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.FCNTL, 3L, cmd, arg), "Expected ALLOW for cmd=$cmd")
+        }
+
+        val blockedIoctls =
+            listOf(
+                NativeConstants.FIOSETOWN.toLong(),
+                NativeConstants.SIOCSPGRP.toLong(),
+                NativeConstants.FIOASYNC.toLong(),
+                (1L shl 32) or NativeConstants.FIOSETOWN.toLong(),
+            )
+        for (req in blockedIoctls) {
+            assertEquals(eperm(), simulate(insns, arch, Syscall.IOCTL, 3L, req, 0L), "Expected EPERM for ioctl=$req")
+        }
+
+        val allowedIoctls =
+            listOf(
+                NativeConstants.TCGETS.toLong(),
+                NativeConstants.FIONREAD.toLong(),
+                NativeConstants.FIONBIO.toLong(),
+                NativeConstants.FIOCLEX.toLong(),
+            )
+        for (req in allowedIoctls) {
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.IOCTL, 3L, req, 0L), "Expected ALLOW for ioctl=$req")
+        }
+    }
 }

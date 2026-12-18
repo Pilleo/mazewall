@@ -139,6 +139,15 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
         assertEquals(eperm, results["shmget"])
         assertEquals(eperm, results["ptrace"])
         assertEquals(eacces, results["proc_ppid_environ"])
+        assertEquals(eperm, results["fcntl_setown"])
+        assertEquals(eperm, results["fcntl_setown_ex"])
+        assertEquals(eperm, results["fcntl_setsig"])
+        assertEquals(eperm, results["fcntl_setfl_async"])
+        assertEquals(eperm, results["ioctl_fiosetown"])
+        assertEquals(eperm, results["ioctl_siocspgrp"])
+        assertEquals(eperm, results["ioctl_fioasync"])
+        assertEquals(1, results["fcntl_getfl_ok"])
+        assertEquals(1, results["fcntl_setfl_nonblock_ok"])
     }
 
     @Test
