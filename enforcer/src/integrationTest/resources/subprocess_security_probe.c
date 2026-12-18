@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -177,12 +178,46 @@ static int run_t06(long ppid, long parent_pgid, long sibling_tid) {
     int proc_env_err = (env_fd >= 0) ? 0 : errno;
     if (env_fd >= 0) close(env_fd);
 
+    errno = 0;
+    int fcntl_setown = probe_errno(syscall(SYS_fcntl, 0, F_SETOWN, ppid));
+
+    struct f_owner_ex owner = { F_OWNER_PID, (pid_t)ppid };
+    errno = 0;
+    int fcntl_setown_ex = probe_errno(syscall(SYS_fcntl, 0, F_SETOWN_EX, &owner));
+
+    errno = 0;
+    int fcntl_setsig = probe_errno(syscall(SYS_fcntl, 0, F_SETSIG, SIGKILL));
+
+    errno = 0;
+    int fcntl_setfl_async = probe_errno(syscall(SYS_fcntl, 0, F_SETFL, O_NONBLOCK | O_ASYNC));
+
+    int target_pid = (int)ppid;
+    errno = 0;
+    int ioctl_fiosetown = probe_errno(syscall(SYS_ioctl, 0, (unsigned long)FIOSETOWN, &target_pid));
+
+    errno = 0;
+    int ioctl_siocspgrp = probe_errno(syscall(SYS_ioctl, 0, (unsigned long)SIOCSPGRP, &target_pid));
+
+    int one = 1;
+    errno = 0;
+    int ioctl_fioasync = probe_errno(syscall(SYS_ioctl, 0, (unsigned long)FIOASYNC, &one));
+
+    long cur_fl = syscall(SYS_fcntl, 0, F_GETFL);
+    int fcntl_getfl_ok = (cur_fl >= 0) ? 1 : 0;
+    int fcntl_setfl_nonblock_ok = (cur_fl >= 0 && syscall(SYS_fcntl, 0, F_SETFL, cur_fl | O_NONBLOCK) == 0) ? 1 : 0;
+
     printf("kill_ppid=%d\nkill_ppid64=%d\nkill_pgid=%d\nsetsid=%d\nsetpgid_parent=%d\n"
            "pidfd_open=%d\ntgkill=%d\nprlimit64=%d\nsched_setaffinity=%d\n"
-           "shmget=%d\nptrace=%d\nproc_ppid_environ=%d\n",
+           "shmget=%d\nptrace=%d\nproc_ppid_environ=%d\n"
+           "fcntl_setown=%d\nfcntl_setown_ex=%d\nfcntl_setsig=%d\nfcntl_setfl_async=%d\n"
+           "ioctl_fiosetown=%d\nioctl_siocspgrp=%d\nioctl_fioasync=%d\n"
+           "fcntl_getfl_ok=%d\nfcntl_setfl_nonblock_ok=%d\n",
            k_ppid, k_ppid64, k_pgid, setsid_err, setpgid_err,
            pidfd_err, tgkill_err, prlimit_err, sched_err,
-           shmget_err, ptrace_err, proc_env_err);
+           shmget_err, ptrace_err, proc_env_err,
+           fcntl_setown, fcntl_setown_ex, fcntl_setsig, fcntl_setfl_async,
+           ioctl_fiosetown, ioctl_siocspgrp, ioctl_fioasync,
+           fcntl_getfl_ok, fcntl_setfl_nonblock_ok);
     return 0;
 }
 
