@@ -24,7 +24,7 @@ class PublicBindingApiTest {
                 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
                 import java.time.Duration;
                 """;
-        assertTrue(compile("ProductionApi", imports + """
+        var production = compile("ProductionApi", imports + """
                 public class ProductionApi {
                     public Runnable proxy(SpringOperationBinder binder, org.springframework.aop.Advisor authorization) throws Exception {
                         return binder.createJdbcProxy(Runnable.class, () -> {}, authorization);
@@ -46,9 +46,12 @@ class PublicBindingApiTest {
                         SpringOperationBinder.inApprovedCommonDomain(beans, lifecycle, artifact, guard);
                         // S0 structural host characterization remains explicitly uncontained, without required binding.
                         BoundInvocationInterceptor.forTrustedHostCharacterization(body -> body.proceed());
+                        io.mazewall.spring.InvocationContextBridge composed =
+                                io.mazewall.spring.InvocationContextBridge.none().andThen(invocation -> invocation);
                     }
                 }
-                """).success(), "Root production API must compile from outside the adapter package");
+                """);
+        assertTrue(production.success(), "Root production API must compile from outside the adapter package: " + production.diagnostics());
         List<String> attempts = List.of(
                 "SpringOperationBinder.forTrustedHostCharacterization(beans, dispatch, artifact)",
                 "SpringOperationBinder.forTrustedHostCharacterization(beans, dispatch, artifact, guard)",

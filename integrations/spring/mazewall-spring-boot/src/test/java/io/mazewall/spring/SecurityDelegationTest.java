@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -101,5 +102,46 @@ class SecurityDelegationTest {
             assertTrue(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
         } finally { transactions.rollback(callerTransaction); }
         assertNull(org.springframework.transaction.support.TransactionSynchronizationManager.getResource(data));
+    }
+
+    @Test void virtualCallerComposesSecurityAndMicrometerStyleBridgeInLifoOrder() throws Exception {
+        var observation = new ThreadLocal<String>();
+        var events = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        InvocationContextBridge security = new SpringSecurityContextBridge();
+        InvocationContextBridge micrometerStyleSnapshot = invocation -> {
+            String capturedObservation = observation.get();
+            return () -> {
+                assertEquals("alice", SecurityContextHolder.getContext().getAuthentication().getName());
+                events.add("enter-obs");
+                observation.set(capturedObservation);
+                try { return invocation.call(); }
+                finally {
+                    observation.remove();
+                    events.add("exit-obs");
+                }
+            };
+        };
+        var composed = security.andThen(micrometerStyleSnapshot);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var captured = new CompletableFuture<Callable<Object>>();
+            var virtualCaller = Thread.ofVirtual().start(() -> {
+                principal("alice");
+                observation.set("trace-xyz");
+                try {
+                    captured.complete(composed.capture(() -> {
+                        events.add("body");
+                        return SecurityContextHolder.getContext().getAuthentication().getName() + ":" + observation.get();
+                    }));
+                } finally {
+                    SecurityContextHolder.clearContext();
+                    observation.remove();
+                }
+            });
+            virtualCaller.join(5_000);
+            assertEquals("alice:trace-xyz", worker.submit(captured.get(5, TimeUnit.SECONDS)).get(5, TimeUnit.SECONDS));
+            assertEquals(List.of("enter-obs", "body", "exit-obs"), events);
+            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
+            assertNull(worker.submit(observation::get).get(5, TimeUnit.SECONDS));
+        }
     }
 }
