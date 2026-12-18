@@ -28,40 +28,11 @@ class CapturedSeccompBackendTest {
     @EnumSource(SwitchAt::class)
     fun `one selected backend owns native setup installation and verification`(switchAt: SwitchAt) {
         val foreignCalls = AtomicInteger()
-        val foreign = MockNativeEngine().apply {
-            process.onPrctl = {
-                foreignCalls.incrementAndGet()
-                LinuxNative.SyscallResult.Error(1, -1L)
-            }
-            onSyscall = { _, _, _, _, _, _, _ ->
-                foreignCalls.incrementAndGet()
-                LinuxNative.SyscallResult.Error(1, -1L)
-            }
-        }
+        val foreign = createForeignBackend(foreignCalls)
         val installs = AtomicInteger()
         val verifies = AtomicInteger()
         val legacyInstalls = AtomicInteger()
-        val selected = MockNativeEngine().apply {
-            process.onPrctl = { command ->
-                if (command is PrctlCommand.SetNoNewPrivs && switchAt == SwitchAt.PRIVILEGE_SETUP) LinuxNative.setEngine(foreign)
-                if (command is PrctlCommand.GetSeccomp) verifies.incrementAndGet()
-                if (command is PrctlCommand.SetSeccomp) legacyInstalls.incrementAndGet()
-                LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
-            }
-            onSyscall = { nr, _, _, _, _, _, _ ->
-                if (nr == Arch.current().seccompSyscallNumber.toLong()) {
-                    installs.incrementAndGet()
-                    if (switchAt == SwitchAt.COMPATIBILITY_FALLBACK) {
-                        LinuxNative.setEngine(foreign)
-                        LinuxNative.SyscallResult.Error(38, -1L)
-                    } else {
-                        LinuxNative.SyscallResult.Success(0L)
-                    }
-                } else {
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-            }
-        }
+        val selected = createSelectedBackend(switchAt, foreign, installs, verifies, legacyInstalls)
         LinuxNative.setEngine(selected)
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
         val sandbox = PolicyCompilationCache.getOrCompile(policy.definition, Arch.current())
@@ -77,5 +48,45 @@ class CapturedSeccompBackendTest {
         assertEquals(1, verifies.get())
         assertEquals(if (switchAt == SwitchAt.COMPATIBILITY_FALLBACK) 1 else 0, legacyInstalls.get())
         assertTrue(ContainmentStateRegistry.threadState.engineState is SeccompInstallationState.Verified)
+    }
+
+    private fun createForeignBackend(foreignCalls: AtomicInteger) =
+        MockNativeEngine().apply {
+            process.onPrctl = {
+                foreignCalls.incrementAndGet()
+                LinuxNative.SyscallResult.Error(1, -1L)
+            }
+            onSyscall = { _, _, _, _, _, _, _ ->
+                foreignCalls.incrementAndGet()
+                LinuxNative.SyscallResult.Error(1, -1L)
+            }
+        }
+
+    private fun createSelectedBackend(
+        switchAt: SwitchAt,
+        foreign: MockNativeEngine,
+        installs: AtomicInteger,
+        verifies: AtomicInteger,
+        legacyInstalls: AtomicInteger,
+    ) = MockNativeEngine().apply {
+        process.onPrctl = { command ->
+            if (command is PrctlCommand.SetNoNewPrivs && switchAt == SwitchAt.PRIVILEGE_SETUP) LinuxNative.setEngine(foreign)
+            if (command is PrctlCommand.GetSeccomp) verifies.incrementAndGet()
+            if (command is PrctlCommand.SetSeccomp) legacyInstalls.incrementAndGet()
+            LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
+        }
+        onSyscall = { nr, _, _, _, _, _, _ ->
+            if (nr == Arch.current().seccompSyscallNumber.toLong()) {
+                installs.incrementAndGet()
+                if (switchAt == SwitchAt.COMPATIBILITY_FALLBACK) {
+                    LinuxNative.setEngine(foreign)
+                    LinuxNative.SyscallResult.Error(38, -1L)
+                } else {
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
     }
 }

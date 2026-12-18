@@ -125,38 +125,48 @@ class SupervisorAdmissionTest {
         fixture.handler(admission = admission).use { handler ->
             SeccompSessionHandler(fixture.socket, fixture.listener, handler, engine = fixture.engine, socketManager = fixture.sockets, nanoTime = { now }).use { reactor ->
                 NativeArena.ofConfined().use { arena ->
-                    with(arena) {
-                        val poll = arena.allocate(Layouts.POLLFD, 2)
-                        PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
-                        if (path == "exception") {
-                            assertThrows(UnsupportedOperationException::class.java) { reactor.handleActiveListener(poll) }
-                        } else {
-                            reactor.handleActiveListener(poll)
-                            assertNull(admission.acquire(Tid(1)))
-                            PollFdSegment.of(poll).setRevents(0)
-                            when (path) {
-                                "timeout" -> {
-                                    now += 30_000_000_000L
-                                    reactor.handleActiveListener(poll)
-                                }
-                                "shutdown" -> reactor.close()
-                                else -> repeat(3) { reactor.handleActiveListener(poll) }
-                            }
-                        }
-                        // Closing the reactor retires any still-pending work before capacity is
-                        // borrowed for the teardown assertion.
-                        reactor.close()
-                        checkNotNull(admission.acquire(Tid(1))).use {
-                            assertNull(admission.acquire(Tid(1)))
-                            reactor.close()
-                            assertNull(admission.acquire(Tid(1)), "repeated teardown must not release twice")
-                        }
-                        assertEquals(1, fixture.replies.size)
-                    }
+                    exerciseTerminalPath(arena, reactor, admission, path) { now += 30_000_000_000L }
+                    assertEquals(1, fixture.replies.size)
                 }
             }
         }
         leases.forEach { it.close() }
+    }
+
+    private fun exerciseTerminalPath(
+        arena: NativeArena,
+        reactor: SeccompSessionHandler,
+        admission: SupervisorAdmission,
+        path: String,
+        advanceClock: () -> Unit,
+    ) {
+        with(arena) {
+            val poll = arena.allocate(Layouts.POLLFD, 2)
+            PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
+            if (path == "exception") {
+                assertThrows(UnsupportedOperationException::class.java) { reactor.handleActiveListener(poll) }
+            } else {
+                reactor.handleActiveListener(poll)
+                assertNull(admission.acquire(Tid(1)))
+                PollFdSegment.of(poll).setRevents(0)
+                when (path) {
+                    "timeout" -> {
+                        advanceClock()
+                        reactor.handleActiveListener(poll)
+                    }
+                    "shutdown" -> reactor.close()
+                    else -> repeat(3) { reactor.handleActiveListener(poll) }
+                }
+            }
+            // Closing the reactor retires any still-pending work before capacity is
+            // borrowed for the teardown assertion.
+            reactor.close()
+            checkNotNull(admission.acquire(Tid(1))).use {
+                assertNull(admission.acquire(Tid(1)))
+                reactor.close()
+                assertNull(admission.acquire(Tid(1)), "repeated teardown must not release twice")
+            }
+        }
     }
 
     private fun notification(
