@@ -33,6 +33,7 @@ internal object SubprocessSeccompComposer {
     private const val EXECVEAT_FLAGS_ARG_INDEX = 4
     private const val SENDTO_ADDR_ARG_INDEX = 4
     private const val SENDTO_ADDRLEN_ARG_INDEX = 5
+    private const val CLONE_VM_VFORK_MASK = 0x00004100
     private const val CLONE_THREAD_FLAG = 0x00010000
     private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
     private val FORK_VFORK_DENYLIST: List<Syscall> = listOf(Syscall.FORK, Syscall.VFORK)
@@ -187,12 +188,16 @@ internal object SubprocessSeccompComposer {
             deny(NativeConstants.ENOSYS)
         }
         builder.expect(Syscall.CLONE, arch) {
+            val allowLabel = nextLabel("clone_allow")
             val denyLabel = nextLabel("clone_deny")
             loadAbsolute(argLo(0))
             jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
             if (denyChildProcessFork) {
-                jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
+                jumpIfSet(CLONE_THREAD_FLAG, jt = allowLabel)
+                and(CLONE_VM_VFORK_MASK)
+                jumpIfEqual(CLONE_VM_VFORK_MASK, jt = allowLabel, jf = denyLabel)
             }
+            mark(allowLabel)
             allow()
             mark(denyLabel)
             deny(NativeConstants.EPERM)

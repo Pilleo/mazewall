@@ -395,7 +395,7 @@ internal class SubprocessSeccompComposerTest {
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.KILL, 99999L, 9L))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.TGKILL, 99999L, 99999L, 9L))
 
-        // denyChildProcessFork blocks fork, vfork (when present on arch), and non-thread clone while allowing CLONE_THREAD
+        // denyChildProcessFork blocks fork, vfork (when present on arch), and non-thread/non-vfork clone while allowing CLONE_THREAD and posix_spawn's CLONE_VM|CLONE_VFORK
         if (Syscall.FORK.numberFor(arch) >= 0) {
             assertEquals(eperm(), simulate(insns, arch, Syscall.FORK))
         }
@@ -403,6 +403,8 @@ internal class SubprocessSeccompComposerTest {
             assertEquals(eperm(), simulate(insns, arch, Syscall.VFORK))
         }
         assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 17L)) // SIGCHLD without CLONE_THREAD
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x00000111L)) // CLONE_VM | SIGCHLD without CLONE_VFORK
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00004111L)) // CLONE_VM | CLONE_VFORK | SIGCHLD
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00010F00L)) // CLONE_THREAD
     }
 }

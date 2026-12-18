@@ -11,6 +11,7 @@ import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentRegistryEffect
 import io.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.enforcer.subprocess.SealedSpawnerRegistry
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.RuntimeSnapshot
@@ -84,6 +85,7 @@ internal object ProcessFilterInstaller {
     internal data class InstalledProcessFilter(
         val filterDepth: Int,
         val arch: Arch,
+        val spawnerChannelOpen: Boolean = false,
     )
 
     internal fun policyDefinition(
@@ -297,7 +299,11 @@ internal object ProcessFilterInstaller {
                 )
             }
         }
-        return InstalledProcessFilter(filterDepth = ContainerState.resolveCurrentState().filterDepth, arch = arch)
+        return InstalledProcessFilter(
+            filterDepth = ContainerState.resolveCurrentState().filterDepth,
+            arch = arch,
+            spawnerChannelOpen = SealedSpawnerRegistry.hasOpenChannel(),
+        )
     }
 
     private fun isExplicitActiveSelfVerifyRequested(): Boolean {

@@ -1,0 +1,274 @@
+package io.mazewall.enforcer.subprocess
+
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.SandboxedProcess
+import io.mazewall.enforcer.api.SubprocessChannel
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readByte
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.subprocess.PollerRegistration
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
+import io.mazewall.platform.subprocess.SubprocessPipeCleaner
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.lang.ref.Cleaner
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+private sealed interface RemoteExitState {
+    data object Alive : RemoteExitState
+
+    data class Exited(
+        val code: Int,
+    ) : RemoteExitState
+}
+
+private class ExitPipeMonitor(
+    private val engine: NativeEngine,
+    private val poller: SubprocessEpollPoller,
+    private val exitReadFd: OwnedPipeFd,
+    private val exitFuture: CompletableFuture<Int>,
+    private val exitStateRef: AtomicReference<RemoteExitState>,
+) : Runnable {
+    private val token: Long = poller.allocateToken()
+    private val bytes = ByteArray(Int.SIZE_BYTES)
+    private var collected: Int = 0
+    private val closed = AtomicBoolean(false)
+
+    fun start() {
+        poller.register(
+            token = token,
+            fd = exitReadFd.value,
+            events = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT,
+            registration = PollerRegistration.Pipe(::onReady),
+        )
+    }
+
+    override fun run() {
+        closeQuietly()
+    }
+
+    private fun onReady() {
+        if (closed.get() || !exitReadFd.isLiveForIo()) return
+        NativeArena.ofConfined().use { arena ->
+            val buf = arena.allocate(Int.SIZE_BYTES.toLong())
+            drainExitBytes(buf)
+        }
+    }
+
+    private fun drainExitBytes(buf: io.mazewall.ffi.memory.ManagedSegment) {
+        while (collected < Int.SIZE_BYTES) {
+            when (readOneExitChunk(buf)) {
+                ExitReadOutcome.Done -> return
+                ExitReadOutcome.WaitEpoll -> {
+                    poller.tryRearm(token, exitReadFd.value, NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT)
+                    return
+                }
+                ExitReadOutcome.Continue -> Unit
+            }
+        }
+    }
+
+    private fun readOneExitChunk(buf: io.mazewall.ffi.memory.ManagedSegment): ExitReadOutcome {
+        val needed = (Int.SIZE_BYTES - collected).toLong()
+        return when (val res = engine.memory.read(exitReadFd, buf, needed)) {
+            is LinuxNative.SyscallResult.Success -> handleReadCount(buf, res.value.toInt())
+            is LinuxNative.SyscallResult.Error -> handleReadErrno(res.errno)
+        }
+    }
+
+    private fun handleReadCount(
+        buf: io.mazewall.ffi.memory.ManagedSegment,
+        count: Int,
+    ): ExitReadOutcome {
+        if (count <= 0) {
+            finishWithCode(SYNTHETIC_EOF_EXIT)
+            return ExitReadOutcome.Done
+        }
+        for (i in 0 until count) {
+            bytes[collected++] = buf.readByte(i.toLong())
+        }
+        if (collected == Int.SIZE_BYTES) {
+            val decoded = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
+            finishWithCode(decoded)
+            return ExitReadOutcome.Done
+        }
+        return ExitReadOutcome.Continue
+    }
+
+    private fun handleReadErrno(errno: Int): ExitReadOutcome =
+        when (errno) {
+            NativeConstants.EINTR -> ExitReadOutcome.Continue
+            NativeConstants.EAGAIN -> ExitReadOutcome.WaitEpoll
+            else -> {
+                finishWithCode(SYNTHETIC_EOF_EXIT)
+                ExitReadOutcome.Done
+            }
+        }
+
+    private sealed interface ExitReadOutcome {
+        data object Continue : ExitReadOutcome
+
+        data object WaitEpoll : ExitReadOutcome
+
+        data object Done : ExitReadOutcome
+    }
+
+    private fun finishWithCode(code: Int) {
+        if (!exitStateRef.compareAndSet(RemoteExitState.Alive, RemoteExitState.Exited(code))) return
+        closeQuietly()
+        poller.dispatchCompletion { exitFuture.complete(code) }
+    }
+
+    private fun closeQuietly() {
+        if (!closed.compareAndSet(false, true)) return
+        val retirement = ResourceRetirement()
+        retirement.attempt { poller.unregister(token, exitReadFd.value) }
+        retirement.attempt {
+            if (exitReadFd.isLiveForIo()) exitReadFd.close(engine.fileSystem)
+        }
+        retirement.finish()
+    }
+
+    private companion object {
+        const val SYNTHETIC_EOF_EXIT = -1
+    }
+}
+
+/**
+ * Host proxy [SandboxedProcess] for a child spawned inside [SealedProcessSpawner]'s helper.
+ *
+ * Streams operate directly on host-side `SCM_RIGHTS` pipe/socket FDs and process termination is
+ * driven by a 4-byte per-child `exitReadFd` registered on [SubprocessEpollPoller].
+ */
+@OptIn(MazewallExperimental::class)
+internal class RemoteSandboxedProcess internal constructor(
+    private val handleId: Long,
+    private val childPid: Int,
+    private val stdinStream: OutputStream,
+    private val stdoutStream: InputStream,
+    private val stderrStream: InputStream,
+    override val proxyChannel: SubprocessChannel?,
+    exitReadFd: OwnedPipeFd,
+    engine: NativeEngine,
+    poller: SubprocessEpollPoller,
+    private val signalSender: (handleId: Long, force: Boolean) -> Unit,
+) : SandboxedProcess() {
+    private val exitFuture = CompletableFuture<Int>()
+    private val exitStateRef = AtomicReference<RemoteExitState>(RemoteExitState.Alive)
+    private val monitor = ExitPipeMonitor(engine, poller, exitReadFd, exitFuture, exitStateRef)
+    private val cleanable: Cleaner.Cleanable
+
+    init {
+        monitor.start()
+        cleanable = SubprocessPipeCleaner.CLEANER.register(this, monitor)
+    }
+
+    override fun pid(): Long = childPid.toLong()
+
+    override fun getOutputStream(): OutputStream = stdinStream
+
+    override fun getInputStream(): InputStream = stdoutStream
+
+    override fun getErrorStream(): InputStream = stderrStream
+
+    override fun isAlive(): Boolean = exitStateRef.get() is RemoteExitState.Alive
+
+    override fun exitValue(): Int =
+        when (val state = exitStateRef.get()) {
+            RemoteExitState.Alive -> throw IllegalThreadStateException("Process $childPid has not exited")
+            is RemoteExitState.Exited -> state.code
+        }
+
+    @Throws(InterruptedException::class)
+    override fun waitFor(): Int =
+        try {
+            exitFuture.get()
+        } catch (execution: ExecutionException) {
+            throw IllegalStateException("Remote process $childPid wait failed", execution)
+        }
+
+    @Throws(InterruptedException::class)
+    override fun waitFor(
+        timeout: Long,
+        unit: TimeUnit,
+    ): Boolean {
+        if (exitStateRef.get() is RemoteExitState.Exited) return true
+        return try {
+            exitFuture.get(timeout, unit)
+            true
+        } catch (_: TimeoutException) {
+            false
+        } catch (execution: ExecutionException) {
+            throw IllegalStateException("Remote process $childPid wait failed", execution)
+        }
+    }
+
+    @Throws(TimeoutException::class, InterruptedException::class)
+    override fun runAndWait(timeout: Duration): Int {
+        require(!timeout.isNegative) { "timeout must not be negative: $timeout" }
+        val nanos = saturatedNanos(timeout)
+        if (waitFor(nanos, TimeUnit.NANOSECONDS)) {
+            return exitValue()
+        }
+        destroyForcibly()
+        waitFor(TIMEOUT_REAP_GRACE_SECONDS, TimeUnit.SECONDS)
+        throw TimeoutException("Sealed child process $childPid timed out after $timeout")
+    }
+
+    override fun destroy() {
+        signalQuietly(force = false)
+    }
+
+    override fun destroyForcibly(): Process {
+        signalQuietly(force = true)
+        return this
+    }
+
+    private fun signalQuietly(force: Boolean) {
+        try {
+            signalSender(handleId, force)
+        } catch (_: IOException) {
+            // Child or helper channel already exited.
+        } catch (_: IllegalStateException) {
+            // Spawner channel already closed.
+        }
+    }
+
+    override fun supportsNormalTermination(): Boolean = true
+
+    override fun onExit(): CompletableFuture<Process> = exitFuture.thenApply { this }
+
+    override fun toHandle(): ProcessHandle =
+        ProcessHandle.of(childPid.toLong()).orElseThrow {
+            UnsupportedOperationException("ProcessHandle unavailable for exited process $childPid")
+        }
+
+    internal fun shutdownCleanerForClose() {
+        cleanable.clean()
+    }
+
+    private companion object {
+        const val TIMEOUT_REAP_GRACE_SECONDS = 2L
+        const val NANOS_PER_SECOND = 1_000_000_000L
+        val MAX_SAFE_SECONDS: Long = (Long.MAX_VALUE / NANOS_PER_SECOND) - 1L
+
+        fun saturatedNanos(timeout: Duration): Long {
+            val seconds = timeout.seconds
+            if (seconds > MAX_SAFE_SECONDS) return Long.MAX_VALUE
+            return (seconds * NANOS_PER_SECOND) + timeout.nano
+        }
+    }
+}

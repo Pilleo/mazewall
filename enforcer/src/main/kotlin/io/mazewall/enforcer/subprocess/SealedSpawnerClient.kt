@@ -1,0 +1,310 @@
+package io.mazewall.enforcer.subprocess
+
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.SandboxedProcess
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
+import io.mazewall.platform.subprocess.SubprocessPipeInputStream
+import io.mazewall.platform.subprocess.SubprocessPipeOutputStream
+import io.mazewall.platform.subprocess.SubprocessReaper
+import io.mazewall.platform.subprocess.SubprocessSocketChannel
+import io.mazewall.platform.subprocess.configureNonBlockingFd
+import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
+import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.OutputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * Loom-safe host client communicating with [SealedSpawnerMain] over a serialized `SOCK_SEQPACKET`
+ * channel (`ReentrantLock.tryLock`, plain `write(2)` requests, `recvmsg(MSG_CMSG_CLOEXEC)` replies).
+ */
+@OptIn(MazewallExperimental::class)
+internal class SealedSpawnerClient(
+    private val engine: NativeEngine,
+    private val poller: SubprocessEpollPoller,
+    private val transport: SealedSpawnerTransport,
+    private val helperReaper: SubprocessReaper?,
+    private val extraCloseAction: () -> Unit = {},
+    private val onClosed: () -> Unit = {},
+) : AutoCloseable {
+    private val rpcLock = ReentrantLock()
+    private val closed = AtomicBoolean(false)
+    private val poisoned = AtomicBoolean(false)
+
+    val isOpen: Boolean
+        get() = !closed.get() && !poisoned.get() && (helperReaper?.isAlive() ?: true)
+
+    @Throws(IOException::class)
+    fun sealCatalog(request: SealedSpawnerRequest.SealCatalog): SealedSpawnerResponse.Ready {
+        val reply =
+            exchange(
+                request = request,
+                maxFds = 0,
+                rejectAnyAncillary = true,
+            ) { msg -> SealedSpawnerProtocol.decodeResponse(msg.payload) to msg.descriptors }
+        val response = reply.first
+        if (response is SealedSpawnerResponse.Error) {
+            throw IOException("Failed to seal spawner catalog (${response.code}): ${response.message}")
+        }
+        check(response is SealedSpawnerResponse.Ready) { "Expected READY response, got $response" }
+        return response
+    }
+
+    @Throws(IOException::class)
+    fun spawn(
+        entryId: String,
+        slotValues: Map<String, String>,
+    ): SandboxedProcess {
+        ensureOperational()
+        val (response, descriptors) =
+            exchange(
+                request = SealedSpawnerRequest.Spawn(entryId, slotValues),
+                maxFds = SealedSpawnerProtocol.MAX_REPLY_FDS,
+                rejectAnyAncillary = false,
+            ) { msg -> SealedSpawnerProtocol.decodeResponse(msg.payload) to msg.descriptors }
+        if (response is SealedSpawnerResponse.Error) {
+            closeGenericDescriptors(descriptors)
+            throw toSpawnException(response)
+        }
+        if (response !is SealedSpawnerResponse.SpawnOk) {
+            closeGenericDescriptors(descriptors)
+            throw IOException("Unexpected spawner reply to SPAWN: $response")
+        }
+        return wrapRemoteProcess(response, descriptors)
+    }
+
+    fun sendSignal(
+        handleId: Long,
+        force: Boolean,
+    ) {
+        if (!isOpen) return
+        val (response, _) =
+            exchange(
+                request = SealedSpawnerRequest.Signal(handleId, force),
+                maxFds = 0,
+                rejectAnyAncillary = true,
+            ) { msg -> SealedSpawnerProtocol.decodeResponse(msg.payload) to msg.descriptors }
+        if (response is SealedSpawnerResponse.Error) {
+            throw IOException("SIGNAL($handleId) failed (${response.code}): ${response.message}")
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        val retirement = ResourceRetirement()
+        retirement.attempt { tryGracefulShutdown() }
+        retirement.attempt { transport.close() }
+        retirement.attempt { reapHelperQuietly() }
+        retirement.attempt { extraCloseAction() }
+        retirement.attempt { onClosed() }
+        retirement.finish()
+    }
+
+    private fun tryGracefulShutdown() {
+        if (poisoned.get()) return
+        if (!rpcLock.tryLock(CLOSE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return
+        try {
+            if (helperReaper == null || helperReaper.isAlive()) {
+                transport.writeRequest(SealedSpawnerProtocol.encodeRequest(SealedSpawnerRequest.Shutdown))
+                transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0, rejectAnyAncillary = true)
+            }
+        } catch (_: IOException) {
+            // Transport closing immediately afterwards will reap the helper regardless.
+        } finally {
+            rpcLock.unlock()
+        }
+    }
+
+    private fun reapHelperQuietly() {
+        val reaper = helperReaper ?: return
+        if (reaper.isAlive()) {
+            val exited =
+                try {
+                    reaper.waitFor(HELPER_EXIT_WAIT_SECONDS, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+            if (!exited) {
+                reaper.destroyForcibly()
+                try {
+                    reaper.waitFor(HELPER_KILL_WAIT_SECONDS, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
+    }
+
+    private fun <T> exchange(
+        request: SealedSpawnerRequest,
+        maxFds: Int,
+        rejectAnyAncillary: Boolean,
+        decode: (io.mazewall.ffi.networking.SeqpacketMessage) -> T,
+    ): T {
+        ensureOperational()
+        acquireRpcLock()
+        try {
+            ensureOperational()
+            transport.writeRequest(SealedSpawnerProtocol.encodeRequest(request))
+            val reply =
+                transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds, rejectAnyAncillary)
+                    ?: throw IOException("SealedProcessSpawner helper closed control channel unexpectedly")
+            return decode(reply)
+        } catch (interrupted: InterruptedIOException) {
+            poisonFailClosed()
+            throw interrupted
+        } finally {
+            rpcLock.unlock()
+        }
+    }
+
+    private fun acquireRpcLock() {
+        val acquired =
+            try {
+                rpcLock.tryLock(RPC_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                val ioInterrupted = InterruptedIOException("Interrupted waiting for SealedProcessSpawner RPC lock")
+                ioInterrupted.initCause(interrupted)
+                throw ioInterrupted
+            }
+        if (!acquired) {
+            throw IOException("Timed out acquiring SealedProcessSpawner RPC lock after ${RPC_LOCK_TIMEOUT_SECONDS}s")
+        }
+    }
+
+    private fun poisonFailClosed() {
+        poisoned.set(true)
+        try {
+            transport.close()
+        } catch (_: IOException) {
+            // Transport close failure on poison does not unblock the poisoned client.
+        }
+    }
+
+    private fun ensureOperational() {
+        check(!closed.get() && !poisoned.get()) { "SealedProcessSpawner is closed or poisoned" }
+        if (helperReaper != null && !helperReaper.isAlive()) {
+            throw IOException("SealedProcessSpawner helper process has terminated")
+        }
+    }
+
+    private fun wrapRemoteProcess(
+        reply: SealedSpawnerResponse.SpawnOk,
+        descriptors: List<OwnedGenericFd>,
+    ): SandboxedProcess {
+        val mask = reply.fdMask
+        val expectedCount = countExpectedFds(mask)
+        if ((mask and SealedSpawnerProtocol.FD_MASK_EXIT) == 0 || descriptors.size != expectedCount) {
+            closeGenericDescriptors(descriptors)
+            throw IOException("Malformed SpawnOk descriptor mask ($mask) for ${descriptors.size} received FDs")
+        }
+        var cursor = 0
+        var stdinStream: OutputStream = OutputStream.nullOutputStream()
+        var stdoutStream: InputStream = InputStream.nullInputStream()
+        var stderrStream: InputStream = InputStream.nullInputStream()
+        var proxyChannel: RealSubprocessChannel? = null
+        val adoptedToRollback = mutableListOf<OwnedAnyFd>()
+        return ResourceRetirement.runWithRollback(
+            action = {
+                if ((mask and SealedSpawnerProtocol.FD_MASK_STDIN) != 0) {
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    stdinStream = SubprocessPipeOutputStream(engine, poller, pipe)
+                }
+                if ((mask and SealedSpawnerProtocol.FD_MASK_STDOUT) != 0) {
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    stdoutStream = SubprocessPipeInputStream(engine, poller, pipe)
+                }
+                if ((mask and SealedSpawnerProtocol.FD_MASK_STDERR) != 0) {
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    stderrStream = SubprocessPipeInputStream(engine, poller, pipe)
+                }
+                if ((mask and SealedSpawnerProtocol.FD_MASK_PROXY) != 0) {
+                    val sock = FileDescriptor.withRole(descriptors[cursor++], FileDescriptorRole.UnixSocket)
+                    adoptedToRollback.add(sock)
+                    configureNonBlockingFd(engine, sock)
+                    proxyChannel = RealSubprocessChannel(SubprocessSocketChannel(engine, poller, sock))
+                }
+                val exitReadFd = adoptNonBlockingPipe(descriptors[cursor], adoptedToRollback)
+                RemoteSandboxedProcess(
+                    handleId = reply.handleId,
+                    childPid = reply.childPid,
+                    stdinStream = stdinStream,
+                    stdoutStream = stdoutStream,
+                    stderrStream = stderrStream,
+                    proxyChannel = proxyChannel,
+                    exitReadFd = exitReadFd,
+                    engine = engine,
+                    poller = poller,
+                    signalSender = ::sendSignal,
+                )
+            },
+            rollback = { closeGenericDescriptors(descriptors) },
+        )
+    }
+
+    private fun adoptNonBlockingPipe(
+        genericFd: OwnedGenericFd,
+        rollbackList: MutableList<OwnedAnyFd>,
+    ): OwnedPipeFd {
+        val pipe = FileDescriptor.withRole(genericFd, FileDescriptorRole.Pipe)
+        rollbackList.add(pipe)
+        configureNonBlockingPipeFd(engine, pipe)
+        return pipe
+    }
+
+    private fun countExpectedFds(mask: Int): Int {
+        var count = 0
+        val bits =
+            intArrayOf(
+                SealedSpawnerProtocol.FD_MASK_STDIN,
+                SealedSpawnerProtocol.FD_MASK_STDOUT,
+                SealedSpawnerProtocol.FD_MASK_STDERR,
+                SealedSpawnerProtocol.FD_MASK_PROXY,
+                SealedSpawnerProtocol.FD_MASK_EXIT,
+            )
+        for (bit in bits) {
+            if ((mask and bit) != 0) count++
+        }
+        return count
+    }
+
+    private fun closeGenericDescriptors(descriptors: List<OwnedGenericFd>) {
+        val actions =
+            descriptors.map { fd ->
+                {
+                    if (fd.isLiveForIo()) fd.close(engine.fileSystem)
+                }
+            }
+        SubprocessLauncher.runAllCleanups(actions)
+    }
+
+    private fun toSpawnException(error: SealedSpawnerResponse.Error): RuntimeException =
+        when (error.code) {
+            SpawnerErrorCode.UNKNOWN_ENTRY,
+            SpawnerErrorCode.INVALID_ARGUMENT,
+            -> IllegalArgumentException(error.message)
+            SpawnerErrorCode.CAPACITY_EXCEEDED,
+            SpawnerErrorCode.INVALID_STATE,
+            SpawnerErrorCode.INTEGRITY_FAILURE,
+            SpawnerErrorCode.UNKNOWN_HANDLE,
+            -> IllegalStateException("${error.code}: ${error.message}")
+            SpawnerErrorCode.SPAWN_FAILED -> throw IOException(error.message)
+        }
+
+    private companion object {
+        const val RPC_LOCK_TIMEOUT_SECONDS = 30L
+        const val CLOSE_LOCK_TIMEOUT_SECONDS = 2L
+        const val HELPER_EXIT_WAIT_SECONDS = 5L
+        const val HELPER_KILL_WAIT_SECONDS = 2L
+    }
+}

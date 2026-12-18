@@ -3,6 +3,85 @@ public class io/mazewall/enforcer/ContainmentViolationException : java/lang/Runt
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public abstract interface class io/mazewall/enforcer/api/ArgSegment {
+}
+
+public final class io/mazewall/enforcer/api/ArgSegment$Literal : io/mazewall/enforcer/api/ArgSegment {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ArgSegment$Slot : io/mazewall/enforcer/api/ArgSegment {
+	public fun <init> (Lio/mazewall/enforcer/api/ArgSlot;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSlot ()Lio/mazewall/enforcer/api/ArgSlot;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/mazewall/enforcer/api/ArgSlot {
+	public static final field Companion Lio/mazewall/enforcer/api/ArgSlot$Companion;
+	public static fun boundedInt (Ljava/lang/String;JJ)Lio/mazewall/enforcer/api/ArgSlot$BoundedInt;
+	public static fun enumChoice (Ljava/lang/String;Ljava/util/Set;)Lio/mazewall/enforcer/api/ArgSlot$EnumChoice;
+	public abstract fun getName ()Ljava/lang/String;
+	public static fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;Z)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
+	public static fun token (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$Token;
+	public static fun token (Ljava/lang/String;Ljava/lang/String;I)Lio/mazewall/enforcer/api/ArgSlot$Token;
+}
+
+public final class io/mazewall/enforcer/api/ArgSlot$BoundedInt : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;JJ)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMax ()J
+	public final fun getMin ()J
+	public fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ArgSlot$Companion {
+	public final fun boundedInt (Ljava/lang/String;JJ)Lio/mazewall/enforcer/api/ArgSlot$BoundedInt;
+	public final fun enumChoice (Ljava/lang/String;Ljava/util/Set;)Lio/mazewall/enforcer/api/ArgSlot$EnumChoice;
+	public final fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;Z)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
+	public static synthetic fun scopedPath$default (Lio/mazewall/enforcer/api/ArgSlot$Companion;Ljava/lang/String;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
+	public final fun token (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$Token;
+	public final fun token (Ljava/lang/String;Ljava/lang/String;I)Lio/mazewall/enforcer/api/ArgSlot$Token;
+}
+
+public final class io/mazewall/enforcer/api/ArgSlot$EnumChoice : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowed ()Ljava/util/Set;
+	public fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ArgSlot$ScopedPath : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getName ()Ljava/lang/String;
+	public final fun getRoot ()Ljava/nio/file/Path;
+	public final fun getWritable ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ArgSlot$Token : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxLength ()I
+	public fun getName ()Ljava/lang/String;
+	public final fun getPattern ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract class io/mazewall/enforcer/api/CanonicalPolicyArtifact {
 	public static final field Companion Lio/mazewall/enforcer/api/CanonicalPolicyArtifact$Companion;
 	public synthetic fun <init> (Lio/mazewall/enforcer/api/RuntimeProfile;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -632,6 +711,7 @@ public final class io/mazewall/enforcer/api/ProcessLockdown {
 public final class io/mazewall/enforcer/api/ProcessLockdown$Installation {
 	public final fun getArchitecture ()Ljava/lang/String;
 	public final fun getFilterDepth ()I
+	public final fun getSpawnerChannelOpen ()Z
 }
 
 public final class io/mazewall/enforcer/api/ProcessLockdown$Preset : java/lang/Enum {
@@ -956,6 +1036,80 @@ public final class io/mazewall/enforcer/api/SbobProjectionDisposition : java/lan
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/SbobProjectionDisposition;
 	public static fun values ()[Lio/mazewall/enforcer/api/SbobProjectionDisposition;
+}
+
+public final class io/mazewall/enforcer/api/SealedCommandTemplate {
+	public static final field Companion Lio/mazewall/enforcer/api/SealedCommandTemplate$Companion;
+	public static final fun builder (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDegradedPolicy ()Lio/mazewall/enforcer/api/ProcessDegradedPolicy;
+	public final fun getDenyChildProcessFork ()Z
+	public final fun getEnvironment ()Ljava/util/Map;
+	public final fun getExecutable ()Ljava/nio/file/Path;
+	public final fun getExtraExecutables ()Ljava/util/Set;
+	public final fun getIncludeSystemLibraries ()Z
+	public final fun getMaxDuration ()Ljava/time/Duration;
+	public final fun getNetworkPolicy ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	public final fun getProcAccess ()Lio/mazewall/enforcer/api/ProcAccess;
+	public final fun getReadOnlyPaths ()Ljava/util/Set;
+	public final fun getReadWritePaths ()Ljava/util/Set;
+	public final fun getRedirectErrorStream ()Z
+	public final fun getSegments ()Ljava/util/List;
+	public final fun getSlotNames ()Ljava/util/Set;
+	public final fun getStderrRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getStdinRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getStdoutRedirect ()Ljava/lang/ProcessBuilder$Redirect;
+	public final fun getWorkingDir ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/SealedCommandTemplate$Builder {
+	public final fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun arg (Lio/mazewall/enforcer/api/ArgSlot;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun arg (Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun args ([Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun build ()Lio/mazewall/enforcer/api/SealedCommandTemplate;
+	public final fun degradedPolicy (Lio/mazewall/enforcer/api/ProcessDegradedPolicy;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun maxDuration (Ljava/time/Duration;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun redirectError (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun redirectInput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun redirectOutput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+}
+
+public final class io/mazewall/enforcer/api/SealedCommandTemplate$Companion {
+	public final fun builder (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+}
+
+public final class io/mazewall/enforcer/api/SealedProcessSpawner : java/lang/AutoCloseable {
+	public static final field Companion Lio/mazewall/enforcer/api/SealedProcessSpawner$Companion;
+	public static final fun builder ()Lio/mazewall/enforcer/api/SealedProcessSpawner$Builder;
+	public fun close ()V
+	public final fun getCatalogIds ()Ljava/util/Set;
+	public final fun isOpen ()Z
+	public final fun spawn (Ljava/lang/String;)Lio/mazewall/enforcer/api/SandboxedProcess;
+	public final fun spawn (Ljava/lang/String;Ljava/util/Map;)Lio/mazewall/enforcer/api/SandboxedProcess;
+}
+
+public final class io/mazewall/enforcer/api/SealedProcessSpawner$Builder {
+	public final fun helperClasspath (Ljava/util/List;)Lio/mazewall/enforcer/api/SealedProcessSpawner$Builder;
+	public final fun maxConcurrentChildren (I)Lio/mazewall/enforcer/api/SealedProcessSpawner$Builder;
+	public final fun open ()Lio/mazewall/enforcer/api/SealedProcessSpawner;
+	public final fun register (Ljava/lang/String;Lio/mazewall/enforcer/api/SealedCommandTemplate;)Lio/mazewall/enforcer/api/SealedProcessSpawner$Builder;
+}
+
+public final class io/mazewall/enforcer/api/SealedProcessSpawner$Companion {
+	public final fun builder ()Lio/mazewall/enforcer/api/SealedProcessSpawner$Builder;
 }
 
 public abstract interface class io/mazewall/enforcer/api/SeccompMode {

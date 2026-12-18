@@ -9,6 +9,7 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.enforcer.subprocess.SealedSpawnerRegistry
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.SandboxedPath
@@ -283,5 +284,22 @@ class ProcessFilterInstallerTest {
             ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
         }
         assertNotNull(ContainmentStateRegistry.processState.installationFailure)
+    }
+
+    @Test
+    fun `ProcessFilterInstaller snapshots SealedSpawnerRegistry open channel state`() {
+        SealedSpawnerRegistry.resetForTests()
+        try {
+            val policy = ProcessFilterInstaller.denyProcessCreationDefinition(allowExecutableMappings = true)
+            val closedResult = ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
+            assertFalse(closedResult.spawnerChannelOpen)
+
+            ContainmentStateRegistry.processState = ContainerState()
+            SealedSpawnerRegistry.registerOpen()
+            val openResult = ProcessFilterInstaller.install(policy, mockEngine, cmdlineTokens = listOf("java", "Main"))
+            assertTrue(openResult.spawnerChannelOpen)
+        } finally {
+            SealedSpawnerRegistry.resetForTests()
+        }
     }
 }

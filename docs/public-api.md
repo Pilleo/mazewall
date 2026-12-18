@@ -4,9 +4,10 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
 
 ## Preview and legacy APIs
 
-- **Enforcer preview** uses `ProcessLockdown.install(Preset, RuntimeProfile)` with a curated preset and `HOTSPOT_JIT`. The installation reports filter depth and architecture. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
+- **Enforcer preview** uses `ProcessLockdown.install(Preset, RuntimeProfile)` with a curated preset and `HOTSPOT_JIT`. The installation reports filter depth, architecture, and `spawnerChannelOpen`. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
 - **Profiler preview** uses synchronous `USER_NOTIF` through `MazewallProfiler.open` and `profile`. Inspect coverage and the profile document before using the observations in policy design. [Profiler quickstart](../profiler/README.md#quick-start)
 - **Experimental subprocess confinement (`MazewallProcess`)** exposes `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, and `ProcessDegradedPolicy` in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` for Kotlin compiler error enforcement and `@ApiStatus.Experimental` for Java IDE/static-analysis inspection). [Subprocess guide](../enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental)
+- **Experimental pre-lockdown catalog spawner (`SealedProcessSpawner`)** exposes `SealedProcessSpawner`, `SealedCommandTemplate`, `ArgSegment`, and `ArgSlot` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`) in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` + `@ApiStatus.Experimental`) so callers can open a fixed command catalog before `ProcessLockdown.install(...)` while recording `spawnerChannelOpen = true` on `ProcessLockdown.Installation`. See [the sealed spawner design](architecture/proposal-sealed-process-spawner.md).
 - **Experimental features — `:enforcer`, `:profiler`, `:portals:*`, `:integrations:*`:**
   - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, and out-of-process portals).
   - Enforcer, Profiler, and Portal have checked-in ABI baselines and run through `verifySupportedApiSurface`.

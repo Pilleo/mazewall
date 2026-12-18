@@ -2,6 +2,7 @@
 
 package io.mazewall.landlock
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
@@ -25,6 +26,13 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.logging.Logger
+
+internal data class SealedHelperLandlockConfig(
+    val javaHome: Path,
+    val helperClasspath: List<Path>,
+    val catalogSpecs: List<ProcessSandboxSpec>,
+    val executableLinkages: Map<Path, ElfLinkage>,
+)
 
 internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
     data object Skipped : SubprocessLandlockRuleset {
@@ -166,6 +174,95 @@ internal object SubprocessLandlockComposer {
             }
         }
     }
+
+    /** Prepares the irreversible Layer 1 Landlock ceiling for a pure-JVM `SealedProcessSpawner` helper. */
+    fun prepareSealedHelperCeiling(
+        config: SealedHelperLandlockConfig,
+        abi: Int,
+        native: NativeEngine,
+    ): SubprocessLandlockRuleset.Prepared {
+        if (abi < ABI_MIN_LANDLOCK) {
+            throw UnsupportedKernelFeatureException(
+                "Landlock LSM ABI v$ABI_MIN_LANDLOCK+ is required for SealedProcessSpawner helper (current ABI v$abi)",
+            )
+        }
+        val netPorts = resolveUnionHelperTcpPorts(config.catalogSpecs, abi)
+        val accessFs = Landlock.getFullAccessMask(abi)
+        val accessNet = if (abi >= ABI_NET) LANDLOCK_ALL_NET_ACCESS else 0L
+        val ipcScope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS_AND_ABSTRACT_UNIX else LandlockIpcScope.NONE
+        val pathGrants = collectHelperCeilingPathGrants(config, abi)
+
+        return NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val ruleset = createBuildingRuleset(accessFs, accessNet, abi, ipcScope, native)
+                ResourceRetirement.runWithRollback(
+                    action = {
+                        addPathGrants(ruleset, pathGrants)
+                        addNetPortGrants(ruleset, netPorts)
+                        SubprocessLandlockRuleset.Prepared(
+                            ruleset = ruleset,
+                            abi = abi,
+                            netRestricted = abi >= ABI_NET,
+                            ipcScoped = ipcScope != LandlockIpcScope.NONE,
+                        )
+                    },
+                    rollback = { ruleset.fd.close(native.fileSystem) },
+                )
+            }
+        }
+    }
+
+    private fun resolveUnionHelperTcpPorts(
+        catalogSpecs: List<ProcessSandboxSpec>,
+        abi: Int,
+    ): Set<Int>? {
+        val unionPorts = LinkedHashSet<Int>()
+        for (spec in catalogSpecs) {
+            val net = spec.networkPolicy
+            if (net is ProcessNetworkPolicy.AllowTcpConnect) {
+                unionPorts.addAll(net.ports)
+            }
+        }
+        if (unionPorts.isNotEmpty() && abi < ABI_NET) {
+            throw UnsupportedKernelFeatureException(
+                "AllowTcpConnect requires Landlock ABI v$ABI_NET+ (Linux 6.7+); current ABI is v$abi",
+            )
+        }
+        return if (abi >= ABI_NET) unionPorts else null
+    }
+
+    private fun collectHelperCeilingPathGrants(
+        config: SealedHelperLandlockConfig,
+        abi: Int,
+    ): Map<Path, Long> {
+        val grants = LinkedHashMap<Path, Long>()
+        addExecutableUnionGrants(config, grants)
+        addSystemLibraryGrants(grants)
+        addCharDeviceGrants(abi, grants)
+        addReadOnlyGrants(setOf(config.javaHome) + config.helperClasspath, grants)
+        for (spec in config.catalogSpecs) {
+            addProcGrants(spec.procAccess, grants)
+            addReadOnlyGrants(spec.readOnlyPaths, grants)
+            addReadWriteGrants(spec.readWritePaths, abi, grants)
+        }
+        return grants
+    }
+
+    private fun addExecutableUnionGrants(
+        config: SealedHelperLandlockConfig,
+        grants: MutableMap<Path, Long>,
+    ) {
+        val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+        config.executableLinkages.forEach { (resolvedExec, linkage) ->
+            mergeGrant(grants, resolvedExec, execAccess)
+            if (linkage is ElfLinkage.Dynamic) {
+                mergeGrant(grants, linkage.resolvedInterpreter, execAccess)
+            }
+        }
+    }
+
+    private val LANDLOCK_ALL_NET_ACCESS: Long
+        get() = Landlock.LANDLOCK_ACCESS_NET_BIND_TCP or Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP
 
     private fun handleMissingLandlock(degradedPolicy: ProcessDegradedPolicy): SubprocessLandlockRuleset {
         val message = "Landlock LSM is unavailable on this kernel (ABI < $ABI_MIN_LANDLOCK)"
