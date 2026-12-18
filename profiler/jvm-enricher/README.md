@@ -32,16 +32,23 @@ Standalone Linux `x86_64` Go + eBPF collector (`mw-jvm-enricher`) paired with an
 - `--deltas-dir <dir>`, `--output-dir <dir>`
 - `--profile <yaml|json>`, `--network-neighborhood <yaml|json>`
 - `--container-map <json>` (local/Docker identity map) and/or `--k8s-resolve` (in-cluster API)
-- `--emit-sbob` (writes `runtime-profile.sbob040.yaml` aligned with SBOB 0.4.0 `profiles.sbob/v1beta1`), `--subject <container|host>`
+- `--emit-sbob` (writes `runtime-profile.sbob040.yaml` conformant with SBOB 0.4.0 `profiles.sbob/v1beta1` using root `subject`, Linux syscall names such as `execve`/`execveat`, Chapter 2 `⋯` wildcards, and multi-argv `execs`), `--subject <container|host>`
 - `--once` or `--interval <dur>` (default `30s`)
+
+### `mw-pin-jvm` (Operator Allowlist Pinning CLI)
+- `generate`: `--path <libjvm.so|JAVA_HOME>` or `--pid <pid>`, `--label <name>` (optional for `<JAVA_HOME>/release`), `--base <allowlist.json>`, `--include-default`, `--output <file>`
+- `verify`: `--allowlist <allowlist.json>` (defaults to built-in Temurin 25), optional `--path <libjvm.so|JAVA_HOME>` or `--pid <pid>`
 
 ## Build, Verification & Measured Local Soak
 
 ```bash
-# Prepare patched OTel checkout, compile eBPF, run race unit tests & vuln scan, build static binaries
+# Prepare patched OTel checkout, compile eBPF, run race unit + sbob-go conformance tests & vuln scan, build static binaries
 make -C profiler/jvm-enricher unit vuln build
 
-# Multi-syscall proof (openat, openat2, bind:0, TCP/UDP connect, ProcessBuilder exec, unpinned & UID-0 & --discover controls)
+# Cross-validate committed golden SBOB 0.4.0 fixtures against :enforcer SbobParser/SbobProjector
+./gradlew :enforcer:test --tests io.mazewall.enforcer.api.JvmEnricherSbobInteropTest
+
+# Multi-syscall proof (openat, openat2, bind:0, TCP/UDP connect, ProcessBuilder execve, unpinned & UID-0 & --discover controls)
 ./profiler/jvm-enricher/scripts/local-proof.sh
 
 # 65s containerized two-container Kubescape soak (from-scratch images, observability, --network=none zero-egress, 0-cap merger)
@@ -49,7 +56,8 @@ make -C profiler/jvm-enricher unit vuln build
 ```
 
 Measured local verification results on Linux `7.2.11` / Temurin `25.0.4.1+1-LTS`:
-- Static binaries: `build/mw-jvm-enricher` (`19M`), `build/mw-kubescape-merge` (`7.2M`).
+- Static binaries: `build/mw-jvm-enricher`, `build/mw-kubescape-merge`, `build/mw-pin-jvm`.
+- Conformance: validated with `github.com/k8sstormcenter/sbob-go v0.9.1` (`profile.Validate` + `match`) and projected through `:enforcer`'s `SbobParser`/`SbobProjector`.
 - 65s containerized soak (`local-kubescape-soak.sh`): `windows=5`, `resolved=1334`, `cold_unready=1`, `timeouts=0`, `mismatches=0`, `ratio=0.999`, `matched=5`, reader RSS `185.2 MiB` / CPU `1.57%`, `--network=none` zero-egress `resolved=223`, `govulncheck` `0` vulnerabilities.
 
 ## 3-Stage Upstreaming Blueprint

@@ -438,7 +438,7 @@ def has_matched(section, syscall, target=None, frame_substr="SoakWorkloadApp.", 
     return False
 
 assert has_matched("opens", "openat2", target="/etc/hosts", frame_substr="SoakWorkloadApp.rareOpenAt2EtcHosts"), "missing matched rare openat2 /etc/hosts"
-assert has_matched("execs", "exec", target="/bin/echo", frame_substr="SoakWorkloadApp.rareExecEcho", spawn=True), "missing matched rare ProcessBuilder exec /bin/echo"
+assert has_matched("execs", "execve", target="/bin/echo", frame_substr="SoakWorkloadApp.rareExecEcho", spawn=True), "missing matched rare ProcessBuilder execve /bin/echo"
 assert has_matched("egress", "connect", frame_substr="SoakWorkloadApp.rareTcpConnect"), "missing matched rare TCP connect 127.0.0.1:19876"
 assert has_matched("ingress", "bind", frame_substr="SoakWorkloadApp.rareBindZero"), "missing matched rare bind:0"
 
@@ -450,6 +450,11 @@ assert ratio >= 0.90, f"resolved ratio too low: {q} ({ratio:.3f})"
 sbob = open(sbob_path).read()
 assert "apiVersion: profiles.sbob/v1beta1" in sbob
 assert "kind: RuntimeProfile" in sbob
+assert "subject: container" in sbob
+assert "- execve" in sbob
+assert "\n  - exec\n" not in sbob and "\n        - exec\n" not in sbob
+assert "/tmp/soak-work/⋯/⋯/item.dat" in sbob
+assert "<uuid>" not in sbob and "<num>" not in sbob
 assert "sbob/completion: partial" in sbob
 assert "sbob/status: incomplete" in sbob
 assert "sbob/managed-by" not in sbob

@@ -142,6 +142,15 @@ func TestAggregatorQuotasIsolationCollapseAndRetentionGC(t *testing.T) {
 	if c.QualityCounts.Dropped != 1 || len(c.Observations) != 4 {
 		t.Fatalf("expected 4 kept obs (2 open + 1 exec + 1 net) & 1 drop, got obs=%d dropped=%d", len(c.Observations), c.QualityCounts.Dropped)
 	}
+	var execSyscall string
+	for _, o := range c.Observations {
+		if o.Class == "exec" {
+			execSyscall = o.Syscall
+		}
+	}
+	if execSyscall != "execve" {
+		t.Fatalf("expected exec observation syscall='execve', got %q", execSyscall)
+	}
 
 	// Non-overwriting consecutive flushes trigger retention GC when > maxFiles (2)
 	path2, _, err := agg.FlushToDir(outDir, 400, nil, 2, 1024*1024)

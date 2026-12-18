@@ -259,8 +259,8 @@ spec:
 	if err := yaml.Unmarshal(sbobRaw, &parsed); err != nil {
 		t.Fatalf("parse generated sbob040: %v", err)
 	}
-	if parsed.APIVersion != "profiles.sbob/v1beta1" || parsed.Kind != "RuntimeProfile" {
-		t.Fatalf("wrong sbob header: %s / %s", parsed.APIVersion, parsed.Kind)
+	if parsed.APIVersion != "profiles.sbob/v1beta1" || parsed.Kind != "RuntimeProfile" || parsed.Subject != "container" {
+		t.Fatalf("wrong sbob header: %s / %s / %s", parsed.APIVersion, parsed.Kind, parsed.Subject)
 	}
 	if _, hasManagedBy := parsed.Metadata.Annotations["sbob/managed-by"]; hasManagedBy {
 		t.Fatal("learned SBOB must NEVER carry sbob/managed-by")
@@ -271,10 +271,20 @@ spec:
 	if len(parsed.Spec.Execs) != 1 || len(parsed.Spec.Execs[0].Args) != 1 || parsed.Spec.Execs[0].Args[0] != sbobExecRunToken {
 		t.Fatalf("expected path-only exec args=[⋯⋯], got %+v", parsed.Spec.Execs)
 	}
+	hasExecve := false
 	for _, s := range parsed.Spec.Syscalls {
 		if strings.ToLower(s) != s {
 			t.Fatalf("non-lowercase syscall name in SBOB: %q", s)
 		}
+		if s == "exec" {
+			t.Fatal("SBOB spec.syscalls must normalize legacy 'exec' to 'execve'")
+		}
+		if s == "execve" {
+			hasExecve = true
+		}
+	}
+	if !hasExecve {
+		t.Fatalf("expected 'execve' in SBOB spec.syscalls, got %v", parsed.Spec.Syscalls)
 	}
 }
 

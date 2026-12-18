@@ -65,7 +65,49 @@ const (
 
 	ipprotoTCP uint16 = 6
 	ipprotoUDP uint16 = 17
+
+	sysNRConnect  uint32 = 42
+	sysNRBind     uint32 = 49
+	sysNRExecve   uint32 = 59
+	sysNROpenat   uint32 = 257
+	sysNRExecveat uint32 = 322
+	sysNROpenat2  uint32 = 437
 )
+
+// LinuxSyscallName returns the lowercase x86_64 Linux syscall name for this event,
+// falling back from SyscallNR to Kind when synthetic tests leave SyscallNR unset.
+func (e Event) LinuxSyscallName() string {
+	switch e.SyscallNR {
+	case sysNRConnect:
+		return "connect"
+	case sysNRBind:
+		return "bind"
+	case sysNRExecve:
+		return "execve"
+	case sysNROpenat:
+		return "openat"
+	case sysNRExecveat:
+		return "execveat"
+	case sysNROpenat2:
+		return "openat2"
+	}
+	switch e.Kind {
+	case EventOpenat:
+		return "openat"
+	case EventOpenat2:
+		return "openat2"
+	case EventConnect:
+		return "connect"
+	case EventBind:
+		return "bind"
+	case EventExec:
+		return "execve"
+	case EventProcExecNotify:
+		return "proc_exec_notify"
+	default:
+		return e.Kind.String()
+	}
+}
 
 // Event represents one decoded BPF ringbuffer record emitted by jvm_enricher.bpf.c.
 type Event struct {

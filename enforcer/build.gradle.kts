@@ -9,6 +9,7 @@ import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
+import org.gradle.api.tasks.PathSensitivity
 import java.io.File
 import java.math.BigDecimal
 
@@ -344,6 +345,10 @@ tasks.named<Test>("test") {
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
     }
     dependsOn(tasks.named("jar"), managedLayoutFixtureJar)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("profiler/jvm-enricher/internal/merge/testdata"))
+        .withPropertyName("jvmEnricherSbobGoldenFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)
