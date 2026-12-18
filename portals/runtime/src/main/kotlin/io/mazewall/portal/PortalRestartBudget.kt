@@ -24,6 +24,7 @@ internal data class PortalBrokerPolicy(
     val audit: PortalAuditMonitor? = null,
     val grantIssuer: PortalGrantIssuer? = null,
     val replyBytes: PortalReplyBudget.Group = PortalReplyBudget().group(),
+    val rawLaunch: RawPortalLaunchSpec? = null,
 )
 
 internal sealed interface PortalReplacementDecision {

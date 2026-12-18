@@ -120,6 +120,7 @@ public object PortalWorkerMain {
             .getProperty("io.mazewall.portal.worker.idleTimeoutMs")
             ?.toLongOrNull() ?: 30_000L
         require(idleTimeoutMs > 0) { "portal worker idle timeout must be positive" }
+        val rawConfig = RawPortalWorkerBootstrap.parse(args, System.getProperty("io.mazewall.portal.worker.dispatchers"))
         val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
         val receiptLifetime = PortalWorkerProcessReceiptLifetime()
         val sockets = RealSocketManager
@@ -135,24 +136,60 @@ public object PortalWorkerMain {
         val parentSession = args.indexOf("--parent-session").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
         val group = args.indexOf("--worker-group").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
         val auditCanary = args.indexOf("--audit-canary").takeIf { it >= 0 }?.let { Path.of(args[it + 1]) }
-        runWorker(
-            transport,
-            receiptLifetime = receiptLifetime,
-            authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles, preExecLandlock) },
-            installContainment = installContainment,
-            requiredPolicy = requiredPolicy,
-            requireLandlockSignalScope = requireLandlockSignalScope,
-            createDispatcher = {
-                auditCanary?.let(::verifyAuditCanary)
-                val builder = PortalDispatcherTable.Builder()
-                bootstrapWorkerDispatchers(
-                    builder,
-                    System.getProperty("io.mazewall.portal.worker.dispatchers"),
-                    PortalWorkerMain::class.java.classLoader,
-                    group,
+        var rawHandle: RawPortalDispatcherHandle? = null
+        val workerFailure =
+            runCatching {
+                runWorker(
+                    transport,
+                    receiptLifetime = receiptLifetime,
+                    authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles, preExecLandlock, rawConfig) },
+                    installContainment = installContainment,
+                    requiredPolicy = requiredPolicy,
+                    requireLandlockSignalScope = requireLandlockSignalScope,
+                    createDispatcher = { createWorkerDispatcher(rawConfig, group, auditCanary) { rawHandle = it } },
+                    publishReady = {
+                        if (parentSession != null) {
+                            val checked = requireNotNull(startup)
+                            channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
+                        } else {
+                            println(READY)
+                            System.out.flush()
+                            check(!System.out.checkError()) { "portal worker readiness publication failed" }
+                        }
+                    },
                 )
-                val dispatcherTable = builder.build()
-                PortalWorkerDispatcher { method, payload, fds ->
+            }.exceptionOrNull()
+        val closeFailure = runCatching { rawHandle?.closeable?.close() }.exceptionOrNull()
+        val terminal =
+            closeFailure?.let {
+                io.mazewall.platform.fd.CleanupFailures
+                    .merge(workerFailure, it)
+            } ?: workerFailure
+        terminal?.let { throw it }
+    }
+
+    private fun createWorkerDispatcher(
+        rawConfig: RawPortalWorkerConfig?,
+        group: String?,
+        auditCanary: Path?,
+        onRawHandle: (RawPortalDispatcherHandle) -> Unit,
+    ): PortalWorkerDispatcher {
+        auditCanary?.let(::verifyAuditCanary)
+        if (rawConfig != null) {
+            return RawPortalWorkerBootstrap
+                .createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader)
+                .also(onRawHandle)
+                .dispatcher
+        }
+        val builder = PortalDispatcherTable.Builder()
+        bootstrapWorkerDispatchers(
+            builder,
+            System.getProperty("io.mazewall.portal.worker.dispatchers"),
+            PortalWorkerMain::class.java.classLoader,
+            group,
+        )
+        val dispatcherTable = builder.build()
+        return PortalWorkerDispatcher { method, payload, fds ->
             when (method) {
                 is PortalMethod.Generated -> dispatcherTable.dispatchOrNull(method, payload, fds) ?: throw UnknownPortalMethod(method)
                 PortalMethod.Echo,
@@ -160,19 +197,7 @@ public object PortalWorkerMain {
                 PortalMethod.Sleep,
                 -> PortalBuiltinDispatch.handle(method, payload, fds)
             }
-                }
-            },
-            publishReady = {
-                if (parentSession != null) {
-                    val checked = requireNotNull(startup)
-                    channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
-                } else {
-                    println(READY)
-                    System.out.flush()
-                    check(!System.out.checkError()) { "portal worker readiness publication failed" }
-                }
-            },
-        )
+        }
     }
 
     private fun verifyAuditCanary(path: Path) {
@@ -211,6 +236,7 @@ public object PortalWorkerMain {
         channel: PortalChannel,
         maxOpenFiles: Int?,
         preExecLandlock: Boolean,
+        rawConfig: RawPortalWorkerConfig?,
     ): RequiredStartup? {
         val sessionIndex = args.indexOf("--parent-session")
         if (sessionIndex < 0) return null
@@ -258,7 +284,7 @@ public object PortalWorkerMain {
             channel.checkStartupDescriptors(launch)
         }
         channel.sendControl(permit.acknowledgement(), deadline)
-        val generation = captureRequiredGeneration(args, group)
+        val generation = captureRequiredGeneration(args, group, rawConfig)
         return RequiredStartup(
             session = session,
             pid = pid,
@@ -386,19 +412,29 @@ public object PortalWorkerMain {
     private fun captureRequiredGeneration(
         args: Array<String>,
         group: String?,
+        rawConfig: RawPortalWorkerConfig?,
     ): io.mazewall.portal.PortalWorkerGeneration {
-        require(args.count { it == "--worker-group" } <= 1 && args.count { it == "--worker-bundle" } <= 1) { "duplicate worker generation selector" }
-        require("--worker-group" !in args || !group.isNullOrBlank()) { "missing required worker group" }
-        val manifests = io.mazewall.portal.PortalServiceManifestCatalog
-            .load(PortalWorkerMain::class.java.classLoader)
-            .filter { group == null || it.isolationGroup == group }
-        require(group == null || manifests.isNotEmpty()) { "required worker group has no real manifest" }
-        val bundle = args.indexOf("--worker-bundle").takeIf { it >= 0 }?.let {
-            java.nio.file.Path
-            .of(requireNotNull(args.getOrNull(it + 1)))
-        }
-        val actual = io.mazewall.portal.PortalWorkerGeneration
-            .capture(System.getProperty("java.class.path"), bundle, manifests)
+        val actual =
+            if (rawConfig != null) {
+                RawPortalWorkerBootstrap.captureGeneration(
+                    System.getProperty("java.class.path"),
+                    rawConfig,
+                    PortalWorkerMain::class.java.classLoader,
+                )
+            } else {
+                require(args.count { it == "--worker-group" } <= 1 && args.count { it == "--worker-bundle" } <= 1) { "duplicate worker generation selector" }
+                require("--worker-group" !in args || !group.isNullOrBlank()) { "missing required worker group" }
+                val manifests = io.mazewall.portal.PortalServiceManifestCatalog
+                    .load(PortalWorkerMain::class.java.classLoader)
+                    .filter { group == null || it.isolationGroup == group }
+                require(group == null || manifests.isNotEmpty()) { "required worker group has no real manifest" }
+                val bundle = args.indexOf("--worker-bundle").takeIf { it >= 0 }?.let {
+                    java.nio.file.Path
+                        .of(requireNotNull(args.getOrNull(it + 1)))
+                }
+                io.mazewall.portal.PortalWorkerGeneration
+                    .capture(System.getProperty("java.class.path"), bundle, manifests)
+            }
         val generationIndex = args.indexOf("--worker-generation")
         require(generationIndex >= 0 && args.count { it == "--worker-generation" } == 1) { "missing or duplicate required worker generation" }
         require(args.getOrNull(generationIndex + 1) == "${actual.inputs}:${actual.manifests}:${actual.runtime}") { "actual worker inputs do not match required launch generation" }

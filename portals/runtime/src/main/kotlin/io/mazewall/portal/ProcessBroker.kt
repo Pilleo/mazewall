@@ -55,6 +55,14 @@ public class ProcessBroker internal constructor(
         require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
             "isolated portal launch does not support a broker-owned denial collector"
         }
+        val rawLaunch = policy.rawLaunch
+        if (rawLaunch != null) {
+            require(workerLaunch == null) { "raw portal cannot be combined with codegen worker launch" }
+            require(launchProfile.isolatedEndpoint == null) { "raw portal does not support isolated launcher endpoints" }
+            require(launchContract.preparationMode == PortalLaunchPreparationMode.STRICT) { "raw portal requires strict launch profile" }
+            requireNotNull(policy.grantIssuer) { "raw portal requires a dedicated grant issuer" }
+            require(!grantRoots.isScoped) { "raw portal does not support service-scoped grant roots" }
+        }
     }
 
     public companion object {
@@ -129,6 +137,7 @@ public class ProcessBroker internal constructor(
         limits,
         generationCaptures,
         launcher,
+        policy.rawLaunch,
     )
     private val spawnContext = BrokerSpawnContext(
         limits = limits,
@@ -437,6 +446,68 @@ public class ProcessBroker internal constructor(
                     }
                 }
             }
+
+        fun rawInvoke(
+            payload: ByteArray,
+            grants: List<Capability.ReadFd>,
+        ): ByteArray {
+            rejectDuplicateGrants(grants)
+            return admission.withAdmission(payload.size, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                val reservation = policy.requestBytes.reserve(OWNED_WIRE_COPIES * payload.size.toLong())
+                val resources = PortalSnapshotResources(reservation, deadline)
+                executeWithSnapshotResources(resources, grants) {
+                    admission.withReplyReservation {
+                        callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline)
+                    }
+                }
+            }
+        }
+
+        private fun rejectDuplicateGrants(grants: List<Capability.ReadFd>) {
+            if (grants.size <= 1) return
+            val seen = Collections.newSetFromMap(java.util.IdentityHashMap<Capability.ReadFd, Boolean>())
+            for (grant in grants) {
+                if (!seen.add(grant)) {
+                    throw PortalCallException("duplicate Capability.ReadFd in portal call", PortalInvocationEvidence.NOT_STARTED)
+                }
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught") // Must retire duplicated grants and byte leases on every outcome, including fatal errors.
+        private fun executeWithSnapshotResources(
+            resources: PortalSnapshotResources,
+            grants: List<Capability.ReadFd>,
+            action: () -> ByteArray,
+        ): ByteArray {
+            var primary: Throwable? = null
+            val result = try {
+                duplicateGrantsOrFailClosed(resources, grants)
+                action()
+            } catch (failure: Throwable) {
+                primary = failure
+                null
+            }
+            val retireFailure = runCatching {
+                val retirement = resources.retire()
+                retirement.failure ?: if (!retirement.complete) IllegalStateException("failed to retire portal request grants") else null
+            }.getOrElse { it }
+            if (primary != null) throwWithCleanupFailure(primary, retireFailure)
+            if (retireFailure != null) throw retireFailure
+            return checkNotNull(result)
+        }
+
+        private fun duplicateGrantsOrFailClosed(
+            resources: PortalSnapshotResources,
+            grants: List<Capability.ReadFd>,
+        ) {
+            try {
+                resources.duplicate(grants) { lifecycle != ProcessBrokerLifecycle.Running }
+            } catch (unavailable: IllegalStateException) {
+                throw PortalCallException(unavailable.message ?: "portal capability is unavailable", PortalInvocationEvidence.NOT_STARTED, unavailable)
+            } catch (io: java.io.IOException) {
+                throw PortalCallException(io.message ?: "portal capability admission failed", PortalInvocationEvidence.NOT_STARTED, io)
+            }
+        }
     }
 
     private fun <T> callAdmitted(

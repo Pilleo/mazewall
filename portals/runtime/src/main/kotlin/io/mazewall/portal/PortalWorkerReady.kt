@@ -37,7 +37,7 @@ internal data class PortalWorkerReady(
         const val BASELINE_PRE_EXEC_ABI1 = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
         private const val ABI_IPC_SCOPING = 6
         private val ALLOWED_BASELINES = setOf(BASELINE, BASELINE_PRE_EXEC_ABI6, BASELINE_PRE_EXEC_ABI1)
-        val METHOD = PortalMethod.Generated(Int.MIN_VALUE + 1)
+        val METHOD = PortalInternalMethods.WORKER_READY
 
         fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
 

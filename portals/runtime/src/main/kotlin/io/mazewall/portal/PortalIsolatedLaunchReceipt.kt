@@ -35,7 +35,7 @@ internal data class PortalIsolatedLaunchReceipt(
         }.toByteArray(Charsets.US_ASCII)
 
     companion object {
-        val METHOD: PortalMethod = PortalMethod.Generated(Int.MIN_VALUE + 3)
+        val METHOD: PortalMethod = PortalInternalMethods.ISOLATED_LAUNCH_RECEIPT
 
         private val DIGEST = Regex("[0-9a-f]{64}")
         private val KEYS = listOf("format", "launchId", "brokerVisiblePid", "workerPid", "inputs", "manifests", "runtime", "request")

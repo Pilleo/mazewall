@@ -1,0 +1,146 @@
+// @ref: docs/architecture/portals.md
+package io.mazewall.portal
+
+import io.mazewall.platform.process.ProcessLauncher
+import io.mazewall.platform.process.RealProcessLauncher
+import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Codegen-free portal running user-supplied [RawPortalHandler] bytecode inside a pre-exec
+ * Landlock + `TSYNC` Seccomp worker JVM with post-containment `URLClassLoader` isolation.
+ */
+public class RawPortal private constructor(
+    private val broker: ProcessBroker,
+    private val grantIssuer: PortalGrantIssuer,
+    private val transfer: PortalGrantTransfer,
+    private val limits: PortalRuntimeLimits,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+
+    public fun invoke(
+        toolId: String,
+        payload: ByteArray,
+        vararg capabilities: Capability.ReadFd,
+    ): ByteArray = invoke(toolId, payload, capabilities.asList())
+
+    public fun invoke(
+        toolId: String,
+        payload: ByteArray,
+        capabilities: List<Capability.ReadFd>,
+    ): ByteArray {
+        if (closed.get()) throw PortalRuntimeClosedException()
+        RawPortalProtocol.validateToolId(toolId)
+        val encoded = RawPortalProtocol.encodeRequest(toolId, payload, limits.maxRequestBytes)
+        return transfer.run { broker.replies.rawInvoke(encoded, capabilities) }
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
+    public fun openReadOnly(
+        rootId: PortalGrantRootId,
+        relative: String,
+    ): Capability.ReadFd {
+        if (closed.get()) throw PortalRuntimeClosedException()
+        return broker.openReadOnly(
+            rootId,
+            relative,
+            PortalGrantProvenance(grantIssuer, rootId, RawPortalProtocol.RAW_SERVICE_ID),
+        )
+    }
+
+    public override fun close() {
+        closed.set(true)
+        broker.close()
+    }
+
+    public companion object {
+        @JvmStatic
+        public fun builder(
+            handlerClassName: String,
+            workerRuntimeClasspath: List<Path>,
+            handlerClasspath: List<Path>,
+        ): Builder = Builder(handlerClassName, workerRuntimeClasspath, handlerClasspath)
+    }
+
+    public class Builder internal constructor(
+        private val handlerClassName: String,
+        workerRuntimeClasspath: List<Path>,
+        handlerClasspath: List<Path>,
+    ) {
+        private val runtimePaths: List<Path> = java.util.List.copyOf(workerRuntimeClasspath)
+        private val handlerPaths: List<Path> = java.util.List.copyOf(handlerClasspath)
+        private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
+        private var workerProfile: PortalWorkerProfile = PortalWorkerProfile()
+        private var launchProfile: PortalLaunchProfile = PortalLaunchProfile.strict()
+        private var grantRoots: PortalGrantRoots = PortalGrantRoots.empty()
+        private var cgroupRoot: Path? = null
+        private var restartBudget: PortalRestartBudget? = null
+        private var launcher: ProcessLauncher = RealProcessLauncher
+
+        init {
+            RawPortalProtocol.validateHandlerClassName(handlerClassName)
+            RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
+            RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
+        }
+
+        public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
+
+        public fun workerProfile(profile: PortalWorkerProfile): Builder = apply { this.workerProfile = profile }
+
+        public fun launchProfile(profile: PortalLaunchProfile): Builder =
+            apply {
+                require(profile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
+                    "RawPortal requires PortalLaunchProfile.strict()"
+                }
+                this.launchProfile = profile
+            }
+
+        public fun grantRoots(roots: PortalGrantRoots): Builder =
+            apply {
+                require(!roots.isScoped) { "RawPortal does not support scoped PortalGrantRoots" }
+                this.grantRoots = roots
+            }
+
+        public fun cgroupRoot(cgroupRoot: Path?): Builder = apply { this.cgroupRoot = cgroupRoot }
+
+        public fun restartBudget(budget: PortalRestartBudget?): Builder = apply { this.restartBudget = budget }
+
+        internal fun launcher(launcher: ProcessLauncher): Builder = apply { this.launcher = launcher }
+
+        @Suppress("TooGenericExceptionCaught") // Must close broker synchronously if startup fails.
+        public fun open(): RawPortal {
+            val validatedRuntime = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
+            val validatedHandlers = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
+            val effectiveLimits = if (grantRoots.isEmpty) limits.copy(maxCapabilities = 0) else limits
+            val issuer = PortalGrantIssuer()
+            val policy =
+                PortalBrokerPolicy(
+                    instanceMode = PortalInstanceMode.STATELESS,
+                    restartBudget = restartBudget,
+                    grantIssuer = issuer,
+                    rawLaunch = RawPortalLaunchSpec(handlerClassName, validatedHandlers),
+                )
+            val broker =
+                ProcessBroker(
+                    limits = effectiveLimits,
+                    launcher = launcher,
+                    workerClasspath = validatedRuntime.joinToString(File.pathSeparator) { it.toString() },
+                    workerProfile = workerProfile,
+                    cgroupRoot = cgroupRoot,
+                    grantRoots = grantRoots,
+                    policy = policy,
+                    launchProfile = launchProfile,
+                )
+            try {
+                broker.start()
+            } catch (failure: Throwable) {
+                val cleanup = runCatching { broker.close() }.exceptionOrNull()
+                throwWithCleanupFailure(failure, cleanup)
+            }
+            val transfer = PortalGrantTransfer.forRawPortal(issuer, RawPortalProtocol.RAW_SERVICE_ID, PortalInternalMethods.RAW_INVOKE)
+            return RawPortal(broker, issuer, transfer, effectiveLimits)
+        }
+    }
+}

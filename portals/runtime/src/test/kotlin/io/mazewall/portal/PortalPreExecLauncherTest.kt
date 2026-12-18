@@ -16,18 +16,20 @@ import java.nio.file.Path
 
 internal class PortalPreExecLauncherTest {
     @Test
-    fun `resolvePreExecReadOnlyPaths includes javaHome existing classpath entries and bundle`(
+    fun `resolvePreExecReadOnlyPaths includes javaHome existing classpath entries bundle and extras`(
         @TempDir tempDir: Path,
     ) {
         val jar = Files.writeString(tempDir.resolve("worker.jar"), "jar")
         val bundle = Files.writeString(tempDir.resolve("bundle.zip"), "bundle")
+        val extraJar = Files.writeString(tempDir.resolve("handler.jar"), "handler")
         val missing = tempDir.resolve("missing.jar")
         val classpath = listOf(jar.toString(), "", missing.toString()).joinToString(File.pathSeparator)
 
-        val resolved = PortalPreExecLauncher.resolvePreExecReadOnlyPaths(classpath, bundle)
+        val resolved = PortalPreExecLauncher.resolvePreExecReadOnlyPaths(classpath, bundle, listOf(extraJar, missing))
         assertTrue(Path.of(System.getProperty("java.home")).toRealPath() in resolved)
         assertTrue(jar.toRealPath() in resolved)
         assertTrue(bundle.toRealPath() in resolved)
+        assertTrue(extraJar.toRealPath() in resolved)
         assertFalse(missing in resolved)
     }
 
@@ -41,6 +43,15 @@ internal class PortalPreExecLauncherTest {
             listOf(
                 "-XX:+UsePerfData",
                 "-XX:+UseContainerSupport",
+                "-XX:+EnableJVMCI",
+                "-XX:+UseJVMCICompiler",
+                "-cp",
+                "-classpath",
+                "--class-path",
+                "--class-path=/tmp/evil.jar",
+                "@/tmp/argfile",
+                "-Dio.mazewall.portal.worker.dispatchers=evil.Dispatcher",
+                "-Dio.mazewall.test=true",
                 "-javaagent:/tmp/agent.jar",
                 "-agentlib:jdwp",
                 "-agentpath:/tmp/libagent.so",
@@ -72,7 +83,7 @@ internal class PortalPreExecLauncherTest {
     }
 
     @Test
-    fun `materializeLaunchContext reflects strict vs inherited preparation`(
+    fun `materializeLaunchContext reflects strict vs inherited preparation and blocks command mutation`(
         @TempDir tempDir: Path,
     ) {
         val sampleCommand = listOf("java", "io.mazewall.portal.worker.PortalWorkerMain", "/tmp/portal.sock")
@@ -87,10 +98,21 @@ internal class PortalPreExecLauncherTest {
                 builder.directory(tempDir.toFile())
                 builder.environment().clear()
                 builder.environment()["CUSTOM_KEY"] = "val"
+                builder.environment()["JAVA_TOOL_OPTIONS"] = "-javaagent:/tmp/evil.jar"
+                builder.environment()["_JAVA_OPTIONS"] = "-Xmx1g"
+                builder.environment()["JDK_JAVA_OPTIONS"] = "-Dbad=1"
             }
         val customContext = PortalPreExecLauncher.materializeLaunchContext(sampleCommand, customPrep)
         assertEquals(mapOf("CUSTOM_KEY" to "val"), customContext.environment)
         assertEquals(tempDir, customContext.workingDir)
+
+        val mutatingPrep =
+            JvmLaunchPreparation { builder ->
+                builder.command(listOf("java", "--extra-arg"))
+            }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalPreExecLauncher.materializeLaunchContext(sampleCommand, mutatingPrep)
+        }
     }
 
     @Test

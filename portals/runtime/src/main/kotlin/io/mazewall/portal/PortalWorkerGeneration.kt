@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.jar.JarFile
@@ -33,34 +34,77 @@ internal data class PortalWorkerGeneration(
             PortalWorkerGeneration(
                 digest(
                     buildString {
-                    val artifactDigest = bundle?.let { fileDigest(it, budget) }
-                    require(expectedArtifactDigest == null || artifactDigest == expectedArtifactDigest.lowercase(java.util.Locale.ROOT)) { "worker artifact changed after verified materialization" }
-                    appendLine(artifactDigest ?: "direct-classpath")
-                    entries(classpath).forEach { path ->
-                        budget.entry()
-                        appendLine(path.toAbsolutePath().normalize())
-                        if (Files.isDirectory(path)) {
-                            Files.walk(path, PortalMeasurementBudget.MAX_DEPTH).use { paths ->
-                                paths
-                                    .peek { file ->
-                                    budget.entry()
-                                    require(!Files.isDirectory(file) || path.relativize(file).nameCount < PortalMeasurementBudget.MAX_DEPTH) { "worker classpath directory exceeds depth bound" }
-                                }.filter { Files.isRegularFile(it) }
-                                    .sorted()
-                                    .forEach { file ->
-                                    appendLine(path.relativize(file))
-                                    appendLine(fileDigest(file, budget))
-                                }
-                            }
-                        } else {
-                            appendLine(fileDigest(path, budget))
+                        val artifactDigest = bundle?.let { fileDigest(it, budget) }
+                        require(expectedArtifactDigest == null || artifactDigest == expectedArtifactDigest.lowercase(java.util.Locale.ROOT)) {
+                            "worker artifact changed after verified materialization"
                         }
-                    }
-                },
+                        appendLine(artifactDigest ?: "direct-classpath")
+                        appendClasspathInputs(this, classpath, budget)
+                    },
                 ),
                 digest(manifests.sortedBy { it.serviceId.value }.joinToString("") { PortalServiceManifestCodec.encode(it) }),
-                digest(listOf("java.runtime.version", "java.vendor", "java.vm.name", "os.arch", "java.home").joinToString("\n") { "$it=${System.getProperty(it)}" }),
+                runtimeDigest(),
             )
+
+        fun captureRaw(
+            workerClasspath: String,
+            handlerClassName: String,
+            handlerClasspath: List<Path>,
+            budget: PortalMeasurementBudget = PortalMeasurementBudget(),
+        ): PortalWorkerGeneration {
+            RawPortalProtocol.validateHandlerClassName(handlerClassName)
+            require(handlerClasspath.isNotEmpty() && handlerClasspath.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
+                "raw portal requires 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} handler jars"
+            }
+            val inputs = digest(
+                buildString {
+                    appendLine("raw-inputs-v1")
+                    appendClasspathInputs(this, workerClasspath, budget)
+                    appendLine("--raw-handler-classpath--")
+                    handlerClasspath.forEach { jar ->
+                        budget.entry()
+                        require(Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS)) {
+                            "raw portal handler entry must be a regular file: $jar"
+                        }
+                        appendLine(jar.toAbsolutePath().normalize())
+                        appendLine(fileDigest(jar, budget))
+                    }
+                },
+            )
+            val manifests = digest(RawPortalProtocol.rawManifestAttestationRecord(handlerClassName))
+            return PortalWorkerGeneration(inputs, manifests, runtimeDigest())
+        }
+
+        private fun appendClasspathInputs(
+            out: StringBuilder,
+            classpath: String,
+            budget: PortalMeasurementBudget,
+        ) {
+            entries(classpath).forEach { path ->
+                budget.entry()
+                out.appendLine(path.toAbsolutePath().normalize())
+                if (Files.isDirectory(path)) {
+                    Files.walk(path, PortalMeasurementBudget.MAX_DEPTH).use { paths ->
+                        paths
+                            .peek { file ->
+                                budget.entry()
+                                require(!Files.isDirectory(file) || path.relativize(file).nameCount < PortalMeasurementBudget.MAX_DEPTH) {
+                                    "worker classpath directory exceeds depth bound"
+                                }
+                            }.filter { Files.isRegularFile(it) }
+                            .sorted()
+                            .forEach { file ->
+                                out.appendLine(path.relativize(file))
+                                out.appendLine(fileDigest(file, budget))
+                            }
+                    }
+                } else {
+                    out.appendLine(fileDigest(path, budget))
+                }
+            }
+        }
+
+        private fun runtimeDigest(): String = digest(listOf("java.runtime.version", "java.vendor", "java.vm.name", "os.arch", "java.home").joinToString("\n") { "$it=${System.getProperty(it)}" })
 
         /** Reads metadata as data only: no worker classes or guest initializers are loaded in the host. */
         fun readManifests(

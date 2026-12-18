@@ -28,7 +28,7 @@ internal data class PortalParentAuthorization(
     fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
 
     companion object {
-        val METHOD = PortalMethod.Generated(Int.MIN_VALUE)
+        val METHOD = PortalInternalMethods.PARENT_AUTHORIZATION
 
         fun accept(
             frame: PortalFrame,

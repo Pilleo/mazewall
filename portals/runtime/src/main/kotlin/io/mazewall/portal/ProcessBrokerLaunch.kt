@@ -229,6 +229,7 @@ internal class WorkerLaunchPreparer(
     private val limits: PortalRuntimeLimits,
     private val generationCaptures: PortalGenerationCaptures,
     val launcher: ProcessLauncher,
+    private val rawLaunch: RawPortalLaunchSpec? = null,
 ) {
     val usesPreExecLandlock: Boolean
         get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null
@@ -243,7 +244,11 @@ internal class WorkerLaunchPreparer(
     ): PreparedWorkerLaunch {
         val classpath = requireWorkerClasspath(workerClasspath)
         val generation = generationCaptures.measure(deadline, active) { budget ->
-            (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+            if (rawLaunch != null) {
+                PortalWorkerGeneration.captureRaw(classpath, rawLaunch.handlerClassName, rawLaunch.handlerClasspath, budget)
+            } else {
+                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+            }
         }
         val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
         val isolated = launchProfile.isolatedEndpoint?.let {
@@ -313,6 +318,16 @@ internal class WorkerLaunchPreparer(
         active: () -> Boolean,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata?> {
         val preExecArgs = canaries.landlock?.let { listOf("--pre-exec-landlock", "--landlock-canary", it.toString()) }.orEmpty()
+        val rawArgs =
+            rawLaunch
+                ?.let { raw ->
+                listOf(
+                    RawPortalProtocol.RAW_HANDLER_ARG,
+                    raw.handlerClassName,
+                    RawPortalProtocol.RAW_CLASSPATH_ARG,
+                    raw.handlerClasspath.joinToString(java.io.File.pathSeparator) { it.toString() },
+                )
+            }.orEmpty()
         val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
             group?.let { listOf("--worker-group", it) }.orEmpty() +
             workerLaunch
@@ -327,7 +342,8 @@ internal class WorkerLaunchPreparer(
                 listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                 generationArgs +
                 canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +
-                preExecArgs,
+                preExecArgs +
+                rawArgs,
             maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
             javaAgents = JavaAgentSelection.None,
             classpath = classpath,
@@ -364,11 +380,12 @@ internal class WorkerLaunchPreparer(
                 PortalMeasurementBudget(deadline, active).check()
                 PortalPreExecLauncher
                     .startPreExecDirectWorker(
-                    spec = spec,
-                    preparation = launchProfile.preparation,
-                    workerBundle = workerBundle,
-                    logNewExec = hasAudit,
-                ).also { launchResult = it }
+                        spec = spec,
+                        preparation = launchProfile.preparation,
+                        workerBundle = workerBundle,
+                        logNewExec = hasAudit,
+                        extraReadOnlyPaths = rawLaunch?.handlerClasspath.orEmpty(),
+                    ).also { launchResult = it }
                     .process
             }
         val resolvedLaunch = checkNotNull(launchResult) { "pre-exec launch did not return Landlock metadata" }
