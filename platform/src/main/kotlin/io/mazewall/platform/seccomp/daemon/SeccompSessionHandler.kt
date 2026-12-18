@@ -106,6 +106,8 @@ internal class SeccompSessionHandler(
 
     internal val completionWakeupPollFd: Int get() = completionWakeup.pollFd
 
+    internal val completionWakeupForTest: SessionCompletionWakeup get() = completionWakeup
+
     private class PendingNotification(
         val id: Long,
         val deadline: Deadline,

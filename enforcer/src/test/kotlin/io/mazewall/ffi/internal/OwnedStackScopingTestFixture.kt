@@ -773,10 +773,7 @@ internal fun captureSyntheticStage2(
         .newInstance(authority, baseline, observations)
     inputsClass.getDeclaredField("helperAdmission").apply { isAccessible = true }.set(inputs, admission)
     inputsClass.getDeclaredField("helperContext").apply { isAccessible = true }.set(inputs, helperContext)
-    val admitMethod = ManagedRuntime::class.java.declaredMethods
-        .single { it.name.startsWith("admitScopingPreparation") }
-        .apply { isAccessible = true }
-    val preparation = admitMethod.invoke(runtime) as io.mazewall.enforcer.internal.execution.ScopingPreparation
+    val preparation = runtime.admitScopingPreparation()
     val companion = OwnedStackScopingBootstrap.Companion
     val method = companion.javaClass
         .getDeclaredMethod(
