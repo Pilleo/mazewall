@@ -44,6 +44,9 @@ class PrctlCommandTest {
                 PrctlTestCase("CapAmbient(1, 2)", PrctlCommand.CapAmbient(1, 2), 47, NativeArg.LongArg(1L), NativeArg.LongArg(2L)),
                 PrctlTestCase("SetPtracer(1)", PrctlCommand.SetPtracer(1), 0x59616d61, NativeArg.LongArg(1L)),
                 PrctlTestCase("SetPdeathsig(9)", PrctlCommand.SetPdeathsig(9), 1, NativeArg.LongArg(9L)),
+                PrctlTestCase("GetDumpable", PrctlCommand.GetDumpable, 3, NativeArg.LongArg(0L)),
+                PrctlTestCase("SetDumpable(true)", PrctlCommand.SetDumpable(true), 4, NativeArg.LongArg(1L)),
+                PrctlTestCase("SetDumpable(false)", PrctlCommand.SetDumpable(false), 4, NativeArg.LongArg(0L)),
             )
         }
     }

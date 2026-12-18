@@ -14,6 +14,15 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 
+internal data class ProtectedProcessTarget(
+    val tgid: Int,
+    val pgid: Int,
+) {
+    init {
+        require(tgid > 0 && pgid > 0) { "protected process tgid ($tgid) and pgid ($pgid) must be positive" }
+    }
+}
+
 /**
  * Compiles and installs the architecture-aware Seccomp-BPF companion denylist for
  * `MazewallProcess` ephemeral spawner threads (`flags = 0`, never `TSYNC`).
@@ -24,7 +33,9 @@ internal object SubprocessSeccompComposer {
     private const val EXECVEAT_FLAGS_ARG_INDEX = 4
     private const val SENDTO_ADDR_ARG_INDEX = 4
     private const val SENDTO_ADDRLEN_ARG_INDEX = 5
+    private const val CLONE_THREAD_FLAG = 0x00010000
     private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
+    private val FORK_VFORK_DENYLIST: List<Syscall> = listOf(Syscall.FORK, Syscall.VFORK)
 
     private val RESOURCE_SELF_ONLY_SYSCALLS: List<Syscall> =
         listOf(
@@ -117,20 +128,23 @@ internal object SubprocessSeccompComposer {
         parentPgid: Int,
         networkPolicy: ProcessNetworkPolicy,
         degradedPolicy: ProcessDegradedPolicy,
+        additionalProtectedTargets: List<ProtectedProcessTarget> = emptyList(),
+        denyChildProcessFork: Boolean = false,
     ): BpfProgram<BpfStatus.Verified> {
+        val protectedTargets = listOf(ProtectedProcessTarget(parentTgid, parentPgid)) + additionalProtectedTargets
         val builder =
             BpfProgram
                 .builder()
                 .checkArch(arch)
                 .loadSyscallNr()
 
-        emitCloneRules(builder, arch)
+        emitCloneRules(builder, arch, denyChildProcessFork)
         emitExecRules(builder, arch)
-        emitSignalingRules(builder, arch, parentTgid, parentPgid)
+        emitSignalingRules(builder, arch, protectedTargets)
         emitAsyncSignalRules(builder, arch)
         emitResourceSchedulerRules(builder, arch)
         emitSocketRules(builder, arch, networkPolicy, degradedPolicy)
-        emitUnconditionalDenylist(builder, arch, networkPolicy)
+        emitUnconditionalDenylist(builder, arch, networkPolicy, denyChildProcessFork)
 
         val program = builder.ret(SeccompAction.ACT_ALLOW).build()
         return BpfStaticVerifier.verify(program)
@@ -167,6 +181,7 @@ internal object SubprocessSeccompComposer {
     private fun emitCloneRules(
         builder: BpfBuilder.Active,
         arch: Arch,
+        denyChildProcessFork: Boolean,
     ) {
         builder.expect(Syscall.CLONE3, arch) {
             deny(NativeConstants.ENOSYS)
@@ -175,6 +190,9 @@ internal object SubprocessSeccompComposer {
             val denyLabel = nextLabel("clone_deny")
             loadAbsolute(argLo(0))
             jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
+            if (denyChildProcessFork) {
+                jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
+            }
             allow()
             mark(denyLabel)
             deny(NativeConstants.EPERM)
@@ -198,9 +216,17 @@ internal object SubprocessSeccompComposer {
     private fun emitSignalingRules(
         builder: BpfBuilder.Active,
         arch: Arch,
-        parentTgid: Int,
-        parentPgid: Int,
+        targets: List<ProtectedProcessTarget>,
     ) {
+        val deniedKillTargets =
+            buildSet {
+                add(-1)
+                targets.forEach { target ->
+                    add(target.tgid)
+                    add(-target.pgid)
+                }
+            }
+        val deniedTgkillTargets = targets.mapTo(LinkedHashSet()) { it.tgid }
         builder.expect(Syscall.SETPGID, arch) {
             val denyLabel = nextLabel("setpgid_deny")
             loadAbsolute(argLo(0))
@@ -213,12 +239,9 @@ internal object SubprocessSeccompComposer {
         }
         builder.expect(Syscall.KILL, arch) {
             val denyLabel = nextLabel("kill_deny")
-            val negParentPgid = -parentPgid
             loadAbsolute(argLo(0))
-            jumpIfEqual(parentTgid, jt = denyLabel)
-            jumpIfEqual(-1, jt = denyLabel)
-            if (negParentPgid != parentTgid && negParentPgid != -1) {
-                jumpIfEqual(negParentPgid, jt = denyLabel)
+            for (target in deniedKillTargets) {
+                jumpIfEqual(target, jt = denyLabel)
             }
             allow()
             mark(denyLabel)
@@ -227,7 +250,9 @@ internal object SubprocessSeccompComposer {
         builder.expect(Syscall.TGKILL, arch) {
             val denyLabel = nextLabel("tgkill_deny")
             loadAbsolute(argLo(0))
-            jumpIfEqual(parentTgid, jt = denyLabel)
+            for (tgid in deniedTgkillTargets) {
+                jumpIfEqual(tgid, jt = denyLabel)
+            }
             jumpIfEqual(0, jt = denyLabel)
             jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
             allow()
@@ -434,6 +459,7 @@ internal object SubprocessSeccompComposer {
         builder: BpfBuilder.Active,
         arch: Arch,
         networkPolicy: ProcessNetworkPolicy,
+        denyChildProcessFork: Boolean,
     ) {
         val extraDenied =
             when (networkPolicy) {
@@ -444,8 +470,9 @@ internal object SubprocessSeccompComposer {
                 ProcessNetworkPolicy.Unrestricted,
                 -> emptyList()
             }
+        val forkDenied = if (denyChildProcessFork) FORK_VFORK_DENYLIST else emptyList()
         val nrs =
-            (UNCONDITIONAL_EPERM_SYSCALLS + extraDenied)
+            (UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied)
                 .map { it.numberFor(arch) }
                 .filter { it >= 0 }
                 .distinct()

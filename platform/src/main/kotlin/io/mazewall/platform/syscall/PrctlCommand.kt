@@ -75,6 +75,22 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
+    data object GetDumpable : PrctlCommand(NativeConstants.PR_GET_DUMPABLE) {
+        override val arg2: NativeArg get() = NativeArg.LongArg(0L)
+        override val arg3: NativeArg get() = NativeArg.LongArg(0L)
+        override val arg4: NativeArg get() = NativeArg.LongArg(0L)
+        override val arg5: NativeArg get() = NativeArg.LongArg(0L)
+    }
+
+    data class SetDumpable(
+        val enabled: Boolean,
+    ) : PrctlCommand(NativeConstants.PR_SET_DUMPABLE) {
+        override val arg2: NativeArg get() = NativeArg.LongArg(if (enabled) 1L else 0L)
+        override val arg3: NativeArg get() = NativeArg.LongArg(0L)
+        override val arg4: NativeArg get() = NativeArg.LongArg(0L)
+        override val arg5: NativeArg get() = NativeArg.LongArg(0L)
+    }
+
     /**
      * Highly privileged operation for process memory manipulation.
      * Mostly used in tests to verify seccomp blocking.

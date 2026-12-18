@@ -161,6 +161,8 @@ internal object RealNativeProcess : NativeProcess {
             PrctlCommand.GetNoNewPrivs,
             PrctlCommand.GetSeccomp,
             is PrctlCommand.SetPdeathsig,
+            PrctlCommand.GetDumpable,
+            is PrctlCommand.SetDumpable,
             is PrctlCommand.CapAmbient,
             is PrctlCommand.SetPtracer,
             -> Unit

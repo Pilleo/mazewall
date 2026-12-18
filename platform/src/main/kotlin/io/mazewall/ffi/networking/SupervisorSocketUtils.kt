@@ -38,9 +38,9 @@ internal object SupervisorSocketUtils {
     // LP64: CMSG_SPACE(sizeof(int)) = CMSG_ALIGN(sizeof(cmsghdr)) + CMSG_ALIGN(sizeof(int)) = 16 + 8
     public const val MSG_CONTROL_BUF_SIZE: Long = 24L
     public const val SOL_SOCKET: Int = 1
-    public const val SCM_RIGHTS: Int = 1
+    public const val SCM_RIGHTS: Int = NativeConstants.SCM_RIGHTS
     private const val SUN_PATH_MAX_BYTES = 108
-    private const val MSG_DONTWAIT = 0x40
+    private const val MSG_DONTWAIT = NativeConstants.MSG_DONTWAIT
 
     public fun setupSockAddrUn(
         arena: io.mazewall.ffi.memory.NativeArena,
@@ -295,7 +295,7 @@ internal object SupervisorSocketUtils {
         val length = message.getMsgControllen()
         val truncated = message.getMsgFlags() and (NativeConstants.MSG_CTRUNC or NativeConstants.MSG_TRUNC) != 0
         if (length == 0L && !truncated) return
-        val descriptors = decodeDescriptors(control, length, CmsghdrSegment(control))
+        val descriptors = decodeAllDescriptors(control, length)
         closeRejectedDescriptors(descriptors, FileDescriptorRole.Generic, fileSystem)
         throw java.io.IOException("Unexpected or truncated helper ancillary data")
     }
@@ -309,37 +309,93 @@ internal object SupervisorSocketUtils {
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned>? {
         val cmsg = CmsghdrSegment(control)
         val controlLength = message.getMsgControllen()
-        val descriptors = decodeDescriptors(control, controlLength, cmsg)
+        val descriptors = decodeAllDescriptors(control, controlLength)
         val truncated = message.getMsgFlags() and (NativeConstants.MSG_CTRUNC or NativeConstants.MSG_TRUNC) != 0
-        val valid = bytesReceived == 1L &&
-            !truncated &&
+        val hasSingleRightsHeader =
             controlLength in CMSG_RIGHTS_LEN..MSG_CONTROL_BUF_SIZE &&
-            cmsg.getCmsgLen() == CMSG_RIGHTS_LEN &&
-            descriptors.size == 1
+                cmsg.getCmsgLen() == CMSG_RIGHTS_LEN &&
+                cmsg.getCmsgLevel() == SOL_SOCKET &&
+                cmsg.getCmsgType() == SCM_RIGHTS &&
+                CmsghdrSegment.align8(cmsg.getCmsgLen()) >= controlLength
+        val valid = bytesReceived == 1L && !truncated && hasSingleRightsHeader && descriptors.size == 1
         if (valid) return FileDescriptor.acquired(descriptors.single(), role)
         closeRejectedDescriptors(descriptors, role, fileSystem)
         return null
     }
 
-    private fun decodeDescriptors(
+    internal fun decodeAllDescriptors(
         control: MemorySegment,
         controlLength: Long,
-        cmsg: CmsghdrSegment,
     ): List<Int> {
-        val carriesRights = controlLength >= Layouts.CMSGHDR_DATA_OFFSET &&
-            cmsg.getCmsgLevel() == SOL_SOCKET &&
-            cmsg.getCmsgType() == SCM_RIGHTS
-        val dataEnd = minOf(controlLength, cmsg.getCmsgLen(), MSG_CONTROL_BUF_SIZE)
-        if (!carriesRights || dataEnd < CMSG_RIGHTS_LEN) return emptyList()
-        return List(((dataEnd - Layouts.CMSGHDR_DATA_OFFSET) / Int.SIZE_BYTES).toInt()) { index ->
-            control.get(ValueLayout.JAVA_INT, Layouts.CMSGHDR_DATA_OFFSET + index * Int.SIZE_BYTES)
+        val bound = minOf(controlLength, control.byteSize())
+        if (bound < Layouts.CMSGHDR_DATA_OFFSET) return emptyList()
+        val result = ArrayList<Int>()
+        var offset = 0L
+        var malformed = false
+        while (!malformed && offset + Layouts.CMSGHDR_DATA_OFFSET <= bound) {
+            val header = CmsghdrSegment(control.asSlice(offset))
+            val cmsgLen = header.getCmsgLen()
+            val step = CmsghdrSegment.align8(cmsgLen)
+            if (cmsgLen < Layouts.CMSGHDR_DATA_OFFSET || step <= 0L) {
+                malformed = true
+            } else {
+                val dataEnd = minOf(offset + cmsgLen, bound)
+                if (header.getCmsgLevel() == SOL_SOCKET && header.getCmsgType() == SCM_RIGHTS) {
+                    appendRightsFds(control, offset + Layouts.CMSGHDR_DATA_OFFSET, dataEnd, result)
+                }
+                if (offset > bound - step) {
+                    malformed = true
+                } else {
+                    offset += step
+                }
+            }
+        }
+        return result
+    }
+
+    internal fun hasOnlyRightsHeaders(
+        control: MemorySegment,
+        controlLength: Long,
+    ): Boolean {
+        val bound = minOf(controlLength, control.byteSize())
+        if (bound < Layouts.CMSGHDR_DATA_OFFSET) return false
+        var offset = 0L
+        var valid = true
+        while (valid && offset < bound) {
+            if (offset + Layouts.CMSGHDR_DATA_OFFSET > bound) {
+                valid = false
+            } else {
+                val header = CmsghdrSegment(control.asSlice(offset))
+                val cmsgLen = header.getCmsgLen()
+                val step = CmsghdrSegment.align8(cmsgLen)
+                val isRights = header.getCmsgLevel() == SOL_SOCKET && header.getCmsgType() == SCM_RIGHTS
+                if (!isRights || cmsgLen < Layouts.CMSGHDR_DATA_OFFSET || offset + cmsgLen > bound || step <= 0L) {
+                    valid = false
+                } else {
+                    offset += step
+                }
+            }
+        }
+        return valid && offset == bound
+    }
+
+    private fun appendRightsFds(
+        control: MemorySegment,
+        dataStart: Long,
+        dataEnd: Long,
+        out: MutableList<Int>,
+    ) {
+        var pos = dataStart
+        while (pos + Int.SIZE_BYTES <= dataEnd) {
+            out.add(control.get(ValueLayout.JAVA_INT, pos))
+            pos += Int.SIZE_BYTES
         }
     }
 
     // Independent received FDs must be closed before fatal/cancellation failures
     // propagate. Broad capture here never converts failure to success.
     @Suppress("TooGenericExceptionCaught")
-    private fun closeRejectedDescriptors(
+    internal fun closeRejectedDescriptors(
         descriptors: List<Int>,
         role: FileDescriptorRole,
         fileSystem: NativeFileSystem,

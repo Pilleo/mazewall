@@ -446,6 +446,66 @@ internal class SupervisorSocketUtilsTest {
         assertEquals(io.mazewall.ffi.NativeConstants.SOCK_CLOEXEC, accept4Flags)
     }
 
+    @Test
+    fun `rejectUnexpectedAncillary and validateReceivedDescriptor close all FDs across multi-cmsghdr headers`() {
+        val closedOnReject = ArrayList<Int>()
+        val fileSystemReject =
+            object : MockNativeFileSystem() {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    closedOnReject.add(fd.value)
+                    return LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
+            val arena = nativeArena.arena
+            val credLen = 28L
+            val rightsOffset = CmsghdrSegment.align8(credLen) // 32L
+            val rightsLen = CmsghdrSegment.cmsgLen(2) // 24L
+            val totalControlLen = rightsOffset + rightsLen // 56L
+            val controlBuf = arena.allocate(totalControlLen)
+            controlBuf.fill(0)
+
+            // First cmsghdr: non-rights header (e.g., SCM_CREDENTIALS = 2)
+            CmsghdrSegment(controlBuf).apply {
+                setCmsgLen(credLen)
+                setCmsgLevel(SupervisorSocketUtils.SOL_SOCKET)
+                setCmsgType(2)
+            }
+            // Second cmsghdr: SCM_RIGHTS carrying two descriptors
+            CmsghdrSegment(controlBuf.asSlice(rightsOffset)).apply {
+                setCmsgLen(rightsLen)
+                setCmsgLevel(SupervisorSocketUtils.SOL_SOCKET)
+                setCmsgType(NativeConstants.SCM_RIGHTS)
+                setDataFd(0, 701)
+                setDataFd(1, 702)
+            }
+
+            val msg =
+                MsghdrSegment(arena.allocate(io.mazewall.ffi.Layouts.MSGHDR)).apply {
+                    setMsgControl(controlBuf)
+                    setMsgControllen(totalControlLen)
+                    setMsgFlags(0)
+                }
+
+            assertThrows<java.io.IOException> {
+                SupervisorSocketUtils.rejectUnexpectedAncillary(msg, controlBuf, fileSystemReject)
+            }
+            assertEquals(listOf(701, 702), closedOnReject)
+
+            closedOnReject.clear()
+            val validated =
+                SupervisorSocketUtils.validateReceivedDescriptor(
+                    bytesReceived = 1L,
+                    message = msg,
+                    control = controlBuf,
+                    role = FileDescriptorRole.Generic,
+                    fileSystem = fileSystemReject,
+                )
+            assertNull(validated)
+            assertEquals(listOf(701, 702), closedOnReject)
+        }
+    }
+
     companion object {
         @JvmStatic
         fun descriptorTransferCases(): Stream<DescriptorTransferCase> =

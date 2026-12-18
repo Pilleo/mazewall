@@ -377,7 +377,24 @@ internal value class CmsghdrSegment(
         segment.set(JAVA_INT_NATIVE, Layouts.CMSGHDR_DATA_OFFSET, value)
     }
 
+    public fun getDataFd(index: Int): Int = segment.get(JAVA_INT_NATIVE, Layouts.CMSGHDR_DATA_OFFSET + index.toLong() * Int.SIZE_BYTES)
+
+    public fun setDataFd(
+        index: Int,
+        value: Int,
+    ) {
+        segment.set(JAVA_INT_NATIVE, Layouts.CMSGHDR_DATA_OFFSET + index.toLong() * Int.SIZE_BYTES, value)
+    }
+
     public companion object {
+        private const val CMSG_ALIGN_BYTES = 8L
+
+        public fun align8(length: Long): Long = (length + CMSG_ALIGN_BYTES - 1L) and (CMSG_ALIGN_BYTES - 1L).inv()
+
+        public fun cmsgLen(fdCount: Int): Long = Layouts.CMSGHDR_DATA_OFFSET + fdCount.toLong() * Int.SIZE_BYTES
+
+        public fun cmsgSpace(fdCount: Int): Long = align8(cmsgLen(fdCount))
+
         context(arena: Arena)
         public fun allocate(): CmsghdrSegment = CmsghdrSegment(arena.allocate(Layouts.CMSGHDR))
     }

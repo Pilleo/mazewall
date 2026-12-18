@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/pidfd.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -77,6 +78,9 @@ int main(void) {
     CONST(SHUT_RD); CONST(SHUT_WR); CONST(SHUT_RDWR);
     CONST(EFD_NONBLOCK); CONST(EFD_CLOEXEC);
     CONST(SOL_SOCKET); CONST(SO_TYPE); CONST(SO_PROTOCOL); CONST(SO_DOMAIN);
+    CONST(PR_GET_DUMPABLE); CONST(PR_SET_DUMPABLE);
+    CONST(MSG_DONTWAIT); CONST(MSG_EOR); CONST(MSG_NOSIGNAL); CONST(SCM_RIGHTS);
+    CONST(RESOLVE_NO_SYMLINKS);
     CONST(F_GETFD); CONST(F_SETFD); CONST(F_GETFL); CONST(F_SETFL);
     CONST(F_SETOWN); CONST(F_SETSIG); CONST(F_SETOWN_EX); CONST(F_SETLEASE); CONST(F_NOTIFY);
     CONST(O_ASYNC); CONST(RLIMIT_NOFILE);

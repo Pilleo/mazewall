@@ -235,5 +235,12 @@ class CAbiLayoutOracleTest {
         "const.EEXIST" to NativeConstants.EEXIST.toLong(),
         "const.EFD_NONBLOCK" to NativeConstants.EFD_NONBLOCK.toLong(),
         "const.EFD_CLOEXEC" to NativeConstants.EFD_CLOEXEC.toLong(),
+        "const.PR_GET_DUMPABLE" to NativeConstants.PR_GET_DUMPABLE.toLong(),
+        "const.PR_SET_DUMPABLE" to NativeConstants.PR_SET_DUMPABLE.toLong(),
+        "const.MSG_DONTWAIT" to NativeConstants.MSG_DONTWAIT.toLong(),
+        "const.MSG_EOR" to NativeConstants.MSG_EOR.toLong(),
+        "const.MSG_NOSIGNAL" to NativeConstants.MSG_NOSIGNAL.toLong(),
+        "const.SCM_RIGHTS" to NativeConstants.SCM_RIGHTS.toLong(),
+        "const.RESOLVE_NO_SYMLINKS" to NativeConstants.RESOLVE_NO_SYMLINKS,
     )
 }
