@@ -111,8 +111,6 @@ class SupervisorOpenHelperIntegrationTest {
         }
     }
 
-    // Own the returned resource before discovery or registration can fail.
-    @Suppress("TooGenericExceptionCaught") // Merge acquisition and every independent rollback before rethrowing.
     private fun <T> acquireForHandoff(
         acquire: () -> T,
         verify: (T) -> Unit,
@@ -120,28 +118,43 @@ class SupervisorOpenHelperIntegrationTest {
     ): T {
         val owned = acquire()
         val primary = runCatching { verify(owned) }.exceptionOrNull()
-        if (primary != null) {
-            var outcome: Throwable = primary
-            var interrupted = Thread.interrupted() || primary is InterruptedException
-            try {
-                rollback.forEach { release ->
-                    try {
-                        runCatching { release(owned) }.exceptionOrNull()?.let { failure ->
-                            if (failure is InterruptedException) interrupted = true
-                            outcome = CleanupFailures.merge(outcome, failure)
-                        }
-                    } finally {
-                        // A nested reaper may restore its flag; defer it until all owners drain.
-                        if (Thread.interrupted()) interrupted = true
-                    }
-                }
-                throw outcome
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt()
-            }
-        }
+        if (primary != null) rollbackHandoff(owned, primary, rollback)
         return owned
     }
+
+    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Merge acquisition and every independent rollback before rethrowing.
+    private fun <T> rollbackHandoff(
+        owned: T,
+        primary: Throwable,
+        rollback: List<(T) -> Unit>,
+    ): Nothing {
+        var outcome: Throwable = primary
+        var interrupted = Thread.interrupted() || primary is InterruptedException
+        try {
+            rollback.forEach { release ->
+                runRollbackStep(owned, release) { interrupted = true }?.let { failure ->
+                    outcome = CleanupFailures.merge(outcome, failure)
+                }
+            }
+            throw outcome
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Defer interrupt flag until all owners drain.
+    private fun <T> runRollbackStep(
+        owned: T,
+        release: (T) -> Unit,
+        onInterrupt: () -> Unit,
+    ): Throwable? =
+        try {
+            runCatching { release(owned) }.exceptionOrNull()?.also { failure ->
+                if (failure is InterruptedException) onInterrupt()
+            }
+        } finally {
+            if (Thread.interrupted()) onInterrupt()
+        }
 
     private fun processRollback(): List<(Process) -> Unit> =
         listOf(

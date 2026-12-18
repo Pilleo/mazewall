@@ -55,14 +55,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
 
     private fun exercise(peer: Peer) {
         val authorized = AtomicInteger()
-        val scopingPolicy = object : StacktraceScopingPolicy {
-            override val handlers = mapOf<Syscall, ScopingHandler>(
-                Syscall.ACCEPT to { _, _, stack -> authorize(stack) },
-                Syscall.ACCEPT4 to { _, _, stack -> authorize(stack) },
-            )
-
-            private fun authorize(stack: List<StackTraceElement>): Boolean = stack.any { it.className.contains("LegitContext") }.also { if (it) authorized.incrementAndGet() }
-        }
+        val scopingPolicy = createAcceptScopingPolicy(authorized)
         val policy = WorkerPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
             .base(Policy.PURE_COMPUTE_UNSAFE)
@@ -75,38 +68,9 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
             listeningSocket().use { listener ->
                 Socket("127.0.0.1", port(listener)).use { client ->
                     val future = raw.submit<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>> {
-                        ContainedExecutors.installOnCurrentThread(policy, scopingPolicy).use { receipt ->
-                        receipt.requireInstalled()
-
-                        class LegitContext {
-                            fun run() =
-                                NativeArena.ofConfined().use { arena ->
-                                val address = when (peer) {
-                                    Peer.NONE -> ManagedSegment.NULL
-                                    Peer.WRITABLE -> arena.allocate(128L)
-                                    Peer.READ_ONLY -> ManagedSegment.ofAddress(readOnly, 16)
-                                }
-                                val length = if (peer == Peer.NONE) ManagedSegment.NULL else arena.allocate(4L).also { it.writeInt(0, if (peer == Peer.WRITABLE) 128 else 16) }
-                                val accepted = if (peer == Peer.NONE) {
-                                    LinuxNative.raw.syscall(Arch.current().accept.toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length))
-                                } else {
-                                    LinuxNative.networking.accept4(listener.handle, address, length, 524288)
-                                }
-                                if (peer == Peer.WRITABLE) assertEquals(2, address.readByte(0).toInt() and 255)
-                                accepted
-                            }
-                        }
-                        LegitContext().run()
-                        }
+                        runContainedAccept(policy, scopingPolicy, peer, listener, readOnly)
                     }
-                    val result = future.get(20, TimeUnit.SECONDS)
-                    val observed = SupervisorDescriptorResult.from(result, LinuxNative)
-                    if (peer == Peer.READ_ONLY) {
-                        assertEquals(14, assertInstanceOf(SupervisorDescriptorResult.Denied::class.java, observed).errno)
-                    } else {
-                        assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, observed).descriptor.close()
-                    }
-                    assertTrue(authorized.get() > 0, "JVM policy must authorize the request before helper execution")
+                    assertAcceptOutcome(peer, future.get(20, TimeUnit.SECONDS), authorized)
                     client.shutdownOutput()
                 }
             }
@@ -115,6 +79,67 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
             raw.shutdown()
             assertTrue(raw.awaitTermination(10, TimeUnit.SECONDS))
         }
+    }
+
+    private fun createAcceptScopingPolicy(authorized: AtomicInteger): StacktraceScopingPolicy =
+        object : StacktraceScopingPolicy {
+            override val handlers = mapOf<Syscall, ScopingHandler>(
+                Syscall.ACCEPT to { _, _, stack -> authorize(stack) },
+                Syscall.ACCEPT4 to { _, _, stack -> authorize(stack) },
+            )
+
+            private fun authorize(stack: List<StackTraceElement>): Boolean = stack.any { it.className.contains("LegitContext") }.also { if (it) authorized.incrementAndGet() }
+        }
+
+    private fun runContainedAccept(
+        policy: Policy<*, PolicyState.Uncompiled>,
+        scopingPolicy: StacktraceScopingPolicy,
+        peer: Peer,
+        listener: SupervisorOwnedFd,
+        readOnly: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        ContainedExecutors.installOnCurrentThread(policy, scopingPolicy).use { receipt ->
+            receipt.requireInstalled()
+
+            class LegitContext {
+                fun run() = invokeContainedAccept(peer, listener, readOnly)
+            }
+            LegitContext().run()
+        }
+
+    private fun invokeContainedAccept(
+        peer: Peer,
+        listener: SupervisorOwnedFd,
+        readOnly: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        NativeArena.ofConfined().use { arena ->
+            val address = when (peer) {
+                Peer.NONE -> ManagedSegment.NULL
+                Peer.WRITABLE -> arena.allocate(128L)
+                Peer.READ_ONLY -> ManagedSegment.ofAddress(readOnly, 16)
+            }
+            val length = if (peer == Peer.NONE) ManagedSegment.NULL else arena.allocate(4L).also { it.writeInt(0, if (peer == Peer.WRITABLE) 128 else 16) }
+            val accepted = if (peer == Peer.NONE) {
+                LinuxNative.raw.syscall(Arch.current().accept.toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length))
+            } else {
+                LinuxNative.networking.accept4(listener.handle, address, length, 524288)
+            }
+            if (peer == Peer.WRITABLE) assertEquals(2, address.readByte(0).toInt() and 255)
+            accepted
+        }
+
+    private fun assertAcceptOutcome(
+        peer: Peer,
+        result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+        authorized: AtomicInteger,
+    ) {
+        val observed = SupervisorDescriptorResult.from(result, LinuxNative)
+        if (peer == Peer.READ_ONLY) {
+            assertEquals(14, assertInstanceOf(SupervisorDescriptorResult.Denied::class.java, observed).errno)
+        } else {
+            assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, observed).descriptor.close()
+        }
+        assertTrue(authorized.get() > 0, "JVM policy must authorize the request before helper execution")
     }
 
     private fun listeningSocket(): SupervisorOwnedFd {

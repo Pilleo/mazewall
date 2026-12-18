@@ -29,13 +29,45 @@ internal class ConfinedRealHookIntegrationTest {
     @Test
     fun `explicit stop deregisters the original confined hook before parent cleanup`() = runProof("stop")
 
+    private class ProofState {
+        lateinit var ready: Map<String, String>
+        lateinit var daemonExit: CompletableFuture<ProcessHandle>
+        lateinit var helperExit: CompletableFuture<ProcessHandle>
+        val observed = linkedMapOf<ProcessHandle, Long>()
+    }
+
     private fun runProof(mode: String) {
         val root = Files.createDirectories(Path.of("build/confined-hook-proof")).toAbsolutePath()
         val directory = Files.createTempDirectory(root, "proof-")
         val token = UUID.randomUUID().toString()
-        val classpath = prepareClasspath(directory)
+        val command = buildOwnerCommand(directory, token, mode)
+        println("REAL_HOOK_ARGV ${command.joinToString(" ")}")
         val log = directory.resolve("owner.log")
-        val command = listOf(
+        val readyWatch = ProofReceipt.watch(directory)
+        val owner = startOwnerProcess(command, log, readyWatch)
+        val state = ProofState()
+        var originalFailure: Throwable? = null
+        try {
+            IsolatedProcessTester.awaitOwnedProcess(
+                owner,
+                Duration.ofSeconds(90),
+                beforeWait = { verifyReadyReceiptAndRelease(owner, directory, token, mode, readyWatch, state) },
+                waitCompleted = { completed -> verifyWitnessAndTeardown(completed, owner, directory, token, mode, state) },
+            )
+        } catch (failure: Throwable) {
+            originalFailure = failure
+            throw failure
+        } finally {
+            finalizeProofCleanup(state.observed, readyWatch, log, originalFailure)
+        }
+    }
+
+    private fun buildOwnerCommand(
+        directory: Path,
+        token: String,
+        mode: String,
+    ): List<String> =
+        listOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-Xmx128m",
             "-XX:+UnlockExperimentalVMOptions",
@@ -44,17 +76,21 @@ internal class ConfinedRealHookIntegrationTest {
             "-Djdk.lang.Process.launchMechanism=FORK",
             "--enable-native-access=ALL-UNNAMED",
             "-cp",
-            classpath.joinToString(File.pathSeparator),
+            prepareClasspath(directory).joinToString(File.pathSeparator),
             ConfinedRealHookChild::class.java.name,
             directory.toString(),
             token,
             mode,
         )
-        println("REAL_HOOK_ARGV ${command.joinToString(" ")}")
+
+    private fun startOwnerProcess(
+        command: List<String>,
+        log: Path,
+        readyWatch: java.nio.file.WatchService,
+    ): Process {
         val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile())
         JvmChildProcess.stripInheritedJvmOptions(builder.environment())
-        val readyWatch = ProofReceipt.watch(directory)
-        val owner = try {
+        return try {
             builder.start()
         } catch (failure: Throwable) {
             try {
@@ -64,122 +100,109 @@ internal class ConfinedRealHookIntegrationTest {
             }
             throw failure
         }
-        lateinit var ready: Map<String, String>
-        lateinit var daemonExit: CompletableFuture<ProcessHandle>
-        lateinit var helperExit: CompletableFuture<ProcessHandle>
-        val observed = linkedMapOf<ProcessHandle, Long>()
-        var originalFailure: Throwable? = null
+    }
+
+    private fun verifyReadyReceiptAndRelease(
+        owner: Process,
+        directory: Path,
+        token: String,
+        mode: String,
+        readyWatch: java.nio.file.WatchService,
+        state: ProofState,
+    ) {
+        val ready = awaitReady(owner, directory.resolve("ready"), state.observed, readyWatch)
+        state.ready = ready
+        ProofReceipt.requireKeys(
+            ready,
+            setOf("version", "token", "mode", "ownerPid", "ownerStart", "daemonPid", "daemonStart", "helperPid", "helperStart", "socket", "directory", "hookId", "pumpId"),
+            token,
+        )
+        check(ready["mode"] == mode)
+        val ownerPid = checkNotNull(ready["ownerPid"]).toLong()
+        val daemonPid = checkNotNull(ready["daemonPid"]).toLong()
+        val helperPid = checkNotNull(ready["helperPid"]).toLong()
+        check(owner.pid() == ownerPid && owner.isAlive)
+        val daemon = ProcessHandle.of(daemonPid).orElseThrow()
+        val helper = ProcessHandle.of(helperPid).orElseThrow()
+        check(daemon.isAlive && helper.isAlive)
+        check(ProofReceipt.startTicks(ownerPid) == checkNotNull(ready["ownerStart"]).toLong())
+        val daemonStart = checkNotNull(ready["daemonStart"]).toLong()
+        val helperStart = checkNotNull(ready["helperStart"]).toLong()
+        check(ProofReceipt.startTicks(daemonPid) == daemonStart)
+        check(ProofReceipt.startTicks(helperPid) == helperStart)
+        state.observed.putIfAbsent(daemon, daemonStart)
+        state.observed.putIfAbsent(helper, helperStart)
+        state.daemonExit = daemon.onExit()
+        state.helperExit = helper.onExit()
+        println("REAL_HOOK_READY $ready")
+        ProofReceipt.write(directory, "release", mapOf("version" to "1", "token" to token, "mode" to mode))
+    }
+
+    private fun verifyWitnessAndTeardown(
+        completed: Boolean,
+        owner: Process,
+        directory: Path,
+        token: String,
+        mode: String,
+        state: ProofState,
+    ) {
+        check(completed) { "owner did not exit naturally within the deadline" }
+        assertEquals(0, owner.exitValue())
+        val receiptName = if (mode == "natural") "witness" else "stopped"
+        val witness = ProofReceipt.await(directory.resolve(receiptName), 5)
+        val keys = mutableSetOf("version", "token", "mode", "hookId", "hookState", "hookFailure", "pumpId", "pumpState")
+        if (mode == "stop") keys.addAll(setOf("removedByProbe", "stopReturned"))
+        ProofReceipt.requireKeys(witness, keys, token)
+        assertEquals(mode, witness["mode"])
+        assertEquals(state.ready["hookId"], witness["hookId"])
+        assertEquals(state.ready["pumpId"], witness["pumpId"])
+        assertEquals(if (mode == "natural") "TERMINATED" else "NEW", witness["hookState"])
+        assertEquals("none", witness["hookFailure"])
+        assertEquals("TERMINATED", witness["pumpState"])
+        if (mode == "stop") {
+            assertEquals("true", witness["stopReturned"])
+            assertEquals("false", witness["removedByProbe"])
+        }
+        assertFalse(state.daemonExit.get(10, TimeUnit.SECONDS).isAlive)
+        assertFalse(state.helperExit.get(10, TimeUnit.SECONDS).isAlive)
+        state.observed.forEach { (handle, _) -> check(!handle.isAlive) { "Observed descendant ${handle.pid()} remains alive before cleanup" } }
+        val socket = Path.of(checkNotNull(state.ready["socket"]))
+        val endpoint = Path.of(checkNotNull(state.ready["directory"]))
+        check(socket.parent == endpoint)
+        assertFalse(Files.exists(socket))
+        assertFalse(Files.exists(endpoint))
+        println("REAL_HOOK_BEFORE_CLEANUP witness=$witness daemonExited=true helperExited=true socketAbsent=true directoryAbsent=true")
+    }
+
+    private fun finalizeProofCleanup(
+        observed: Map<ProcessHandle, Long>,
+        readyWatch: java.nio.file.WatchService,
+        log: Path,
+        originalFailure: Throwable?,
+    ) {
+        val interrupted = AtomicBoolean(Thread.interrupted())
+        val failures = cleanupObserved(observed, interrupted)
         try {
-            IsolatedProcessTester.awaitOwnedProcess(
-                owner,
-                Duration.ofSeconds(90),
-                beforeWait = {
-                    ready = awaitReady(owner, directory.resolve("ready"), observed, readyWatch)
-                    ProofReceipt.requireKeys(
-                        ready,
-                        setOf(
-                            "version",
-                            "token",
-                            "mode",
-                            "ownerPid",
-                            "ownerStart",
-                            "daemonPid",
-                            "daemonStart",
-                            "helperPid",
-                            "helperStart",
-                            "socket",
-                            "directory",
-                            "hookId",
-                            "pumpId",
-                        ),
-                        token,
-                    )
-                    check(ready["mode"] == mode)
-                    val ownerPid = checkNotNull(ready["ownerPid"]).toLong()
-                    val daemonPid = checkNotNull(ready["daemonPid"]).toLong()
-                    val helperPid = checkNotNull(ready["helperPid"]).toLong()
-                    check(owner.pid() == ownerPid && owner.isAlive)
-                    val daemon = ProcessHandle.of(daemonPid).orElseThrow()
-                    val helper = ProcessHandle.of(helperPid).orElseThrow()
-                    check(daemon.isAlive && helper.isAlive)
-                    check(ProofReceipt.startTicks(ownerPid) == checkNotNull(ready["ownerStart"]).toLong())
-                    val daemonStart = checkNotNull(ready["daemonStart"]).toLong()
-                    val helperStart = checkNotNull(ready["helperStart"]).toLong()
-                    check(ProofReceipt.startTicks(daemonPid) == daemonStart)
-                    check(ProofReceipt.startTicks(helperPid) == helperStart)
-                    observed.putIfAbsent(daemon, daemonStart)
-                    observed.putIfAbsent(helper, helperStart)
-                    daemonExit = daemon.onExit()
-                    helperExit = helper.onExit()
-                    println("REAL_HOOK_READY $ready")
-                    ProofReceipt.write(
-                        directory,
-                        "release",
-                        mapOf("version" to "1", "token" to token, "mode" to mode),
-                    )
-                },
-                waitCompleted = { completed ->
-                    check(completed) { "owner did not exit naturally within the deadline" }
-                    assertEquals(0, owner.exitValue())
-                    val receiptName = if (mode == "natural") "witness" else "stopped"
-                    val witness = ProofReceipt.await(directory.resolve(receiptName), 5)
-                    val keys = mutableSetOf("version", "token", "mode", "hookId", "hookState", "hookFailure", "pumpId", "pumpState")
-                    if (mode == "stop") keys.addAll(setOf("removedByProbe", "stopReturned"))
-                    ProofReceipt.requireKeys(witness, keys, token)
-                    assertEquals(mode, witness["mode"])
-                    assertEquals(ready["hookId"], witness["hookId"])
-                    assertEquals(ready["pumpId"], witness["pumpId"])
-                    assertEquals(if (mode == "natural") "TERMINATED" else "NEW", witness["hookState"])
-                    assertEquals("none", witness["hookFailure"])
-                    assertEquals("TERMINATED", witness["pumpState"])
-                    if (mode == "stop") {
-                        assertEquals("true", witness["stopReturned"])
-                        assertEquals("false", witness["removedByProbe"])
-                    }
-                    assertFalse(daemonExit.get(10, TimeUnit.SECONDS).isAlive)
-                    assertFalse(helperExit.get(10, TimeUnit.SECONDS).isAlive)
-                    observed.forEach { (handle, _) ->
-                        check(!handle.isAlive) { "Observed descendant ${handle.pid()} remains alive before cleanup" }
-                    }
-                    val socket = Path.of(checkNotNull(ready["socket"]))
-                    val endpoint = Path.of(checkNotNull(ready["directory"]))
-                    check(socket.parent == endpoint)
-                    assertFalse(Files.exists(socket))
-                    assertFalse(Files.exists(endpoint))
-                    println(
-                        "REAL_HOOK_BEFORE_CLEANUP " +
-                            "witness=$witness daemonExited=true helperExited=true socketAbsent=true directoryAbsent=true",
-                    )
-                },
-            )
+            readyWatch.close()
         } catch (failure: Throwable) {
-            originalFailure = failure
-            throw failure
-        } finally {
-            val interrupted = AtomicBoolean(Thread.interrupted())
-            val failures = cleanupObserved(observed, interrupted)
-            try {
-                readyWatch.close()
-            } catch (failure: Throwable) {
-                failures.add(failure)
-            }
-            try {
-                if (Files.isRegularFile(log)) println("REAL_HOOK_OWNER_LOG\n${Files.readString(log)}")
-            } catch (failure: Throwable) {
-                failures.add(failure)
-            }
-            if (interrupted.get()) Thread.currentThread().interrupt()
-            val original = originalFailure ?: failures.firstOrNull()
-            if (original != null) {
-                failures.filter { it !== original }.forEach { failure ->
-                    try {
-                        original.addSuppressed(failure)
-                    } catch (metadataFailure: Throwable) {
-                        System.err.println("REAL_HOOK_CLEANUP_METADATA_FAILURE ${metadataFailure.javaClass.name}")
-                    }
+            failures.add(failure)
+        }
+        try {
+            if (Files.isRegularFile(log)) println("REAL_HOOK_OWNER_LOG\n${Files.readString(log)}")
+        } catch (failure: Throwable) {
+            failures.add(failure)
+        }
+        if (interrupted.get()) Thread.currentThread().interrupt()
+        val original = originalFailure ?: failures.firstOrNull()
+        if (original != null) {
+            failures.filter { it !== original }.forEach { failure ->
+                try {
+                    original.addSuppressed(failure)
+                } catch (metadataFailure: Throwable) {
+                    System.err.println("REAL_HOOK_CLEANUP_METADATA_FAILURE ${metadataFailure.javaClass.name}")
                 }
-                if (originalFailure == null) throw original
             }
+            if (originalFailure == null) throw original
         }
     }
 

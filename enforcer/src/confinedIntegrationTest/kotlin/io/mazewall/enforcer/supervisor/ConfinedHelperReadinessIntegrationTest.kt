@@ -6,6 +6,8 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
@@ -179,26 +181,75 @@ class ConfinedHelperReadinessIntegrationTest {
         }
     }
 
+    private data class ReadinessContext(
+        val case: ReadinessCase,
+        val readable: Path,
+        val effects: ReadinessEffects,
+        val resources: PreparedOperationResources,
+        val context: io.mazewall.enforcer.internal.supervisor.SupervisorContext,
+        val reviewedSupport: List<ReviewedHelperSupport>,
+        val reviewed: ReviewedOperationArtifact,
+        val process: ProcessHandle,
+        val childExit: java.util.concurrent.CompletableFuture<ProcessHandle>,
+    )
+
     private fun verifyManagedReadiness(case: ReadinessCase) {
         val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-readiness-fixtures")), "managed-").toAbsolutePath()
         val application = Files.createDirectory(directory.resolve("application"))
         val readable = Files.writeString(application.resolve("file"), "managed-confined-read")
         val forbidden = Files.writeString(directory.resolve("forbidden"), "outside")
         assertEquals("outside", Files.readString(forbidden))
-        val operationJar =
-            ConfinedFixtureSupport.prebuiltOperationJar() ?: run {
-                val source = Files.writeString(directory.resolve("Operation.java"), "package fixture; public class Operation { public int call() { return 42; } }")
-                assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()))
-                directory.resolve("operation.jar").also { jar ->
-                    JarOutputStream(Files.newOutputStream(jar)).use { output ->
-                        output.putNextEntry(JarEntry("fixture/Operation.class"))
-                        Files.copy(directory.resolve("fixture/Operation.class"), output)
-                        output.closeEntry()
-                    }
+        val operationJar = ensureOperationJar(directory)
+        val classpath = helperClasspath(directory)
+        val effects = ReadinessEffects(case, application, LinuxNative.snapshot())
+        LinuxNative.setEngine(effects)
+        val manager = SupervisorDaemonManager(processLauncher = helperProcessLauncher(classpath))
+        try {
+            val context = manager.prepareConfinedReadBootstrap()
+            val helper = requireNotNull(context.confinedHelper)
+            val helperPid = helper.identity.pid
+            val process = ProcessHandle.of(helperPid.value.toLong()).orElseThrow()
+            effects.beforeRoot1 = {
+                assertEquals(1, descriptorsFor(helperPid.value.toLong(), application))
+                assertEquals(0, descriptorsFor(context.daemonProcess.pid(), application))
+            }
+            val (policy, reviewedSupport) = buildReadinessPolicy(application, operationJar, classpath)
+            println("MANAGED_BOOTSTRAP daemon=${context.daemonProcess.pid()} helper=${helper.identity} ancestry=${helper.ancestry.canonical}")
+            reviewedSupport.forEach { println("SUPPORT path=${it.path} sha256=${it.sha256} no-writers=disposable-fixture-lifetime") }
+            URLClassLoader(arrayOf(operationJar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
+                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+                    val binding = OperationBinding("readiness", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
+                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                    val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("fixture", document.sha256(), emptySet()), binding)
+                    verifyManagedRuntimeLifecycle(
+                        ReadinessContext(case, readable, effects, resources, context, reviewedSupport, reviewed, process, process.onExit()),
+                        manager,
+                        helperPid.value.toLong(),
+                        helper.identity,
+                    )
                 }
             }
-        val classpath = helperClasspath(directory)
-        val launcher = object : ProcessLauncher by RealProcessLauncher {
+        } finally {
+            manager.stop()
+            LinuxNative.resetToDefault()
+        }
+    }
+
+    private fun ensureOperationJar(directory: Path): Path =
+        ConfinedFixtureSupport.prebuiltOperationJar() ?: run {
+            val source = Files.writeString(directory.resolve("Operation.java"), "package fixture; public class Operation { public int call() { return 42; } }")
+            assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()))
+            directory.resolve("operation.jar").also { jar ->
+                JarOutputStream(Files.newOutputStream(jar)).use { output ->
+                    output.putNextEntry(JarEntry("fixture/Operation.class"))
+                    Files.copy(directory.resolve("fixture/Operation.class"), output)
+                    output.closeEntry()
+                }
+            }
+        }
+
+    private fun helperProcessLauncher(classpath: List<Path>): ProcessLauncher =
+        object : ProcessLauncher by RealProcessLauncher {
             override fun startProcess(
                 args: List<String>,
                 redirectErrorStream: Boolean,
@@ -208,111 +259,120 @@ class ConfinedHelperReadinessIntegrationTest {
                 return RealProcessLauncher.startProcess(command, redirectErrorStream)
             }
         }
-        val effects = ReadinessEffects(case, application, LinuxNative.snapshot())
-        LinuxNative.setEngine(effects)
-        val manager = SupervisorDaemonManager(processLauncher = launcher)
+
+    private fun buildReadinessPolicy(
+        application: Path,
+        operationJar: Path,
+        classpath: List<Path>,
+    ): Pair<Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled>, List<ReviewedHelperSupport>> {
+        val mapped = Files.readAllLines(Path.of("/proc/self/maps")).mapNotNull { row ->
+            val fields = row.split(Regex(" +"), limit = 6)
+            fields
+                .getOrNull(5)
+                ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || (fields[1][1] != 'w' && fields[1].endsWith('s'))) }
+                ?.let(Path::of)
+                ?.takeIf(Files::isRegularFile)
+        }
+        val support = (classpath + mapped + listOf(Path.of(System.getProperty("java.home"), "lib/modules"))).map { it.toRealPath() }.distinct()
+        val reviewedSupport = support.map { ReviewedHelperSupport(it, digest(it)) }
+        val builder = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .allowFsRead(application)
+            .allowFsRead(operationJar)
+            .block(Syscall.CONNECT)
+        support.forEach { builder.allowFsRead(it) }
+        return builder.build() to reviewedSupport
+    }
+
+    private fun verifyManagedRuntimeLifecycle(
+        state: ReadinessContext,
+        manager: SupervisorDaemonManager,
+        helperPid: Long,
+        helperIdentity: io.mazewall.enforcer.internal.supervisor.ProcessIdentity,
+    ) {
+        val timeout = Duration.ofSeconds(10)
+        val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
         try {
-            val context = manager.prepareConfinedReadBootstrap()
-            val helper = requireNotNull(context.confinedHelper)
-            val helperPid = helper.identity.pid
-            val process = ProcessHandle
-                .of(helperPid.value.toLong())
-                .orElseThrow()
-            val childExit = process.onExit()
-            effects.beforeRoot1 = {
-                assertEquals(1, descriptorsFor(helperPid.value.toLong(), application))
-                assertEquals(0, descriptorsFor(context.daemonProcess.pid(), application))
+            val native = LinuxNative.snapshot()
+            val denied = native.raw.syscall(Syscall.EXECVE.numberFor(Arch.current()).toLong())
+            check(denied is LinuxNative.SyscallResult.Error && denied.errno in setOf(1, 13)) { "Parent exec is not denied: $denied" }
+            assertFails { manager.prepareConfinedReadBootstrap() }
+            assertEquals(1, state.effects.installs)
+            if (state.case == ReadinessCase.HelperLoss) {
+                assertTrue(state.process.destroyForcibly())
+                state.childExit.get(5, TimeUnit.SECONDS)
+                state.effects.injected = true
             }
-            val mapped = Files.readAllLines(Path.of("/proc/self/maps")).mapNotNull { row ->
-                val fields = row.split(Regex(" +"), limit = 6)
-                fields
-                    .getOrNull(5)
-                    ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || (fields[1][1] != 'w' && fields[1].endsWith('s'))) }
-                    ?.let(Path::of)
-                    ?.takeIf(Files::isRegularFile)
+            state.effects.armed = true
+            val preparation = runCatching {
+                runtime.prepareConfinedRead(state.reviewed, DomainLimits(1, 1), state.resources, state.context, state.reviewedSupport, HelperSupportLifetime.NoWriters, state.effects.observations)
             }
-            val support = (classpath + mapped + listOf(Path.of(System.getProperty("java.home"), "lib/modules"))).map { it.toRealPath() }.distinct()
-            val reviewedSupport = support.map { ReviewedHelperSupport(it, digest(it)) }
-            val builder = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .allowFsRead(application)
-                .allowFsRead(operationJar)
-                .block(Syscall.CONNECT)
-            support.forEach { builder.allowFsRead(it) }
-            val policy = builder.build()
-            println("MANAGED_BOOTSTRAP daemon=${context.daemonProcess.pid()} helper=${helper.identity} ancestry=${helper.ancestry.canonical}")
-            reviewedSupport.forEach { println("SUPPORT path=${it.path} sha256=${it.sha256} no-writers=disposable-fixture-lifetime") }
-            URLClassLoader(arrayOf(operationJar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
-                    val binding = OperationBinding("readiness", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
-                    val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("fixture", document.sha256(), emptySet()), binding)
-                    val timeout = Duration.ofSeconds(10)
-                    val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
-                    try {
-                        val native = LinuxNative.snapshot()
-                        val denied = native.raw.syscall(Syscall.EXECVE.numberFor(Arch.current()).toLong())
-                        check(denied is LinuxNative.SyscallResult.Error && denied.errno in setOf(1, 13)) { "Parent exec is not denied: $denied" }
-                        assertFails { manager.prepareConfinedReadBootstrap() }
-                        assertEquals(1, effects.installs)
-                        if (case == ReadinessCase.HelperLoss) {
-                            assertTrue(process.destroyForcibly())
-                            childExit.get(5, TimeUnit.SECONDS)
-                            effects.injected = true
-                        }
-                        effects.armed = true
-                        val preparation = runCatching {
-                            runtime.prepareConfinedRead(reviewed, DomainLimits(1, 1), resources, context, reviewedSupport, HelperSupportLifetime.NoWriters, effects.observations)
-                        }
-                        effects.armed = false
-                        if (case != ReadinessCase.Ready) {
-                            val failure = requireNotNull(preparation.exceptionOrNull()) { "Fault admitted a worker: $case" }
-                            assertTrue(effects.injected, "The selected trust-boundary fault must run")
-                            assertEquals(1, effects.installs, "Readiness refusal must precede every worker install")
-                            assertEquals(if (case == ReadinessCase.KnownWorkerLandlock) 1 else 0, effects.workerLandlocks)
-                            runtime.drain(timeout)
-                            val drained = runtime.drain(timeout)
-                            if (drained is DrainReport.Incomplete) assertEquals(0, drained.liveWorkers)
-                            childExit.get(5, TimeUnit.SECONDS)
-                            assertFalse(process.isAlive)
-                            assertFails { resources.validate() }
-                            assertEquals(drained, runtime.drain(timeout))
-                            assertEquals(0L, context.daemonProcess.children().use { it.count() }, "A spent helper must not be replaced")
-                            println("MANAGED_REJECT case=$case cause=$failure worker-installs=0 helper=${helper.identity} physically-exited=true drain=$drained")
-                            return
-                        }
-                        val domain = preparation.getOrThrow()
-                        assertEquals(2, effects.installs)
-                        assertTrue(effects.root0Verified, "Root0 must reach H and D must close its intermediate before root1 is sent")
-                        assertTrue(process.isAlive)
-                        val sealedHelper = HelperSecurityObservation().observeAncestry(
-                            helperPid,
-                            Tid(helperPid.value),
-                            HelperSecurityObservation.Lineage.Bootstrap,
-                        )
-                        assertEquals(helper.identity, sealedHelper.identity)
-                        verifyRelayRead(domain, readable, native, context.daemonProcess.pid(), helperPid.value.toLong())
-                        val read = runtime.submit(domain, Callable { Files.readString(readable) })
-                        assertEquals("managed-confined-read", read.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
-                        println("MANAGED_READY helper=${helper.identity} generation=${domain.generation} worker-read=true parent-exec-denied=true late-bootstrap-refused=true")
-                        assertEquals(DrainReport.Complete, runtime.drain(timeout))
-                        childExit.get(5, TimeUnit.SECONDS)
-                        assertFalse(process.isAlive)
-                        assertFails { resources.validate() }
-                        assertEquals(DrainReport.Complete, runtime.drain(timeout))
-                        assertEquals(DrainReport.Complete, runtime.drain(timeout))
-                        println("MANAGED_RETIRED helper=${helper.identity} physically-exited=true repeated-drain=complete")
-                    } finally {
-                        effects.armed = false
-                        runtime.drain(timeout)
-                        runtime.drain(timeout)
-                    }
-                }
+            state.effects.armed = false
+            if (state.case != ReadinessCase.Ready) {
+                verifyReadinessRejection(state, preparation, runtime, timeout, helperIdentity)
+            } else {
+                verifyReadinessSuccess(state, preparation.getOrThrow(), runtime, timeout, native, helperPid, helperIdentity)
             }
         } finally {
-            manager.stop()
-            LinuxNative.resetToDefault()
+            state.effects.armed = false
+            runtime.drain(timeout)
+            runtime.drain(timeout)
         }
+    }
+
+    private fun verifyReadinessRejection(
+        state: ReadinessContext,
+        preparation: Result<InProcessDomain>,
+        runtime: ManagedRuntime,
+        timeout: Duration,
+        helperIdentity: io.mazewall.enforcer.internal.supervisor.ProcessIdentity,
+    ) {
+        val failure = requireNotNull(preparation.exceptionOrNull()) { "Fault admitted a worker: ${state.case}" }
+        assertTrue(state.effects.injected, "The selected trust-boundary fault must run")
+        assertEquals(1, state.effects.installs, "Readiness refusal must precede every worker install")
+        assertEquals(if (state.case == ReadinessCase.KnownWorkerLandlock) 1 else 0, state.effects.workerLandlocks)
+        runtime.drain(timeout)
+        val drained = runtime.drain(timeout)
+        if (drained is DrainReport.Incomplete) assertEquals(0, drained.liveWorkers)
+        state.childExit.get(5, TimeUnit.SECONDS)
+        assertFalse(state.process.isAlive)
+        assertFails { state.resources.validate() }
+        assertEquals(drained, runtime.drain(timeout))
+        assertEquals(
+            0L,
+            state.context.daemonProcess
+            .children()
+            .use { it.count() },
+            "A spent helper must not be replaced",
+        )
+        println("MANAGED_REJECT case=${state.case} cause=$failure worker-installs=0 helper=$helperIdentity physically-exited=true drain=$drained")
+    }
+
+    private fun verifyReadinessSuccess(
+        state: ReadinessContext,
+        domain: InProcessDomain,
+        runtime: ManagedRuntime,
+        timeout: Duration,
+        native: NativeEngine,
+        helperPid: Long,
+        helperIdentity: io.mazewall.enforcer.internal.supervisor.ProcessIdentity,
+    ) {
+        assertEquals(2, state.effects.installs)
+        assertTrue(state.effects.root0Verified, "Root0 must reach H and D must close its intermediate before root1 is sent")
+        assertTrue(state.process.isAlive)
+        val sealedHelper = HelperSecurityObservation().observeAncestry(Pid(helperPid.toInt()), Tid(helperPid.toInt()), HelperSecurityObservation.Lineage.Bootstrap)
+        assertEquals(helperIdentity, sealedHelper.identity)
+        verifyRelayRead(domain, state.readable, native, state.context.daemonProcess.pid(), helperPid)
+        val read = runtime.submit(domain, Callable { Files.readString(state.readable) })
+        assertEquals("managed-confined-read", read.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+        println("MANAGED_READY helper=$helperIdentity generation=${domain.generation} worker-read=true parent-exec-denied=true late-bootstrap-refused=true")
+        assertEquals(DrainReport.Complete, runtime.drain(timeout))
+        state.childExit.get(5, TimeUnit.SECONDS)
+        assertFalse(state.process.isAlive)
+        assertFails { state.resources.validate() }
+        assertEquals(DrainReport.Complete, runtime.drain(timeout))
+        assertEquals(DrainReport.Complete, runtime.drain(timeout))
+        println("MANAGED_RETIRED helper=$helperIdentity physically-exited=true repeated-drain=complete")
     }
 
     /** Faults replace only parent native receipt/observation effects; all process owners and installs are real. */

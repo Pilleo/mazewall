@@ -42,15 +42,7 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
             .AtomicReference<Thread>()
         val applies = java.util.concurrent.atomic
             .AtomicInteger()
-        val bridge = InvocationContextBridge {
-            assertTrue(Thread.currentThread() === caller || Thread.currentThread() === worker.get())
-            InvocationContextSnapshot(local.get() ?: emptyMap()) { metadata ->
-                applies.incrementAndGet()
-                val prior = local.get()
-                local.set(metadata)
-                AutoCloseable { if (prior == null) local.remove() else local.set(prior) }
-            }
-        }
+        val bridge = createOwnedBridge(caller, worker, local, applies)
         ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
             val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
             val domain = runtime.prepare(policy, DomainLimits(1, 2))
@@ -61,51 +53,98 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                 val held = runtime.submit(
                     domain,
                     Callable {
-                    worker.set(Thread.currentThread())
-                    assertTrue(worker.get() !== caller && !worker.get().isVirtual)
-                    entered.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                },
+                        worker.set(Thread.currentThread())
+                        assertTrue(worker.get() !== caller && !worker.get().isVirtual)
+                        entered.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                    },
                 )
                 check(entered.await(5, TimeUnit.SECONDS))
-                local.set(mapOf("name" to "cancelled"))
-                val cancelled = runtime.submit(domain, runtime.captureInvocation(domain, bridge, Callable { error("queued body entered") }))
-                cancelled.requestCancellation()
-                assertIs<ExecutionEnd.NotStarted>(cancelled.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
-                val metadata = mutableMapOf("name" to "A")
+                verifyQueuedAndNestedContext(runtime, domain, bridge, local, unrelated, worker, applies, held, release, file)
+                verifyFatalRestorationAndQuarantine(runtime, domain, bridge, local, worker, file, timeout)
+            } finally {
+                release.countDown()
+                local.remove()
+                unrelated.remove()
+            }
+        }
+    }
+
+    private fun createOwnedBridge(
+        caller: Thread,
+        worker: java.util.concurrent.atomic.AtomicReference<Thread>,
+        local: ThreadLocal<Map<String, String>>,
+        applies: java.util.concurrent.atomic.AtomicInteger,
+    ): InvocationContextBridge =
+        InvocationContextBridge {
+            assertTrue(Thread.currentThread() === caller || Thread.currentThread() === worker.get())
+            InvocationContextSnapshot(local.get() ?: emptyMap()) { metadata ->
+                applies.incrementAndGet()
+                val prior = local.get()
                 local.set(metadata)
-                val queued = runtime.submit(
-                    domain,
-                    runtime.captureInvocation(
-                        domain,
-                        bridge,
-                        Callable {
+                AutoCloseable { if (prior == null) local.remove() else local.set(prior) }
+            }
+        }
+
+    private fun verifyQueuedAndNestedContext(
+        runtime: ManagedRuntime,
+        domain: InProcessDomain,
+        bridge: InvocationContextBridge,
+        local: ThreadLocal<Map<String, String>>,
+        unrelated: ThreadLocal<String>,
+        worker: java.util.concurrent.atomic.AtomicReference<Thread>,
+        applies: java.util.concurrent.atomic.AtomicInteger,
+        held: InvocationHandle<Unit>,
+        release: CountDownLatch,
+        file: String,
+    ) {
+        local.set(mapOf("name" to "cancelled"))
+        val cancelled = runtime.submit(domain, runtime.captureInvocation(domain, bridge, Callable { error("queued body entered") }))
+        cancelled.requestCancellation()
+        assertIs<ExecutionEnd.NotStarted>(cancelled.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
+        val metadata = mutableMapOf("name" to "A")
+        local.set(metadata)
+        val queued = runtime.submit(
+            domain,
+            runtime.captureInvocation(
+                domain,
+                bridge,
+                Callable {
                     assertTrue(Thread.currentThread() === worker.get())
                     assertNull(unrelated.get())
                     assertEquals("A", local.get()["name"])
                     assertFailsWith<AccessDeniedException> { Files.readString(Path.of(file)) }
                     "A"
                 },
-                    ),
-                )
-                metadata["name"] = "changed"
-                assertEquals(0, applies.get())
-                release.countDown()
-                held.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                assertEquals("A", queued.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
-                queued.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                assertEquals(1, applies.get())
-                assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
-                local.set(mapOf("name" to "B"))
-                assertEquals(
-                    "B",
-                    Mazewall.callContained(
-                        runtime,
-                        domain,
-                        runtime.captureInvocation(
-                            domain,
-                            bridge,
-                            Callable {
+            ),
+        )
+        metadata["name"] = "changed"
+        assertEquals(0, applies.get())
+        release.countDown()
+        held.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertEquals("A", queued.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+        queued.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertEquals(1, applies.get())
+        assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
+        local.set(mapOf("name" to "B"))
+        assertEquals("B", invokeNestedContext(runtime, domain, bridge, local, worker))
+        assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
+    }
+
+    private fun invokeNestedContext(
+        runtime: ManagedRuntime,
+        domain: InProcessDomain,
+        bridge: InvocationContextBridge,
+        local: ThreadLocal<Map<String, String>>,
+        worker: java.util.concurrent.atomic.AtomicReference<Thread>,
+    ): String? =
+        Mazewall.callContained(
+            runtime,
+            domain,
+            runtime.captureInvocation(
+                domain,
+                bridge,
+                Callable {
                     val active = Thread.currentThread()
                     assertTrue(active === worker.get())
                     local.set(mapOf("name" to "inner"))
@@ -113,44 +152,52 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                         domain,
                         bridge,
                         Callable {
-                        assertTrue(Thread.currentThread() === active)
-                        local.get()["name"]
-                    },
+                            assertTrue(Thread.currentThread() === active)
+                            local.get()["name"]
+                        },
                     )
                     local.set(mapOf("name" to "B"))
                     assertEquals("inner", Mazewall.callContained(runtime, domain, inner))
                     assertEquals("B", local.get()["name"])
                     "B"
                 },
-                        ),
-                    ),
-                )
-                assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
-                val fatal = LinkageError("native context body fatal")
-                val later = IllegalArgumentException("native later outer failure")
-                val cleanup = LinkageError("native later restoration fatal")
-                val restored = java.util.concurrent.atomic
-                    .AtomicInteger()
-                val broken = InvocationContextBridge {
-                    InvocationContextSnapshot(mapOf("name" to "fatal")) { metadata ->
-                    val previous = local.get()
-                    local.set(metadata)
-                    AutoCloseable {
-                        assertTrue(Thread.currentThread() === worker.get())
-                        assertEquals("fatal", local.get()["name"])
-                        if (previous == null) local.remove() else local.set(previous)
-                        assertTrue(local.get() === previous)
-                        restored.incrementAndGet()
-                        throw cleanup
-                    }
+            ),
+        )
+
+    private fun verifyFatalRestorationAndQuarantine(
+        runtime: ManagedRuntime,
+        domain: InProcessDomain,
+        bridge: InvocationContextBridge,
+        local: ThreadLocal<Map<String, String>>,
+        worker: java.util.concurrent.atomic.AtomicReference<Thread>,
+        file: String,
+        timeout: Duration,
+    ) {
+        val fatal = LinkageError("native context body fatal")
+        val later = IllegalArgumentException("native later outer failure")
+        val cleanup = LinkageError("native later restoration fatal")
+        val restored = java.util.concurrent.atomic
+            .AtomicInteger()
+        val broken = InvocationContextBridge {
+            InvocationContextSnapshot(mapOf("name" to "fatal")) { metadata ->
+                val previous = local.get()
+                local.set(metadata)
+                AutoCloseable {
+                    assertTrue(Thread.currentThread() === worker.get())
+                    assertEquals("fatal", local.get()["name"])
+                    if (previous == null) local.remove() else local.set(previous)
+                    assertTrue(local.get() === previous)
+                    restored.incrementAndGet()
+                    throw cleanup
                 }
-                }
-                val failed = runtime.submit(
-                    domain,
-                    runtime.captureInvocation(
-                        domain,
-                        broken,
-                        Callable<Int> {
+            }
+        }
+        val failed = runtime.submit(
+            domain,
+            runtime.captureInvocation(
+                domain,
+                broken,
+                Callable<Int> {
                     assertTrue(Thread.currentThread() === worker.get())
                     val previous = local.get()
                     local.set(mapOf("name" to "inner-fatal"))
@@ -158,10 +205,10 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                         domain,
                         bridge,
                         Callable<Int> {
-                        assertTrue(Thread.currentThread() === worker.get())
-                        assertEquals("inner-fatal", local.get()["name"])
-                        throw fatal
-                    },
+                            assertTrue(Thread.currentThread() === worker.get())
+                            assertEquals("inner-fatal", local.get()["name"])
+                            throw fatal
+                        },
                     )
                     local.set(previous)
                     assertTrue(assertFailsWith<LinkageError> { Mazewall.callContained(runtime, domain, inner) } === fatal)
@@ -169,28 +216,22 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                     assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure === fatal)
                     throw later
                 },
-                    ),
-                )
-                assertTrue(assertFailsWith<java.util.concurrent.ExecutionException> { failed.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }.cause === fatal)
-                assertTrue(assertIs<ExecutionEnd.Finished>(failed.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)).failure === fatal)
-                assertEquals(listOf(cleanup), fatal.suppressed.toList())
-                assertEquals(listOf(later), cleanup.suppressed.toList())
-                assertEquals(1, restored.get())
-                val reuseEntries = java.util.concurrent.atomic
-                    .AtomicInteger()
-                val rejected = kotlin.test.assertFails { runtime.submit(domain, Callable { reuseEntries.incrementAndGet() }) }
-                // Prepared Landlock retirement can reject validation before the generation admission check.
-                assertTrue(rejected is java.util.concurrent.RejectedExecutionException || rejected is IllegalStateException)
-                assertEquals(0, reuseEntries.get())
-                assertEquals(DrainReport.Complete, runtime.drain(timeout))
-                assertFalse(worker.get().isAlive)
-                assertEquals("host-only", Files.readString(Path.of(file)))
-            } finally {
-                release.countDown()
-                local.remove()
-                unrelated.remove()
-            }
-        }
+            ),
+        )
+        assertTrue(assertFailsWith<java.util.concurrent.ExecutionException> { failed.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }.cause === fatal)
+        assertTrue(assertIs<ExecutionEnd.Finished>(failed.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)).failure === fatal)
+        assertEquals(listOf(cleanup), fatal.suppressed.toList())
+        assertEquals(listOf(later), cleanup.suppressed.toList())
+        assertEquals(1, restored.get())
+        val reuseEntries = java.util.concurrent.atomic
+            .AtomicInteger()
+        val rejected = kotlin.test.assertFails { runtime.submit(domain, Callable { reuseEntries.incrementAndGet() }) }
+        // Prepared Landlock retirement can reject validation before the generation admission check.
+        assertTrue(rejected is java.util.concurrent.RejectedExecutionException || rejected is IllegalStateException)
+        assertEquals(0, reuseEntries.get())
+        assertEquals(DrainReport.Complete, runtime.drain(timeout))
+        assertFalse(worker.get().isAlive)
+        assertEquals("host-only", Files.readString(Path.of(file)))
     }
 
     @Test

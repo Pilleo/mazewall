@@ -30,57 +30,7 @@ class NetworkBypassReproductionTest : BaseIntegrationTest() {
         try {
             executor
                 .submit {
-                    ContainedExecutors.installOnCurrentThread(Policy.NO_NETWORK).use { receipt ->
-                    receipt.requireInstalled()
-                    runCatching {
-                    // Determine arch-specific syscall numbers for sendmmsg and recvmmsg
-                    val osArch = System.getProperty("os.arch")
-                    val isAarch64 = osArch == "aarch64" || osArch == "arm64"
-                    val sendmmsgNr = if (isAarch64) 269L else 307L
-                    val recvmmsgNr = if (isAarch64) 268L else 299L
-
-                    // Attempt sendmmsg (even with invalid args, seccomp EPERM should trigger first before kernel EINVAL/EBADF)
-                    // If it bypasses seccomp, the kernel will return EBADF (9) or EFAULT (14) because fd=0 is not a socket or args are null
-                    val sendRes =
-                    LinuxNative.raw.syscall(
-                        sendmmsgNr,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                    )
-
-                    if (sendRes is LinuxNative.SyscallResult.Error) {
-                        if (sendRes.errno != 1) { // 1 is EPERM (seccomp block)
-                            throw IllegalStateException("SECURITY BYPASS: sendmmsg reached the kernel! Errno was ${sendRes.errno} instead of EPERM(1)")
-                        }
-                    } else {
-                        throw IllegalStateException("SECURITY BYPASS: sendmmsg reached the kernel and succeeded (unexpected)!")
-                    }
-
-                    // Attempt recvmmsg
-                    val recvRes =
-                    LinuxNative.raw.syscall(
-                        recvmmsgNr,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                        NativeArg.NullArg,
-                    )
-
-                    if (recvRes is LinuxNative.SyscallResult.Error) {
-                        if (recvRes.errno != 1) { // 1 is EPERM (seccomp block)
-                            throw IllegalStateException("SECURITY BYPASS: recvmmsg reached the kernel! Errno was ${recvRes.errno} instead of EPERM(1)")
-                        }
-                    } else {
-                        throw IllegalStateException("SECURITY BYPASS: recvmmsg reached the kernel and succeeded (unexpected)!")
-                    }
-                    }.getOrElse {
-                        throw io.mazewall.enforcer.internal
-                        .containmentFailureForCaller(it)
-                    }
-                    }
+                    verifyMmsgBlockedUnderNoNetwork()
                 }.get(10, TimeUnit.SECONDS)
         } catch (e: ExecutionException) {
             val cause = e.cause
@@ -101,6 +51,41 @@ class NetworkBypassReproductionTest : BaseIntegrationTest() {
         } finally {
             executor.shutdown()
             assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
+        }
+    }
+
+    private fun verifyMmsgBlockedUnderNoNetwork() {
+        ContainedExecutors.installOnCurrentThread(Policy.NO_NETWORK).use { receipt ->
+            receipt.requireInstalled()
+            runCatching {
+                val osArch = System.getProperty("os.arch")
+                val isAarch64 = osArch == "aarch64" || osArch == "arm64"
+                val sendmmsgNr = if (isAarch64) 269L else 307L
+                val recvmmsgNr = if (isAarch64) 268L else 299L
+                // Attempt sendmmsg (even with invalid args, seccomp EPERM should trigger first before kernel EINVAL/EBADF)
+                assertSyscallEperm(
+                    "sendmmsg",
+                    LinuxNative.raw.syscall(sendmmsgNr, NativeArg.NullArg, NativeArg.NullArg, NativeArg.NullArg, NativeArg.NullArg),
+                )
+                assertSyscallEperm(
+                    "recvmmsg",
+                    LinuxNative.raw.syscall(recvmmsgNr, NativeArg.NullArg, NativeArg.NullArg, NativeArg.NullArg, NativeArg.NullArg, NativeArg.NullArg),
+                )
+            }.getOrElse {
+                throw io.mazewall.enforcer.internal
+                    .containmentFailureForCaller(it)
+            }
+        }
+    }
+
+    private fun assertSyscallEperm(
+        name: String,
+        result: LinuxNative.SyscallResult<Long, *>,
+    ) {
+        if (result is LinuxNative.SyscallResult.Error) {
+            check(result.errno == 1) { "SECURITY BYPASS: $name reached the kernel! Errno was ${result.errno} instead of EPERM(1)" }
+        } else {
+            error("SECURITY BYPASS: $name reached the kernel and succeeded (unexpected)!")
         }
     }
 }
