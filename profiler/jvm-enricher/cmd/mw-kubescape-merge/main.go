@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +22,12 @@ func main() {
 }
 
 func run(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runWithContext(ctx, args)
+}
+
+func runWithContext(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("mw-kubescape-merge", flag.ContinueOnError)
 	deltasDir := fs.String("deltas-dir", "", "directory containing delta-*.v1.json files from mw-jvm-enricher")
 	outputDir := fs.String("output-dir", "", "directory where enrichment and SBOB outputs are written")
@@ -27,6 +35,8 @@ func run(args []string) error {
 	nnPath := fs.String("network-neighborhood", "", "optional Kubescape NetworkNeighborhood YAML/JSON")
 	containerMapPath := fs.String("container-map", "", "optional static JSON map of container_id/pod_uid -> workload metadata")
 	k8sResolve := fs.Bool("k8s-resolve", false, "resolve Pod/ReplicaSet/imageDigest via in-cluster Kubernetes HTTPS API")
+	nodeName := fs.String("node-name", "", "optional Kubernetes node name for spec.nodeName fieldSelector with --k8s-resolve")
+	listenAddr := fs.String("listen-addr", "", "optional HTTP address for /healthz, /readyz, and /metrics (e.g. 0.0.0.0:9091)")
 	emitSBOB := fs.Bool("emit-sbob", false, "emit standalone SBOB 0.4.0 RuntimeProfile YAML")
 	subject := fs.String("subject", "container", "SBOB subject and sbob/subject-type label (container or host)")
 	once := fs.Bool("once", false, "merge once and exit")
@@ -34,11 +44,14 @@ func run(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if !*once && *interval <= 0 {
+		return fmt.Errorf("--interval must be positive when running continuously (got %s)", *interval)
+	}
 
 	var k8sResolver *merge.K8sHTTPResolver
 	if *k8sResolve {
 		var err error
-		k8sResolver, err = merge.NewInClusterK8sResolver()
+		k8sResolver, err = merge.NewInClusterK8sResolverWithNode(strings.TrimSpace(*nodeName))
 		if err != nil {
 			return fmt.Errorf("init k8s resolver: %w", err)
 		}
@@ -55,24 +68,76 @@ func run(args []string) error {
 		Subject:                 *subject,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	var reconciles atomic.Uint64
+	var reconcileErrors atomic.Uint64
+	var processedFiles atomic.Uint64
+	var workloadsActive atomic.Uint64
+	var sbobProfiles atomic.Uint64
 
-	if _, err := merge.RunOnce(ctx, cfg); err != nil {
+	var healthSrv *merge.HealthServer
+	if addr := strings.TrimSpace(*listenAddr); addr != "" {
+		var err error
+		healthSrv, err = merge.StartHealthServer(addr, func() merge.MergerMetricsSnapshot {
+			return merge.MergerMetricsSnapshot{
+				ReconcilesTotal:      reconciles.Load(),
+				ReconcileErrorsTotal: reconcileErrors.Load(),
+				ProcessedDeltaFiles:  processedFiles.Load(),
+				WorkloadsActive:      workloadsActive.Load(),
+				SBOBProfilesEmitted:  sbobProfiles.Load(),
+			}
+		})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			shutCtx, cancelShut := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancelShut()
+			_ = healthSrv.Shutdown(shutCtx)
+		}()
+	}
+
+	recordDoc := func(doc merge.EnrichmentDocument) {
+		reconciles.Add(1)
+		processedFiles.Store(uint64(len(doc.ProcessedDeltaFiles)))
+		workloadsActive.Store(uint64(len(doc.Workloads)))
+		sbobProfiles.Store(uint64(doc.SBOBProfilesEmitted))
+		if healthSrv != nil {
+			healthSrv.SetHealthy(true)
+			healthSrv.SetReady(true)
+		}
+	}
+
+	doc, err := merge.RunOnce(ctx, cfg)
+	if err != nil {
+		reconcileErrors.Add(1)
+		if healthSrv != nil {
+			healthSrv.SetHealthy(false)
+		}
 		return err
 	}
+	recordDoc(doc)
 	if *once {
 		return nil
 	}
 
+	consecutiveErrs := 0
 	ticker := time.NewTicker(*interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			if _, err := merge.RunOnce(ctx, cfg); err != nil {
+			doc, err := merge.RunOnce(ctx, cfg)
+			if err != nil {
+				reconcileErrors.Add(1)
+				consecutiveErrs++
+				if healthSrv != nil && consecutiveErrs >= 3 {
+					healthSrv.SetHealthy(false)
+				}
 				fmt.Fprintf(os.Stderr, "mw-kubescape-merge reconcile error: %v\n", err)
+				continue
 			}
+			consecutiveErrs = 0
+			recordDoc(doc)
 		case <-ctx.Done():
 			return nil
 		}

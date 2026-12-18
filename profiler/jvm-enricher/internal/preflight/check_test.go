@@ -2,18 +2,33 @@ package preflight
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"io.mazewall/jvm-enricher/internal/allowlist"
 )
 
-func TestVerifyKallsymsContent(t *testing.T) {
+func TestVerifyKallsymsReaderAndContent(t *testing.T) {
 	valid := "" +
 		"ffffffff81234560 T __x64_sys_openat\n" +
 		"ffffffff81234780 T __x64_sys_openat2\n"
 	if err := VerifyKallsymsContent(valid, []string{"__x64_sys_openat", "__x64_sys_openat2"}); err != nil {
 		t.Fatalf("unexpected kallsyms error: %v", err)
+	}
+
+	ksPath := filepath.Join(t.TempDir(), "kallsyms")
+	if err := os.WriteFile(ksPath, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(ksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := VerifyKallsymsReader(f, []string{"__x64_sys_openat", "__x64_sys_openat2"}); err != nil {
+		t.Fatalf("VerifyKallsymsReader failed: %v", err)
 	}
 
 	zeroed := "0000000000000000 T __x64_sys_openat\n"

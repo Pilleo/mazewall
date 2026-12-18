@@ -194,6 +194,20 @@ func (a *Allowlist) VerifyTarget(pid uint32, expectedStartTicks uint64) (Admitte
 		return AdmittedTarget{}, fmt.Errorf("pid %d start_ticks changed before verify (%d != %d)", pid, startTicks, expectedStartTicks)
 	}
 
+	buildID, sumHex, mapFilePath, err := inspectProcMapFiles(a.procRoot, pid)
+	if err != nil {
+		if errors.Is(err, ErrNotJVM) || errors.Is(err, ErrUnpinnedJVM) {
+			return AdmittedTarget{}, err
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+			return AdmittedTarget{}, err
+		}
+		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+			return AdmittedTarget{}, err
+		}
+		return AdmittedTarget{}, fmt.Errorf("%w: inspect %s: %v", ErrUnpinnedJVM, mapFilePath, err)
+	}
+
 	uid, err := a.readUID(pid)
 	if err != nil {
 		return AdmittedTarget{}, err
@@ -201,14 +215,6 @@ func (a *Allowlist) VerifyTarget(pid uint32, expectedStartTicks uint64) (Admitte
 	cgPath, cgID, err := a.readCgroup(pid)
 	if err != nil {
 		return AdmittedTarget{}, err
-	}
-
-	buildID, sumHex, mapFilePath, err := inspectProcMapFiles(a.procRoot, pid)
-	if err != nil {
-		if errors.Is(err, ErrNotJVM) || errors.Is(err, ErrUnpinnedJVM) {
-			return AdmittedTarget{}, err
-		}
-		return AdmittedTarget{}, fmt.Errorf("%w: inspect %s: %v", ErrUnpinnedJVM, mapFilePath, err)
 	}
 
 	entry, ok := a.Match(buildID, sumHex)

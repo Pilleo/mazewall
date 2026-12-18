@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -346,4 +348,258 @@ func TestK8sHTTPResolverPodReplicaSetAndDigest(t *testing.T) {
 	if id.WorkloadKind != "Deployment" || id.WorkloadName != "web-api" || id.ContainerName != "jvm" || !strings.HasPrefix(id.ImageDigest, "sha256:119a3d") {
 		t.Fatalf("unexpected resolved identity: %+v", id)
 	}
+}
+
+func TestMultiWorkloadSBOBIsolationAndProcessedFilesPruning(t *testing.T) {
+	deltasDir := t.TempDir()
+	outDir := t.TempDir()
+	fixturesDir := t.TempDir()
+
+	cidA := strings.Repeat("a", 64)
+	cidB := strings.Repeat("b", 64)
+	podA := "11111111-1111-1111-1111-111111111111"
+	podB := "22222222-2222-2222-2222-222222222222"
+
+	mapPath := filepath.Join(fixturesDir, "cmap.json")
+	mapJSON := `{"` + cidA + `":{"namespace":"ns-a","workload_kind":"Deployment","workload_name":"orders","pod_name":"orders-1","container_name":"api"},"` +
+		cidB + `":{"namespace":"ns-b","workload_kind":"StatefulSet","workload_name":"billing","pod_name":"billing-0","container_name":"worker"}}`
+	if err := os.WriteFile(mapPath, []byte(mapJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeObsDelta := func(fileName string, seq uint64, podUID, cid string, cgID uint64, path string) {
+		doc := schema.DeltaDocument{
+			SchemaVersion: 1,
+			Node:          "node-1",
+			Seq:           seq,
+			Containers: []schema.ContainerDelta{{
+				PodUID:        podUID,
+				ContainerID:   cid,
+				CgroupID:      cgID,
+				JVMLabel:      allowlist.Temurin25Label,
+				JVMBuildID:    allowlist.Temurin25BuildID,
+				JVMSHA256:     allowlist.Temurin25JVMSHA256,
+				QualityCounts: schema.QualityCounts{Resolved: 1},
+				Observations: []schema.DeltaObservation{{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:" + path + ":O_RDONLY",
+					Path:              path,
+					OpenFlags:         []string{"O_RDONLY"},
+					CanonicalStackID:  "s-" + fileName,
+					NormalizedStackID: "ns-" + fileName,
+					Frames:            []schema.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.Worker.run"}},
+					Count:             1,
+				}},
+			}},
+		}
+		raw, _ := json.MarshalIndent(doc, "", "  ")
+		if err := os.WriteFile(filepath.Join(deltasDir, fileName), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Start with 1 workload (top-level runtime-profile.sbob040.yaml gets created).
+	writeObsDelta("delta-node-1-000001-1.v1.json", 1, podA, cidA, 1, "/etc/orders-only.conf")
+	cfg := Config{
+		DeltasDir:        deltasDir,
+		OutputDir:        outDir,
+		ContainerMapPath: mapPath,
+		EmitSBOB:         true,
+		Subject:          "container",
+	}
+	if _, err := RunOnce(context.Background(), cfg); err != nil {
+		t.Fatalf("first RunOnce failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "runtime-profile.sbob040.yaml")); err != nil {
+		t.Fatalf("expected single-workload runtime-profile.sbob040.yaml: %v", err)
+	}
+
+	// Add second distinct workload -> top-level file MUST be removed, and sbob/ holds 2 isolated profiles!
+	writeObsDelta("delta-node-1-000002-2.v1.json", 2, podB, cidB, 2, "/etc/billing-only.conf")
+	doc2, err := RunOnce(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("second RunOnce failed: %v", err)
+	}
+	if doc2.SBOBProfilesEmitted != 2 {
+		t.Fatalf("expected SBOBProfilesEmitted=2, got %d", doc2.SBOBProfilesEmitted)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "runtime-profile.sbob040.yaml")); !os.IsNotExist(err) {
+		t.Fatal("stale single-workload runtime-profile.sbob040.yaml must be removed when >1 workloads exist")
+	}
+
+	var idx SBOBIndexDocument
+	idxRaw, err := os.ReadFile(filepath.Join(outDir, "sbob", "index.json"))
+	if err != nil {
+		t.Fatalf("read sbob/index.json: %v", err)
+	}
+	if err := json.Unmarshal(idxRaw, &idx); err != nil {
+		t.Fatalf("decode sbob/index.json: %v", err)
+	}
+	if idx.PolicyEligibility || idx.CoverageComplete || len(idx.Profiles) != 2 {
+		t.Fatalf("unexpected sbob index: %+v", idx)
+	}
+
+	for _, entry := range idx.Profiles {
+		raw, err := os.ReadFile(filepath.Join(outDir, "sbob", entry.File))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.File, err)
+		}
+		text := string(raw)
+		if entry.WorkloadName == "orders" && (strings.Contains(text, "billing-only") || !strings.Contains(text, "orders-only")) {
+			t.Fatalf("orders SBOB leaked or missed paths:\n%s", text)
+		}
+		if entry.WorkloadName == "billing" && (strings.Contains(text, "orders-only") || !strings.Contains(text, "billing-only")) {
+			t.Fatalf("billing SBOB leaked or missed paths:\n%s", text)
+		}
+	}
+
+	// Simulate GC eviction of delta-node-1-000001-1.v1.json -> .merger-state.json must prune evicted file
+	// while keeping accumulated partition counts intact and not double-counting remaining file!
+	if err := os.Remove(filepath.Join(deltasDir, "delta-node-1-000001-1.v1.json")); err != nil {
+		t.Fatal(err)
+	}
+	doc3, err := RunOnce(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("third RunOnce after eviction failed: %v", err)
+	}
+	if len(doc3.ProcessedDeltaFiles) != 1 || doc3.ProcessedDeltaFiles[0] != "delta-node-1-000002-2.v1.json" {
+		t.Fatalf("expected pruned ProcessedDeltaFiles=[delta-node-1-000002-2.v1.json], got %v", doc3.ProcessedDeltaFiles)
+	}
+	if len(doc3.Workloads) != 2 || doc3.Workloads[0].QualityCounts.Resolved != 1 || doc3.Workloads[1].QualityCounts.Resolved != 1 {
+		t.Fatalf("expected accumulated counts preserved without double-counting: %+v", doc3.Workloads)
+	}
+}
+
+func TestK8sHTTPResolverTokenRotationPaginationNodeSelectorAndContainerTypes(t *testing.T) {
+	var expectedToken atomic.Value
+	expectedToken.Store("Bearer token-v1")
+
+	cidInit := strings.Repeat("1", 64)
+	cidEphem := strings.Repeat("2", 64)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wantAuth := expectedToken.Load().(string)
+		if r.Header.Get("Authorization") != wantAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/api/v1/pods" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("fieldSelector") != "spec.nodeName=worker-7" {
+			t.Fatalf("unexpected fieldSelector %q", q.Get("fieldSelector"))
+		}
+		if q.Get("continue") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"metadata": map[string]any{"continue": "page-2"},
+				"items": []map[string]any{{
+					"metadata": map[string]any{"name": "p1", "namespace": "default", "uid": "u1"},
+					"status": map[string]any{
+						"initContainerStatuses": []map[string]any{{
+							"name":        "init-db",
+							"containerID": "containerd://" + cidInit,
+							"imageID":     "img@sha256:aaa",
+						}},
+					},
+				}},
+			})
+			return
+		}
+		if q.Get("continue") == "page-2" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"metadata": map[string]any{"continue": ""},
+				"items": []map[string]any{{
+					"metadata": map[string]any{"name": "p2", "namespace": "default", "uid": "u2"},
+					"status": map[string]any{
+						"ephemeralContainerStatuses": []map[string]any{{
+							"name":        "debug-jvm",
+							"containerID": "cri-o://" + cidEphem,
+							"imageID":     "img@sha256:bbb",
+						}},
+					},
+				}},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "token")
+	caPath := filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(tokenPath, []byte("token-v1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(caPath, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := NewK8sHTTPResolverFromFiles(srv.URL, tokenPath, caPath, "worker-7")
+	if err != nil {
+		t.Fatalf("NewK8sHTTPResolverFromFiles failed: %v", err)
+	}
+	idx1, err := res.LoadPodIndex(context.Background())
+	if err != nil {
+		t.Fatalf("LoadPodIndex v1 failed: %v", err)
+	}
+	if id, ok, _ := idx1.Resolve(context.Background(), "", cidInit); !ok || id.ContainerName != "init-db" {
+		t.Fatalf("missing init container across pagination: ok=%v id=%+v", ok, id)
+	}
+	if id, ok, _ := idx1.Resolve(context.Background(), "", cidEphem); !ok || id.ContainerName != "debug-jvm" {
+		t.Fatalf("missing ephemeral container across pagination: ok=%v id=%+v", ok, id)
+	}
+
+	// Rotate ServiceAccount token in both API server and token file -> next call must seamlessly use token-v2.
+	expectedToken.Store("Bearer token-v2")
+	if err := os.WriteFile(tokenPath, []byte("token-v2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.LoadPodIndex(context.Background()); err != nil {
+		t.Fatalf("LoadPodIndex after token rotation failed: %v", err)
+	}
+}
+
+func TestMergerHealthServerLifecycle(t *testing.T) {
+	srv, err := StartHealthServer("127.0.0.1:0", func() MergerMetricsSnapshot {
+		return MergerMetricsSnapshot{
+			ReconcilesTotal:     4,
+			WorkloadsActive:     2,
+			SBOBProfilesEmitted: 2,
+		}
+	})
+	if err != nil {
+		t.Fatalf("StartHealthServer failed: %v", err)
+	}
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	base := "http://" + srv.Addr()
+	checkStatus := func(method, path string, wantCode int, wantSub string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != wantCode {
+			t.Fatalf("%s %s status=%d want %d (body=%q)", method, path, resp.StatusCode, wantCode, string(raw))
+		}
+		if wantSub != "" && !strings.Contains(string(raw), wantSub) {
+			t.Fatalf("%s %s body %q missing %q", method, path, string(raw), wantSub)
+		}
+	}
+
+	checkStatus(http.MethodGet, "/healthz", http.StatusOK, "ok")
+	checkStatus(http.MethodGet, "/readyz", http.StatusServiceUnavailable, "not ready")
+	srv.SetReady(true)
+	checkStatus(http.MethodGet, "/readyz", http.StatusOK, "ready")
+	checkStatus(http.MethodPost, "/healthz", http.StatusMethodNotAllowed, "")
+	checkStatus(http.MethodGet, "/metrics", http.StatusOK, "mw_merger_sbob_profiles_emitted 2")
+	srv.SetHealthy(false)
+	checkStatus(http.MethodGet, "/healthz", http.StatusServiceUnavailable, "unhealthy")
+	checkStatus(http.MethodGet, "/readyz", http.StatusServiceUnavailable, "not ready")
 }

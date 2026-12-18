@@ -31,8 +31,10 @@ Standalone Linux `x86_64` Go + eBPF collector (`mw-jvm-enricher`) paired with an
 ### `mw-kubescape-merge`
 - `--deltas-dir <dir>`, `--output-dir <dir>`
 - `--profile <yaml|json>`, `--network-neighborhood <yaml|json>`
-- `--container-map <json>` (local/Docker identity map) and/or `--k8s-resolve` (in-cluster API)
-- `--emit-sbob` (writes `runtime-profile.sbob040.yaml` conformant with SBOB 0.4.0 `profiles.sbob/v1beta1` using root `subject`, Linux syscall names such as `execve`/`execveat`, Chapter 2 `⋯` wildcards, and multi-argv `execs`), `--subject <container|host>`
+- `--container-map <json>` (local/Docker identity map) and/or `--k8s-resolve` (paginated in-cluster API with projected SA token reload and init/ephemeral container support)
+- `--node-name <name>` (optional `spec.nodeName` `fieldSelector` scope when `--k8s-resolve` is enabled)
+- `--listen-addr <addr>` (optional HTTP `/healthz`, `/readyz`, and `/metrics`; `deploy/daemonset.yaml` uses `0.0.0.0:9091`)
+- `--emit-sbob` (writes per-workload isolated `sbob/<slug>.sbob040.yaml` + `sbob/index.json` conformant with SBOB 0.4.0 `profiles.sbob/v1beta1`, plus `runtime-profile.sbob040.yaml` when exactly one workload is present), `--subject <container|host>`
 - `--once` or `--interval <dur>` (default `30s`)
 
 ### `mw-pin-jvm` (Operator Allowlist Pinning CLI)

@@ -1,8 +1,10 @@
 package preflight
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -125,18 +127,18 @@ func checkKallsyms(path string, hookedSymbols []string) error {
 	return VerifyKallsymsReader(f, hookedSymbols)
 }
 
-// VerifyKallsymsReader parses /proc/kallsyms content and ensures every required
+// VerifyKallsymsReader streams `/proc/kallsyms` line by line and ensures every required
 // symbol is present with a non-zero kernel address.
 func VerifyKallsymsReader(f *os.File, hookedSymbols []string) error {
-	raw, err := os.ReadFile(f.Name())
-	if err != nil {
-		return fmt.Errorf("read %s: %w", f.Name(), err)
-	}
-	return VerifyKallsymsContent(string(raw), hookedSymbols)
+	return verifyKallsyms(f, hookedSymbols)
 }
 
 // VerifyKallsymsContent validates symbol presence and non-zero address visibility.
 func VerifyKallsymsContent(content string, hookedSymbols []string) error {
+	return verifyKallsyms(strings.NewReader(content), hookedSymbols)
+}
+
+func verifyKallsyms(r io.Reader, hookedSymbols []string) error {
 	if len(hookedSymbols) == 0 {
 		return nil
 	}
@@ -146,8 +148,10 @@ func VerifyKallsymsContent(content string, hookedSymbols []string) error {
 	}
 	seen := make(map[string]bool, len(hookedSymbols))
 
-	for _, line := range strings.Split(content, "\n") {
-		fields := strings.Fields(line)
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
 		if len(fields) < 3 {
 			continue
 		}
@@ -163,6 +167,9 @@ func VerifyKallsymsContent(content string, hookedSymbols []string) error {
 		if addr != 0 {
 			want[sym] = addr
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("scan kallsyms: %w", err)
 	}
 
 	var missing []string

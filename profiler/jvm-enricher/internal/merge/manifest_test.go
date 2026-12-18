@@ -49,6 +49,21 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 				}
 			}
 		}
+		if kind == "NetworkPolicy" {
+			spec := d["spec"].(map[string]any)
+			ingress := spec["ingress"].([]any)
+			ports := ingress[0].(map[string]any)["ports"].([]any)
+			seenPorts := make(map[int]bool)
+			for _, p := range ports {
+				pm := p.(map[string]any)
+				if portVal, ok := pm["port"].(int); ok {
+					seenPorts[portVal] = true
+				}
+			}
+			if !seenPorts[9090] || !seenPorts[9091] {
+				t.Fatalf("NetworkPolicy ingress must allow ports 9090 and 9091, got %v", seenPorts)
+			}
+		}
 		if kind != "DaemonSet" {
 			continue
 		}
@@ -82,12 +97,46 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 		if uid, ok := mSC["runAsUser"].(int); !ok || uid != 65532 {
 			t.Fatalf("merger runAsUser expected 65532, got %v", mSC["runAsUser"])
 		}
-		// Ensure reader does NOT mount kube-api-access service account token.
+		// Ensure reader mounts sys-tracing (readOnly) for --discover and NEVER mounts kube-api-access.
+		var readerHasTracingRO bool
 		for _, vm := range reader["volumeMounts"].([]any) {
 			vmm := vm.(map[string]any)
 			if vmm["name"] == "kube-api-access" {
 				t.Fatalf("reader container must never mount kube-api-access token")
 			}
+			if vmm["name"] == "sys-tracing" && vmm["readOnly"] == true {
+				readerHasTracingRO = true
+			}
+		}
+		if !readerHasTracingRO {
+			t.Fatalf("reader container must mount sys-tracing readOnly: true for sched_process_exec")
+		}
+		// Ensure merger NEVER mounts sys-tracing/sys-btf/sys-cgroup and has health/node flags + probes on 9091.
+		for _, vm := range merger["volumeMounts"].([]any) {
+			vmm := vm.(map[string]any)
+			switch vmm["name"] {
+			case "sys-tracing", "sys-btf", "sys-cgroup":
+				t.Fatalf("merger container must never mount host kernel volume %v", vmm["name"])
+			}
+		}
+		mPorts := merger["ports"].([]any)
+		if mPorts[0].(map[string]any)["containerPort"] != 9091 {
+			t.Fatalf("expected merger containerPort 9091, got %v", mPorts[0])
+		}
+		if merger["livenessProbe"] == nil || merger["readinessProbe"] == nil {
+			t.Fatalf("merger must configure livenessProbe and readinessProbe")
+		}
+		var hasNodeArg, hasListenArg bool
+		for _, a := range merger["args"].([]any) {
+			switch a {
+			case "--node-name=$(NODE_NAME)":
+				hasNodeArg = true
+			case "--listen-addr=0.0.0.0:9091":
+				hasListenArg = true
+			}
+		}
+		if !hasNodeArg || !hasListenArg {
+			t.Fatalf("merger missing --node-name or --listen-addr arg: %v", merger["args"])
 		}
 	}
 	if !foundDS {

@@ -460,6 +460,14 @@ assert "sbob/status: incomplete" in sbob
 assert "sbob/managed-by" not in sbob
 assert "⋯⋯" in sbob
 
+out_dir = os.path.dirname(sbob_path)
+sbob_index = json.load(open(os.path.join(out_dir, "sbob", "index.json")))
+assert sbob_index["policy_eligibility"] is False
+assert sbob_index["coverage_complete"] is False
+assert len(sbob_index["profiles"]) == 1, f"expected 1 isolated SBOB profile, got {sbob_index}"
+iso_path = os.path.join(out_dir, "sbob", sbob_index["profiles"][0]["file"])
+assert open(iso_path).read() == sbob, "isolated sbob/<slug>.sbob040.yaml differs from top-level runtime-profile.sbob040.yaml"
+
 print(
     f"SOAK PASSED: windows={len(delta_files)}, resolved={q['resolved']}, "
     f"cold_unready={q['cold_unready']}, timeouts={q['definition_timeout']}, "

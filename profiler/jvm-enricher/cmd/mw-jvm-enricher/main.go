@@ -176,23 +176,7 @@ func run(args []string) error {
 		return fmt.Errorf("no targets admitted (rejections=%d): %s", len(explicitRejections), strings.Join(details, "; "))
 	}
 
-	type obsKey struct {
-		pid        uint32
-		syscall    string
-		dirfd      int32
-		flags      uint64
-		resolve    uint64
-		path       string
-		netProto   string
-		netAddr    string
-		netPort    uint16
-		netHasPort bool
-		argsKey    string
-		stackID    string
-	}
-	var mu sync.Mutex
-	var q qualitySummary
-	obsMap := make(map[obsKey]*observationSummary)
+	legacy := newLegacyCollector()
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
@@ -254,79 +238,7 @@ func run(args []string) error {
 			if !collectLegacy {
 				return
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			switch ev.Status {
-			case otelwire.StatusResolved:
-				q.Resolved++
-			case otelwire.StatusColdUnready:
-				q.ColdUnready++
-				return
-			case otelwire.StatusDefinitionTimeout:
-				q.DefinitionTimeout++
-				return
-			case otelwire.StatusTaskMismatch:
-				q.TaskMismatch++
-				return
-			case otelwire.StatusErrorStack:
-				q.ErrorStack++
-				return
-			default:
-				return
-			}
-			if ev.CanonicalStackID == "" {
-				return
-			}
-			argsKey := strings.Join(ev.Event.ExecArgs, "\x00")
-			k := obsKey{
-				pid:        ev.Event.TGID,
-				syscall:    ev.Event.Kind.String(),
-				dirfd:      ev.Event.DirFD,
-				flags:      ev.Event.OpenFlags,
-				resolve:    ev.Event.OpenResolve,
-				path:       ev.Event.Path,
-				netProto:   ev.Event.NetProto,
-				netAddr:    ev.Event.NetAddr,
-				netPort:    ev.Event.NetPort,
-				netHasPort: ev.Event.NetHasPort,
-				argsKey:    argsKey,
-				stackID:    ev.CanonicalStackID,
-			}
-			cur, ok := obsMap[k]
-			if !ok {
-				var portPtr *uint16
-				if ev.Event.NetHasPort {
-					p := ev.Event.NetPort
-					portPtr = &p
-				}
-				obsMap[k] = &observationSummary{
-					PID:              ev.Event.TGID,
-					CgroupID:         ev.Event.CgroupID,
-					Syscall:          ev.Event.LinuxSyscallName(),
-					DirFD:            ev.Event.DirFD,
-					OpenFlags:        ev.Event.OpenFlags,
-					OpenResolve:      ev.Event.OpenResolve,
-					Path:             ev.Event.Path,
-					NetProto:         ev.Event.NetProto,
-					NetAddr:          ev.Event.NetAddr,
-					NetPort:          portPtr,
-					SpawnCorrelated:  ev.Event.FlagsBits&otelwire.FlagSpawnCorrelated != 0,
-					ExecArgs:         ev.Event.ExecArgs,
-					CanonicalStackID: ev.CanonicalStackID,
-					Frames:           ev.Frames,
-					Count:            1,
-					FirstSeenNS:      ev.Event.CaptureBootNS,
-					LastSeenNS:       ev.Event.CaptureBootNS,
-				}
-				return
-			}
-			cur.Count++
-			if ev.Event.CaptureBootNS < cur.FirstSeenNS {
-				cur.FirstSeenNS = ev.Event.CaptureBootNS
-			}
-			if ev.Event.CaptureBootNS > cur.LastSeenNS {
-				cur.LastSeenNS = ev.Event.CaptureBootNS
-			}
+			legacy.record(ev)
 		},
 	})
 	if err != nil {
@@ -537,13 +449,7 @@ waitLoop:
 	}
 	sort.Slice(targetsOut, func(i, j int) bool { return targetsOut[i].PID < targetsOut[j].PID })
 
-	mu.Lock()
-	obsList := make([]observationSummary, 0, len(obsMap))
-	for _, v := range obsMap {
-		obsList = append(obsList, *v)
-	}
-	qualOut := q
-	mu.Unlock()
+	obsList, qualOut := legacy.snapshot()
 
 	sort.Slice(obsList, func(i, j int) bool {
 		if obsList[i].PID != obsList[j].PID {
@@ -635,4 +541,117 @@ func parsePIDCSV(raw string) ([]uint32, error) {
 		return nil, errors.New("--pid produced zero valid PIDs")
 	}
 	return out, nil
+}
+
+type legacyObsKey struct {
+	pid        uint32
+	syscall    string
+	dirfd      int32
+	flags      uint64
+	resolve    uint64
+	path       string
+	netProto   string
+	netAddr    string
+	netPort    uint16
+	netHasPort bool
+	argsKey    string
+	stackID    string
+}
+
+type legacyCollector struct {
+	mu     sync.Mutex
+	q      qualitySummary
+	obsMap map[legacyObsKey]*observationSummary
+}
+
+func newLegacyCollector() *legacyCollector {
+	return &legacyCollector{
+		obsMap: make(map[legacyObsKey]*observationSummary),
+	}
+}
+
+func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch ev.Status {
+	case otelwire.StatusResolved:
+		l.q.Resolved++
+	case otelwire.StatusColdUnready:
+		l.q.ColdUnready++
+		return
+	case otelwire.StatusDefinitionTimeout:
+		l.q.DefinitionTimeout++
+		return
+	case otelwire.StatusTaskMismatch:
+		l.q.TaskMismatch++
+		return
+	case otelwire.StatusErrorStack:
+		l.q.ErrorStack++
+		return
+	default:
+		return
+	}
+	if ev.CanonicalStackID == "" {
+		return
+	}
+	argsKey := strings.Join(ev.Event.ExecArgs, "\x00")
+	k := legacyObsKey{
+		pid:        ev.Event.TGID,
+		syscall:    ev.Event.LinuxSyscallName(),
+		dirfd:      ev.Event.DirFD,
+		flags:      ev.Event.OpenFlags,
+		resolve:    ev.Event.OpenResolve,
+		path:       ev.Event.Path,
+		netProto:   ev.Event.NetProto,
+		netAddr:    ev.Event.NetAddr,
+		netPort:    ev.Event.NetPort,
+		netHasPort: ev.Event.NetHasPort,
+		argsKey:    argsKey,
+		stackID:    ev.CanonicalStackID,
+	}
+	cur, ok := l.obsMap[k]
+	if !ok {
+		var portPtr *uint16
+		if ev.Event.NetHasPort {
+			p := ev.Event.NetPort
+			portPtr = &p
+		}
+		l.obsMap[k] = &observationSummary{
+			PID:              ev.Event.TGID,
+			CgroupID:         ev.Event.CgroupID,
+			Syscall:          ev.Event.LinuxSyscallName(),
+			DirFD:            ev.Event.DirFD,
+			OpenFlags:        ev.Event.OpenFlags,
+			OpenResolve:      ev.Event.OpenResolve,
+			Path:             ev.Event.Path,
+			NetProto:         ev.Event.NetProto,
+			NetAddr:          ev.Event.NetAddr,
+			NetPort:          portPtr,
+			SpawnCorrelated:  ev.Event.FlagsBits&otelwire.FlagSpawnCorrelated != 0,
+			ExecArgs:         ev.Event.ExecArgs,
+			CanonicalStackID: ev.CanonicalStackID,
+			Frames:           ev.Frames,
+			Count:            1,
+			FirstSeenNS:      ev.Event.CaptureBootNS,
+			LastSeenNS:       ev.Event.CaptureBootNS,
+		}
+		return
+	}
+	cur.Count++
+	if ev.Event.CaptureBootNS < cur.FirstSeenNS {
+		cur.FirstSeenNS = ev.Event.CaptureBootNS
+	}
+	if ev.Event.CaptureBootNS > cur.LastSeenNS {
+		cur.LastSeenNS = ev.Event.CaptureBootNS
+	}
+}
+
+func (l *legacyCollector) snapshot() ([]observationSummary, qualitySummary) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	obsList := make([]observationSummary, 0, len(l.obsMap))
+	for _, v := range l.obsMap {
+		obsList = append(obsList, *v)
+	}
+	return obsList, l.q
 }

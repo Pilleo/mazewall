@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 const (
 	serviceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 	serviceAccountCAPath    = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+	maxPodPages             = 200
 )
 
 // WorkloadIdentity identifies a Kubernetes/container workload without privileged host access.
@@ -79,32 +81,60 @@ func (r *StaticResolver) Resolve(_ context.Context, podUID, containerID string) 
 
 // K8sHTTPResolver resolves Pod/ReplicaSet/imageDigest via pure stdlib HTTPS against the Kubernetes API.
 type K8sHTTPResolver struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	baseURL       string
+	tokenProvider func() (string, error)
+	nodeName      string
+	client        *http.Client
 }
 
 // NewInClusterK8sResolver constructs an unprivileged read-only API client using pod ServiceAccount credentials.
 func NewInClusterK8sResolver() (*K8sHTTPResolver, error) {
+	return NewInClusterK8sResolverWithNode("")
+}
+
+// NewInClusterK8sResolverWithNode constructs an in-cluster client scoped optionally to spec.nodeName.
+func NewInClusterK8sResolverWithNode(nodeName string) (*K8sHTTPResolver, error) {
 	host := os.Getenv("KUBERNETES_SERVICE_HOST")
 	port := os.Getenv("KUBERNETES_SERVICE_PORT")
 	if host == "" || port == "" {
 		return nil, errors.New("KUBERNETES_SERVICE_HOST/PORT not set")
 	}
-	tokenBytes, err := os.ReadFile(serviceAccountTokenPath)
-	if err != nil {
-		return nil, fmt.Errorf("read serviceaccount token: %w", err)
-	}
-	caPEM, err := os.ReadFile(serviceAccountCAPath)
-	if err != nil {
-		return nil, fmt.Errorf("read serviceaccount ca: %w", err)
-	}
 	baseURL := "https://" + net.JoinHostPort(host, port)
-	return NewK8sHTTPResolver(baseURL, strings.TrimSpace(string(tokenBytes)), caPEM)
+	return NewK8sHTTPResolverFromFiles(baseURL, serviceAccountTokenPath, serviceAccountCAPath, nodeName)
 }
 
-// NewK8sHTTPResolver builds a TLS-verified Kubernetes API resolver (used directly in unit tests).
+// NewK8sHTTPResolverFromFiles constructs a TLS-verified API client that re-reads tokenPath per request
+// so rotated projected ServiceAccount tokens are automatically picked up without restarts.
+func NewK8sHTTPResolverFromFiles(baseURL, tokenPath, caPath, nodeName string) (*K8sHTTPResolver, error) {
+	cleanTokenPath := filepath.Clean(tokenPath)
+	if _, err := os.ReadFile(cleanTokenPath); err != nil {
+		return nil, fmt.Errorf("read serviceaccount token %s: %w", cleanTokenPath, err)
+	}
+	caPEM, err := os.ReadFile(filepath.Clean(caPath))
+	if err != nil {
+		return nil, fmt.Errorf("read serviceaccount ca %s: %w", caPath, err)
+	}
+	res, err := newK8sHTTPResolverWithProvider(baseURL, caPEM, nodeName, func() (string, error) {
+		raw, readErr := os.ReadFile(cleanTokenPath)
+		if readErr != nil {
+			return "", fmt.Errorf("read serviceaccount token %s: %w", cleanTokenPath, readErr)
+		}
+		return strings.TrimSpace(string(raw)), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// NewK8sHTTPResolver builds a TLS-verified Kubernetes API resolver with a static bearer token (used directly in unit tests).
 func NewK8sHTTPResolver(baseURL, bearerToken string, caPEM []byte) (*K8sHTTPResolver, error) {
+	return newK8sHTTPResolverWithProvider(baseURL, caPEM, "", func() (string, error) {
+		return bearerToken, nil
+	})
+}
+
+func newK8sHTTPResolverWithProvider(baseURL string, caPEM []byte, nodeName string, tokenProvider func() (string, error)) (*K8sHTTPResolver, error) {
 	pool := x509.NewCertPool()
 	if len(caPEM) > 0 && !pool.AppendCertsFromPEM(caPEM) {
 		return nil, errors.New("invalid Kubernetes CA PEM")
@@ -116,8 +146,9 @@ func NewK8sHTTPResolver(baseURL, bearerToken string, caPEM []byte) (*K8sHTTPReso
 		},
 	}
 	return &K8sHTTPResolver{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		token:   bearerToken,
+		baseURL:       strings.TrimRight(baseURL, "/"),
+		tokenProvider: tokenProvider,
+		nodeName:      strings.TrimSpace(nodeName),
 		client: &http.Client{
 			Timeout:   10 * time.Second,
 			Transport: tr,
@@ -126,7 +157,16 @@ func NewK8sHTTPResolver(baseURL, bearerToken string, caPEM []byte) (*K8sHTTPReso
 }
 
 type k8sPodList struct {
+	Metadata struct {
+		Continue string `json:"continue"`
+	} `json:"metadata"`
 	Items []k8sPod `json:"items"`
+}
+
+type k8sContainerStatus struct {
+	Name        string `json:"name"`
+	ContainerID string `json:"containerID"`
+	ImageID     string `json:"imageID"`
 }
 
 type k8sPod struct {
@@ -140,11 +180,9 @@ type k8sPod struct {
 		} `json:"ownerReferences"`
 	} `json:"metadata"`
 	Status struct {
-		ContainerStatuses []struct {
-			Name        string `json:"name"`
-			ContainerID string `json:"containerID"`
-			ImageID     string `json:"imageID"`
-		} `json:"containerStatuses"`
+		ContainerStatuses          []k8sContainerStatus `json:"containerStatuses"`
+		InitContainerStatuses      []k8sContainerStatus `json:"initContainerStatuses"`
+		EphemeralContainerStatuses []k8sContainerStatus `json:"ephemeralContainerStatuses"`
 	} `json:"status"`
 }
 
@@ -157,60 +195,91 @@ type k8sReplicaSet struct {
 	} `json:"metadata"`
 }
 
-// LoadPodIndex fetches all Pods once per merge pass and indexes by podUID and stripped containerID.
+// LoadPodIndex fetches Pods paginated (optionally node-scoped via fieldSelector) and indexes
+// regular, init, and ephemeral container statuses by podUID and stripped containerID.
 func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, error) {
-	var pods k8sPodList
-	if err := r.getJSON(ctx, "/api/v1/pods?limit=500", &pods); err != nil {
-		return nil, err
-	}
 	rsOwners := make(map[string][2]string)
-	byID := make(map[string]WorkloadIdentity, len(pods.Items)*2)
-	for _, pod := range pods.Items {
-		wkKind := "Pod"
-		wkName := pod.Metadata.Name
-		if len(pod.Metadata.OwnerReferences) > 0 {
-			ref := pod.Metadata.OwnerReferences[0]
-			wkKind = ref.Kind
-			wkName = ref.Name
-			if ref.Kind == "ReplicaSet" {
-				key := pod.Metadata.Namespace + "/" + ref.Name
-				owner, cached := rsOwners[key]
-				if !cached {
-					var rs k8sReplicaSet
-					rsPath := fmt.Sprintf("/apis/apps/v1/namespaces/%s/replicasets/%s", pod.Metadata.Namespace, ref.Name)
-					if err := r.getJSON(ctx, rsPath, &rs); err == nil && len(rs.Metadata.OwnerReferences) > 0 {
-						owner = [2]string{rs.Metadata.OwnerReferences[0].Kind, rs.Metadata.OwnerReferences[0].Name}
-						cached = true
-					}
-					rsOwners[key] = owner
-				}
-				if cached && owner[1] != "" {
-					wkKind, wkName = owner[0], owner[1]
-				}
-			}
+	byID := make(map[string]WorkloadIdentity)
+	contToken := ""
+
+	for page := 0; page < maxPodPages; page++ {
+		q := url.Values{}
+		q.Set("limit", "500")
+		if r.nodeName != "" {
+			q.Set("fieldSelector", "spec.nodeName="+r.nodeName)
+		}
+		if contToken != "" {
+			q.Set("continue", contToken)
 		}
 
-		for _, cs := range pod.Status.ContainerStatuses {
-			cid := stripRuntimePrefix(cs.ContainerID)
-			id := WorkloadIdentity{
-				Namespace:     pod.Metadata.Namespace,
-				WorkloadKind:  wkKind,
-				WorkloadName:  wkName,
-				PodName:       pod.Metadata.Name,
-				ContainerName: cs.Name,
-				ImageDigest:   extractImageDigest(cs.ImageID),
-			}
-			if cid != "" {
-				byID[cid] = id
-			}
-			if pod.Metadata.UID != "" {
-				if _, exists := byID[pod.Metadata.UID]; !exists {
-					byID[pod.Metadata.UID] = id
+		var pods k8sPodList
+		if err := r.getJSON(ctx, "/api/v1/pods?"+q.Encode(), &pods); err != nil {
+			return nil, err
+		}
+		for _, pod := range pods.Items {
+			r.indexPod(ctx, pod, rsOwners, byID)
+		}
+		contToken = strings.TrimSpace(pods.Metadata.Continue)
+		if contToken == "" {
+			return &StaticResolver{byID: byID}, nil
+		}
+	}
+	return nil, fmt.Errorf("k8s pod pagination exceeded %d pages", maxPodPages)
+}
+
+func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map[string][2]string, byID map[string]WorkloadIdentity) {
+	wkKind := "Pod"
+	wkName := pod.Metadata.Name
+	if len(pod.Metadata.OwnerReferences) > 0 {
+		ref := pod.Metadata.OwnerReferences[0]
+		wkKind = ref.Kind
+		wkName = ref.Name
+		if ref.Kind == "ReplicaSet" {
+			key := pod.Metadata.Namespace + "/" + ref.Name
+			owner, cached := rsOwners[key]
+			if !cached {
+				var rs k8sReplicaSet
+				rsPath := fmt.Sprintf(
+					"/apis/apps/v1/namespaces/%s/replicasets/%s",
+					url.PathEscape(pod.Metadata.Namespace),
+					url.PathEscape(ref.Name),
+				)
+				if err := r.getJSON(ctx, rsPath, &rs); err == nil && len(rs.Metadata.OwnerReferences) > 0 {
+					owner = [2]string{rs.Metadata.OwnerReferences[0].Kind, rs.Metadata.OwnerReferences[0].Name}
+					cached = true
 				}
+				rsOwners[key] = owner
+			}
+			if cached && owner[1] != "" {
+				wkKind, wkName = owner[0], owner[1]
 			}
 		}
 	}
-	return &StaticResolver{byID: byID}, nil
+
+	allStatuses := make([]k8sContainerStatus, 0, len(pod.Status.ContainerStatuses)+len(pod.Status.InitContainerStatuses)+len(pod.Status.EphemeralContainerStatuses))
+	allStatuses = append(allStatuses, pod.Status.ContainerStatuses...)
+	allStatuses = append(allStatuses, pod.Status.InitContainerStatuses...)
+	allStatuses = append(allStatuses, pod.Status.EphemeralContainerStatuses...)
+
+	for _, cs := range allStatuses {
+		cid := stripRuntimePrefix(cs.ContainerID)
+		id := WorkloadIdentity{
+			Namespace:     pod.Metadata.Namespace,
+			WorkloadKind:  wkKind,
+			WorkloadName:  wkName,
+			PodName:       pod.Metadata.Name,
+			ContainerName: cs.Name,
+			ImageDigest:   extractImageDigest(cs.ImageID),
+		}
+		if cid != "" {
+			byID[cid] = id
+		}
+		if pod.Metadata.UID != "" {
+			if _, exists := byID[pod.Metadata.UID]; !exists {
+				byID[pod.Metadata.UID] = id
+			}
+		}
+	}
 }
 
 func (r *K8sHTTPResolver) Resolve(ctx context.Context, podUID, containerID string) (WorkloadIdentity, bool, error) {
@@ -226,8 +295,14 @@ func (r *K8sHTTPResolver) getJSON(ctx context.Context, relPath string, out any) 
 	if err != nil {
 		return err
 	}
-	if r.token != "" {
-		req.Header.Set("Authorization", "Bearer "+r.token)
+	if r.tokenProvider != nil {
+		tok, err := r.tokenProvider()
+		if err != nil {
+			return err
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := r.client.Do(req)

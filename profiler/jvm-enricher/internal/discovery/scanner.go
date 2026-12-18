@@ -240,6 +240,13 @@ func (s *Scanner) inspectPID(pid uint32, expectedTicks uint64) (bool, error) {
 		if err := s.evictPID(pid); err != nil {
 			return true, err
 		}
+	} else if rej, ok := s.rejected[pid]; ok {
+		if rej.StartTicks == ticks {
+			s.mu.Unlock()
+			return true, nil
+		}
+		delete(s.rejected, pid)
+		s.mu.Unlock()
 	} else {
 		s.mu.Unlock()
 	}
