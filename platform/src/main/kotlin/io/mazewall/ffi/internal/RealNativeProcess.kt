@@ -21,13 +21,18 @@ import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
-/** Linux LP64 setrlimit for the calling process. */
+/** Linux LP64 rlimit helpers for the calling process. */
 private object NativeOpenFileLimit {
-    private const val RLIMIT_NOFILE = 7
     private val rlimit = MemoryLayout.structLayout(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG)
     private val setrlimit =
         RealNativeHelper.downcall(
             "setrlimit",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val getrlimit =
+        RealNativeHelper.downcall(
+            "getrlimit",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
             Linker.Option.captureCallState("errno"),
         )
@@ -40,8 +45,13 @@ private object NativeOpenFileLimit {
             val bounds = arena.allocate(rlimit)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 0, soft)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 1, hard)
-            intCall { captured -> setrlimit.invokeExact(captured, RLIMIT_NOFILE, bounds) as Int }
+            intCall { captured -> setrlimit.invokeExact(captured, NativeConstants.RLIMIT_NOFILE, bounds) as Int }
         }
+
+    fun read(softAndHardOut: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.bytes(softAndHardOut, rlimit.byteSize(), writable = true)
+        return intCall { captured -> getrlimit.invokeExact(captured, NativeConstants.RLIMIT_NOFILE, softAndHardOut.native) as Int }
+    }
 }
 
 internal object RealNativeProcess : NativeProcess {
@@ -124,6 +134,8 @@ internal object RealNativeProcess : NativeProcess {
         soft: Long,
         hard: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.apply(soft, hard)
+
+    override fun getOpenFileLimit(softAndHardOut: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.read(softAndHardOut)
 
     override fun prctl(command: PrctlCommand): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         when (command) {

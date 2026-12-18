@@ -123,8 +123,26 @@ internal object NativeConstants {
     const val F_SETFD = 2
     const val F_GETFL = 3
     const val F_SETFL = 4
+    const val F_SETOWN = 8
+    const val F_SETSIG = 10
+    const val F_SETOWN_EX = 15
+    const val F_SETLEASE = 1024
+    const val F_NOTIFY = 1026
     const val FD_CLOEXEC = 1
     const val O_NONBLOCK = 0x800L
+    const val O_ASYNC = 0x2000
+
+    // ioctl(2) requests
+    const val TCGETS = 0x5401
+    const val FIONREAD = 0x541B
+    const val FIONBIO = 0x5421
+    const val FIOCLEX = 0x5451
+    const val FIOASYNC = 0x5452
+    const val FIOSETOWN = 0x8901
+    const val SIOCSPGRP = 0x8902
+
+    // Resource limits
+    const val RLIMIT_NOFILE = 7
 
     // ptrace(2) on x86_64 (fail closed on other arches)
     const val SYS_PTRACE_X86_64 = 101L

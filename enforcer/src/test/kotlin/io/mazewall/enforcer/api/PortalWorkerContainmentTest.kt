@@ -1,0 +1,159 @@
+package io.mazewall.enforcer.api
+
+import io.mazewall.enforcer.state.ContainerState
+import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.readString
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.PrctlCommand
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+
+internal class PortalWorkerContainmentTest {
+    @BeforeEach
+    @AfterEach
+    fun resetState() {
+        ContainmentStateRegistry.threadState = ContainerState()
+        ContainmentStateRegistry.processState = ContainerState()
+    }
+
+    private fun preExecEngine(
+        nnpResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(1L),
+        openHandler: (String, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ ->
+            LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+        },
+        tsyncResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L),
+    ): MockNativeEngine {
+        val engine = MockNativeEngine()
+        engine.process.onPrctl = { cmd ->
+            when (cmd) {
+                PrctlCommand.GetNoNewPrivs -> nnpResult
+                PrctlCommand.GetSeccomp -> LinuxNative.SyscallResult.Success(2L)
+                is PrctlCommand.SetSeccomp ->
+                    if (cmd.mode == -1L) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+                    } else {
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                is PrctlCommand.SetNoNewPrivs -> LinuxNative.SyscallResult.Success(0L)
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        engine.fileSystem.onOpen = { pathSeg, flags, _ ->
+            openHandler(pathSeg.readString(0L), flags.value)
+        }
+        engine.onSyscall = { nr, a1, a2, a3, _, _, _ ->
+            if (nr == Arch.AMD64.seccompSyscallNumber.toLong() &&
+                (a1 as NativeArg.LongArg).value == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
+                ((a2 as NativeArg.LongArg).value and NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()) != 0L
+            ) {
+                if (a3 is NativeArg.NullArg) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EFAULT, -1L)
+                } else {
+                    tsyncResult
+                }
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        return engine
+    }
+
+    @Test
+    fun `verifyPreExecLandlockActive accepts complete EACCES probes with no_new_privs and closes unexpected opens`() {
+        val closed = mutableListOf<Int>()
+        val okEngine = preExecEngine()
+        PortalWorkerContainment.verifyPreExecLandlockActive(okEngine, Path.of("/tmp/canary"))
+
+        val spoofCases: List<Pair<String, MockNativeEngine>> =
+            listOf(
+                "no_new_privs=0" to preExecEngine(nnpResult = LinuxNative.SyscallResult.Success(0L)),
+                "no_new_privs=err" to preExecEngine(nnpResult = LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)),
+                "root readable" to
+                    preExecEngine(
+                        openHandler = { path, _ ->
+                            if (path == "/") LinuxNative.SyscallResult.Success(41L) else LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+                        },
+                    ).also { e ->
+                        e.fileSystem.onClose = { fd ->
+                        closed += fd.value
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    },
+                "proc status ENOENT" to
+                    preExecEngine(
+                        openHandler = { path, _ ->
+                            if (path == "/proc/self/status") {
+                                LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+                            }
+                        },
+                    ),
+                "proc comm writable" to
+                    preExecEngine(
+                        openHandler = { path, _ ->
+                            if (path == "/proc/self/comm") LinuxNative.SyscallResult.Success(42L) else LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+                        },
+                    ).also { e ->
+                        e.fileSystem.onClose = { fd ->
+                        closed += fd.value
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    },
+                "canary write succeeds" to
+                    preExecEngine(
+                        openHandler = { path, flags ->
+                            if (path == "/tmp/canary" && (flags and 3) == NativeConstants.O_WRONLY) {
+                                LinuxNative.SyscallResult.Success(43L)
+                            } else {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+                            }
+                        },
+                    ).also { e ->
+                        e.fileSystem.onClose = { fd ->
+                        closed += fd.value
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    },
+            )
+
+        for ((label, engine) in spoofCases) {
+            assertThrows(IllegalStateException::class.java, {
+                PortalWorkerContainment.verifyPreExecLandlockActive(engine, Path.of("/tmp/canary"))
+            }, label)
+        }
+        assertEquals(listOf(41, 42, 43), closed)
+    }
+
+    @Test
+    fun `installVerified records ABI-conditional signal scope and fails closed on TSYNC error`() {
+        val abi1Receipt = PortalWorkerContainment.installVerified(preExecEngine(), abi = 1, selfPid = 500, arch = Arch.AMD64)
+        assertEquals(1, abi1Receipt.landlockAbi)
+        assertFalse(abi1Receipt.signalScopedByLandlock)
+        assertTrue(abi1Receipt.installationReceipt.installed)
+        assertTrue(abi1Receipt.installationReceipt.landlockApplied)
+        assertEquals(true, abi1Receipt.installationReceipt.progress?.seccompApplied)
+
+        val abi6Receipt = PortalWorkerContainment.installVerified(preExecEngine(), abi = 6, selfPid = 500, arch = Arch.AMD64)
+        assertEquals(6, abi6Receipt.landlockAbi)
+        assertTrue(abi6Receipt.signalScopedByLandlock)
+
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installVerified(
+                preExecEngine(tsyncResult = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)),
+                abi = 6,
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+    }
+}

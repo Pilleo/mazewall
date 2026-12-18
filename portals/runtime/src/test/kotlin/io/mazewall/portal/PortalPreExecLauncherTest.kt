@@ -1,0 +1,134 @@
+package io.mazewall.portal
+
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.process.JvmLaunchPreparation
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal class PortalPreExecLauncherTest {
+    @Test
+    fun `resolvePreExecReadOnlyPaths includes javaHome existing classpath entries and bundle`(
+        @TempDir tempDir: Path,
+    ) {
+        val jar = Files.writeString(tempDir.resolve("worker.jar"), "jar")
+        val bundle = Files.writeString(tempDir.resolve("bundle.zip"), "bundle")
+        val missing = tempDir.resolve("missing.jar")
+        val classpath = listOf(jar.toString(), "", missing.toString()).joinToString(File.pathSeparator)
+
+        val resolved = PortalPreExecLauncher.resolvePreExecReadOnlyPaths(classpath, bundle)
+        assertTrue(Path.of(System.getProperty("java.home")).toRealPath() in resolved)
+        assertTrue(jar.toRealPath() in resolved)
+        assertTrue(bundle.toRealPath() in resolved)
+        assertFalse(missing in resolved)
+    }
+
+    @Test
+    fun `validateWorkerJvmArgs allows safe flags and rejects escape hatches`() {
+        PortalPreExecLauncher.validateWorkerJvmArgs(
+            listOf("-XX:ActiveProcessorCount=2", "-Dio.mazewall.portal.worker.idleTimeoutMs=500"),
+        )
+
+        val forbidden =
+            listOf(
+                "-XX:+UsePerfData",
+                "-XX:+UseContainerSupport",
+                "-javaagent:/tmp/agent.jar",
+                "-agentlib:jdwp",
+                "-agentpath:/tmp/libagent.so",
+                "-Xbootclasspath/a:/tmp/boot",
+                "-XX:OnError=sh",
+                "-XX:OnOutOfMemoryError=sh",
+                "--patch-module=java.base=/tmp/patch",
+            )
+        for (flag in forbidden) {
+            assertThrows(IllegalArgumentException::class.java, {
+                PortalPreExecLauncher.validateWorkerJvmArgs(listOf(flag))
+            }, flag)
+        }
+    }
+
+    @Test
+    fun `buildPreExecJvmArgs adds hardening flags and preserves explicit processor count`() {
+        val defaulted = PortalPreExecLauncher.buildPreExecJvmArgs(listOf("-Dfoo=bar"), defaultActiveProcessors = 4)
+        assertEquals(
+            listOf("-Dfoo=bar", "-XX:-UsePerfData", "-XX:-UseContainerSupport", "-XX:ActiveProcessorCount=4"),
+            defaulted,
+        )
+
+        val explicit = PortalPreExecLauncher.buildPreExecJvmArgs(listOf("-XX:ActiveProcessorCount=2"), defaultActiveProcessors = 8)
+        assertEquals(
+            listOf("-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-XX:-UseContainerSupport"),
+            explicit,
+        )
+    }
+
+    @Test
+    fun `materializeLaunchContext reflects strict vs inherited preparation`(
+        @TempDir tempDir: Path,
+    ) {
+        val sampleCommand = listOf("java", "io.mazewall.portal.worker.PortalWorkerMain", "/tmp/portal.sock")
+        val strict = PortalLaunchProfile.strict(mapOf(PortalLaunchMarker.APPROVED to "v1"))
+        val strictContext = PortalPreExecLauncher.materializeLaunchContext(sampleCommand, strict.preparation)
+        assertEquals(mapOf(PortalLaunchMarker.APPROVED.environmentName to "v1"), strictContext.environment)
+        assertEquals(sampleCommand, strictContext.command)
+
+        val customPrep =
+            JvmLaunchPreparation { builder ->
+                assertEquals(sampleCommand, builder.command())
+                builder.directory(tempDir.toFile())
+                builder.environment().clear()
+                builder.environment()["CUSTOM_KEY"] = "val"
+            }
+        val customContext = PortalPreExecLauncher.materializeLaunchContext(sampleCommand, customPrep)
+        assertEquals(mapOf("CUSTOM_KEY" to "val"), customContext.environment)
+        assertEquals(tempDir, customContext.workingDir)
+    }
+
+    @Test
+    fun `PortalOpenFileLimit readSelf and verifySelfWithoutProc use getrlimit without procfs`() {
+        val engine =
+            MockNativeEngine().apply {
+                process.onGetOpenFileLimit = { segment ->
+                    segment.writeLong(0L, 64L)
+                    segment.writeLong(Long.SIZE_BYTES.toLong(), 128L)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        assertEquals(PortalOpenFileLimit(64L, 128L), PortalOpenFileLimit.readSelf(engine))
+        assertEquals(PortalOpenFileLimit(64L, 128L), PortalOpenFileLimit.verifySelfWithoutProc(128, engine))
+        assertThrows(PortalIsolationException::class.java) {
+            PortalOpenFileLimit.verifySelfWithoutProc(64, engine)
+        }
+
+        val unlimitedEngine =
+            MockNativeEngine().apply {
+                process.onGetOpenFileLimit = { segment ->
+                    segment.writeLong(0L, 1024L)
+                    segment.writeLong(Long.SIZE_BYTES.toLong(), -1L)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        assertEquals(PortalOpenFileLimit(1024L, Long.MAX_VALUE), PortalOpenFileLimit.readSelf(unlimitedEngine))
+    }
+
+    @Test
+    fun `PortalParentResources preExecDigest produces canonical hashes`() {
+        assertEquals("none", PortalParentResources.preExecDigest(requireCgroup = false, files = null))
+        val cgroupOnly = PortalParentResources.preExecDigest(requireCgroup = true, files = null)
+        val nofileOnly = PortalParentResources.preExecDigest(requireCgroup = false, files = PortalOpenFileLimit(64L, 64L))
+        val both = PortalParentResources.preExecDigest(requireCgroup = true, files = PortalOpenFileLimit(64L, 64L))
+        assertTrue(cgroupOnly.matches(Regex("[0-9a-f]{64}")))
+        assertTrue(nofileOnly.matches(Regex("[0-9a-f]{64}")))
+        assertTrue(both.matches(Regex("[0-9a-f]{64}")))
+        assertEquals(3, setOf(cgroupOnly, nofileOnly, both).size)
+    }
+}

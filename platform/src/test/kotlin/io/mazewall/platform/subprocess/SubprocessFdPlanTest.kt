@@ -7,7 +7,9 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.readString
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.UnsupportedNativeSubprocess
@@ -377,6 +379,54 @@ class SubprocessFdPlanTest {
             poller.enqueueUnrestrictedTask {}
             assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(listOf("test-poller-unrestricted"), seenThreads)
+        }
+    }
+
+    @Test
+    fun `CloseRangeUnshare skips close file actions and invokes close_range before posix_spawn`() {
+        val engine = MockNativeEngine()
+        val events = mutableListOf<String>()
+        engine.subprocess.onPosixSpawnFileActionsAddCloseFromNp = { _, _ ->
+            error("CloseRangeUnshare must not invoke addclosefrom_np")
+        }
+        engine.subprocess.onPosixSpawnFileActionsAddClose = { _, _ ->
+            error("CloseRangeUnshare must not invoke addclose")
+        }
+        engine.subprocess.onCloseRange = { first, last, flags ->
+            events += "close_range:$first:$last:$flags"
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.subprocess.onPosixSpawn = { pidOut, _, _, _, _, _ ->
+            events += "posix_spawn"
+            pidOut.writeInt(0L, 6161)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        val plan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseRangeUnshare(4), minUnreservedFd = 4)
+        val pid = SubprocessSpawnHelper.spawn(engine, "/bin/true", listOf("/bin/true"), emptyList(), plan)
+        assertEquals(6161, pid)
+        assertEquals(
+            listOf(
+                "close_range:4:-1:${NativeConstants.CLOSE_RANGE_UNSHARE or NativeConstants.CLOSE_RANGE_CLOEXEC}",
+                "posix_spawn",
+            ),
+            events,
+        )
+        assertThrows<IllegalArgumentException> { ChildCloseStrategy.CloseRangeUnshare(2) }
+        assertThrows<IllegalArgumentException> {
+            SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseRangeUnshare(3), minUnreservedFd = 4)
+        }
+    }
+
+    @Test
+    fun `RealNativeEngine getOpenFileLimit reads bounded RLIMIT_NOFILE without procfs`() {
+        NativeArena.ofConfined().use { arena ->
+            val bounds = arena.allocate(2L * Long.SIZE_BYTES, Long.SIZE_BYTES.toLong())
+            val res = RealNativeEngine.process.getOpenFileLimit(bounds)
+            assertTrue(res is LinuxNative.SyscallResult.Success)
+            val soft = bounds.readLong(0L)
+            val hard = bounds.readLong(Long.SIZE_BYTES.toLong())
+            assertTrue(soft > 0L && hard >= soft, "invalid RLIMIT_NOFILE soft=$soft hard=$hard")
         }
     }
 }

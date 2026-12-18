@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
+import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -12,6 +13,7 @@ import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
+import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
 import java.nio.file.Files
@@ -115,8 +117,10 @@ private fun acquireWorkerResources(
     check(active()) { "portal worker acquisition cancelled" }
     val instanceId = UUID.randomUUID()
     val parentSession = instanceId.toString().replace("-", "")
-    val canary = attempt.createAuditCanary(context.policy.audit, instanceId)
-    val prepared = context.preparer.prepare(ep, instanceId, parentSession, canary, deadline, active)
+    val auditCanary = attempt.createAuditCanary(context.policy.audit, instanceId)
+    val landlockCanary = if (ep != null && context.preparer.usesPreExecLandlock) attempt.createLandlockCanary(instanceId) else null
+    val canaries = WorkerCanaries(auditCanary, landlockCanary)
+    val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
     val process = prepared.process
     attempt.retirementLock.withLock { attempt.process = process }
     val cgroup = if (prepared.isolated == null) {
@@ -132,6 +136,9 @@ private fun acquireWorkerResources(
     attempt.retirementLock.withLock { attempt.peer = peer }
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }
+    if (prepared.preExec != null) {
+        PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, process.brokerPid)
+    }
     val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
     attempt.retirementLock.withLock {
         attempt.channel = channel
@@ -141,9 +148,18 @@ private fun acquireWorkerResources(
         attempt.audit = checkNotNull(context.policy.audit).watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
         attempt.audit?.awaitWatch(deadline)
     }
-    context.handshake.authorizeAndAwaitReady(process, channel, prepared.parentSession, prepared.expectedGeneration, deadline, active)
+    context.handshake.authorizeAndAwaitReady(
+        process,
+        channel,
+        prepared.parentSession,
+        prepared.expectedGeneration,
+        prepared.preExec,
+        deadline,
+        active,
+    )
     attempt.audit?.awaitIdentification(deadline)
     prepared.canary?.let(Files::deleteIfExists)
+    prepared.preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
     val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, attempt.audit)
     attempt.retirementLock.withLock {
         check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
@@ -156,6 +172,11 @@ private fun acquireWorkerResources(
     state.onGeneration(ExecutionGeneration.PortalInputs(gen.inputs, gen.manifests, gen.runtime))
     state.registries.provisionalAttempts.remove(attempt)
     return AcquiredWorker(slot, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid))
+}
+
+private fun verifyAndDeleteLandlockCanary(canaryPath: Path) {
+    check(Files.size(canaryPath) == 0L) { "portal pre-exec Landlock canary was unexpectedly modified" }
+    Files.deleteIfExists(canaryPath)
 }
 
 private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
@@ -176,6 +197,18 @@ private fun handleSpawnFailure(
     throwWithCleanupFailure(failure, cleanupFailure)
 }
 
+internal data class WorkerCanaries(
+    val audit: Path?,
+    val landlock: Path?,
+)
+
+internal data class PreExecLaunchMetadata(
+    val landlockCanary: Path,
+    val policyBaseline: String,
+    val resolvedClasspath: String,
+    val workerBundle: Path?,
+)
+
 internal data class PreparedWorkerLaunch(
     val instanceId: UUID,
     val parentSession: String,
@@ -184,6 +217,7 @@ internal data class PreparedWorkerLaunch(
     val isolated: PortalIsolatedLaunchClaim?,
     val process: PortalWorkerLaunchHandle,
     val expectedGeneration: PortalWorkerGeneration,
+    val preExec: PreExecLaunchMetadata? = null,
 )
 
 internal class WorkerLaunchPreparer(
@@ -196,11 +230,14 @@ internal class WorkerLaunchPreparer(
     private val generationCaptures: PortalGenerationCaptures,
     val launcher: ProcessLauncher,
 ) {
+    val usesPreExecLandlock: Boolean
+        get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null
+
     fun prepare(
         endpoint: PrivateUnixEndpoint?,
         instanceId: UUID,
         parentSession: String,
-        canary: Path?,
+        canaries: WorkerCanaries,
         deadline: Deadline,
         active: () -> Boolean,
     ): PreparedWorkerLaunch {
@@ -212,24 +249,30 @@ internal class WorkerLaunchPreparer(
         val isolated = launchProfile.isolatedEndpoint?.let {
             acquireIsolatedLaunch(it, generation, parentSession, deadline, active)
         }
-        val process = isolated?.handle ?: startDirectWorker(
-            checkNotNull(endpoint),
-            classpath,
-            generation,
-            group,
-            canary,
-            parentSession,
-            deadline,
-            active,
-        )
+        val (process, preExec) =
+            if (isolated != null) {
+                isolated.handle to null
+            } else {
+                startDirectWorker(
+                    checkNotNull(endpoint),
+                    classpath,
+                    generation,
+                    group,
+                    canaries,
+                    parentSession,
+                    deadline,
+                    active,
+                )
+            }
         return PreparedWorkerLaunch(
             instanceId,
             parentSession,
             group,
-            canary,
+            canaries.audit,
             isolated,
             process,
             isolated?.handle?.receipt?.generation ?: generation,
+            preExec,
         )
     }
 
@@ -264,11 +307,12 @@ internal class WorkerLaunchPreparer(
         classpath: String,
         generation: PortalWorkerGeneration,
         group: String?,
-        canary: Path?,
+        canaries: WorkerCanaries,
         parentSession: String,
         deadline: Deadline,
         active: () -> Boolean,
-    ): PortalWorkerLaunchHandle {
+    ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata?> {
+        val preExecArgs = canaries.landlock?.let { listOf("--pre-exec-landlock", "--landlock-canary", it.toString()) }.orEmpty()
         val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
             group?.let { listOf("--worker-group", it) }.orEmpty() +
             workerLaunch
@@ -282,18 +326,60 @@ internal class WorkerLaunchPreparer(
                 workerProfile.resourceArguments() +
                 listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                 generationArgs +
-                canary?.let { listOf("--audit-canary", it.toString()) }.orEmpty(),
+                canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +
+                preExecArgs,
             maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
             javaAgents = JavaAgentSelection.None,
             classpath = classpath,
             extraJvmArgs = launchProfile.jvmArgs,
         )
-        return DirectPortalWorkerLaunch(
+        val landlockCanary = canaries.landlock ?: return launchLegacyWorker(spec, deadline, active) to null
+        return launchPreExecWorker(spec, classpath, landlockCanary, hasAudit = canaries.audit != null, deadline, active)
+    }
+
+    private fun launchLegacyWorker(
+        spec: JvmChildSpec,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): PortalWorkerLaunchHandle =
+        DirectPortalWorkerLaunch(
             ContainmentChildLaunch.startUnfiltered("Portal worker") {
                 PortalMeasurementBudget(deadline, active).check()
                 JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
             },
         )
+
+    private fun launchPreExecWorker(
+        spec: JvmChildSpec,
+        classpath: String,
+        landlockCanary: Path,
+        hasAudit: Boolean,
+        deadline: Deadline,
+        active: () -> Boolean,
+    ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
+        val workerBundle = workerLaunch?.artifact?.path
+        var launchResult: PreExecLandlockLaunchResult? = null
+        val launchedProcess =
+            ContainmentChildLaunch.startUnfiltered("Portal worker") {
+                PortalMeasurementBudget(deadline, active).check()
+                PortalPreExecLauncher
+                    .startPreExecDirectWorker(
+                    spec = spec,
+                    preparation = launchProfile.preparation,
+                    workerBundle = workerBundle,
+                    logNewExec = hasAudit,
+                ).also { launchResult = it }
+                    .process
+            }
+        val resolvedLaunch = checkNotNull(launchResult) { "pre-exec launch did not return Landlock metadata" }
+        val metadata =
+            PreExecLaunchMetadata(
+                landlockCanary = landlockCanary,
+                policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi),
+                resolvedClasspath = classpath,
+                workerBundle = workerBundle,
+            )
+        return DirectPortalWorkerLaunch(launchedProcess) to metadata
     }
 }
 
@@ -309,19 +395,12 @@ internal class StartupHandshake(
         channel: PortalChannel,
         parentSession: String,
         generation: PortalWorkerGeneration,
+        preExec: PreExecLaunchMetadata?,
         deadline: Deadline,
         active: () -> Boolean,
     ) {
         check(active()) { "portal worker acquisition cancelled before parent authorization" }
-        if (process.isolatedIdentity == null) {
-            launchContract.checkDescriptors(process.brokerPid)
-            launchContract.checkStdio(process.brokerPid)
-        }
-        val resources = PortalParentResources.measure(
-            process.brokerPid,
-            workerProfile.requiresCgroup || process.isolatedIdentity != null,
-            workerProfile.resources.maxOpenFiles,
-        )
+        val resources = measureAuthorizationResources(process, preExec)
         PortalMeasurementBudget(deadline, active).check()
         channel.sendControl(PortalParentAuthorization(parentSession, process.workerPid, launchContract.identity, resources, process.isolatedIdentity).frame(), deadline)
         PortalParentAuthorization.acceptAcknowledgement(
@@ -332,15 +411,41 @@ internal class StartupHandshake(
             resources,
             process.isolatedIdentity,
         )
+        val policyBaseline = preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
         PortalWorkerReady.accept(
             channel.receiveControl(deadline),
-            PortalWorkerReady(parentSession, process.workerPid, generation, launchContract.identity, resources, process.isolatedIdentity),
+            PortalWorkerReady(parentSession, process.workerPid, generation, launchContract.identity, resources, process.isolatedIdentity, policyBaseline),
         )
         check(PortalReadyGate.evaluate(PortalReadyPhase.WAITING, true, active(), deadline.remainingMillis() > 0) == PortalReadyPhase.READY) {
             "portal worker ready after startup cancellation or deadline"
         }
         check(process.isAlive) { "portal worker exited during readiness handshake" }
         check(active()) { "portal worker acquisition cancelled" }
+    }
+
+    private fun measureAuthorizationResources(
+        process: PortalWorkerLaunchHandle,
+        preExec: PreExecLaunchMetadata?,
+    ): String {
+        if (process.isolatedIdentity == null) {
+            launchContract.checkDescriptors(process.brokerPid)
+            launchContract.checkStdio(process.brokerPid)
+        }
+        if (preExec != null) {
+            if (launchContract.requiresStrictDescriptors) {
+                PortalStartupDescriptors.checkBrokerObserved(process.brokerPid, preExec.resolvedClasspath, preExec.workerBundle)
+            }
+            return PortalParentResources.measureBrokerPreExec(
+                process.brokerPid,
+                workerProfile.requiresCgroup,
+                workerProfile.resources.maxOpenFiles,
+            )
+        }
+        return PortalParentResources.measure(
+            process.brokerPid,
+            workerProfile.requiresCgroup || process.isolatedIdentity != null,
+            workerProfile.resources.maxOpenFiles,
+        )
     }
 
     @Suppress("TooGenericExceptionCaught") // Every failure must retire the unclaimed socket and child process.
@@ -564,6 +669,7 @@ internal class StartupRetirement(
         cleanup.attempt("provisional worker endpoint") {
             attempt.audit?.close()
             attempt.auditCanary?.let(Files::deleteIfExists)
+            attempt.landlockCanary?.let(Files::deleteIfExists)
             attempt.endpoint?.close()
             attempt.endpointRetired = true
         }
@@ -576,6 +682,7 @@ internal class StartupAttempt(
     val retirementLock = ReentrantLock()
     var audit: PortalAuditSession? = null
     var auditCanary: Path? = null
+    var landlockCanary: Path? = null
     var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
     var process: PortalWorkerLaunchHandle? = null
 
@@ -587,6 +694,11 @@ internal class StartupAttempt(
             val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
             Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path -> auditCanary = path }
         }
+
+    fun createLandlockCanary(instanceId: UUID): Path {
+        val owner = checkNotNull(endpoint) { "landlock canary requires a broker-owned endpoint" }
+        return Files.createFile(owner.dir.resolve("landlock-$instanceId")).also { path -> landlockCanary = path }
+    }
 
     var cgroup: PortalCgroupHandle? = null
         private set

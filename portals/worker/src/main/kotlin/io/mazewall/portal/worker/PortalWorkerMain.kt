@@ -4,6 +4,8 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationReceipt
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.api.PortalWorkerContainment
+import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
 import io.mazewall.enforcer.api.ProcessPolicies
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
@@ -16,6 +18,7 @@ import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMethod
 import io.mazewall.portal.PortalPeerClosedException
 import io.mazewall.portal.PortalReadTimeoutException
+import io.mazewall.portal.PortalWorkerReady
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,7 +42,58 @@ public object PortalWorkerMain {
         require("--complete-profile" !in args) {
             "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
         }
-        start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+        val preExec = parsePreExecArgs(args)
+        if (preExec.enabled) {
+            var preExecReceipt: PreExecWorkerContainmentReceipt? = null
+            start(
+                args = args,
+                preExecLandlock = true,
+                requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
+                requireLandlockSignalScope = false,
+                policyBaselineProvider = {
+                    PortalWorkerReady.preExecBaselineForAbi(requireNotNull(preExecReceipt).landlockAbi)
+                },
+                installContainment = {
+                    PortalWorkerContainment
+                        .installOnPreExecLandlockedDedicatedProcess(preExec.canary)
+                        .also { receipt ->
+                            preExecReceipt = receipt
+                            if (receipt.signalScopedByLandlock) {
+                                receipt.installationReceipt.requireProcessWideSignalIsolation()
+                            }
+                        }.installationReceipt
+                },
+            )
+        } else {
+            start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+        }
+    }
+
+    private data class PreExecWorkerArgs(
+        val enabled: Boolean,
+        val canary: Path?,
+    )
+
+    private fun parsePreExecArgs(args: Array<String>): PreExecWorkerArgs {
+        val preExecCount = args.count { it == "--pre-exec-landlock" }
+        require(preExecCount <= 1) { "duplicate --pre-exec-landlock flag" }
+        val canaryCount = args.count { it == "--landlock-canary" }
+        require(canaryCount <= 1) { "duplicate --landlock-canary flag" }
+        val enabled = preExecCount == 1
+        val canaryIndex = args.indexOf("--landlock-canary")
+        val canary =
+            if (canaryIndex >= 0) {
+                require(enabled) { "--landlock-canary requires --pre-exec-landlock" }
+                val raw = requireNotNull(args.getOrNull(canaryIndex + 1)) { "missing --landlock-canary path" }
+                require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --landlock-canary path" }
+                Path.of(raw)
+            } else {
+                null
+            }
+        if (enabled) {
+            require("--isolated-launch-id" !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
+        }
+        return PreExecWorkerArgs(enabled = enabled, canary = canary)
     }
 
     @Suppress("SpreadOperator") // The diagnostic converter produces the installer input array.
@@ -51,7 +105,10 @@ public object PortalWorkerMain {
     @Suppress("TooGenericExceptionCaught") // Socket acquisition owns cleanup if channel construction fails, including fatal errors.
     private fun start(
         args: Array<String>,
+        preExecLandlock: Boolean = false,
         requiredPolicy: () -> PolicyDefinition<*>? = { null },
+        requireLandlockSignalScope: Boolean = true,
+        policyBaselineProvider: () -> String = { PortalWorkerReady.BASELINE },
         installContainment: () -> InstallationReceipt,
     ) {
         // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
@@ -81,9 +138,10 @@ public object PortalWorkerMain {
         runWorker(
             transport,
             receiptLifetime = receiptLifetime,
-            authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles) },
+            authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles, preExecLandlock) },
             installContainment = installContainment,
             requiredPolicy = requiredPolicy,
+            requireLandlockSignalScope = requireLandlockSignalScope,
             createDispatcher = {
                 auditCanary?.let(::verifyAuditCanary)
                 val builder = PortalDispatcherTable.Builder()
@@ -107,7 +165,7 @@ public object PortalWorkerMain {
             publishReady = {
                 if (parentSession != null) {
                     val checked = requireNotNull(startup)
-                    channel.sendControl(checked.ready.frame(), checked.deadline)
+                    channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
                 } else {
                     println(READY)
                     System.out.flush()
@@ -127,15 +185,32 @@ public object PortalWorkerMain {
     }
 
     private data class RequiredStartup(
-        val ready: io.mazewall.portal.PortalWorkerReady,
+        val session: String,
+        val pid: Long,
+        val generation: io.mazewall.portal.PortalWorkerGeneration,
+        val launchIdentity: String,
+        val resources: String,
+        val isolatedLaunch: io.mazewall.portal.PortalIsolatedLaunchIdentity?,
         val deadline: io.mazewall.platform.lifecycle.Deadline,
-    )
+    ) {
+        fun toReady(policyBaseline: String): PortalWorkerReady =
+            PortalWorkerReady(
+                session = session,
+                childPid = pid,
+                generation = generation,
+                launch = launchIdentity,
+                resources = resources,
+                isolatedLaunch = isolatedLaunch,
+                policyBaseline = policyBaseline,
+            )
+    }
 
     private fun authorizeRequiredStartup(
         args: Array<String>,
         group: String?,
         channel: PortalChannel,
         maxOpenFiles: Int?,
+        preExecLandlock: Boolean,
     ): RequiredStartup? {
         val sessionIndex = args.indexOf("--parent-session")
         if (sessionIndex < 0) return null
@@ -157,12 +232,20 @@ public object PortalWorkerMain {
         launch.checkMarkers()
         val pid = ProcessHandle.current().pid()
         val isolatedLaunchId = isolatedLaunchId(args)
-        launch.checkDescriptors(pid)
-        launch.checkStdio(pid)
+        if (!preExecLandlock) {
+            launch.checkDescriptors(pid)
+            launch.checkStdio(pid)
+        }
         require(args.count { it == "--require-cgroup" } <= 1) { "duplicate required cgroup selector" }
         val authorization = channel.receiveControl(deadline)
-        val resources = io.mazewall.portal.PortalParentResources
-            .measure(pid, "--require-cgroup" in args, maxOpenFiles)
+        val resources =
+            if (preExecLandlock) {
+                io.mazewall.portal.PortalParentResources
+                    .measureWorkerPreExec("--require-cgroup" in args, maxOpenFiles)
+            } else {
+                io.mazewall.portal.PortalParentResources
+                    .measure(pid, "--require-cgroup" in args, maxOpenFiles)
+            }
         val permit =
             if (isolatedLaunchId == null) {
                 io.mazewall.portal.PortalParentAuthorization
@@ -171,19 +254,19 @@ public object PortalWorkerMain {
                 io.mazewall.portal.PortalParentAuthorization
                     .acceptIsolated(authorization, session, pid, launch.identity, resources, isolatedLaunchId)
             }
-        channel.checkStartupDescriptors(launch)
+        if (!preExecLandlock) {
+            channel.checkStartupDescriptors(launch)
+        }
         channel.sendControl(permit.acknowledgement(), deadline)
         val generation = captureRequiredGeneration(args, group)
         return RequiredStartup(
-            io.mazewall.portal.PortalWorkerReady(
-                session,
-                pid,
-                generation,
-                launch.identity,
-                resources,
-                permit.isolatedLaunch,
-            ),
-            deadline,
+            session = session,
+            pid = pid,
+            generation = generation,
+            launchIdentity = launch.identity,
+            resources = resources,
+            isolatedLaunch = permit.isolatedLaunch,
+            deadline = deadline,
         )
     }
 
@@ -206,6 +289,7 @@ public object PortalWorkerMain {
         authorizeParent: () -> Unit = {},
         requiredPolicy: () -> io.mazewall.enforcer.api.PolicyDefinition<*>? = { null },
         receiptLifetime: PortalWorkerReceiptLifetime = PortalWorkerReceiptLifetime.Execution,
+        requireLandlockSignalScope: Boolean = true,
     ) {
         var receipt: InstallationReceipt? = null
         val installed: InstallationReceipt
@@ -229,7 +313,9 @@ public object PortalWorkerMain {
             val expectedPolicy = requiredPolicy()
             if (expectedPolicy != null) {
                 check(installed.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
-                installed.requireProcessWideSignalIsolation()
+                if (requireLandlockSignalScope) {
+                    installed.requireProcessWideSignalIsolation()
+                }
             }
             val initialized = PortalWorkerDriver(transport, createDispatcher())
             publishReady(installed)

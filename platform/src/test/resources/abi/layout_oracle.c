@@ -11,7 +11,9 @@
 #include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/pidfd.h>
+#include <sys/resource.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -75,6 +77,11 @@ int main(void) {
     CONST(SHUT_RD); CONST(SHUT_WR); CONST(SHUT_RDWR);
     CONST(EFD_NONBLOCK); CONST(EFD_CLOEXEC);
     CONST(SOL_SOCKET); CONST(SO_TYPE); CONST(SO_PROTOCOL); CONST(SO_DOMAIN);
+    CONST(F_GETFD); CONST(F_SETFD); CONST(F_GETFL); CONST(F_SETFL);
+    CONST(F_SETOWN); CONST(F_SETSIG); CONST(F_SETOWN_EX); CONST(F_SETLEASE); CONST(F_NOTIFY);
+    CONST(O_ASYNC); CONST(RLIMIT_NOFILE);
+    CONST(TCGETS); CONST(FIONREAD); CONST(FIONBIO); CONST(FIOCLEX);
+    CONST(FIOASYNC); CONST(FIOSETOWN); CONST(SIOCSPGRP);
     CONST(AF_UNSPEC); CONST(AF_UNIX); CONST(AF_NETLINK); CONST(SOCK_STREAM); CONST(SOCK_SEQPACKET);
     CONST(SOCK_NONBLOCK); CONST(SOCK_CLOEXEC);
     CONST(IPPROTO_UDP); CONST(IPPROTO_SCTP);

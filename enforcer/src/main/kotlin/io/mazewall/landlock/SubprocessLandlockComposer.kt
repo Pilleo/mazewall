@@ -37,8 +37,9 @@ internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
         internal val netRestricted: Boolean,
         internal val ipcScoped: Boolean,
     ) : SubprocessLandlockRuleset {
-        fun enforce(): LandlockApplyResult =
-            when (val outcome = Landlock.tryEnforceRuleset(ruleset, processWide = false)) {
+        fun enforce(logNewExec: Boolean = false): LandlockApplyResult {
+            val extraFlags = if (logNewExec && abi >= Landlock.ABI_AUDIT_LOG) Landlock.LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON else 0L
+            return when (val outcome = Landlock.tryEnforceRuleset(ruleset, processWide = false, extraFlags = extraFlags)) {
                 is LandlockRestrictOutcome.Ok -> LandlockApplyResult.Applied
                 is LandlockRestrictOutcome.Err ->
                     Landlock.classifyLandlockErrno(
@@ -47,6 +48,7 @@ internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
                         fallback = Platform.FallbackBehavior.FAIL,
                     )
             }
+        }
 
         override fun close() {
             if (ruleset.fd.isLiveForIo()) {
@@ -123,7 +125,9 @@ internal object SubprocessLandlockComposer {
 
     internal val SYSTEM_LIB_DIRS: List<Path> = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
     internal val LD_SO_CACHE: Path = Path.of("/etc/ld.so.cache")
-    internal val SAFE_CHAR_DEVICES: List<Path> = listOf("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random").map(Path::of)
+    internal val READ_WRITE_CHAR_DEVICES: List<Path> = listOf("/dev/null", "/dev/zero").map(Path::of)
+    internal val READ_ONLY_CHAR_DEVICES: List<Path> = listOf("/dev/urandom", "/dev/random").map(Path::of)
+    internal val SAFE_CHAR_DEVICES: List<Path> = READ_WRITE_CHAR_DEVICES + READ_ONLY_CHAR_DEVICES
     internal val PROC_SYSINFO_FILES: List<Path> = listOf("/proc/cpuinfo", "/proc/meminfo").map(Path::of)
 
     private val logger = Logger.getLogger(SubprocessLandlockComposer::class.java.name)
@@ -267,13 +271,18 @@ internal object SubprocessLandlockComposer {
         abi: Int,
         grants: MutableMap<Path, Long>,
     ) {
-        val access =
+        val rwAccess =
             Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
                 Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
                 if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
-        SAFE_CHAR_DEVICES.forEach { dev ->
+        READ_WRITE_CHAR_DEVICES.forEach { dev ->
             if (Files.exists(dev)) {
-                mergeGrant(grants, dev.toRealPath(), access)
+                mergeGrant(grants, dev.toRealPath(), rwAccess)
+            }
+        }
+        READ_ONLY_CHAR_DEVICES.forEach { dev ->
+            if (Files.exists(dev)) {
+                mergeGrant(grants, dev.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
             }
         }
     }

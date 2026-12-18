@@ -90,4 +90,20 @@ class PortalWorkerReadyTest {
         assertEquals(PortalReadyPhase.REJECTED, PortalReadyGate.evaluate(PortalReadyPhase.REJECTED, true, true, true))
         assertThrows(IllegalStateException::class.java) { PortalReadyGate.evaluate(PortalReadyPhase.READY, true, true, true) }
     }
+
+    @Test
+    fun `pre-exec Landlock v4 baselines map ABI versions and reject mismatches`() {
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI6, PortalWorkerReady.preExecBaselineForAbi(6))
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI6, PortalWorkerReady.preExecBaselineForAbi(8))
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI1, PortalWorkerReady.preExecBaselineForAbi(5))
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI1, PortalWorkerReady.preExecBaselineForAbi(1))
+
+        val abi6Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_ABI6)
+        val abi1Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_ABI1)
+        assertEquals(abi6Ready, PortalWorkerReady.accept(abi6Ready.frame(), abi6Ready))
+        assertEquals(abi1Ready, PortalWorkerReady.accept(abi1Ready.frame(), abi1Ready))
+        assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(abi1Ready.frame(), abi6Ready) }
+        assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(abi6Ready.frame(), ready) }
+        assertThrows(IllegalArgumentException::class.java) { ready.copy(policyBaseline = "unknown-v99") }
+    }
 }

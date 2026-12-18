@@ -8,9 +8,11 @@ internal data class PortalWorkerReady(
     val launch: String = PortalLaunchProfile().contract().identity,
     val resources: String = "none",
     val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+    val policyBaseline: String = BASELINE,
 ) {
     init {
         require(session.matches(Regex("[0-9a-f]{32}")) && childPid > 0) { "invalid ready session or child PID" }
+        require(policyBaseline in ALLOWED_BASELINES) { "unsupported worker ready policy baseline: $policyBaseline" }
     }
 
     fun frame(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, record().toByteArray(Charsets.US_ASCII), 0)
@@ -24,14 +26,21 @@ internal data class PortalWorkerReady(
             append("inputs=${generation.inputs}\n")
             append("manifests=${generation.manifests}\n")
             append("runtime=${generation.runtime}\n")
-            append("launch=$launch\nresources=$resources\npolicy=$BASELINE\n")
+            append("launch=$launch\nresources=$resources\npolicy=$policyBaseline\n")
             append("processWide=1\nseccomp=1\nfilesystem=1\n")
         }
     }
 
     companion object {
         const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-signal-scope-v3"
+        const val BASELINE_PRE_EXEC_ABI6 = "hotspot-jit-pre-exec-landlock-signal-scope-v4"
+        const val BASELINE_PRE_EXEC_ABI1 = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
+        private const val ABI_IPC_SCOPING = 6
+        private val ALLOWED_BASELINES = setOf(BASELINE, BASELINE_PRE_EXEC_ABI6, BASELINE_PRE_EXEC_ABI1)
         val METHOD = PortalMethod.Generated(Int.MIN_VALUE + 1)
+
+        fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
+
         private const val ASCII_LF = 10
         private const val ASCII_PRINTABLE_MIN = 32
         private const val ASCII_PRINTABLE_MAX = 126

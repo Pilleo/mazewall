@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.enforcer.engine", "io.mazewall.portal"]
-last_verified: 2026-12-16
+last_verified: 2026-12-18
 ---
 
 # Mazewall Security Model & Threat Boundaries
@@ -21,7 +21,7 @@ Mazewall enforces defense-in-depth inside Linux JVMs using **Landlock LSM** (fil
 |---|---|---|---|
 | **Tier 1 (Baseline)** | Process-wide via `SECCOMP_FILTER_FLAG_TSYNC` + Landlock ABI 8 `TSYNC` | Process creation (`NO_EXEC_HOTSPOT`), JIT/native-thread escapes using child `execve` | Ambient heap/filesystem authority needed by host JVM threads |
 | **Tier 2 (Thread-Scoped)** | Single platform thread (`ContainedExecutors`, `ManagedRuntime`) | Logical Java exploits (SSRF, arbitrary file open/write, subprocess spawn) on contained worker | Shared JVM heap, unrestricted sibling/async threads (`ForkJoinPool`, virtual-thread carriers), native ACE |
-| **Portals (`:portals:*`)** | Separate child JVM process + permanent ABI v8 baseline + optional cgroups v2 | Java RCE, native JNI/FFM ACE inside guest, host heap secret disclosure | Host-side codec/receiver bugs if host violates [portals.md#receiver-side-trust-contract](portals.md#receiver-side-trust-contract); shared pool confidentiality across calls |
+| **Portals (`:portals:*`)** | Separate child JVM process + pre-exec Landlock (ABI v1+, Linux 5.13+) + hardened `TSYNC` Seccomp baseline (post-exec ABI v8 in isolated daemon mode) + optional cgroups v2 | Java RCE, native JNI/FFM ACE inside guest, host heap secret disclosure | Host-side codec/receiver bugs if host violates [portals.md#receiver-side-trust-contract](portals.md#receiver-side-trust-contract); shared pool confidentiality across calls |
 
 ### Thread vs Process Isolation
 

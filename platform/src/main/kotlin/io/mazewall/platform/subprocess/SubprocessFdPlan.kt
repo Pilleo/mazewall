@@ -55,6 +55,14 @@ internal sealed interface ChildCloseStrategy {
             require(fds.all { it >= MIN_SAFE_CHILD_FD }) { "Explicit close FDs must be >= $MIN_SAFE_CHILD_FD" }
         }
     }
+
+    data class CloseRangeUnshare(
+        val lowFd: Int = MIN_SAFE_CHILD_FD,
+    ) : ChildCloseStrategy {
+        init {
+            require(lowFd >= MIN_SAFE_CHILD_FD) { "lowFd must be >= $MIN_SAFE_CHILD_FD: $lowFd" }
+        }
+    }
 }
 
 /**
@@ -95,6 +103,10 @@ internal data class SubprocessFileActionsPlan(
                 require(closeStrategy.fds.all { it >= minUnreservedFd }) {
                     "Explicit close FDs must be >= minUnreservedFd ($minUnreservedFd)"
                 }
+            is ChildCloseStrategy.CloseRangeUnshare ->
+                require(closeStrategy.lowFd >= minUnreservedFd) {
+                    "CloseRangeUnshare lowFd (${closeStrategy.lowFd}) must be >= minUnreservedFd ($minUnreservedFd)"
+                }
         }
     }
 
@@ -124,6 +136,7 @@ internal data class SubprocessFileActionsPlan(
                         .posixSpawnFileActionsAddClose(actions, fd)
                         .getOrThrow("posix_spawn_file_actions_addclose")
                 }
+            is ChildCloseStrategy.CloseRangeUnshare -> Unit
         }
     }
 }
@@ -393,6 +406,15 @@ internal object SubprocessSpawnHelper {
                         }
                     },
                 )
+
+                if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.CloseRangeUnshare) {
+                    subprocess
+                        .closeRange(
+                            request.fileActionsPlan.closeStrategy.lowFd,
+                            -1,
+                            NativeConstants.CLOSE_RANGE_UNSHARE or NativeConstants.CLOSE_RANGE_CLOEXEC,
+                        ).getOrThrow("close_range(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC)")
+                }
 
                 when (val result = subprocess.posixSpawn(pidOut, pathSeg, actions, attr, argvPtrs, envpPtrs)) {
                     is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> return pidOut.readInt(0L)
