@@ -203,25 +203,11 @@ func (a *Allowlist) VerifyTarget(pid uint32, expectedStartTicks uint64) (Admitte
 		return AdmittedTarget{}, err
 	}
 
-	mapsRaw, err := os.ReadFile(filepath.Join(a.procRoot, strconv.FormatUint(uint64(pid), 10), "maps"))
+	buildID, sumHex, mapFilePath, err := inspectProcMapFiles(a.procRoot, pid)
 	if err != nil {
-		return AdmittedTarget{}, fmt.Errorf("read /proc/%d/maps: %w", pid, err)
-	}
-	addrRange, err := FindLibJVMRange(string(mapsRaw))
-	if err != nil {
-		return AdmittedTarget{}, err
-	}
-
-	mapFilePath := filepath.Join(a.procRoot, strconv.FormatUint(uint64(pid), 10), "map_files", addrRange)
-	fd, err := unix.Open(mapFilePath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return AdmittedTarget{}, fmt.Errorf("open %s: %w", mapFilePath, err)
-	}
-	f := os.NewFile(uintptr(fd), mapFilePath)
-	defer f.Close()
-
-	buildID, sumHex, err := InspectMappedELF(f)
-	if err != nil {
+		if errors.Is(err, ErrNotJVM) || errors.Is(err, ErrUnpinnedJVM) {
+			return AdmittedTarget{}, err
+		}
 		return AdmittedTarget{}, fmt.Errorf("%w: inspect %s: %v", ErrUnpinnedJVM, mapFilePath, err)
 	}
 
@@ -248,6 +234,249 @@ func (a *Allowlist) VerifyTarget(pid uint32, expectedStartTicks uint64) (Admitte
 		JVMBuildID: entry.JVMBuildID,
 		JVMSHA256:  entry.JVMSHA256,
 	}, nil
+}
+
+// ResolveLibJVMPath accepts a path to libjvm.so or a JAVA_HOME directory and returns the resolved libjvm.so path.
+func ResolveLibJVMPath(inputPath string) (string, error) {
+	trimmed := strings.TrimSpace(inputPath)
+	if trimmed == "" {
+		return "", errors.New("libjvm.so or JAVA_HOME path must not be empty")
+	}
+	cleaned := filepath.Clean(trimmed)
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("stat %s: %w", cleaned, err)
+	}
+	candidate := cleaned
+	if info.IsDir() {
+		candidate = filepath.Join(cleaned, "lib", "server", "libjvm.so")
+		info, err = os.Stat(candidate)
+		if err != nil {
+			return "", fmt.Errorf("stat %s: %w", candidate, err)
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", candidate)
+	}
+	return candidate, nil
+}
+
+// InspectPath validates an x86_64 ELF libjvm.so (or JAVA_HOME directory) and extracts its GNU Build-ID and SHA-256.
+func InspectPath(inputPath string) (resolvedPath, buildID, sha256Hex string, err error) {
+	resolvedPath, err = ResolveLibJVMPath(inputPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	fd, err := unix.Open(resolvedPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", "", "", fmt.Errorf("open %s: %w", resolvedPath, err)
+	}
+	f := os.NewFile(uintptr(fd), resolvedPath)
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return "", "", "", fmt.Errorf("stat %s: %w", resolvedPath, err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", "", "", fmt.Errorf("%s is not a regular file", resolvedPath)
+	}
+	buildID, sha256Hex, err = InspectMappedELF(f)
+	if err != nil {
+		return "", "", "", fmt.Errorf("inspect %s: %w", resolvedPath, err)
+	}
+	if !buildIDRegex.MatchString(buildID) {
+		return "", "", "", fmt.Errorf("%s has invalid jvm_build_id %q", resolvedPath, buildID)
+	}
+	if !sha256Regex.MatchString(sha256Hex) {
+		return "", "", "", fmt.Errorf("%s has invalid jvm_sha256 %q", resolvedPath, sha256Hex)
+	}
+	return resolvedPath, buildID, sha256Hex, nil
+}
+
+// InspectPID inspects the libjvm.so mapped by a running process via /proc/<pid>/map_files.
+func InspectPID(pid uint32, procRoot string) (buildID, sha256Hex string, err error) {
+	if pid == 0 {
+		return "", "", errors.New("invalid zero pid")
+	}
+	if strings.TrimSpace(procRoot) == "" {
+		procRoot = "/proc"
+	}
+	buildID, sha256Hex, _, err = inspectProcMapFiles(procRoot, pid)
+	if err != nil {
+		return "", "", err
+	}
+	if !buildIDRegex.MatchString(buildID) {
+		return "", "", fmt.Errorf("pid %d has invalid jvm_build_id %q", pid, buildID)
+	}
+	if !sha256Regex.MatchString(sha256Hex) {
+		return "", "", fmt.Errorf("pid %d has invalid jvm_sha256 %q", pid, sha256Hex)
+	}
+	return buildID, sha256Hex, nil
+}
+
+func inspectProcMapFiles(procRoot string, pid uint32) (buildID, sha256Hex, mapFilePath string, err error) {
+	mapsRaw, err := os.ReadFile(filepath.Join(procRoot, strconv.FormatUint(uint64(pid), 10), "maps"))
+	if err != nil {
+		return "", "", "", fmt.Errorf("read /proc/%d/maps: %w", pid, err)
+	}
+	addrRange, err := FindLibJVMRange(string(mapsRaw))
+	if err != nil {
+		return "", "", "", err
+	}
+
+	mapFilePath = filepath.Join(procRoot, strconv.FormatUint(uint64(pid), 10), "map_files", addrRange)
+	fd, err := unix.Open(mapFilePath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", "", mapFilePath, fmt.Errorf("open %s: %w", mapFilePath, err)
+	}
+	f := os.NewFile(uintptr(fd), mapFilePath)
+	defer f.Close()
+
+	buildID, sha256Hex, err = InspectMappedELF(f)
+	if err != nil {
+		return "", "", mapFilePath, fmt.Errorf("inspect %s: %w", mapFilePath, err)
+	}
+	return buildID, sha256Hex, mapFilePath, nil
+}
+
+// InferLabelFromJavaHome derives a normalized allowlist label from `<JAVA_HOME>/release`.
+func InferLabelFromJavaHome(dir string) (string, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return "", false
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "release"))
+	if err != nil {
+		return "", false
+	}
+	kv := make(map[string]string)
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		v = strings.Trim(v, `"'`)
+		kv[strings.TrimSpace(k)] = v
+	}
+
+	var base string
+	if implVer := sanitizeLabelPart(kv["IMPLEMENTOR_VERSION"]); implVer != "" {
+		base = implVer
+	} else {
+		impl := sanitizeLabelPart(kv["IMPLEMENTOR"])
+		ver := sanitizeLabelPart(kv["JAVA_VERSION"])
+		switch {
+		case impl != "" && ver != "":
+			base = impl + "-" + ver
+		case ver != "":
+			base = "jvm-" + ver
+		default:
+			return "", false
+		}
+	}
+	if !strings.HasSuffix(base, "-linux-amd64") {
+		base += "-linux-amd64"
+	}
+	return base, true
+}
+
+func sanitizeLabelPart(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	prevDash := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		valid := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '+' || c == '-'
+		if !valid {
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+			continue
+		}
+		if c == '-' {
+			if prevDash || b.Len() == 0 {
+				continue
+			}
+			prevDash = true
+		} else {
+			prevDash = false
+		}
+		b.WriteByte(c)
+	}
+	return strings.TrimRight(b.String(), "-")
+}
+
+// MergeConfig merges new allowlist entries into base fail-closed, rejecting conflicting labels or keys.
+func MergeConfig(base Config, additions ...Entry) (Config, error) {
+	if base.SchemaVersion == 0 && len(base.Entries) == 0 {
+		base.SchemaVersion = 1
+	} else if base.SchemaVersion != 1 {
+		return Config{}, fmt.Errorf("unsupported allowlist schema_version %d (expected 1)", base.SchemaVersion)
+	}
+
+	merged := Config{
+		SchemaVersion: 1,
+		Entries:       make([]Entry, 0, len(base.Entries)+len(additions)),
+	}
+	byLabel := make(map[string]Entry, len(base.Entries)+len(additions))
+	byKey := make(map[[2]string]Entry, len(base.Entries)+len(additions))
+
+	addOne := func(e Entry) error {
+		key := [2]string{e.JVMBuildID, e.JVMSHA256}
+		if prev, exists := byKey[key]; exists {
+			if prev.Label == e.Label {
+				return nil // idempotent re-pin
+			}
+			return fmt.Errorf("duplicate allowlist identity between %q and %q", prev.Label, e.Label)
+		}
+		if prev, exists := byLabel[e.Label]; exists {
+			return fmt.Errorf("conflicting entry for label %q (existing build_id=%s, new build_id=%s)", e.Label, prev.JVMBuildID, e.JVMBuildID)
+		}
+		byKey[key] = e
+		byLabel[e.Label] = e
+		merged.Entries = append(merged.Entries, e)
+		return nil
+	}
+
+	for _, e := range base.Entries {
+		if err := addOne(e); err != nil {
+			return Config{}, err
+		}
+	}
+	for _, e := range additions {
+		if err := addOne(e); err != nil {
+			return Config{}, err
+		}
+	}
+	if _, err := New(merged); err != nil {
+		return Config{}, err
+	}
+	return merged, nil
+}
+
+// MarshalConfig validates cfg and encodes it as canonical indented JSON with trailing newline.
+func MarshalConfig(cfg Config) ([]byte, error) {
+	if _, err := New(cfg); err != nil {
+		return nil, err
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode allowlist json: %w", err)
+	}
+	return append(raw, '\n'), nil
 }
 
 func (a *Allowlist) readStartTicks(pid uint32) (uint64, error) {

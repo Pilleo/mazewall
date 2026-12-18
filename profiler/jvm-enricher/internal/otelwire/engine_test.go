@@ -304,3 +304,27 @@ func TestRecoverReferenceBoundedAndPermPropagation(t *testing.T) {
 		t.Fatalf("expected EPERM propagation, got %v", err)
 	}
 }
+
+func TestEventLinuxSyscallName(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   Event
+		want string
+	}{
+		{name: "nr_execve", ev: Event{SyscallNR: 59, Kind: EventExec}, want: "execve"},
+		{name: "nr_execveat", ev: Event{SyscallNR: 322, Kind: EventExec}, want: "execveat"},
+		{name: "nr_openat", ev: Event{SyscallNR: 257, Kind: EventOpenat}, want: "openat"},
+		{name: "nr_openat2", ev: Event{SyscallNR: 437, Kind: EventOpenat2}, want: "openat2"},
+		{name: "nr_connect", ev: Event{SyscallNR: 42, Kind: EventConnect}, want: "connect"},
+		{name: "nr_bind", ev: Event{SyscallNR: 49, Kind: EventBind}, want: "bind"},
+		{name: "fallback_exec", ev: Event{Kind: EventExec}, want: "execve"},
+		{name: "fallback_openat2", ev: Event{Kind: EventOpenat2}, want: "openat2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.ev.LinuxSyscallName(); got != tc.want {
+				t.Fatalf("LinuxSyscallName() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -59,6 +59,9 @@ build: deps bpf
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \
 		-modfile build/enricher.go.mod -trimpath -buildvcs=false \
 		-ldflags "-s -w" -o "build/mw-kubescape-merge" ./cmd/mw-kubescape-merge
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \
+		-modfile build/enricher.go.mod -trimpath -buildvcs=false \
+		-ldflags "-s -w" -o "build/mw-pin-jvm" ./cmd/mw-pin-jvm
 
 clean:
 	rm -rf build $(BPF_OBJ)

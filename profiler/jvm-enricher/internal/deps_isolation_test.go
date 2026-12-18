@@ -42,18 +42,24 @@ func TestZeroInspektorGadgetOrContainerdDependencies(t *testing.T) {
 		}
 	}
 
-	// Unprivileged merger must never link eBPF or OTel profiler runtime packages.
-	mergerArgs := append(append([]string{"list"}, modFlags...), "-deps", "./cmd/mw-kubescape-merge")
-	cmd := exec.Command("go", mergerArgs...)
-	cmd.Dir = modRoot
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go %v failed: %v\n%s", mergerArgs, err, string(out))
-	}
-	text := string(out)
-	for _, needle := range []string{"github.com/cilium/ebpf", "go.opentelemetry.io/ebpf-profiler"} {
-		if strings.Contains(text, needle) {
-			t.Fatalf("unprivileged merger linked privileged dependency %q:\n%s", needle, text)
+	// Production binaries must never link test-only sbob-go; merger and mw-pin-jvm must never link eBPF or OTel profiler runtime packages.
+	for _, target := range []string{"./cmd/mw-jvm-enricher", "./cmd/mw-kubescape-merge", "./cmd/mw-pin-jvm"} {
+		args := append(append([]string{"list"}, modFlags...), "-deps", target)
+		cmd := exec.Command("go", args...)
+		cmd.Dir = modRoot
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go %v failed: %v\n%s", args, err, string(out))
+		}
+		text := string(out)
+		forbidden := []string{"github.com/k8sstormcenter/sbob-go"}
+		if target != "./cmd/mw-jvm-enricher" {
+			forbidden = append(forbidden, "github.com/cilium/ebpf", "go.opentelemetry.io/ebpf-profiler")
+		}
+		for _, needle := range forbidden {
+			if strings.Contains(text, needle) {
+				t.Fatalf("target %s linked forbidden dependency %q:\n%s", target, needle, text)
+			}
 		}
 	}
 }

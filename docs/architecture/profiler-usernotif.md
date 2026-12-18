@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -42,7 +42,7 @@ last_verified: 2026-12-17
 
 - **Collection philosophy (Kubescape SBoB accumulation):** `hotspot-agentless` is not designed to guarantee 100% single-run syscall capture; its primary goal is integration with Kubescape to accumulate a complete SBoB incrementally over cluster lifetime, with future work prioritizing capturing **rarer calls and stacktraces** over time.
 
-- **Standalone JVM stack enricher (`profiler/jvm-enricher/`):** Implements a two-container Option A2/2C/3A collector (`mw-jvm-enricher`, direct `cilium/ebpf` + patched `opentelemetry-ebpf-profiler` with zero `inspektor-gadget`/`containerd` deps, pinned Temurin 25.0.4.1+1-LTS allowlist) and an unprivileged UID-65532 `cap-drop=ALL` merger (`mw-kubescape-merge`) emitting `jvm-stack-enrichment.v1` and SBOB 0.4.0 `RuntimeProfile` YAML (`policy_eligibility: false`, `coverage_complete: false`). Verified locally in a 65s containerized two-container soak (`windows=5`, `resolved=1334`, `ratio=0.999`, `185.2 MiB` reader RSS, `0` `govulncheck` vulnerabilities). See [profiler/jvm-enricher/README.md](../../profiler/jvm-enricher/README.md) for deployment manifests and the staged 3-step upstreaming order (`opentelemetry-ebpf-profiler` -> `inspektor-gadget` -> `kubescape`).
+- **Standalone JVM stack enricher (`profiler/jvm-enricher/`):** Implements a two-container Option A2/2C/3A collector (`mw-jvm-enricher`, direct `cilium/ebpf` + patched `opentelemetry-ebpf-profiler` with zero `inspektor-gadget`/`containerd` deps, pinned Temurin 25.0.4.1+1-LTS allowlist + `mw-pin-jvm` operator pinning CLI) and an unprivileged UID-65532 `cap-drop=ALL` merger (`mw-kubescape-merge`) emitting `jvm-stack-enrichment.v1` and `sbob-go` + `:enforcer`-validated SBOB 0.4.0 `RuntimeProfile` YAML (`subject`, lowercase Linux syscalls, `⋯` path tokens, multi-argv `execs`, `policy_eligibility: false`, `coverage_complete: false`). Verified locally in a 65s containerized two-container soak (`windows=5`, `resolved=1334`, `ratio=0.999`, `185.2 MiB` reader RSS, `0` `govulncheck` vulnerabilities). See [profiler/jvm-enricher/README.md](../../profiler/jvm-enricher/README.md) for deployment manifests and the staged 3-step upstreaming order (`opentelemetry-ebpf-profiler` -> `inspektor-gadget` -> `kubescape`).
 
 - **Upstream disposition (`local-only`)**: Both external upstream submissions opened during agentless profiler development are closed and archived:
   - `kubescape/storage#455`: closed `not planned`.

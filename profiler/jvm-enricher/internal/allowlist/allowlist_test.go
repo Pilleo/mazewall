@@ -188,3 +188,104 @@ func TestInspectMappedELF(t *testing.T) {
 		t.Fatal("expected non-x86_64 ELF to fail inspection")
 	}
 }
+
+func TestResolveInspectAndMergeConfigHelpers(t *testing.T) {
+	bidBytes, _ := hex.DecodeString("0123456789abcdef0123456789abcdef01234567")
+	raw := buildSyntheticELF64WithBuildID(t, bidBytes, elf.EM_X86_64)
+	wantSumBytes := sha256.Sum256(raw)
+	wantSum := hex.EncodeToString(wantSumBytes[:])
+	wantID := "0123456789abcdef0123456789abcdef01234567"
+
+	javaHome := filepath.Join(t.TempDir(), "jdk-25")
+	libDir := filepath.Join(javaHome, "lib", "server")
+	if err := os.MkdirAll(libDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	libPath := filepath.Join(libDir, "libjvm.so")
+	if err := os.WriteFile(libPath, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	releaseBody := "IMPLEMENTOR=\"Eclipse Adoptium\"\nIMPLEMENTOR_VERSION=\"Temurin-25.0.5+10-LTS\"\nJAVA_VERSION=\"25.0.5\"\n"
+	if err := os.WriteFile(filepath.Join(javaHome, "release"), []byte(releaseBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved, gotID, gotSum, err := InspectPath(javaHome)
+	if err != nil {
+		t.Fatalf("InspectPath(javaHome) failed: %v", err)
+	}
+	if resolved != libPath || gotID != wantID || gotSum != wantSum {
+		t.Fatalf("InspectPath mismatch: resolved=%q id=%q sum=%q", resolved, gotID, gotSum)
+	}
+
+	label, ok := InferLabelFromJavaHome(javaHome)
+	if !ok || label != "temurin-25.0.5+10-lts-linux-amd64" {
+		t.Fatalf("InferLabelFromJavaHome = (%q, %v)", label, ok)
+	}
+
+	// Non-ELF file must fail InspectPath
+	badFile := filepath.Join(t.TempDir(), "not-elf.so")
+	if err := os.WriteFile(badFile, []byte("plain-text"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := InspectPath(badFile); err == nil {
+		t.Fatal("expected non-ELF file to fail InspectPath")
+	}
+
+	// Synthetic /proc/<pid> inspection
+	procRoot := filepath.Join(t.TempDir(), "proc")
+	pidDir := filepath.Join(procRoot, "4242")
+	mapFilesDir := filepath.Join(pidDir, "map_files")
+	if err := os.MkdirAll(mapFilesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	mapsLine := "7f2000000000-7f2000100000 r--p 00000000 00:40 99 /opt/java/lib/server/libjvm.so\n"
+	if err := os.WriteFile(filepath.Join(pidDir, "maps"), []byte(mapsLine), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mapFilesDir, "7f2000000000-7f2000100000"), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	pidID, pidSum, err := InspectPID(4242, procRoot)
+	if err != nil {
+		t.Fatalf("InspectPID failed: %v", err)
+	}
+	if pidID != wantID || pidSum != wantSum {
+		t.Fatalf("InspectPID mismatch: id=%q sum=%q", pidID, pidSum)
+	}
+
+	// MergeConfig idempotency, conflict rejection, and MarshalConfig -> LoadFile round-trip
+	newEntry := Entry{Label: label, JVMBuildID: wantID, JVMSHA256: wantSum}
+	merged, err := MergeConfig(DefaultConfig(), newEntry, newEntry)
+	if err != nil {
+		t.Fatalf("MergeConfig failed: %v", err)
+	}
+	if len(merged.Entries) != 2 {
+		t.Fatalf("expected 2 entries after idempotent merge, got %d", len(merged.Entries))
+	}
+	if _, err := MergeConfig(merged, Entry{Label: "conflicting-label", JVMBuildID: wantID, JVMSHA256: wantSum}); err == nil {
+		t.Fatal("expected duplicate build_id+sha256 under different label to fail")
+	}
+	if _, err := MergeConfig(merged, Entry{Label: label, JVMBuildID: Temurin25BuildID, JVMSHA256: wantSum}); err == nil {
+		t.Fatal("expected conflicting identity under same label to fail")
+	}
+
+	outBytes, err := MarshalConfig(merged)
+	if err != nil {
+		t.Fatalf("MarshalConfig failed: %v", err)
+	}
+	outFile := filepath.Join(t.TempDir(), "allowlist.json")
+	if err := os.WriteFile(outFile, outBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadFile(outFile)
+	if err != nil {
+		t.Fatalf("LoadFile round-trip failed: %v", err)
+	}
+	if _, ok := loaded.Match(wantID, wantSum); !ok {
+		t.Fatal("loaded allowlist missing new entry")
+	}
+	if _, ok := loaded.Match(Temurin25BuildID, Temurin25JVMSHA256); !ok {
+		t.Fatal("loaded allowlist missing default entry")
+	}
+}

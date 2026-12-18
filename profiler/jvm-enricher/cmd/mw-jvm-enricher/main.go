@@ -302,7 +302,7 @@ func run(args []string) error {
 				obsMap[k] = &observationSummary{
 					PID:              ev.Event.TGID,
 					CgroupID:         ev.Event.CgroupID,
-					Syscall:          ev.Event.Kind.String(),
+					Syscall:          ev.Event.LinuxSyscallName(),
 					DirFD:            ev.Event.DirFD,
 					OpenFlags:        ev.Event.OpenFlags,
 					OpenResolve:      ev.Event.OpenResolve,

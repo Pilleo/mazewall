@@ -28,7 +28,7 @@ func run(args []string) error {
 	containerMapPath := fs.String("container-map", "", "optional static JSON map of container_id/pod_uid -> workload metadata")
 	k8sResolve := fs.Bool("k8s-resolve", false, "resolve Pod/ReplicaSet/imageDigest via in-cluster Kubernetes HTTPS API")
 	emitSBOB := fs.Bool("emit-sbob", false, "emit standalone SBOB 0.4.0 RuntimeProfile YAML")
-	subject := fs.String("subject", "container", "SBOB subject-type label (container or host)")
+	subject := fs.String("subject", "container", "SBOB subject and sbob/subject-type label (container or host)")
 	once := fs.Bool("once", false, "merge once and exit")
 	interval := fs.Duration("interval", 30*time.Second, "reconciliation interval when running continuously")
 	if err := fs.Parse(args); err != nil {

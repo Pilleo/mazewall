@@ -240,7 +240,7 @@ func (a *Aggregator) Record(ev otelwire.EnrichedEvent, meta discovery.LocalConta
 	}
 	bucket.items[k] = &schema.DeltaObservation{
 		Class:             class,
-		Syscall:           ev.Event.Kind.String(),
+		Syscall:           ev.Event.LinuxSyscallName(),
 		BehaviorKey:       behaviorKey,
 		Path:              obsPath,
 		OpenFlags:         openFlags,

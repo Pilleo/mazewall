@@ -214,7 +214,7 @@ assert any(o["syscall"] == "openat2" and o.get("path") == "/etc/hostname" and an
 assert any(o["syscall"] == "bind" and o.get("net_addr") == "127.0.0.1" and o.get("net_port") == 0 and o.get("net_proto") == "tcp" and any("LocalProofApp.bindEphemeralZero" in f["function_name"] for f in o["frames"]) for o in obs), "missing bind port-0 LocalProofApp.bindEphemeralZero"
 assert any(o["syscall"] == "connect" and o.get("net_addr") == "127.0.0.1" and o.get("net_proto") == "tcp" and any("LocalProofApp.connectTCP" in f["function_name"] for f in o["frames"]) for o in obs), "missing TCP connect LocalProofApp.connectTCP"
 assert any(o["syscall"] == "connect" and o.get("net_addr") == "127.0.0.1" and o.get("net_port") == 19999 and o.get("net_proto") == "udp" and any("LocalProofApp.connectUDP" in f["function_name"] for f in o["frames"]) for o in obs), "missing UDP connect LocalProofApp.connectUDP"
-assert any(o["syscall"] == "exec" and o.get("path") == "/bin/echo" and o.get("spawn_correlated") is True and not o.get("exec_args") and any("LocalProofApp.runProcessBuilder" in f["function_name"] for f in o["frames"]) for o in obs), "missing ProcessBuilder exec LocalProofApp.runProcessBuilder"
+assert any(o["syscall"] in ("execve", "execveat") and o.get("path") == "/bin/echo" and o.get("spawn_correlated") is True and not o.get("exec_args") and any("LocalProofApp.runProcessBuilder" in f["function_name"] for f in o["frames"]) for o in obs), "missing ProcessBuilder execve LocalProofApp.runProcessBuilder"
 print("Test A PASSED (openat, openat2, bind:0, TCP/UDP connect, ProcessBuilder exec + unpinned rejection).")
 PY
 

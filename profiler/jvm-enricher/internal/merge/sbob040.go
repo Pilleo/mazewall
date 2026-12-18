@@ -1,10 +1,13 @@
 package merge
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -14,12 +17,19 @@ import (
 	"io.mazewall/jvm-enricher/internal/schema"
 )
 
-// sbobExecRunToken is the exact SBOB 0.4.0 chapter 2.3.5 multi-argument run-token (U+22EF U+22EF).
-const sbobExecRunToken = "⋯⋯"
+const (
+	// sbobPathOneToken is the SBOB 0.4.0 chapter 2.2/2.3 single-segment/single-argument token (U+22EF).
+	sbobPathOneToken = "⋯"
+	// sbobExecRunToken is the exact SBOB 0.4.0 chapter 2.3.5 multi-argument run-token (U+22EF U+22EF).
+	sbobExecRunToken = "⋯⋯"
+)
+
+var linuxSyscallNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 type sbobRuntimeProfile struct {
 	APIVersion string       `yaml:"apiVersion"`
 	Kind       string       `yaml:"kind"`
+	Subject    string       `yaml:"subject"`
 	Metadata   sbobMetadata `yaml:"metadata"`
 	Spec       sbobSpec     `yaml:"spec"`
 }
@@ -31,11 +41,12 @@ type sbobMetadata struct {
 }
 
 type sbobSpec struct {
-	Syscalls []string      `yaml:"syscalls,omitempty"`
-	Opens    []sbobOpen    `yaml:"opens,omitempty"`
-	Execs    []sbobExec    `yaml:"execs,omitempty"`
-	Egress   []sbobNeighbor `yaml:"egress,omitempty"`
-	Ingress  []sbobNeighbor `yaml:"ingress,omitempty"`
+	Architectures []string       `yaml:"architectures,omitempty"`
+	Syscalls      []string       `yaml:"syscalls,omitempty"`
+	Opens         []sbobOpen     `yaml:"opens,omitempty"`
+	Execs         []sbobExec     `yaml:"execs,omitempty"`
+	Egress        []sbobNeighbor `yaml:"egress,omitempty"`
+	Ingress       []sbobNeighbor `yaml:"ingress,omitempty"`
 }
 
 type sbobOpen struct {
@@ -57,7 +68,7 @@ type sbobNeighbor struct {
 }
 
 type sbobPort struct {
-	Name     string `yaml:"name"`
+	Name     string `yaml:"name,omitempty"`
 	Protocol string `yaml:"protocol,omitempty"`
 	Port     uint16 `yaml:"port"`
 }
@@ -75,10 +86,13 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 	if subject == "" {
 		subject = "container"
 	}
+	if subject != "container" && subject != "host" {
+		return nil, fmt.Errorf("invalid SBOB subject %q (expected \"container\" or \"host\")", subject)
+	}
 
 	syscallSet := make(map[string]bool)
 	openMap := make(map[string]map[string]bool)
-	execMap := make(map[string][]string)
+	execMap := make(map[string]sbobExec)
 
 	type netKey struct {
 		dir  string
@@ -98,32 +112,32 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 		allObs = append(allObs, w.UnmatchedObservations...)
 
 		for _, o := range allObs {
-			if o.Syscall != "" {
-				syscallSet[strings.ToLower(o.Syscall)] = true
+			if sc, ok := canonicalLinuxSyscall(o.Syscall); ok {
+				syscallSet[sc] = true
 			}
 			switch o.Class {
 			case "open":
-				if o.Path == "" || strings.HasPrefix(o.Path, "relative:") {
+				sbobPath, ok := toSBOBPath(o.Path)
+				if !ok {
 					continue
 				}
-				fset := openMap[o.Path]
+				fset := openMap[sbobPath]
 				if fset == nil {
 					fset = make(map[string]bool)
-					openMap[o.Path] = fset
+					openMap[sbobPath] = fset
 				}
 				for _, fl := range o.OpenFlags {
 					fset[fl] = true
 				}
 			case "exec":
-				if o.Path == "" || o.Path == "<empty-fd>" || strings.HasPrefix(o.Path, "relative:") {
+				sbobPath, ok := toSBOBPath(o.Path)
+				if !ok {
 					continue
 				}
-				args := o.ExecArgs
-				if len(args) == 0 {
-					args = []string{sbobExecRunToken}
-				}
-				if _, exists := execMap[o.Path]; !exists {
-					execMap[o.Path] = slices.Clone(args)
+				args := sbobExecArgs(o.ExecArgs)
+				dedupKey := sbobPath + "\x00" + strings.Join(args, "\x00")
+				if _, exists := execMap[dedupKey]; !exists {
+					execMap[dedupKey] = sbobExec{Path: sbobPath, Args: args}
 				}
 			case "net":
 				if o.NetAddr == "" || o.NetProto == "unix" {
@@ -144,18 +158,21 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 					netMap[nk] = na
 				}
 				if o.NetPort != nil {
-					proto := strings.ToUpper(o.NetProto)
+					proto := strings.ToUpper(strings.TrimSpace(o.NetProto))
 					if proto == "" || proto == "UNKNOWN" {
 						proto = ""
 					}
-					portName := fmt.Sprintf("PORT-%d", *o.NetPort)
-					if proto != "" {
-						portName = fmt.Sprintf("%s-%d", proto, *o.NetPort)
-					}
-					na.ports[portName] = sbobPort{
-						Name:     portName,
-						Protocol: proto,
-						Port:     *o.NetPort,
+					portKey := fmt.Sprintf("%s:%d", proto, *o.NetPort)
+					if proto == "" {
+						na.ports[portKey] = sbobPort{
+							Port: *o.NetPort,
+						}
+					} else {
+						na.ports[portKey] = sbobPort{
+							Name:     fmt.Sprintf("%s-%d", proto, *o.NetPort),
+							Protocol: proto,
+							Port:     *o.NetPort,
+						}
 					}
 				}
 			}
@@ -180,10 +197,18 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 	sort.Slice(opens, func(i, j int) bool { return opens[i].Path < opens[j].Path })
 
 	var execs []sbobExec
-	for p, args := range execMap {
-		execs = append(execs, sbobExec{Path: p, Args: args})
+	for _, ex := range execMap {
+		execs = append(execs, ex)
 	}
-	sort.Slice(execs, func(i, j int) bool { return execs[i].Path < execs[j].Path })
+	sort.Slice(execs, func(i, j int) bool {
+		if execs[i].Path != execs[j].Path {
+			return execs[i].Path < execs[j].Path
+		}
+		if len(execs[i].Args) != len(execs[j].Args) {
+			return len(execs[i].Args) < len(execs[j].Args)
+		}
+		return slices.Compare(execs[i].Args, execs[j].Args) < 0
+	})
 
 	var egress, ingress []sbobNeighbor
 	for nk, na := range netMap {
@@ -191,7 +216,15 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 		for _, sp := range na.ports {
 			ports = append(ports, sp)
 		}
-		sort.Slice(ports, func(i, j int) bool { return ports[i].Name < ports[j].Name })
+		sort.Slice(ports, func(i, j int) bool {
+			if ports[i].Port != ports[j].Port {
+				return ports[i].Port < ports[j].Port
+			}
+			if ports[i].Protocol != ports[j].Protocol {
+				return ports[i].Protocol < ports[j].Protocol
+			}
+			return cmp.Compare(ports[i].Name, ports[j].Name) < 0
+		})
 
 		sum := sha256.Sum256([]byte(nk.dir + ":" + nk.addr))
 		ident := "peer-" + hex.EncodeToString(sum[:6])
@@ -217,26 +250,87 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 	doc := sbobRuntimeProfile{
 		APIVersion: "profiles.sbob/v1beta1",
 		Kind:       "RuntimeProfile",
+		Subject:    subject,
 		Metadata: sbobMetadata{
 			Name: name,
 			Labels: map[string]string{
 				"sbob/subject-type": subject,
 			},
 			Annotations: map[string]string{
-				"sbob/spec-version":                    "0.4.0",
-				"sbob/status":                          "incomplete",
-				"sbob/completion":                      "partial",
-				"mazewall.io/jvm-stack-enrichment":     "jvm-stack-enrichment.v1.json",
+				"sbob/spec-version":                "0.4.0",
+				"sbob/status":                      "incomplete",
+				"sbob/completion":                  "partial",
+				"mazewall.io/jvm-stack-enrichment": "jvm-stack-enrichment.v1.json",
 			},
 		},
 		Spec: sbobSpec{
-			Syscalls: syscalls,
-			Opens:    opens,
-			Execs:    execs,
-			Egress:   egress,
-			Ingress:  ingress,
+			Architectures: []string{"amd64"},
+			Syscalls:      syscalls,
+			Opens:         opens,
+			Execs:         execs,
+			Egress:        egress,
+			Ingress:       ingress,
 		},
 	}
 
 	return yaml.Marshal(doc)
+}
+
+func canonicalLinuxSyscall(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "", "proc_exec_notify":
+		return "", false
+	case "exec":
+		return "execve", true
+	}
+	if strings.HasPrefix(s, "unknown(") || !linuxSyscallNameRe.MatchString(s) {
+		return "", false
+	}
+	return s, true
+}
+
+func toSBOBPath(normPath string) (string, bool) {
+	if normPath == "" || normPath == "<empty-fd>" || strings.HasPrefix(normPath, "relative:") || strings.ContainsRune(normPath, '\x00') {
+		return "", false
+	}
+	if !strings.HasPrefix(normPath, "/") {
+		return "", false
+	}
+	cleaned := path.Clean(normPath)
+	if cleaned == "/" {
+		return "/", true
+	}
+	segs := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
+	outSegs := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		seg = strings.ReplaceAll(seg, "<uuid>", sbobPathOneToken)
+		seg = strings.ReplaceAll(seg, "<num>", sbobPathOneToken)
+		seg = strings.ReplaceAll(seg, "<hex>", sbobPathOneToken)
+		for strings.Contains(seg, sbobExecRunToken) {
+			seg = strings.ReplaceAll(seg, sbobExecRunToken, sbobPathOneToken)
+		}
+		outSegs = append(outSegs, seg)
+	}
+	return "/" + strings.Join(outSegs, "/"), true
+}
+
+func sbobExecArgs(raw []string) []string {
+	if len(raw) == 0 {
+		return []string{sbobExecRunToken}
+	}
+	out := slices.Clone(raw)
+	for i, arg := range out {
+		if strings.Contains(arg, "[REDACTED]") {
+			out[i] = sbobPathOneToken
+			continue
+		}
+		if strings.Contains(arg, "/") && strings.Count(arg, sbobExecRunToken) >= 2 {
+			return []string{sbobExecRunToken}
+		}
+	}
+	return out
 }
