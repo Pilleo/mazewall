@@ -149,3 +149,104 @@ func TestMergerCLIHealthServerAndGracefulCancel(t *testing.T) {
 		t.Fatalf("runWithContext returned error on clean cancel: %v", err)
 	}
 }
+
+func TestMergerCLIContinuousModeRecoversFromTransientInitialError(t *testing.T) {
+	base := t.TempDir()
+	deltasDir := filepath.Join(base, "not-created-yet")
+	outDir := t.TempDir()
+
+	addr := freeTCPAddr(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runWithContext(ctx, []string{
+			"--deltas-dir", deltasDir,
+			"--output-dir", outDir,
+			"--emit-sbob",
+			"--listen-addr", addr,
+			"--interval", "100ms",
+		})
+	}()
+
+	baseURL := "http://" + addr
+	// Wait until HTTP server is up and initial reconcile error has been recorded (/healthz=200, /readyz=503).
+	deadline := time.Now().Add(3 * time.Second)
+	sawInitialErr := false
+	for time.Now().Before(deadline) {
+		mResp, err := http.Get(baseURL + "/metrics")
+		if err == nil {
+			raw, _ := io.ReadAll(mResp.Body)
+			_ = mResp.Body.Close()
+			if strings.Contains(string(raw), "mw_merger_reconcile_errors_total 1") {
+				sawInitialErr = true
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !sawInitialErr {
+		t.Fatal("expected initial reconcile error recorded in continuous mode without exiting")
+	}
+
+	hzResp, err := http.Get(baseURL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz failed: %v", err)
+	}
+	_ = hzResp.Body.Close()
+	if hzResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /healthz=200 on single transient initial failure, got %d", hzResp.StatusCode)
+	}
+
+	rzResp, err := http.Get(baseURL + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz failed: %v", err)
+	}
+	_ = rzResp.Body.Close()
+	if rzResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected /readyz=503 before recovery, got %d", rzResp.StatusCode)
+	}
+
+	// Provision deltas directory and delta file -> continuous ticker recovers cleanly.
+	if err := os.MkdirAll(deltasDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeSampleDeltaFile(t, deltasDir, "delta-node-test-000001-77.v1.json")
+
+	recovered := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rResp, err := http.Get(baseURL + "/readyz")
+		if err == nil {
+			_ = rResp.Body.Close()
+			if rResp.StatusCode == http.StatusOK {
+				recovered = true
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !recovered {
+		t.Fatal("expected continuous merger to recover and turn /readyz=200")
+	}
+
+	mResp2, err := http.Get(baseURL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics after recovery failed: %v", err)
+	}
+	raw2, _ := io.ReadAll(mResp2.Body)
+	_ = mResp2.Body.Close()
+	body2 := string(raw2)
+	if strings.Contains(body2, "mw_merger_reconciles_total 0\n") || !strings.Contains(body2, "mw_merger_sbob_profiles_emitted 1") {
+		t.Fatalf("expected successful reconciles and emitted SBOB after recovery, got:\n%s", body2)
+	}
+	if !strings.Contains(body2, "mw_merger_reconcile_errors_total 1") {
+		t.Fatalf("expected historical initial error metric preserved, got:\n%s", body2)
+	}
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("runWithContext returned error on clean cancel: %v", err)
+	}
+}

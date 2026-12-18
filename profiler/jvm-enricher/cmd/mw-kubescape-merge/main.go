@@ -67,6 +67,9 @@ func runWithContext(ctx context.Context, args []string) error {
 		EmitSBOB:                *emitSBOB,
 		Subject:                 *subject,
 	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
 
 	var reconciles atomic.Uint64
 	var reconcileErrors atomic.Uint64
@@ -107,20 +110,25 @@ func runWithContext(ctx context.Context, args []string) error {
 		}
 	}
 
+	consecutiveErrs := 0
 	doc, err := merge.RunOnce(ctx, cfg)
 	if err != nil {
 		reconcileErrors.Add(1)
-		if healthSrv != nil {
-			healthSrv.SetHealthy(false)
+		if *once {
+			if healthSrv != nil {
+				healthSrv.SetHealthy(false)
+			}
+			return err
 		}
-		return err
-	}
-	recordDoc(doc)
-	if *once {
-		return nil
+		consecutiveErrs = 1
+		fmt.Fprintf(os.Stderr, "mw-kubescape-merge initial reconcile error: %v\n", err)
+	} else {
+		recordDoc(doc)
+		if *once {
+			return nil
+		}
 	}
 
-	consecutiveErrs := 0
 	ticker := time.NewTicker(*interval)
 	defer ticker.Stop()
 	for {

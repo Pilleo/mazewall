@@ -6,7 +6,7 @@ Standalone Linux `x86_64` Go + eBPF collector (`mw-jvm-enricher`) paired with an
 
 - **Two-container privilege split (Option A2):**
   - `mw-jvm-enricher` (privileged node reader, `hostPID: true`, zero Kubernetes credentials, zero CA certificates, zero egress sockets): monitors pinned Temurin 25 JVMs via eBPF kprobes + `opentelemetry-ebpf-profiler` HotSpot unwinding and flushes bounded periodic `delta-*.v1.json` files.
-  - `mw-kubescape-merge` (non-root `65532:65532`, `cap_drop: ["ALL"]`, `readOnlyRootFilesystem: true`, zero `cilium/ebpf` or `ebpf-profiler` dependencies): consumes delta files idempotently via `.merger-state.json`, joins observations onto Kubescape profiles, optionally emits SBOB 0.4.0 `RuntimeProfile` YAML, and optionally queries Pod/ReplicaSet metadata over stdlib HTTPS (`--k8s-resolve`).
+  - `mw-kubescape-merge` (non-root `65532:65532`, `cap_drop: ["ALL"]`, `readOnlyRootFilesystem: true`, zero `cilium/ebpf` or `ebpf-profiler` dependencies): consumes delta files idempotently via `.merger-state.json` (with bounded partition retention and cached workload identities across pod GC), joins observations onto Kubescape profiles, optionally emits SBOB 0.4.0 `RuntimeProfile` YAML, and optionally queries Pod/ReplicaSet metadata over stdlib HTTPS (`--k8s-resolve`).
 - **Direct OTel + `cilium/ebpf` engine (Option 2C):** Wires `github.com/cilium/ebpf` and pinned `github.com/inspektor-gadget/opentelemetry-ebpf-profiler` directly (`prepare-otel` + 2 minimal patches in `patches/`) with zero `inspektor-gadget` or `containerd` dependencies (`internal/deps_isolation_test.go`).
 - **Fail-closed JVM allowlist (Option 3A):** Defaults to pinned Eclipse Temurin `25.0.4.1+1-LTS` (`Build-ID: e4dad22744e32e4d71755f4a58c5cf1f1d336f87`, `SHA-256: 5e0fb6e83a5676090f28ff0b453e9199df06af1ff90d473c1b9837e41096114c`) opened safely through `/proc/<pid>/map_files/<start>-<end>`. Unpinned JVMs are rejected per-target (`ErrUnpinnedJVM`) without crashing healthy targets; global kernel `EPERM`/`EACCES` fails closed.
 - **Observational-only invariant:** All collector deltas and merged outputs unconditionally report `policy_eligibility: false` and `coverage_complete: false`. Unmatched observations are preserved rather than silently dropped.
@@ -24,7 +24,7 @@ Standalone Linux `x86_64` Go + eBPF collector (`mw-jvm-enricher`) paired with an
 - `--jvm-allowlist <path>` (optional JSON override)
 - `--duration <dur>` (default `15s`; `0` runs until `SIGINT`/`SIGTERM`)
 - `--cooldown-ms <ms>` (default `100`), `--cooldown-burst <n>` (default `8`)
-- `--capture-argv` (opt-in redacted argv capture; path-only by default), `--include-jspawnhelper`
+- `--capture-argv` (opt-in redacted argv capture with `exec_args_truncated` flagging; path-only by default), `--include-jspawnhelper`
 - `--output <file>` (single-shot report) or `--output-dir <dir>` with `--flush-interval` (`15s`), `--node-name`, `--max-delta-files` (`256`), `--max-delta-bytes` (`134217728`)
 - `--listen-addr <addr>` (disabled by default; e.g. `127.0.0.1:9090` serves `/healthz`, `/readyz`, and Prometheus text `/metrics`)
 
@@ -60,7 +60,7 @@ make -C profiler/jvm-enricher unit vuln build
 Measured local verification results on Linux `7.2.11` / Temurin `25.0.4.1+1-LTS`:
 - Static binaries: `build/mw-jvm-enricher`, `build/mw-kubescape-merge`, `build/mw-pin-jvm`.
 - Conformance: validated with `github.com/k8sstormcenter/sbob-go v0.9.1` (`profile.Validate` + `match`) and projected through `:enforcer`'s `SbobParser`/`SbobProjector`.
-- 65s containerized soak (`local-kubescape-soak.sh`): `windows=5`, `resolved=1334`, `cold_unready=1`, `timeouts=0`, `mismatches=0`, `ratio=0.999`, `matched=5`, reader RSS `185.2 MiB` / CPU `1.57%`, `--network=none` zero-egress `resolved=223`, `govulncheck` `0` vulnerabilities.
+- 65s containerized soak (`local-kubescape-soak.sh`): `windows=5`, `resolved=1337`, `cold_unready=1`, `timeouts=0`, `mismatches=0`, `ratio=0.999`, `matched=7`, reader RSS `177.9 MiB`, `--network=none` zero-egress `resolved=217`, `govulncheck` `0` vulnerabilities.
 
 ## 3-Stage Upstreaming Blueprint
 

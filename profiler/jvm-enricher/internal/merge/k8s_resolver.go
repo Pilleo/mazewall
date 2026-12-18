@@ -169,15 +169,18 @@ type k8sContainerStatus struct {
 	ImageID     string `json:"imageID"`
 }
 
+type k8sOwnerRef struct {
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Controller *bool  `json:"controller,omitempty"`
+}
+
 type k8sPod struct {
 	Metadata struct {
-		Name            string `json:"name"`
-		Namespace       string `json:"namespace"`
-		UID             string `json:"uid"`
-		OwnerReferences []struct {
-			Kind string `json:"kind"`
-			Name string `json:"name"`
-		} `json:"ownerReferences"`
+		Name            string        `json:"name"`
+		Namespace       string        `json:"namespace"`
+		UID             string        `json:"uid"`
+		OwnerReferences []k8sOwnerRef `json:"ownerReferences"`
 	} `json:"metadata"`
 	Status struct {
 		ContainerStatuses          []k8sContainerStatus `json:"containerStatuses"`
@@ -188,11 +191,20 @@ type k8sPod struct {
 
 type k8sReplicaSet struct {
 	Metadata struct {
-		OwnerReferences []struct {
-			Kind string `json:"kind"`
-			Name string `json:"name"`
-		} `json:"ownerReferences"`
+		OwnerReferences []k8sOwnerRef `json:"ownerReferences"`
 	} `json:"metadata"`
+}
+
+func selectPrimaryOwner(refs []k8sOwnerRef) (k8sOwnerRef, bool) {
+	if len(refs) == 0 {
+		return k8sOwnerRef{}, false
+	}
+	for _, ref := range refs {
+		if ref.Controller != nil && *ref.Controller {
+			return ref, true
+		}
+	}
+	return refs[0], true
 }
 
 // LoadPodIndex fetches Pods paginated (optionally node-scoped via fieldSelector) and indexes
@@ -230,8 +242,7 @@ func (r *K8sHTTPResolver) LoadPodIndex(ctx context.Context) (*StaticResolver, er
 func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map[string][2]string, byID map[string]WorkloadIdentity) {
 	wkKind := "Pod"
 	wkName := pod.Metadata.Name
-	if len(pod.Metadata.OwnerReferences) > 0 {
-		ref := pod.Metadata.OwnerReferences[0]
+	if ref, ok := selectPrimaryOwner(pod.Metadata.OwnerReferences); ok {
 		wkKind = ref.Kind
 		wkName = ref.Name
 		if ref.Kind == "ReplicaSet" {
@@ -244,9 +255,11 @@ func (r *K8sHTTPResolver) indexPod(ctx context.Context, pod k8sPod, rsOwners map
 					url.PathEscape(pod.Metadata.Namespace),
 					url.PathEscape(ref.Name),
 				)
-				if err := r.getJSON(ctx, rsPath, &rs); err == nil && len(rs.Metadata.OwnerReferences) > 0 {
-					owner = [2]string{rs.Metadata.OwnerReferences[0].Kind, rs.Metadata.OwnerReferences[0].Name}
-					cached = true
+				if err := r.getJSON(ctx, rsPath, &rs); err == nil {
+					if rsRef, hasRSOwner := selectPrimaryOwner(rs.Metadata.OwnerReferences); hasRSOwner {
+						owner = [2]string{rsRef.Kind, rsRef.Name}
+						cached = true
+					}
 				}
 				rsOwners[key] = owner
 			}

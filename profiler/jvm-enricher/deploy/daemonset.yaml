@@ -229,7 +229,7 @@ spec:
             sizeLimit: 64Mi
         - name: kube-api-access
           projected:
-            defaultMode: 0420
+            defaultMode: 288 # 0440 (-r--r-----) for fsGroup 65532
             sources:
               - serviceAccountToken:
                   expirationSeconds: 3607
