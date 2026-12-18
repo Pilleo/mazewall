@@ -65,6 +65,10 @@ public object Platform {
             }
         }
 
+    internal fun featureSnapshot(selected: PlatformProvider): KernelFeatureSnapshot = KernelFeatureSnapshot.resolve(selected)
+
+    internal fun featureMatrix(selected: PlatformProvider): KernelFeatureMatrix = featureSnapshot(selected).matrix
+
     /** Selects one provider and binds production probes to the installing native owner. */
     internal fun capture(native: NativeEngine): CapturedPlatform {
         val selected = synchronized(this) { provider }
@@ -105,9 +109,18 @@ public object Platform {
         SILENT_BYPASS, // manual installer may report bypass without warning; contained executors reject it
     }
 
+    /** True if [selected] reports Linux as the current operating system. */
+    internal fun isLinux(selected: PlatformProvider): Boolean = selected.getOsName().equals("Linux", ignoreCase = true)
+
     /** True if the current operating system is Linux. */
     @JvmStatic
-    public val isLinux: Boolean get() = provider.getOsName().equals("Linux", ignoreCase = true)
+    public val isLinux: Boolean get() = isLinux(provider)
+
+    internal fun validateLinux(selected: PlatformProvider) {
+        if (!isLinux(selected)) {
+            throw UnsupportedOperationException("Mazewall requires Linux for kernel-level containment.")
+        }
+    }
 
     /**
      * Validates that the current operating system is Linux.
@@ -120,23 +133,26 @@ public object Platform {
         contract {
             returns()
         }
-        if (!isLinux) {
-            throw UnsupportedOperationException("Mazewall requires Linux for kernel-level containment.")
-        }
+        validateLinux(provider)
     }
 
     /**
      * Returns true if the current platform supports seccomp filters.
      */
     @JvmStatic
-    public fun isSupported(): Boolean =
-        isLinux &&
-            isSupported(provider)
+    public fun isSupported(): Boolean = isSupported(provider)
 
     internal fun isSupported(selected: PlatformProvider): Boolean =
-        selected.hasKernelSeccompSupport() &&
+        isLinux(selected) &&
+            selected.hasKernelSeccompSupport() &&
             isSeccompSanityCheckPassing(selected) &&
             isArchitectureSupported(selected.getOsArch())
+
+    internal fun validateSupported(selected: PlatformProvider) {
+        if (!isSupported(selected)) {
+            throw UnsupportedOperationException("Platform is not supported.")
+        }
+    }
 
     /**
      * Validates that the current platform supports seccomp filters.
@@ -149,9 +165,7 @@ public object Platform {
         contract {
             returns()
         }
-        if (!isSupported()) {
-            throw UnsupportedOperationException("Platform is not supported.")
-        }
+        validateSupported(provider)
     }
 
     private fun isSeccompSanityCheckPassing(selected: PlatformProvider): Boolean {
@@ -356,22 +370,26 @@ public object Platform {
         }
     }
 
+    internal fun diagnose(
+        selected: PlatformProvider,
+        features: KernelFeatureMatrix = featureMatrix(selected),
+    ): Diagnostics =
+        Diagnostics(
+            osName = selected.getOsName(),
+            osVersion = selected.getOsVersion(),
+            osArch = selected.getOsArch(),
+            isLinux = isLinux(selected),
+            isArchitectureSupported = isArchitectureSupported(selected.getOsArch()),
+            isNoNewPrivsEnabled = selected.isNoNewPrivsEnabled(),
+            seccompMode = selected.getSeccompMode(),
+            yamaPtraceScope = selected.getYamaPtraceScope(),
+            features = features,
+            isContainer = selected.isContainer(),
+        )
+
     /**
      * Run diagnostics to check system capabilities and privilege/sandboxing status.
      */
     @JvmStatic
-    public fun diagnose(): Diagnostics {
-        return Diagnostics(
-            osName = provider.getOsName(),
-            osVersion = provider.getOsVersion(),
-            osArch = provider.getOsArch(),
-            isLinux = isLinux,
-            isArchitectureSupported = isArchitectureSupported(),
-            isNoNewPrivsEnabled = provider.isNoNewPrivsEnabled(),
-            seccompMode = provider.getSeccompMode(),
-            yamaPtraceScope = provider.getYamaPtraceScope(),
-            features = featureMatrix,
-            isContainer = provider.isContainer(),
-        )
-    }
+    public fun diagnose(): Diagnostics = diagnose(provider, featureMatrix)
 }

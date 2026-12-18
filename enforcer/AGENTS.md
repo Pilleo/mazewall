@@ -24,6 +24,7 @@ If a seccomp policy blocks syscalls required for thread scheduling, signal routi
 ### 2. Protect Against Loom Carrier Poisoning
 Seccomp filters bind permanently to the OS thread (LWP). Installs from virtual threads contaminate the carrier thread, poisoning all future virtual threads scheduled on it.
 - **Rule:** Any new installation entrypoint must assert `!Thread.currentThread().isVirtual` and throw an `IllegalStateException` on failure.
+- **Rule:** Restricted ephemeral spawn threads (e.g. `SubprocessLauncher` / `SubprocessObservedLauncher`) must never call `CompletableFuture.complete*` directly; doing so can unpark a waiting virtual thread and spawn a new `ForkJoinPool` carrier via `clone()` from the seccomp-restricted thread. Dispatch caller future completion via an unrestricted thread (`SubprocessEpollPoller.enqueueUnrestrictedTask`).
 - **Virtual Threads + Seccomp Pattern:** To safely run virtual threads on seccomp-restricted carrier threads, pre-restrict carrier threads before mounting virtual threads:
   ```kotlin
   val carriers = Executors.newFixedThreadPool(4)

@@ -132,34 +132,38 @@ internal object ContainmentStateRegistry {
         return merged
     }
 
-    private fun mergeStates(
-        ts: ContainerState,
-        ps: ContainerState,
+    internal fun mergeStates(
+        threadState: ContainerState,
+        processState: ContainerState,
     ): ContainerState {
         val mergedActions = LinkedHashMap<Syscall, SeccompAction>()
-        for (sys in ts.syscallActions.keys + ps.syscallActions.keys) {
-            mergedActions[sys] = ts.effectiveAction(sys).stricter(ps.effectiveAction(sys))
+        for (sys in threadState.syscallActions.keys + processState.syscallActions.keys) {
+            mergedActions[sys] = threadState.effectiveAction(sys).stricter(processState.effectiveAction(sys))
         }
 
         val mergedDefault =
-            if (ts.defaultAction.restrictivenessRank() > ps.defaultAction.restrictivenessRank()) {
-                ts.defaultAction
+            if (threadState.defaultAction.restrictivenessRank() > processState.defaultAction.restrictivenessRank()) {
+                threadState.defaultAction
             } else {
-                ps.defaultAction
+                processState.defaultAction
             }
 
-        val mergedEngineState = mergeEngineStates(ts.engineState, ps.engineState)
+        val mergedEngineState = mergeEngineStates(threadState.engineState, processState.engineState)
 
         return ContainerState(
-            filterDepth = ts.filterDepth + ps.filterDepth,
+            filterDepth = threadState.filterDepth + processState.filterDepth,
             syscallActions = mergedActions.toMap(),
             defaultAction = mergedDefault,
-            allowsMmapExec = ts.allowsMmapExec && ps.allowsMmapExec,
-            allowsNonThreadClone = ts.allowsNonThreadClone && ps.allowsNonThreadClone,
-            allowsUnsafePrctl = ts.allowsUnsafePrctl && ps.allowsUnsafePrctl,
-            landlockPolicy = ts.landlockPolicy ?: ps.landlockPolicy,
+            allowsMmapExec = threadState.allowsMmapExec && processState.allowsMmapExec,
+            allowsNonThreadClone = threadState.allowsNonThreadClone && processState.allowsNonThreadClone,
+            allowsUnsafePrctl = threadState.allowsUnsafePrctl && processState.allowsUnsafePrctl,
+            landlockPolicy = threadState.landlockPolicy ?: processState.landlockPolicy,
             engineState = mergedEngineState,
-            installationEvidence = InstallationEvidence(ts.installationFailure ?: ps.installationFailure, ts.installationEvidence.cet),
+            installationEvidence =
+                InstallationEvidence(
+                    threadState.installationFailure ?: processState.installationFailure,
+                    threadState.installationEvidence.cet,
+                ),
         )
     }
 

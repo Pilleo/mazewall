@@ -2,8 +2,6 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.parallel.Isolated
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.util.stream.Stream
@@ -12,7 +10,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@Isolated
 class InstallationAssessmentMatrixTest {
     enum class PolicyKind(
         val buildDefinition: () -> PolicyDefinition<*>,
@@ -56,16 +53,10 @@ class InstallationAssessmentMatrixTest {
                 "tsync=$tsyncSupported, cet=$cetSupported, wide=$processWide, policy=$policyKind"
     }
 
-    @AfterEach
-    fun reset() {
-        Platform.resetToDefault()
-        System.clearProperty("io.mazewall.fallback")
-    }
-
     @ParameterizedTest(name = "{0}")
     @MethodSource("assessmentMatrix")
     fun `combinatorial capability matrix determines installability and blocked stages fail-closed`(case: MatrixCase) {
-        Platform.setProvider(
+        val provider =
             MockPlatformProvider().apply {
                 mockOsName = case.osName
                 mockKernelSeccompSupport = case.seccompSupported
@@ -73,14 +64,18 @@ class InstallationAssessmentMatrixTest {
                 mockSeccompUserNotifSupported = case.userNotifSupported
                 mockSeccompTsyncSupported = case.tsyncSupported
                 mockCetSupported = case.cetSupported
-            },
-        )
+            }
         val definition = case.policyKind.buildDefinition()
         val expectedBlockedStages = expectedBlockedStages(case)
 
         for (fallback in Platform.FallbackBehavior.entries) {
-            System.setProperty("io.mazewall.fallback", fallback.name)
-            val assessment = InstallationAssessor.assess(definition, processWide = case.processWide)
+            val assessment =
+                InstallationAssessor.assess(
+                    definition,
+                    processWide = case.processWide,
+                    provider = provider,
+                    fallback = fallback,
+                )
 
             assertEquals(fallback, assessment.fallback)
             assertEquals(expectedBlockedStages, assessment.blockedStages)

@@ -23,16 +23,14 @@ class PlatformProviderTest {
     fun `isLinux returns true when provider says so`() {
         val mock = MockPlatformProvider()
         mock.mockOsName = "Linux"
-        Platform.setProvider(mock)
-        assertTrue(Platform.isLinux)
+        assertTrue(Platform.isLinux(mock))
     }
 
     @Test
     fun `isLinux returns false for Windows`() {
         val mock = MockPlatformProvider()
         mock.mockOsName = "Windows 11"
-        Platform.setProvider(mock)
-        assertFalse(Platform.isLinux)
+        assertFalse(Platform.isLinux(mock))
     }
 
     @Test
@@ -47,8 +45,7 @@ class PlatformProviderTest {
         mock.mockLandlockAbiVersion = 4
         mock.mockContainer = true
 
-        Platform.setProvider(mock)
-        val d = Platform.diagnose()
+        val d = Platform.diagnose(mock)
 
         assertEquals("MockOS", d.osName)
         assertEquals("1.2.3", d.osVersion)
@@ -69,8 +66,7 @@ class PlatformProviderTest {
         // Sanity check fails (returns success instead of expected EINVAL)
         mock.mockSeccompSanityCheckResult = LinuxNative.SyscallResult.Success(0L)
 
-        Platform.setProvider(mock)
-        assertFalse(Platform.isSupported())
+        assertFalse(Platform.isSupported(mock))
     }
 
     @Test
@@ -79,8 +75,7 @@ class PlatformProviderTest {
         mock.mockOsName = "Linux"
         mock.mockKernelSeccompSupport = false
 
-        Platform.setProvider(mock)
-        assertFalse(Platform.isSupported())
+        assertFalse(Platform.isSupported(mock))
     }
 
     @Test
@@ -91,8 +86,7 @@ class PlatformProviderTest {
         mock.mockSeccompUserNotifSupported = false
         mock.mockLandlockAbiVersion = 5
 
-        Platform.setProvider(mock)
-        val matrix = KernelFeatureMatrix.resolve(mock)
+        val matrix = Platform.featureMatrix(mock)
 
         assertTrue(matrix.seccompSupported)
         assertTrue(matrix.seccompTsyncSupported)

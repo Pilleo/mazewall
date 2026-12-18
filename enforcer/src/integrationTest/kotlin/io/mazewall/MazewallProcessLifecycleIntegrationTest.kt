@@ -87,6 +87,38 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         return res.getOrThrow("prctl(PR_GET_DUMPABLE)")
     }
 
+    // Warm subprocess FFM downcalls past OpenJDK 25's 127-call LambdaForm.customize() threshold
+    // before JFR pinning recording so concurrent virtual threads never synchronize on cold handles.
+    private fun warmUpSubprocessDowncalls() {
+        val cat = MazewallProcess.builder(Path.of("/bin/cat")).start()
+        cat.outputStream.use { out ->
+            repeat(160) { index ->
+                out.write('a'.code + (index % 26))
+            }
+        }
+        val readBack = ByteArray(160)
+        var offset = 0
+        cat.inputStream.use { input ->
+            while (offset < readBack.size) {
+                val b = input.read()
+                if (b < 0) break
+                readBack[offset++] = b.toByte()
+            }
+            assertEquals(-1, input.read())
+        }
+        assertEquals(160, offset)
+        assertEquals("", cat.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+        assertEquals(0, cat.waitFor())
+
+        repeat(45) {
+            val proc = MazewallProcess.builder(Path.of("/bin/true")).start()
+            proc.outputStream.close()
+            assertEquals("", proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            assertEquals("", proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            assertEquals(0, proc.waitFor())
+        }
+    }
+
     @Test
     fun `T-01 virtual threads never pin across 50 concurrent launches and host remains unrestricted`() {
         val commonPoolBaseline =
@@ -99,16 +131,16 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
             }, ForkJoinPool.commonPool())
                 .get(10, TimeUnit.SECONDS)
 
-        // Warm up VirtualThread / MazewallProcess cold classloading before starting JFR recording.
         val warmup = CompletableFuture<Unit>()
         Thread.ofVirtual().start {
-            val p = MazewallProcess.builder(Path.of("/bin/cat")).start()
-            p.outputStream.use { it.write("warmup\n".toByteArray(StandardCharsets.UTF_8)) }
-            assertEquals("warmup\n", p.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
-            assertEquals(0, p.waitFor())
-            warmup.complete(Unit)
+            try {
+                warmUpSubprocessDowncalls()
+                warmup.complete(Unit)
+            } catch (failure: Throwable) {
+                warmup.completeExceptionally(failure)
+            }
         }
-        warmup.get(15, TimeUnit.SECONDS)
+        warmup.get(30, TimeUnit.SECONDS)
 
         val jfrPath = Files.createTempFile("mazewall-t01-pinning", ".jfr")
         try {
@@ -120,15 +152,19 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                     (0 until 50).map { idx ->
                         val future = CompletableFuture<Unit>()
                         Thread.ofVirtual().start {
-                            val payload = "vt-payload-$idx\n"
-                            val proc = MazewallProcess.builder(Path.of("/bin/cat")).start()
-                            proc.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
-                            val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-                            val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
-                            assertEquals(payload, stdout)
-                            assertEquals("", stderr)
-                            assertEquals(0, proc.waitFor())
-                            future.complete(Unit)
+                            try {
+                                val payload = "vt-payload-$idx\n"
+                                val proc = MazewallProcess.builder(Path.of("/bin/cat")).start()
+                                proc.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
+                                val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                                val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                                assertEquals(payload, stdout)
+                                assertEquals("", stderr)
+                                assertEquals(0, proc.waitFor())
+                                future.complete(Unit)
+                            } catch (failure: Throwable) {
+                                future.completeExceptionally(failure)
+                            }
                         }
                         future
                     }
@@ -154,6 +190,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                 }
             }
             assertTrue(pinnedInLauncher.isEmpty(), "Pinned virtual threads detected: $pinnedInLauncher")
+            assertVirtualThreadCarriersClean()
 
             val commonPoolAfter =
                 CompletableFuture
@@ -171,6 +208,26 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         } finally {
             Files.deleteIfExists(jfrPath)
         }
+    }
+
+    private fun assertVirtualThreadCarriersClean() {
+        val checks =
+            (0 until 50).map {
+                val future = CompletableFuture<Unit>()
+                Thread.ofVirtual().start {
+                    try {
+                        val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
+                        val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
+                        assertEquals(0L, seccomp, "Virtual thread carrier seccomp must remain 0")
+                        assertEquals(0L, nnp, "Virtual thread carrier no_new_privs must remain 0")
+                        future.complete(Unit)
+                    } catch (failure: Throwable) {
+                        future.completeExceptionally(failure)
+                    }
+                }
+                future
+            }
+        checks.forEach { it.get(30, TimeUnit.SECONDS) }
     }
 
     @Test

@@ -8,7 +8,6 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -19,32 +18,25 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 internal class InstallationAssessmentTest {
-    @AfterEach
-    fun reset() {
-        Platform.resetToDefault()
-        System.clearProperty("io.mazewall.fallback")
-    }
-
     @Test
     fun `unsupported platform is not installable even under WARN_AND_BYPASS`() {
-        val bypassName = Platform.FallbackBehavior.entries
+        val bypassFallback = Platform.FallbackBehavior.entries
             .first { it.name.startsWith("WARN") }
-            .name
-        System.setProperty("io.mazewall.fallback", bypassName)
-        Platform.setProvider(
+        val provider =
             MockPlatformProvider().apply {
                 mockOsName = "Linux"
                 mockKernelSeccompSupport = false
-            },
-        )
+            }
 
         val assessment =
             InstallationAssessor.assess(
                 Policy.NO_EXEC_HOTSPOT.definition,
                 processWide = true,
+                provider = provider,
+                fallback = bypassFallback,
             )
 
-        assertEquals(bypassName, assessment.fallback.name)
+        assertEquals(bypassFallback, assessment.fallback)
         assertFalse(assessment.installable, "fallback must not authorize a bypass")
         assertTrue(assessment.blockedStages.contains(InstallationStage.SECCOMP))
         assertFailsWith<InstallationRejectedException> { assessment.requireInstallable() }
@@ -64,14 +56,19 @@ internal class InstallationAssessmentTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("blockedAssessmentCases")
     fun `blocked capabilities report expected failing stage`(case: BlockedAssessmentCase) {
-        Platform.setProvider(
+        val provider =
             MockPlatformProvider().apply {
                 mockOsName = "Linux"
                 mockKernelSeccompSupport = true
                 case.configureProvider(this)
-            },
-        )
-        val assessment = InstallationAssessor.assess(case.policy(), processWide = case.processWide)
+            }
+        val assessment =
+            InstallationAssessor.assess(
+                case.policy(),
+                processWide = case.processWide,
+                provider = provider,
+                fallback = Platform.FallbackBehavior.FAIL,
+            )
         assertFalse(assessment.installable)
         assertTrue(assessment.blockedStages.contains(case.expectedStage))
         case.verifyAssessment(assessment)
@@ -79,23 +76,45 @@ internal class InstallationAssessmentTest {
 
     @Test
     fun `supported process-wide HOTSPOT baseline is installable and inspectable`() {
-        Platform.setProvider(
+        val provider =
             MockPlatformProvider().apply {
                 mockOsName = "Linux"
                 mockKernelSeccompSupport = true
                 mockSeccompTsyncSupported = true
-            },
-        )
+            }
         val assessment =
             InstallationAssessor.assess(
                 Policy.NO_EXEC_HOTSPOT.definition,
                 processWide = true,
+                provider = provider,
+                fallback = Platform.FallbackBehavior.FAIL,
             )
         assertTrue(assessment.installable)
         assertTrue(assessment.tsyncRequired)
         assertTrue(assessment.argumentRules.allowExecutableMappings)
         assertEquals(InstallationScope.PROCESS, assessment.scope)
         assessment.requireInstallable()
+    }
+
+    @Test
+    fun `virtual thread execution blocks installation via pure overload`() {
+        val provider =
+            MockPlatformProvider().apply {
+                mockOsName = "Linux"
+                mockKernelSeccompSupport = true
+                mockSeccompTsyncSupported = true
+            }
+        val assessment =
+            InstallationAssessor.assess(
+                Policy.NO_EXEC_HOTSPOT.definition,
+                processWide = false,
+                provider = provider,
+                fallback = Platform.FallbackBehavior.FAIL,
+                virtualThread = true,
+            )
+        assertFalse(assessment.installable)
+        assertTrue(assessment.virtualThread)
+        assertEquals(listOf(InstallationStage.VIRTUAL_THREAD), assessment.blockedStages)
     }
 
     companion object {
