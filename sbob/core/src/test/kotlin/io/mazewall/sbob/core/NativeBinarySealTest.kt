@@ -25,6 +25,7 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -260,11 +261,42 @@ class NativeBinarySealTest {
     }
 
     private fun copySystemElf(dest: Path): Path {
-        val sysTrue = Path.of("/usr/bin/true")
-        assertTrue(Files.isRegularFile(sysTrue))
-        Files.copy(sysTrue, dest)
-        dest.toFile().setExecutable(true)
+        val candidates = listOf(Path.of("/usr/bin/gnutrue"), Path.of("/usr/bin/true"), Path.of("/bin/true"))
+        for (candidate in candidates) {
+            if (!Files.isRegularFile(candidate)) continue
+            Files.copy(candidate, dest, StandardCopyOption.REPLACE_EXISTING)
+            dest.toFile().setExecutable(true)
+            if (executesCleanly(dest)) {
+                return dest
+            }
+        }
+        check(compileMinimalElf(dest)) {
+            "No standalone ELF64 binary runnable under renamed argv[0] found among $candidates and 'cc' fallback failed"
+        }
         return dest
+    }
+
+    private fun executesCleanly(binary: Path): Boolean =
+        ProcessBuilder(binary.toString())
+            .redirectErrorStream(true)
+            .start()
+            .let { proc ->
+                proc.inputStream.use { it.readAllBytes() }
+                proc.waitFor() == 0
+            }
+
+    private fun compileMinimalElf(dest: Path): Boolean {
+        val process =
+            runCatching {
+                ProcessBuilder("cc", "-x", "c", "-", "-o", dest.toString())
+                    .redirectErrorStream(true)
+                    .start()
+            }.getOrNull() ?: return false
+        process.outputStream.use { out ->
+            out.write("int main(void) { return 0; }\n".toByteArray(StandardCharsets.US_ASCII))
+        }
+        process.inputStream.use { it.readAllBytes() }
+        return process.waitFor() == 0 && Files.isRegularFile(dest) && executesCleanly(dest)
     }
 
     private fun analyzePreNativeApp(classesDir: Path): GeneratorResult {
