@@ -165,6 +165,74 @@ class BinaryDriverWaiverTest {
         assertTrue(applied.coveredMethods.isEmpty())
     }
 
+    @Test
+    fun `cuts off phase0PreInitClass Java loader methods from Pass B only when steadyStateEffects splits phases`(
+        @TempDir tmp: Path,
+    ) {
+        val loaderClass = "org/driver/DriverLoader"
+        val driverNative = "org/driver/NativeDriver"
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("driver-phase0-split.jar")) {
+                libClass("drv.jar", loaderClass) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "initialize", "()V") { code ->
+                        emitProcessStart(code)
+                        code.return_()
+                    }
+                }
+                libClass("drv.jar", driverNative) { cb ->
+                    SyntheticSpringJarBuilder.addNativeMethod(cb, "open", "()V")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "connect", "()V") { code ->
+                        code.invokestatic(ClassDesc.ofInternalName(loaderClass), "initialize", MethodTypeDesc.ofDescriptor("()V"))
+                        code.invokestatic(ClassDesc.ofInternalName(driverNative), "open", MethodTypeDesc.ofDescriptor("()V"))
+                        code.return_()
+                    }
+                }
+                appClass("com/acme/orders/DbController") { cb ->
+                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                        code.invokestatic(ClassDesc.ofInternalName(driverNative), "connect", MethodTypeDesc.ofDescriptor("()V"))
+                        code.return_()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(ClassDesc.ofInternalName(driverNative), "connect", MethodTypeDesc.ofDescriptor("()V"))
+                        code.return_()
+                    }
+                }
+            }
+
+        val splitRes =
+            analyze(
+                jar,
+                jniWaiver(
+                    "W-DRV-SPLIT",
+                    "$driverNative#*",
+                    declared = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                    steady = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    preInit = loaderClass,
+                ),
+            )
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in splitRes.processEffects)
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in splitRes.steadyStateEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in splitRes.jvmProfile.processEffects.steadyStatePostStartupDrop)
+        assertTrue(loaderClass in splitRes.jvmProfile.classUniverse.phase0PreInitClasses)
+
+        val unsplitRes =
+            analyze(
+                jar,
+                jniWaiver(
+                    "W-DRV-NOSPLIT",
+                    "$driverNative#*",
+                    declared = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                    steady = null,
+                    preInit = loaderClass,
+                ),
+            )
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in unsplitRes.steadyStateEffects)
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in unsplitRes.jvmProfile.processEffects.steadyStatePostStartupDrop)
+    }
+
     private fun analyze(
         jar: Path,
         vararg entries: SbobWaivers.WaiverEntry,
@@ -211,6 +279,69 @@ class BinaryDriverWaiverTest {
                 }
             }
         }
+
+    @Test
+    fun `JNI_NATIVE_SUMMARY allowedTargets seeds upcall classes only when covered native method is reached`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("jni-allowed-targets.jar")) {
+                libClass("drv.jar", nativeOwner) { cb ->
+                    SyntheticSpringJarBuilder.addNativeMethod(cb, "open", "()V")
+                }
+                libClass("drv.jar", "org/duckdb/UpcallTarget") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "onNativeCallback", "()V", flags = ClassFile.ACC_PUBLIC) { code ->
+                        code.return_()
+                    }
+                }
+                libClass("drv.jar", "org/duckdb/UnusedNative") { cb ->
+                    SyntheticSpringJarBuilder.addNativeMethod(cb, "open", "()V")
+                }
+                libClass("drv.jar", "org/duckdb/UnreachedCallback") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "neverCalled", "()V", flags = ClassFile.ACC_PUBLIC) { code ->
+                        code.return_()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(ClassDesc.ofInternalName(nativeOwner), "open", MethodTypeDesc.ofDescriptor("()V"))
+                        code.return_()
+                    }
+                }
+            }
+        val waivers =
+            SbobWaivers(
+                waivers =
+                    listOf(
+                        SbobWaivers.WaiverEntry(
+                            id = "W-JNI-REACHED",
+                            caller = "$nativeOwner#*",
+                            escapeKind = EscapeKind.JNI_NATIVE_SUMMARY,
+                            allowedTargets = listOf("org/duckdb/UpcallTarget"),
+                            declaredEffects = setOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                            justification = "Audited JNI upcall class",
+                        ),
+                        SbobWaivers.WaiverEntry(
+                            id = "W-JNI-UNREACHED",
+                            caller = "org/duckdb/UnusedNative#*",
+                            escapeKind = EscapeKind.JNI_NATIVE_SUMMARY,
+                            allowedTargets = listOf("org/duckdb/UnreachedCallback"),
+                            declaredEffects = setOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                            justification = "Audited unreached JNI upcall class",
+                        ),
+                    ),
+            )
+
+        val res =
+            SbobGenerator.analyze(
+                FatJarUniverse.open(jar),
+                GeneratorOptions(waivers = waivers, referenceDateUtc = refDate),
+            )
+        assertTrue("org/duckdb/UpcallTarget" in res.callGraph.reachableClasses)
+        assertTrue(MethodSignature("org/duckdb/UpcallTarget", "onNativeCallback", "()V") in res.callGraph.phaseAMethods)
+        assertFalse("org/duckdb/UnreachedCallback" in res.callGraph.reachableClasses)
+        assertFalse(MethodSignature("org/duckdb/UnreachedCallback", "neverCalled", "()V") in res.callGraph.phaseAMethods)
+    }
 
     private fun emitSocketConnect(code: CodeBuilder) {
         code.new_(ClassDesc.ofInternalName("java/net/Socket"))

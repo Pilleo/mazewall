@@ -2,7 +2,6 @@ package io.mazewall.sbob.spring
 
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
-import io.mazewall.sbob.runtime.PreRatchetGateController
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.StageK0Request
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
@@ -50,7 +49,6 @@ public object SbobNativeBootstrap {
             SbobRuntimeContext(
                 profile = bundle.jvmProfile,
                 bundle = bundle,
-                gateController = PreRatchetGateController(),
                 writableOverridePaths = writableOverridePaths,
                 haltOnFailure = haltOnFailure,
                 backend = backend,
@@ -87,7 +85,6 @@ public object SbobNativeBootstrap {
         return SbobRuntimeContext(
             profile = profile,
             bundle = null,
-            gateController = PreRatchetGateController(),
             writableOverridePaths = writableOverridePaths,
             haltOnFailure = haltOnFailure,
             backend = backend,

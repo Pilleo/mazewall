@@ -6,7 +6,9 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobPatternRenderer
+import io.mazewall.sbob.schema.SbobWaivers
 import io.mazewall.sbob.schema.TriggerType
+import java.io.StringReader
 import java.lang.classfile.Annotation
 import java.lang.classfile.AnnotationValue
 import java.lang.classfile.Attributes
@@ -14,6 +16,7 @@ import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.MethodModel
 import java.nio.charset.StandardCharsets
+import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -27,6 +30,13 @@ internal object AotBeanGraphExtractor {
     private const val DESC_SPRING_AI_TOOL = "Lorg/springframework/ai/tool/annotation/Tool;"
     private const val SERVICES_PREFIX = "META-INF/services/"
     private const val DESC_SCHEDULED = "Lorg/springframework/scheduling/annotation/Scheduled;"
+
+    private val excludedAotFactoryKeys = setOf(
+        "org.springframework.aot.hint.RuntimeHintsRegistrar",
+        "org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor",
+        "org.springframework.beans.factory.aot.BeanRegistrationAotProcessor",
+        "org.springframework.context.aot.ApplicationContextAotGenerator",
+    )
 
     private val requestMappingHttpMethods = mapOf(
         "Lorg/springframework/web/bind/annotation/RequestMapping;" to emptyList(),
@@ -66,6 +76,7 @@ internal object AotBeanGraphExtractor {
         val httpEndpoints: List<DiscoveredEndpoint>,
         /** `META-INF/services` provider classes, instantiated in both passes so `ServiceLoader` dispatch resolves. */
         val serviceProviderClasses: Set<String> = emptySet(),
+        val phaseAInstantiatedClasses: Set<String> = emptySet(),
     )
 
     fun extract(
@@ -73,10 +84,11 @@ internal object AotBeanGraphExtractor {
         contract: ContractValidator.ValidatedContract,
     ): ExtractedAotGraph {
         val phaseAClasses = sortedSetOf(contract.startClassInternal, contract.aotInitializerInternal)
+        val phaseAInstantiated = sortedSetOf<String>()
         addAotGeneratedCompanionClasses(universe, contract.startClassInternal, phaseAClasses)
-        addSpringResourceClasses(universe, phaseAClasses)
+        addSpringResourceClasses(universe, phaseAClasses, phaseAInstantiated)
         val serviceProviders = sortedSetOf<String>()
-        collectResourceClasses(universe, SERVICES_PREFIX, serviceProviders)
+        collectResourceClasses(universe, SERVICES_PREFIX, serviceProviders, null)
 
         val state = ScanState()
         val cf = ClassFile.of()
@@ -92,6 +104,7 @@ internal object AotBeanGraphExtractor {
             scopedCandidates = state.scopedCandidates,
             httpEndpoints = state.endpoints,
             serviceProviderClasses = serviceProviders,
+            phaseAInstantiatedClasses = phaseAInstantiated,
         )
     }
 
@@ -118,9 +131,10 @@ internal object AotBeanGraphExtractor {
     private fun addSpringResourceClasses(
         universe: ClasspathUniverse,
         target: MutableSet<String>,
+        instantiated: MutableSet<String>,
     ) {
-        for (prefix in listOf("META-INF/spring/", SERVICES_PREFIX)) {
-            collectResourceClasses(universe, prefix, target)
+        for (prefix in listOf("META-INF/spring/", "META-INF/spring.factories", SERVICES_PREFIX)) {
+            collectResourceClasses(universe, prefix, target, instantiated)
         }
     }
 
@@ -128,10 +142,39 @@ internal object AotBeanGraphExtractor {
         universe: ClasspathUniverse,
         prefix: String,
         target: MutableSet<String>,
+        instantiated: MutableSet<String>?,
     ) {
         for (path in universe.listResources(prefix)) {
             for (raw in universe.readAllResources(path)) {
-                parseLinesToClasses(String(raw, StandardCharsets.UTF_8), target)
+                val text = String(raw, StandardCharsets.UTF_8)
+                if (path.endsWith(".factories")) {
+                    parseFactoriesToClasses(universe, text, target, instantiated)
+                } else {
+                    parseLinesToClasses(text, target)
+                }
+            }
+        }
+    }
+
+    private fun parseFactoriesToClasses(
+        universe: ClasspathUniverse,
+        content: String,
+        target: MutableSet<String>,
+        instantiated: MutableSet<String>?,
+    ) {
+        val props = Properties()
+        props.load(StringReader(content))
+        for (key in props.stringPropertyNames()) {
+            if (key in excludedAotFactoryKeys) {
+                continue
+            }
+            val rawValue = props.getProperty(key).orEmpty()
+            for (token in rawValue.split(',')) {
+                val internal = token.trim().takeIf { it.isNotEmpty() && !it.contains(' ') }?.replace('.', '/')
+                if (internal != null && universe.findClassBytes(internal) != null) {
+                    target.add(internal)
+                    instantiated?.add(internal)
+                }
             }
         }
     }
@@ -337,6 +380,67 @@ internal object AotBeanGraphExtractor {
         } else {
             desc
         }
+
+    fun buildSyntheticReflectionMap(
+        aotGraph: ExtractedAotGraph,
+        waivers: SbobWaivers,
+    ): Map<MethodSignature, List<String>> {
+        val combined = linkedMapOf<MethodSignature, MutableList<String>>()
+        for ((sig, targets) in aotGraph.reflectiveCallerBindings) {
+            combined.computeIfAbsent(sig) { mutableListOf() }.addAll(targets)
+        }
+        for (waiver in waivers.waivers) {
+            if (waiver.escapeKind == io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME &&
+                waiver.allowedTargets.isNotEmpty()
+            ) {
+                val callerSig =
+                    runCatching { MethodSignature.parse(waiver.caller) }.getOrNull()
+                        ?: throw SbobFailureException(
+                            ExitCode.ERR_INVALID_CONFIGURATION,
+                            "Waiver '${waiver.id}' has malformed caller signature '${waiver.caller}'",
+                        )
+                combined.computeIfAbsent(callerSig) { mutableListOf() }.addAll(waiver.allowedTargets)
+            }
+        }
+        return combined
+    }
+
+    fun collectPhaseARoots(
+        aotGraph: ExtractedAotGraph,
+        logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
+        hierarchy: HierarchyIndex,
+    ): Set<MethodSignature> {
+        val roots = sortedSetOf<MethodSignature>()
+        val seedClasses = aotGraph.phaseARootClasses + logging.referencedClassesInternal
+        for (cls in seedClasses) {
+            roots.addAll(hierarchy.methodSignaturesForClass(cls))
+        }
+        roots.addAll(aotGraph.phaseBRootMethods)
+        return roots
+    }
+
+    fun collectPhaseBRoots(
+        aotGraph: ExtractedAotGraph,
+        reachableClasses: Set<String>,
+        hierarchy: HierarchyIndex,
+    ): Set<MethodSignature> {
+        val roots = sortedSetOf<MethodSignature>()
+        roots.addAll(aotGraph.phaseBRootMethods)
+        val nettyWorkers = listOf(
+            "io/netty/channel/SingleThreadIoEventLoop",
+            "io/netty/channel/nio/NioIoHandler",
+            "io/netty/channel/epoll/EpollIoHandler",
+            "io/netty/channel/uring/IoUringIoHandler",
+            "io/netty/channel/epoll/EpollEventLoop",
+            "io/netty/channel/nio/NioEventLoop",
+        )
+        for (worker in nettyWorkers) {
+            if (worker in reachableClasses) {
+                roots.addAll(hierarchy.methodSignaturesForClass(worker))
+            }
+        }
+        return roots
+    }
 
     private class ScanState {
         val phaseBMethods = sortedSetOf<MethodSignature>()

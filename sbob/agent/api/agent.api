@@ -26,16 +26,14 @@ public final class io/mazewall/sbob/agent/AgentOptions$Companion {
 }
 
 public final class io/mazewall/sbob/agent/AgentRuntimeState {
-	public fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/PreRatchetGateController;)V
+	public fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;)V
 	public final fun component1 ()Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public final fun component2 ()Lio/mazewall/sbob/agent/AgentOptions;
 	public final fun component3 ()Lio/mazewall/sbob/runtime/StageK0Receipt;
-	public final fun component4 ()Lio/mazewall/sbob/runtime/PreRatchetGateController;
-	public final fun copy (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/PreRatchetGateController;)Lio/mazewall/sbob/agent/AgentRuntimeState;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/PreRatchetGateController;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public final fun copy (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBundle ()Lio/mazewall/sbob/core/VerifiedSealBundle;
-	public final fun getGateController ()Lio/mazewall/sbob/runtime/PreRatchetGateController;
 	public final fun getOptions ()Lio/mazewall/sbob/agent/AgentOptions;
 	public final fun getStageK0Receipt ()Lio/mazewall/sbob/runtime/StageK0Receipt;
 	public fun hashCode ()I

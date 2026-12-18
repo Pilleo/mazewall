@@ -19,6 +19,11 @@ internal class HierarchyIndex(
     private val parsedModels = HashMap<String, ClassModel>()
     private val subtypesMap = HashMap<String, MutableSet<String>>()
     private val methodsByClass = HashMap<String, MutableMap<String, MethodModel>>()
+    private val jdkExpanded = HashSet<String>()
+    private val subtypesCache = HashMap<String, Set<String>>()
+    private val supertypesCache = HashMap<String, Set<String>>()
+    private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
+    private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
 
     init {
         val cf = ClassFile.of()
@@ -35,10 +40,14 @@ internal class HierarchyIndex(
         model: ClassModel,
     ) {
         model.superclass().ifPresent { sup ->
-            subtypesMap.computeIfAbsent(sup.asInternalName()) { sortedSetOf() }.add(cls)
+            val supName = sup.asInternalName()
+            subtypesMap.computeIfAbsent(supName) { HashSet() }.add(cls)
+            expandJdkSuperBridge(supName)
         }
         for (iface in model.interfaces()) {
-            subtypesMap.computeIfAbsent(iface.asInternalName()) { sortedSetOf() }.add(cls)
+            val ifaceName = iface.asInternalName()
+            subtypesMap.computeIfAbsent(ifaceName) { HashSet() }.add(cls)
+            expandJdkSuperBridge(ifaceName)
         }
         val methodMap = linkedMapOf<String, MethodModel>()
         for (m in model.methods()) {
@@ -47,34 +56,93 @@ internal class HierarchyIndex(
         methodsByClass[cls] = methodMap
     }
 
+    private fun expandJdkSuperBridge(startClass: String) {
+        val queue = ArrayDeque<String>()
+        if (startClass !in parsedModels && jdkExpanded.add(startClass)) {
+            queue.add(startClass)
+        }
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val hdr = jdkIndex.headerOf(cur) ?: continue
+            hdr.superName?.let { sup ->
+                subtypesMap.computeIfAbsent(sup) { HashSet() }.add(cur)
+                if (sup !in parsedModels && jdkExpanded.add(sup)) {
+                    queue.add(sup)
+                }
+            }
+            for (iface in hdr.interfaces) {
+                subtypesMap.computeIfAbsent(iface) { HashSet() }.add(cur)
+                if (iface !in parsedModels && jdkExpanded.add(iface)) {
+                    queue.add(iface)
+                }
+            }
+        }
+    }
+
     fun modelOf(cls: String): ClassModel? = parsedModels[cls]
 
     fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
 
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
-        methodsByClass[cls]
-            ?.keys
-            ?.map { key ->
-                val paren = key.indexOf('(')
-                MethodSignature(cls, key.substring(0, paren), key.substring(paren))
-            }?.toSet()
-            .orEmpty()
+        methodSignaturesCache.getOrPut(cls) {
+            methodsByClass[cls]
+                ?.keys
+                ?.map { key ->
+                    val paren = key.indexOf('(')
+                    MethodSignature(cls, key.substring(0, paren), key.substring(paren))
+                }?.toSet()
+                .orEmpty()
+        }
 
     fun allMethodSignaturesMap(): Map<String, Set<MethodSignature>> = methodsByClass.keys.associateWith { methodSignaturesForClass(it) }
 
-    fun subtypesOf(base: String): Set<String> {
-        val collected = sortedSetOf<String>()
-        val queue = ArrayDeque<String>()
-        queue.add(base)
-        while (queue.isNotEmpty()) {
-            val cur = queue.removeFirst()
-            for (sub in subtypesMap[cur].orEmpty()) {
-                if (collected.add(sub)) {
-                    queue.add(sub)
+    fun subtypesOf(base: String): Set<String> =
+        subtypesCache.getOrPut(base) {
+            val collected = HashSet<String>()
+            val queue = ArrayDeque<String>()
+            queue.add(base)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                for (sub in subtypesMap[cur].orEmpty()) {
+                    if (collected.add(sub)) {
+                        queue.add(sub)
+                    }
                 }
             }
+            collected
         }
-        return collected
+
+    fun supertypesPlusSelf(internalName: String): Set<String> =
+        supertypesCache.getOrPut(internalName) {
+            val collected = HashSet<String>()
+            val queue = ArrayDeque<String>()
+            if (collected.add(internalName)) {
+                queue.add(internalName)
+            }
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                directSupertypes(cur).forEach { sup ->
+                    if (collected.add(sup)) {
+                        queue.add(sup)
+                    }
+                }
+            }
+            collected
+        }
+
+    fun directSupertypes(cls: String): List<String> {
+        val model = parsedModels[cls]
+        if (model != null) {
+            val out = ArrayList<String>(model.interfaces().size + 1)
+            model.superclass().ifPresent { out.add(it.asInternalName()) }
+            model.interfaces().forEach { out.add(it.asInternalName()) }
+            return out
+        }
+        val hdr = jdkIndex.headerOf(cls) ?: return emptyList()
+        val out = ArrayList<String>(hdr.interfaces.size + 1)
+        hdr.superName?.let(out::add)
+        out.addAll(hdr.interfaces)
+        return out
     }
 
     fun resolveMethodHierarchy(
@@ -82,6 +150,36 @@ internal class HierarchyIndex(
         name: String,
         descriptor: String,
     ): MethodSignature? {
+        val cacheKey = MethodSignature(startOwner, name, descriptor)
+        if (methodResolutionCache.containsKey(cacheKey)) {
+            return methodResolutionCache[cacheKey]
+        }
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(startOwner)
+        var resolved: MethodSignature? = null
+        while (queue.isNotEmpty()) {
+            val cls = queue.removeFirst()
+            if (!visited.add(cls)) {
+                continue
+            }
+            if (methodsByClass[cls]?.containsKey("$name$descriptor") == true) {
+                resolved = MethodSignature(cls, name, descriptor)
+                break
+            }
+            queue.addAll(directSupertypes(cls))
+        }
+        methodResolutionCache[cacheKey] = resolved
+        return resolved
+    }
+
+    fun resolveReflectiveMethods(
+        startOwner: String,
+        name: String,
+        parameterPrefix: String?,
+    ): List<MethodSignature> {
+        val out = ArrayList<MethodSignature>()
+        val matchedDescriptors = HashSet<String>()
         val visited = HashSet<String>()
         val queue = ArrayDeque<String>()
         queue.add(startOwner)
@@ -90,17 +188,33 @@ internal class HierarchyIndex(
             if (!visited.add(cls)) {
                 continue
             }
-            if (methodsByClass[cls]?.containsKey("$name$descriptor") == true) {
-                return MethodSignature(cls, name, descriptor)
+            val matchedHere = collectDeclaredMatches(cls, name, parameterPrefix, matchedDescriptors, out)
+            if (matchedHere && parameterPrefix != null) {
+                break
             }
-            parsedModels[cls]?.let { m ->
-                m.superclass().ifPresent { queue.add(it.asInternalName()) }
-                m.interfaces().forEach { queue.add(it.asInternalName()) }
-            } ?: jdkIndex.headerOf(cls)?.let { hdr ->
-                hdr.superName?.let(queue::add)
-                hdr.interfaces.forEach(queue::add)
+            queue.addAll(directSupertypes(cls))
+        }
+        return out
+    }
+
+    private fun collectDeclaredMatches(
+        cls: String,
+        name: String,
+        parameterPrefix: String?,
+        matchedDescriptors: MutableSet<String>,
+        out: MutableList<MethodSignature>,
+    ): Boolean {
+        val classMethods = methodsByClass[cls] ?: return false
+        var matched = false
+        for (model in classMethods.values) {
+            val mName = model.methodName().stringValue()
+            val mDesc = model.methodTypeSymbol().descriptorString()
+            val descMatches = parameterPrefix == null || mDesc.startsWith(parameterPrefix)
+            if (mName == name && descMatches && matchedDescriptors.add(mDesc)) {
+                out.add(MethodSignature(cls, mName, mDesc))
+                matched = true
             }
         }
-        return null
+        return matched
     }
 }

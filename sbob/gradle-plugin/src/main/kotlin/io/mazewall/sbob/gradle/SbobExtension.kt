@@ -25,6 +25,7 @@ public interface SbobExtension {
     public val waiversFile: RegularFileProperty
     public val assertVendor: Property<Boolean>
     public val embedSpringAotProperty: Property<Boolean>
+    public val strictLibraryClassLoading: Property<Boolean>
     public val referenceDateUtc: Property<String>
     public val jlinkOutputDir: Property<String>
     public val jlinkCommandFile: RegularFileProperty

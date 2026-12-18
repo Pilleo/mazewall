@@ -143,7 +143,10 @@ public class BytecodeGuardEngine(
         val caller = request.hiddenLookupCallerInternal
         val host = request.hiddenNestHostInternal
         val callerOk = caller != null && caller in allowedHiddenCallers
-        val hostOk = host != null && host in allowedHiddenHosts
+        val isBootstrapJdkHidden =
+            request.loaderKind == LoaderKind.BOOTSTRAP &&
+                (host == null || host.startsWith("java/") || host.startsWith("jdk/"))
+        val hostOk = isBootstrapJdkHidden || (host != null && host in allowedHiddenHosts)
         val bytesOk = request.classfileBytes.isNotEmpty()
         return if (callerOk && hostOk && bytesOk) {
             ClassLoadDecision.Allow

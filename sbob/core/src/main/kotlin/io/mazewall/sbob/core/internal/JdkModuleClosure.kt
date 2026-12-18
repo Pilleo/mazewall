@@ -56,8 +56,8 @@ internal object JdkModuleClosure {
     ): Boolean {
         val pool = model.constantPool()
         var usesTls = false
-        for (index in 1 until pool.size()) {
-            if (scanPoolEntry(pool.entryByIndex(index), jdkIndex, outModules)) {
+        for (entry in pool) {
+            if (scanPoolEntry(entry, jdkIndex, outModules)) {
                 usesTls = true
             }
         }

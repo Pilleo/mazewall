@@ -199,6 +199,24 @@ class SbobKernelLockdownTest {
             }
         assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, pathScopedFail.exitCode)
 
+        val w2FallbackProfile =
+            sampleProfile(
+                runtimeKind = RuntimeKind.HOTSPOT_AOT,
+                absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                drops = emptyList(),
+                tsyncPolicy = LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8,
+                overridesW2 = true,
+            )
+        val k1W2Fallback =
+            SbobKernelLockdown.engageStageK1(
+                StageK1Request(profile = w2FallbackProfile, writableOverridePaths = setOf(Path.of("/var/work"))),
+                abi5,
+            )
+        assertFalse(k1W2Fallback.landlockTsyncApplied)
+        assertTrue(k1W2Fallback.seccompTsyncApplied)
+        assertTrue(Path.of("/var/work") in checkNotNull(k1W2Fallback.plan.landlockNarrowedWritePaths))
+        assertTrue(Path.of("/dev/null") in checkNotNull(k1W2Fallback.plan.landlockNarrowedWritePaths))
+
         val entrypoint =
             SbobJvmProfile.ScopedEntrypoint(
                 id = "com/acme/orders/MarkdownTool#clean()V",

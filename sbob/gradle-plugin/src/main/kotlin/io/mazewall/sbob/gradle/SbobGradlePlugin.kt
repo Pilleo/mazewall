@@ -4,6 +4,7 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -21,12 +22,21 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.springBootVersion.convention("4.2.0")
         ext.assertVendor.convention(false)
         ext.embedSpringAotProperty.convention(true)
+        ext.strictLibraryClassLoading.convention(false)
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
         ext.sealedNativeBinary.convention(target.layout.buildDirectory.file("native/nativeCompile/app-sbob-sealed"))
         ext.detachedNativeSeal.convention(target.layout.buildDirectory.file("native/nativeCompile/app.sbob-seal"))
         ext.nativeSealDetached.convention(false)
         ext.objcopyExecutable.convention("objcopy")
+
+        target.plugins.withId("org.springframework.boot") { _ ->
+            ext.inputJar.convention(
+                target.tasks
+                    .named("bootJar", AbstractArchiveTask::class.java)
+                    .flatMap { bootJarTask -> bootJarTask.archiveFile },
+            )
+        }
 
         target.tasks.register("generateSbob", GenerateSbobTask::class.java) { task ->
             task.group = TASK_GROUP
@@ -37,6 +47,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.assertVendor.set(ext.assertVendor)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.outputDir)
         }
@@ -51,6 +62,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.waiversFile.set(ext.waiversFile)
             task.assertVendor.set(ext.assertVendor)
             task.embedSpringAotProperty.set(ext.embedSpringAotProperty)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.sealedOutputJar.set(ext.sealedOutputJar)
         }

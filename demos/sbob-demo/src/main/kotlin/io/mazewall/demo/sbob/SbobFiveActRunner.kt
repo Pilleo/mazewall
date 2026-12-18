@@ -27,24 +27,20 @@ import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.TriggerType
-import io.mazewall.sbob.spring.DeferrableMessageListenerContainer
-import io.mazewall.sbob.spring.ManagementChildTrafficGate
-import io.mazewall.sbob.spring.MessageListenerDeferralBeanPostProcessor
-import io.mazewall.sbob.spring.PreRatchetServletFilter
-import io.mazewall.sbob.spring.PreRatchetWebFilter
 import io.mazewall.sbob.spring.SbobEnclaveDispatcher
 import io.mazewall.sbob.spring.SbobNativeBootstrap
 import io.mazewall.sbob.spring.SbobRuntimeContext
 import io.mazewall.sbob.spring.SbobStageK1RatchetListener
+import org.springframework.boot.SpringApplication
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.core.Ordered
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.Callable
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Supplier
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -92,9 +88,9 @@ data class Act3Summary(
 
 data class Act4Summary(
     val childRefreshPrematurelyRatcheted: Boolean,
-    val servletGateHeldUntilK1: Boolean,
-    val reactiveGateNonBlockingOk: Boolean,
-    val deferredMqStartedAfterK1: Boolean,
+    val listenerOrderHighestPrecedence: Boolean,
+    val phase0PreInitCount: Int,
+    val ratchetIdempotent: Boolean,
     val stageK1KernelEvents: List<String>,
 )
 
@@ -256,60 +252,33 @@ object SbobFiveActRunner {
             childMgmt.parent = rootContext
             childMgmt.registerBean("childRatchet", SbobStageK1RatchetListener::class.java, Supplier { SbobStageK1RatchetListener(runtimeContext) })
             childMgmt.refresh()
+            childMgmt.publishEvent(
+                ApplicationReadyEvent(SpringApplication(), emptyArray(), childMgmt, Duration.ZERO),
+            )
             val childPremature = runtimeContext.stageK1Receipt() != null
 
-            val servletGate = PreRatchetServletFilter(runtimeContext.gateController)
-            val webGate = PreRatchetWebFilter(runtimeContext.gateController)
-            val mgmtGate = ManagementChildTrafficGate(runtimeContext.gateController)
-
-            val servletEntered = CountDownLatch(1)
-            val servletDone = CountDownLatch(1)
-            val servletHeldCleanly = AtomicBoolean(false)
-            Thread(
-                {
-                    servletEntered.countDown()
-                    servletGate.filterRequest {
-                        servletHeldCleanly.set(runtimeContext.stageK1Receipt() != null && backend.events.lastOrNull() == "SECCOMP")
-                        servletDone.countDown()
-                    }
-                },
-                "sbob-demo-servlet-worker",
-            ).start()
-            check(servletEntered.await(5, TimeUnit.SECONDS))
-
-            val reactiveFuture =
-                webGate.filterReactive {
-                    CompletableFuture.completedFuture("REACTIVE_RELEASED:${runtimeContext.stageK1Receipt() != null}")
-                }
-            check(!reactiveFuture.isDone) { "Reactive gate must remain pending prior to Stage K1" }
-
-            val mgmtChildDone = CountDownLatch(1)
-            Thread({ mgmtGate.servletFilter.filterRequest { mgmtChildDone.countDown() } }, "sbob-demo-mgmt-child").start()
-
-            val mqContainer = DemoMessageListenerContainer()
             rootContext.registerBean(SbobRuntimeContext::class.java, Supplier { runtimeContext })
-            rootContext.registerBean(
-                MessageListenerDeferralBeanPostProcessor::class.java,
-                Supplier { MessageListenerDeferralBeanPostProcessor(runtimeContext.gateController) },
-            )
             rootContext.registerBean(SbobStageK1RatchetListener::class.java, Supplier { SbobStageK1RatchetListener(runtimeContext) })
-            rootContext.registerBean("orderEventListenerContainer", DemoMessageListenerContainer::class.java, Supplier { mqContainer })
-            check(mqContainer.autoStartupEnabled && !mqContainer.started.get())
-
             rootContext.refresh()
-            check(servletDone.await(5, TimeUnit.SECONDS))
-            check(mgmtChildDone.await(5, TimeUnit.SECONDS))
-            val reactiveOk = reactiveFuture.get(5, TimeUnit.SECONDS) == "REACTIVE_RELEASED:true"
+            check(runtimeContext.stageK1Receipt() == null) { "Stage K1 must not engage before ApplicationReadyEvent" }
+
+            val listener = rootContext.getBean(SbobStageK1RatchetListener::class.java)
+            val highestPrecedence = listener.order == Ordered.HIGHEST_PRECEDENCE
+            rootContext.publishEvent(
+                ApplicationReadyEvent(SpringApplication(), emptyArray(), rootContext, Duration.ZERO),
+            )
+            val firstReceipt = checkNotNull(runtimeContext.stageK1Receipt()) { "Expected Stage K1 receipt after ApplicationReadyEvent" }
+            val secondReceipt = listener.ratchetRootContext(rootContext)
+            val idempotent = firstReceipt == secondReceipt && backend.events.size == 2
 
             val eventsSnapshot = backend.events.toList()
-            val mqStarted = mqContainer.started.get() && !mqContainer.autoStartupEnabled
             childMgmt.close()
             rootContext.close()
             Act4Summary(
                 childRefreshPrematurelyRatcheted = childPremature,
-                servletGateHeldUntilK1 = servletHeldCleanly.get(),
-                reactiveGateNonBlockingOk = reactiveOk,
-                deferredMqStartedAfterK1 = mqStarted,
+                listenerOrderHighestPrecedence = highestPrecedence,
+                phase0PreInitCount = profile.classUniverse.phase0PreInitClasses.size,
+                ratchetIdempotent = idempotent,
                 stageK1KernelEvents = eventsSnapshot,
             )
         }
@@ -369,6 +338,7 @@ object SbobFiveActRunner {
         springApp.registerBean(SbobRuntimeContext::class.java, Supplier { act5Context })
         springApp.registerBean(SbobStageK1RatchetListener::class.java, Supplier { SbobStageK1RatchetListener(act5Context) })
         springApp.refresh()
+        springApp.getBean(SbobStageK1RatchetListener::class.java).ratchetRootContext(springApp)
 
         var enclaveWorkerExecuted = false
         val enclaveExecutor =
@@ -421,21 +391,6 @@ object SbobFiveActRunner {
         val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
         check(proc.waitFor(30, TimeUnit.SECONDS)) { "Timed out waiting for child JVM: $cmd" }
         return Triple(proc.exitValue(), stdout, stderr)
-    }
-
-    private class DemoMessageListenerContainer : DeferrableMessageListenerContainer {
-        var autoStartupEnabled: Boolean = true
-        val started: AtomicBoolean = AtomicBoolean(false)
-
-        override fun isAutoStartupEnabled(): Boolean = autoStartupEnabled
-
-        override fun disableAutoStartup() {
-            autoStartupEnabled = false
-        }
-
-        override fun startContainer() {
-            started.set(true)
-        }
     }
 
     private class RecordingDemoBackend : KernelEnforcementBackend {

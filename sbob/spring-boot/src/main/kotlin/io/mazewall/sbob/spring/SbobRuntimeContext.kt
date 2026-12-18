@@ -4,7 +4,6 @@ import io.mazewall.sbob.agent.KernelMode
 import io.mazewall.sbob.agent.SbobAgent
 import io.mazewall.sbob.core.VerifiedSealBundle
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
-import io.mazewall.sbob.runtime.PreRatchetGateController
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.StageK0Receipt
 import io.mazewall.sbob.runtime.StageK1Receipt
@@ -16,13 +15,11 @@ import java.nio.file.Path
 
 /**
  * Shared Stage K0 -> Stage K1 state bridge held inside a Spring application context, carrying the
- * verified `sbob-jvm.yaml` profile, [PreRatchetGateController], enforcement backend, and
- * startup/steady-state lockdown receipts.
+ * verified `sbob-jvm.yaml` profile, enforcement backend, and startup/steady-state lockdown receipts.
  */
 public class SbobRuntimeContext(
     public val profile: SbobJvmProfile,
     public val bundle: VerifiedSealBundle? = null,
-    public val gateController: PreRatchetGateController = PreRatchetGateController(),
     public val writableOverridePaths: Set<Path> = emptySet(),
     public val procFdInfoDir: Path? = null,
     public val haltOnFailure: Boolean = true,
@@ -55,7 +52,6 @@ public class SbobRuntimeContext(
             return SbobRuntimeContext(
                 profile = active.bundle.jvmProfile,
                 bundle = active.bundle,
-                gateController = active.gateController,
                 writableOverridePaths = active.options.writableOverridePaths,
                 haltOnFailure = active.options.haltOnFailure,
                 backend = resolvedBackend,

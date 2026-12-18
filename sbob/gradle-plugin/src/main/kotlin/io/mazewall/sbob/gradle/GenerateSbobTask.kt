@@ -46,6 +46,9 @@ public abstract class GenerateSbobTask : DefaultTask() {
     @get:Input
     public abstract val assertVendor: Property<Boolean>
 
+    @get:Input
+    public abstract val strictLibraryClassLoading: Property<Boolean>
+
     @get:Optional
     @get:Input
     public abstract val referenceDateUtc: Property<String>
@@ -59,14 +62,16 @@ public abstract class GenerateSbobTask : DefaultTask() {
         val universe = FatJarUniverse.open(inputJar.get().asFile.toPath(), layout)
         val options =
             TaskOptionsMapper.buildOptions(
-                layout = layout,
-                containerJarPath = containerJarPath.orNull,
-                nativeBinaryPath = null,
-                profileName = profileName.orNull,
-                waiversFile = waiversFile.orNull?.asFile,
-                assertVendor = assertVendor.getOrElse(false),
-                embedSpringAotProperty = true,
-                referenceDateRaw = referenceDateUtc.orNull,
+                TaskOptionsMapper.OptionsRequest(
+                    layout = layout,
+                    containerJarPath = containerJarPath.orNull,
+                    profileName = profileName.orNull,
+                    waiversFile = waiversFile.orNull?.asFile,
+                    assertVendor = assertVendor.getOrElse(false),
+                    embedSpringAotProperty = true,
+                    strictLibraryClassLoading = strictLibraryClassLoading.getOrElse(false),
+                    referenceDateRaw = referenceDateUtc.orNull,
+                ),
             )
         val result = SbobGenerator.analyze(universe, options)
         SbobArtifactWriter.emitArtifacts(result, outputDir.get().asFile.toPath())

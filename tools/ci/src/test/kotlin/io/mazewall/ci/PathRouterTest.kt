@@ -179,7 +179,10 @@ class PathRouterTest {
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
         assertEquals(emptyList<PitModule>(), sbobCore.mutationTasks)
-        assertEquals(emptyList<BaselineKernelTarget>(), sbobCore.baselineKernelTasks)
+        assertEquals(
+            listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT),
+            sbobCore.baselineKernelTasks,
+        )
         assertFalse(sbobCore.verifyBaselineResults)
         assertFalse(sbobCore.runBuildLogic || sbobCore.runToolsCi || sbobCore.runConsumers)
         assertTrue(sbobCore.runSpringDemos)
@@ -328,12 +331,17 @@ class PathRouterTest {
         assertFalse(portalsWorker.verifyBaselineResults)
 
         for (sbobKernelPath in listOf(
+            "sbob/core/src/main/kotlin/Core.kt",
             "sbob/runtime/src/main/kotlin/Runtime.kt",
             "sbob/agent/src/main/kotlin/Agent.kt",
             "sbob/spring-boot/src/main/kotlin/AutoConfig.kt",
         )) {
             val sbobDecision = PathRouter.classifyPaths(listOf(sbobKernelPath))
-            assertEquals(listOf(BaselineKernelTarget.SBOB_AGENT), sbobDecision.baselineKernelTasks, "Expected :sbob:agent:kernelCheck for $sbobKernelPath")
+            assertEquals(
+                listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT),
+                sbobDecision.baselineKernelTasks,
+                "Expected :sbob:agent:kernelCheck and :sbob:spring-boot:kernelCheck for $sbobKernelPath",
+            )
             assertFalse(sbobDecision.verifyBaselineResults)
             assertFalse(sbobDecision.runConfined)
             assertEquals(emptyList<PitModule>(), sbobDecision.mutationTasks)
@@ -349,6 +357,7 @@ class PathRouterTest {
                 BaselineKernelTarget.PORTALS_WORKER,
                 BaselineKernelTarget.PORTALS_RUNTIME,
                 BaselineKernelTarget.SBOB_AGENT,
+                BaselineKernelTarget.SBOB_SPRING_BOOT,
             ),
             combinedScoped.baselineKernelTasks,
         )
@@ -470,6 +479,7 @@ class PathRouterTest {
                 "gradlew",
                 "gradlew.bat",
                 "enforcer/",
+                "sbob/core/",
                 "sbob/schema/",
                 "sbob/runtime/",
                 "sbob/agent/",

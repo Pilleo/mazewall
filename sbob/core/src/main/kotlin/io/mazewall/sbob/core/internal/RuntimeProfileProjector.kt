@@ -185,6 +185,7 @@ internal object RuntimeProfileProjector {
                 SbobJvmProfile.Audit(
                     appliedWaivers = audit.appliedWaivers,
                     referenceDateUtc = audit.effectiveReferenceDateUtc,
+                    boundedLibraryEscapes = audit.boundedLibraryEscapes,
                 ),
         )
     }

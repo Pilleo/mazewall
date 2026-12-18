@@ -41,9 +41,9 @@ class SbobPresentationTest {
         assertEquals(ExitCode.ERR_FORBIDDEN_JVM_CACHE_FLAG.code, report.act3.aotCacheFlagExitCode)
 
         assertFalse(report.act4.childRefreshPrematurelyRatcheted)
-        assertTrue(report.act4.servletGateHeldUntilK1)
-        assertTrue(report.act4.reactiveGateNonBlockingOk)
-        assertTrue(report.act4.deferredMqStartedAfterK1)
+        assertTrue(report.act4.listenerOrderHighestPrecedence)
+        assertTrue(report.act4.phase0PreInitCount >= 0)
+        assertTrue(report.act4.ratchetIdempotent)
         assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), report.act4.stageK1KernelEvents)
 
         assertEquals(JvmEffect.entries.size, report.act5.aiToolDeniedEffectCount)

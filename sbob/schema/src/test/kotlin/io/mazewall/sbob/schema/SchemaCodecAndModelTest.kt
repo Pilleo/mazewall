@@ -138,6 +138,15 @@ class SchemaCodecAndModelTest {
         val coveredYaml = covered.toYaml()
         assertTrue(coveredYaml.contains("coveredMethods"))
         assertEquals(covered, SbobJvmProfile.fromYaml(coveredYaml))
+        assertFalse(yaml.contains("boundedLibraryEscapes"))
+
+        val bounded =
+            sampleJvmProfile(sampleHash, waivers = emptyList(), referenceDateUtc = null).let {
+                it.copy(audit = it.audit.copy(boundedLibraryEscapes = listOf("DYNAMIC_CLASS_FOR_NAME:org/example/Lib#load()V")))
+            }
+        val boundedYaml = bounded.toYaml()
+        assertTrue(boundedYaml.contains("boundedLibraryEscapes"))
+        assertEquals(bounded, SbobJvmProfile.fromYaml(boundedYaml))
     }
 
     @Test

@@ -205,6 +205,43 @@ class SbobAgentUnitTest {
     }
 
     @Test
+    fun `allows JDK PlatformClassLoader classes while poisoning custom subclasses of PlatformClassLoader`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalAotJar(tmp.resolve("platform-raw.jar"))
+        val sealedJar = tmp.resolve("platform-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        val bundle =
+            io.mazewall.sbob.runtime.ArchiveLayoutDetector
+                .loadAndVerifyFromClasspath(sealedJar.toString())
+        val tx = SbobClassFileTransformer(BytecodeGuardEngine(bundle))
+        val cf = ClassFile.of()
+        val cldrBytes = emptyClass(cf, "sun/util/resources/cldr/provider/CLDRLocaleDataMetaInfo")
+
+        assertNull(
+            tx.transform(
+                null,
+                ClassLoader.getPlatformClassLoader(),
+                "sun/util/resources/cldr/provider/CLDRLocaleDataMetaInfo",
+                null,
+                null,
+                cldrBytes,
+            ),
+        )
+        val customChildOfPlatform = object : ClassLoader(ClassLoader.getPlatformClassLoader()) {}
+        assertNotNull(
+            tx.transform(
+                null,
+                customChildOfPlatform,
+                "sun/util/resources/cldr/provider/CLDRLocaleDataMetaInfo",
+                null,
+                null,
+                cldrBytes,
+            ),
+        )
+    }
+
+    @Test
     fun `premain shim rejects cache flags prior to bootstrap injection and delegates cleanly`(
         @TempDir tmp: Path,
     ) {

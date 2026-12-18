@@ -193,7 +193,8 @@ public object SbobKernelLockdown {
                 )
                 true
             }
-            plan.requiresPathScopedLandlockTsync || tsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
+            (plan.requiresPathScopedLandlockTsync && tsyncPolicy != LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8) ||
+                tsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
                 throw SbobFailureException(
                     ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
                     "Stage K1 Landlock TSYNC unavailable on ABI ${caps.landlockAbiVersion} under policy $tsyncPolicy",

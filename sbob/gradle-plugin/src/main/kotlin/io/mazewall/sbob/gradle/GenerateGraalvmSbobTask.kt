@@ -80,14 +80,15 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
             )
         val options =
             TaskOptionsMapper.buildOptions(
-                layout = PackagingLayout.NATIVE_BINARY,
-                containerJarPath = null,
-                nativeBinaryPath = nativeBinaryPath.orNull,
-                profileName = profileName.orNull,
-                waiversFile = waiversFile.orNull?.asFile,
-                assertVendor = assertVendor.getOrElse(false),
-                embedSpringAotProperty = false,
-                referenceDateRaw = referenceDateUtc.orNull,
+                TaskOptionsMapper.OptionsRequest(
+                    layout = PackagingLayout.NATIVE_BINARY,
+                    nativeBinaryPath = nativeBinaryPath.orNull,
+                    profileName = profileName.orNull,
+                    waiversFile = waiversFile.orNull?.asFile,
+                    assertVendor = assertVendor.getOrElse(false),
+                    embedSpringAotProperty = false,
+                    referenceDateRaw = referenceDateUtc.orNull,
+                ),
             )
         val result = SbobGenerator.analyze(universe, options)
         val outRoot = outputDir.get().asFile.toPath()

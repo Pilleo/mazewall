@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.lang.constant.ClassDesc
 import java.lang.constant.MethodTypeDesc
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 class ContractAndBytecodeVersionTest {
     @Test
@@ -81,6 +84,39 @@ class ContractAndBytecodeVersionTest {
             }
         val result = SbobGenerator.analyze(FatJarUniverse.open(mixedValidJar))
         assertTrue("com/acme/orders/OrderApplication" in result.callGraph.reachableClasses)
+    }
+
+    @Test
+    fun `allows major 52 Spring AOT CGLIB classes and preserves STORED BOOT-INF classes directories when sealing`(
+        @TempDir tmp: Path,
+    ) {
+        val authoredLegacy =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("authored-legacy.jar")) {
+                appClass("com/acme/orders/AuthoredLegacyBean", majorVersion = 52)
+            }
+        val exLegacy = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(FatJarUniverse.open(authoredLegacy))
+        }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION, exLegacy.exitCode)
+
+        val cglibJar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("cglib-aot.jar")) {
+                appClass("com/acme/orders/OrderApplication\$\$SpringCGLIB\$\$0", majorVersion = 52)
+            }
+        val sealedJar = tmp.resolve("cglib-sealed.jar")
+        val res = JarSealer.sealFatJar(cglibJar, sealedJar)
+        assertTrue("com/acme/orders/OrderApplication" in res.callGraph.reachableClasses)
+
+        ZipFile(sealedJar.toFile()).use { zip ->
+            val bootInfClasses = zip.getEntry("BOOT-INF/classes/")
+            assertNotNull(bootInfClasses, "Sealed Fat JAR must preserve BOOT-INF/classes/ directory entry for JarUrlClassLoader")
+            assertTrue(checkNotNull(bootInfClasses).isDirectory)
+            assertEquals(ZipEntry.STORED, bootInfClasses.method)
+            assertEquals(0L, bootInfClasses.size)
+            assertNotNull(zip.getEntry("META-INF/sbob/"))
+        }
+        val verified = SealVerifier.loadVerifiedFatJar(sealedJar)
+        assertTrue("com/acme/orders/OrderApplication" in verified.allowedClasses)
     }
 
     @Test

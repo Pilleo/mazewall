@@ -1,0 +1,534 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.MethodSignature
+import java.lang.classfile.CodeElement
+import java.lang.classfile.Label
+import java.lang.classfile.Opcode
+import java.lang.classfile.PseudoInstruction
+import java.lang.classfile.TypeKind
+import java.lang.classfile.instruction.ArrayLoadInstruction
+import java.lang.classfile.instruction.ArrayStoreInstruction
+import java.lang.classfile.instruction.BranchInstruction
+import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.ConvertInstruction
+import java.lang.classfile.instruction.ExceptionCatch
+import java.lang.classfile.instruction.FieldInstruction
+import java.lang.classfile.instruction.IncrementInstruction
+import java.lang.classfile.instruction.InvokeDynamicInstruction
+import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.classfile.instruction.LabelTarget
+import java.lang.classfile.instruction.LoadInstruction
+import java.lang.classfile.instruction.LookupSwitchInstruction
+import java.lang.classfile.instruction.MonitorInstruction
+import java.lang.classfile.instruction.NewMultiArrayInstruction
+import java.lang.classfile.instruction.NewObjectInstruction
+import java.lang.classfile.instruction.NewPrimitiveArrayInstruction
+import java.lang.classfile.instruction.NewReferenceArrayInstruction
+import java.lang.classfile.instruction.OperatorInstruction
+import java.lang.classfile.instruction.ReturnInstruction
+import java.lang.classfile.instruction.StackInstruction
+import java.lang.classfile.instruction.StoreInstruction
+import java.lang.classfile.instruction.TableSwitchInstruction
+import java.lang.classfile.instruction.ThrowInstruction
+import java.lang.classfile.instruction.TypeCheckInstruction
+import java.lang.constant.ClassDesc
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Extracts statically determinable interface tuples from reachable `java/lang/reflect/Proxy`
+ * call sites (`newProxyInstance` and `getProxyClass`) via intra-procedural JVMS stack simulation
+ * plus `<clinit>` static `Class<?>[]` constant propagation, failing closed on dynamic inputs.
+ */
+internal object StaticProxyTupleExtractor {
+    private const val MAX_ARRAY_LEN = 16
+    private const val MAX_TUPLES_PER_SITE = 16
+    private const val DUP2_X1_SLOTS = 3
+    private const val DUP2_X2_SLOTS = 4
+    private const val PROXY_OWNER = "java/lang/reflect/Proxy"
+    private const val CLASS_INTERNAL = "java/lang/Class"
+    private const val CLASS_ARRAY_DESC = "[Ljava/lang/Class;"
+
+    private val unaryOpcodes = setOf(Opcode.INEG, Opcode.LNEG, Opcode.FNEG, Opcode.DNEG, Opcode.ARRAYLENGTH)
+    private val oneArgBranches = setOf(
+        Opcode.IFEQ,
+        Opcode.IFNE,
+        Opcode.IFLT,
+        Opcode.IFGE,
+        Opcode.IFGT,
+        Opcode.IFLE,
+        Opcode.IFNULL,
+        Opcode.IFNONNULL,
+    )
+    private val nonWideComparisonOpcodes = setOf(Opcode.LCMP, Opcode.FCMPL, Opcode.FCMPG, Opcode.DCMPL, Opcode.DCMPG)
+
+    private sealed interface AbsVal {
+        data object Unknown : AbsVal
+
+        data object WideUnknown : AbsVal
+
+        data class IntConst(
+            val value: Int,
+        ) : AbsVal
+
+        data class ClassSet(
+            val names: Set<String>,
+        ) : AbsVal
+
+        data class ClassArray(
+            val slots: MutableList<Set<String>?>,
+        ) : AbsVal
+    }
+
+    private class AnalysisState(
+        val hierarchy: HierarchyIndex,
+        val staticCache: MutableMap<String, Map<String, List<Set<String>>>> = HashMap(),
+        val activeClinits: MutableSet<String> = HashSet(),
+    )
+
+    private class SimEnv(
+        private val reassignedSlots: Set<Int>,
+    ) {
+        private val stack = ArrayList<AbsVal>()
+        private val locals = HashMap<Int, AbsVal>()
+
+        fun push(value: AbsVal) {
+            stack.add(value)
+        }
+
+        fun pop(): AbsVal = if (stack.isEmpty()) AbsVal.Unknown else stack.removeAt(stack.lastIndex)
+
+        fun popCount(n: Int) {
+            repeat(n) { pop() }
+        }
+
+        fun clearStack() {
+            stack.clear()
+        }
+
+        fun peekFromTop(offsetFromTop: Int): AbsVal? {
+            val idx = stack.lastIndex - offsetFromTop
+            return if (idx in stack.indices) stack[idx] else null
+        }
+
+        fun loadLocal(
+            slot: Int,
+            typeKind: TypeKind,
+        ) {
+            val v = locals[slot]
+            val result =
+                when {
+                    v == null && (typeKind == TypeKind.LONG || typeKind == TypeKind.DOUBLE) -> AbsVal.WideUnknown
+                    v == null -> AbsVal.Unknown
+                    v is AbsVal.IntConst && slot in reassignedSlots -> AbsVal.Unknown
+                    else -> v
+                }
+            push(result)
+        }
+
+        fun storeLocal(slot: Int) {
+            val value = pop()
+            locals[slot] = if (value is AbsVal.IntConst && slot in reassignedSlots) AbsVal.Unknown else value
+        }
+
+        fun handleStackOp(opcode: Opcode) {
+            when {
+                opcode == Opcode.POP -> pop()
+                opcode == Opcode.POP2 -> popTwoWord()
+                opcode == Opcode.DUP -> push(stack.lastOrNull() ?: AbsVal.Unknown)
+                opcode == Opcode.DUP_X1 -> dupX1()
+                opcode == Opcode.DUP_X2 -> dupX2()
+                opcode == Opcode.DUP2 -> dupTwoWord()
+                opcode == Opcode.SWAP -> swapTop()
+                opcode == Opcode.DUP2_X1 -> popCount(DUP2_X1_SLOTS)
+                opcode == Opcode.DUP2_X2 -> popCount(DUP2_X2_SLOTS)
+            }
+        }
+
+        private fun popTwoWord() {
+            val top = pop()
+            if (top !is AbsVal.WideUnknown) {
+                pop()
+            }
+        }
+
+        private fun dupX1() {
+            val a = pop()
+            val b = pop()
+            push(a)
+            push(b)
+            push(a)
+        }
+
+        private fun dupX2() {
+            val a = pop()
+            val b = pop()
+            if (b is AbsVal.WideUnknown) {
+                push(a)
+                push(b)
+                push(a)
+            } else {
+                val c = pop()
+                push(a)
+                push(c)
+                push(b)
+                push(a)
+            }
+        }
+
+        private fun dupTwoWord() {
+            val a = pop()
+            if (a is AbsVal.WideUnknown) {
+                push(a)
+                push(a)
+            } else {
+                val b = pop()
+                push(b)
+                push(a)
+                push(b)
+                push(a)
+            }
+        }
+
+        private fun swapTop() {
+            val a = pop()
+            val b = pop()
+            push(a)
+            push(b)
+        }
+    }
+
+    fun collectIfProxyCall(
+        callee: MethodSignature,
+        elements: List<CodeElement>,
+        callIndex: Int,
+        hierarchy: HierarchyIndex,
+        out: MutableSet<List<String>>,
+    ) {
+        if (callee.owner != PROXY_OWNER) {
+            return
+        }
+        val argOffset =
+            when (callee.name) {
+                "newProxyInstance" -> 1
+                "getProxyClass" -> 0
+                else -> return
+            }
+        val arg = simulateUntilCall(elements, callIndex, argOffset, AnalysisState(hierarchy))
+        val array = arg as? AbsVal.ClassArray ?: return
+        emitCartesianTuples(array.slots, out)
+    }
+
+    private fun simulateUntilCall(
+        elements: List<CodeElement>,
+        callIndex: Int,
+        argOffsetFromTop: Int,
+        state: AnalysisState,
+    ): AbsVal? {
+        val env = SimEnv(collectReassignedSlots(elements))
+        val catchLabels = collectCatchLabels(elements)
+        for (idx in 0..callIndex) {
+            val el = elements[idx]
+            if (idx == callIndex) {
+                return env.peekFromTop(argOffsetFromTop)
+            }
+            stepElement(el, env, state, catchLabels, recordedStatics = null)
+        }
+        return null
+    }
+
+    private fun resolveClassInitStatics(
+        owner: String,
+        state: AnalysisState,
+    ): Map<String, List<Set<String>>> {
+        state.staticCache[owner]?.let { return it }
+        if (!state.activeClinits.add(owner)) {
+            return emptyMap()
+        }
+        val recorded = HashMap<String, List<Set<String>>>()
+        try {
+            val clinitSig = state.hierarchy.resolveMethodHierarchy(owner, "<clinit>", "()V")
+            val model = clinitSig?.takeIf { it.owner == owner }?.let { state.hierarchy.findMethod(it) }
+            val code = model?.code()?.orElse(null)
+            if (code != null) {
+                val elements = code.elementList()
+                val env = SimEnv(collectReassignedSlots(elements))
+                val catchLabels = collectCatchLabels(elements)
+                for (el in elements) {
+                    stepElement(el, env, state, catchLabels, recordedStatics = recorded)
+                }
+            }
+        } finally {
+            state.activeClinits.remove(owner)
+        }
+        state.staticCache[owner] = recorded
+        return recorded
+    }
+
+    private fun collectReassignedSlots(elements: List<CodeElement>): Set<Int> {
+        val counts = HashMap<Int, Int>()
+        val incremented = HashSet<Int>()
+        for (el in elements) {
+            if (el is StoreInstruction) {
+                counts[el.slot()] = (counts[el.slot()] ?: 0) + 1
+            } else if (el is IncrementInstruction) {
+                incremented.add(el.slot())
+            }
+        }
+        return (counts.filterValues { it > 1 }.keys + incremented).toSet()
+    }
+
+    private fun collectCatchLabels(elements: List<CodeElement>): Set<Label> = elements.filterIsInstance<ExceptionCatch>().mapTo(HashSet()) { it.handler() }
+
+    private fun stepElement(
+        el: CodeElement,
+        env: SimEnv,
+        state: AnalysisState,
+        catchLabels: Set<Label>,
+        recordedStatics: MutableMap<String, List<Set<String>>>?,
+    ) {
+        when {
+            el is LabelTarget -> if (el.label() in catchLabels) {
+                env.clearStack()
+                env.push(AbsVal.Unknown)
+            }
+            el is PseudoInstruction -> Unit
+            el is ConstantInstruction -> stepConstant(el, env)
+            el is LoadInstruction -> env.loadLocal(el.slot(), el.typeKind())
+            el is StoreInstruction -> env.storeLocal(el.slot())
+            el is StackInstruction -> env.handleStackOp(el.opcode())
+            el is ArrayLoadInstruction -> stepArrayLoad(el, env)
+            el is ArrayStoreInstruction -> stepArrayStore(el, env)
+            el is FieldInstruction -> stepField(el, env, state, recordedStatics)
+            else -> stepControlOrMisc(el, env)
+        }
+    }
+
+    private fun stepConstant(
+        el: ConstantInstruction,
+        env: SimEnv,
+    ) {
+        val v: Any? = el.constantValue()
+        val pushed =
+            when {
+                v is Int -> AbsVal.IntConst(v)
+                v is ClassDesc && !v.isPrimitive -> AbsVal.ClassSet(setOf(BytecodeLookupHelpers.descriptorToInternal(v.descriptorString())))
+                v is Long || v is Double -> AbsVal.WideUnknown
+                else -> AbsVal.Unknown
+            }
+        env.push(pushed)
+    }
+
+    private fun stepArrayLoad(
+        el: ArrayLoadInstruction,
+        env: SimEnv,
+    ) {
+        val idx = env.pop()
+        val arr = env.pop()
+        val pushed =
+            when {
+                el.opcode() == Opcode.AALOAD && arr is AbsVal.ClassArray -> resolveArrayElement(arr, idx)
+                el.typeKind() == TypeKind.LONG || el.typeKind() == TypeKind.DOUBLE -> AbsVal.WideUnknown
+                else -> AbsVal.Unknown
+            }
+        env.push(pushed)
+    }
+
+    private fun resolveArrayElement(
+        arr: AbsVal.ClassArray,
+        idx: AbsVal,
+    ): AbsVal =
+        when {
+            idx is AbsVal.IntConst && idx.value in arr.slots.indices -> arr.slots[idx.value]?.let(AbsVal::ClassSet) ?: AbsVal.Unknown
+            arr.slots.all { it != null } -> AbsVal.ClassSet(arr.slots.flatMapTo(LinkedHashSet()) { it.orEmpty() })
+            else -> AbsVal.Unknown
+        }
+
+    private fun stepArrayStore(
+        el: ArrayStoreInstruction,
+        env: SimEnv,
+    ) {
+        val value = env.pop()
+        val idx = env.pop()
+        val arr = env.pop()
+        if (el.opcode() == Opcode.AASTORE &&
+            arr is AbsVal.ClassArray &&
+            idx is AbsVal.IntConst &&
+            idx.value in arr.slots.indices &&
+            value is AbsVal.ClassSet
+        ) {
+            arr.slots[idx.value] = value.names
+        }
+    }
+
+    private fun stepField(
+        el: FieldInstruction,
+        env: SimEnv,
+        state: AnalysisState,
+        recordedStatics: MutableMap<String, List<Set<String>>>?,
+    ) {
+        val desc = el.typeSymbol().descriptorString()
+        when (el.opcode()) {
+            Opcode.GETSTATIC -> stepGetStatic(el, desc, env, state, recordedStatics != null)
+            Opcode.PUTSTATIC -> stepPutStatic(el.name().stringValue(), desc, env, recordedStatics)
+            Opcode.GETFIELD -> {
+                env.pop()
+                env.push(unknownForDescriptor(desc))
+            }
+            Opcode.PUTFIELD -> env.popCount(2)
+            else -> Unit
+        }
+    }
+
+    private fun stepGetStatic(
+        el: FieldInstruction,
+        desc: String,
+        env: SimEnv,
+        state: AnalysisState,
+        inClinit: Boolean,
+    ) {
+        if (!inClinit && desc == CLASS_ARRAY_DESC) {
+            val fieldMap = resolveClassInitStatics(el.owner().asInternalName(), state)
+            val slots = fieldMap[el.name().stringValue()]
+            if (slots != null) {
+                env.push(AbsVal.ClassArray(slots.toMutableList()))
+                return
+            }
+        }
+        env.push(unknownForDescriptor(desc))
+    }
+
+    private fun stepPutStatic(
+        fieldName: String,
+        desc: String,
+        env: SimEnv,
+        recordedStatics: MutableMap<String, List<Set<String>>>?,
+    ) {
+        val value = env.pop()
+        if (recordedStatics != null && desc == CLASS_ARRAY_DESC && value is AbsVal.ClassArray && value.slots.all { it != null }) {
+            recordedStatics[fieldName] = value.slots.mapNotNull { it }
+        }
+    }
+
+    private fun stepControlOrMisc(
+        el: CodeElement,
+        env: SimEnv,
+    ) {
+        when {
+            el is NewReferenceArrayInstruction -> stepNewRefArray(el, env)
+            el is NewObjectInstruction -> env.push(AbsVal.Unknown)
+            el is NewPrimitiveArrayInstruction -> {
+                env.pop()
+                env.push(AbsVal.Unknown)
+            }
+            el is NewMultiArrayInstruction -> {
+                env.popCount(el.dimensions())
+                env.push(AbsVal.Unknown)
+            }
+            el is InvokeInstruction -> stepInvoke(el, env)
+            el is InvokeDynamicInstruction -> stepInvokeDynamic(el, env)
+            el is OperatorInstruction -> stepOperator(el, env)
+            el is ConvertInstruction -> {
+                env.pop()
+                val wide = el.toType() == TypeKind.LONG || el.toType() == TypeKind.DOUBLE
+                env.push(if (wide) AbsVal.WideUnknown else AbsVal.Unknown)
+            }
+            el is TypeCheckInstruction -> if (el.opcode() == Opcode.INSTANCEOF) {
+                env.pop()
+                env.push(AbsVal.Unknown)
+            }
+            el is BranchInstruction -> stepBranch(el.opcode(), env)
+            el is ReturnInstruction || el is ThrowInstruction -> env.clearStack()
+            el is TableSwitchInstruction || el is LookupSwitchInstruction || el is MonitorInstruction -> env.pop()
+        }
+    }
+
+    private fun stepNewRefArray(
+        el: NewReferenceArrayInstruction,
+        env: SimEnv,
+    ) {
+        val count = env.pop()
+        if (el.componentType().asInternalName() == CLASS_INTERNAL &&
+            count is AbsVal.IntConst &&
+            count.value in 1..MAX_ARRAY_LEN
+        ) {
+            env.push(AbsVal.ClassArray(MutableList(count.value) { null }))
+        } else {
+            env.push(AbsVal.Unknown)
+        }
+    }
+
+    private fun stepInvoke(
+        el: InvokeInstruction,
+        env: SimEnv,
+    ) {
+        val mtd = el.typeSymbol()
+        val extraReceiver = if (el.opcode() == Opcode.INVOKESTATIC) 0 else 1
+        env.popCount(mtd.parameterCount() + extraReceiver)
+        val retDesc = mtd.returnType().descriptorString()
+        if (retDesc != "V") {
+            env.push(unknownForDescriptor(retDesc))
+        }
+    }
+
+    private fun stepInvokeDynamic(
+        el: InvokeDynamicInstruction,
+        env: SimEnv,
+    ) {
+        val mtd = el.typeSymbol()
+        env.popCount(mtd.parameterCount())
+        val retDesc = mtd.returnType().descriptorString()
+        if (retDesc != "V") {
+            env.push(unknownForDescriptor(retDesc))
+        }
+    }
+
+    private fun stepOperator(
+        el: OperatorInstruction,
+        env: SimEnv,
+    ) {
+        val op = el.opcode()
+        env.popCount(if (op in unaryOpcodes) 1 else 2)
+        val wide =
+            (el.typeKind() == TypeKind.LONG || el.typeKind() == TypeKind.DOUBLE) &&
+                op !in nonWideComparisonOpcodes
+        env.push(if (wide) AbsVal.WideUnknown else AbsVal.Unknown)
+    }
+
+    private fun stepBranch(
+        op: Opcode,
+        env: SimEnv,
+    ) {
+        when {
+            op == Opcode.GOTO || op == Opcode.GOTO_W -> env.clearStack()
+            op in oneArgBranches -> env.pop()
+            else -> env.popCount(2)
+        }
+    }
+
+    private fun unknownForDescriptor(desc: String): AbsVal = if (desc == "J" || desc == "D") AbsVal.WideUnknown else AbsVal.Unknown
+
+    private fun emitCartesianTuples(
+        slots: List<Set<String>?>,
+        out: MutableSet<List<String>>,
+    ) {
+        if (slots.isEmpty() || slots.any { it.isNullOrEmpty() }) {
+            return
+        }
+        val slotLists = slots.map { checkNotNull(it).sorted() }
+        var total = 1L
+        for (choices in slotLists) {
+            total *= choices.size
+            if (total > MAX_TUPLES_PER_SITE) {
+                return
+            }
+        }
+        var acc: List<List<String>> = listOf(emptyList())
+        for (choices in slotLists) {
+            acc = acc.flatMap { prefix -> choices.map { choice -> prefix + choice } }
+        }
+        for (tuple in acc) {
+            out.add(tuple.sorted())
+        }
+    }
+}

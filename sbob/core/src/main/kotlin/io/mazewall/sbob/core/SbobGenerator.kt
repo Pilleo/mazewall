@@ -60,6 +60,7 @@ public object SbobGenerator {
                     callGraph = rtaOutcome.callGraph,
                     waivers = options.waivers,
                     explicitReferenceDate = options.referenceDateUtc,
+                    strictLibraryClassLoading = options.strictLibraryClassLoading,
                 )
 
             val scopedEntrypoints =

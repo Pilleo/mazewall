@@ -14,7 +14,7 @@ import java.util.Properties
 import java.util.TreeMap
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -25,8 +25,11 @@ import java.util.zip.ZipOutputStream
  */
 public object JarSealer {
     private const val SPRING_PROPS_PATH = "BOOT-INF/classes/spring.properties"
+    private const val META_INF_DIR = "META-INF/"
+    private const val MANIFEST_PATH = "META-INF/MANIFEST.MF"
     private const val FIXED_ZIP_YEAR = 2020
     private val fixedLocalTime: LocalDateTime = LocalDateTime.of(FIXED_ZIP_YEAR, 1, 1, 0, 0, 0)
+    private val emptyBytes: ByteArray = ByteArray(0)
 
     /** Analyzes and seals [inputJar] into deterministic [outputJar], returning the emitted [GeneratorResult]. */
     public fun sealFatJar(
@@ -42,53 +45,94 @@ public object JarSealer {
             )
         }
 
-        val entries = TreeMap<String, ByteArray>()
-        ZipInputStream(Files.newInputStream(inputJar)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && !entry.name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
-                    entries[entry.name] = zis.readAllBytes()
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
+        val entries = TreeMap<String, SealedZipEntry>()
+        val directories = sortedSetOf<String>()
+        readInputEntries(inputJar, entries, directories)
 
         if (options.embedSpringAotProperty) {
-            entries[SPRING_PROPS_PATH] = mergeSpringAotProperty(entries[SPRING_PROPS_PATH])
+            val existing = entries[SPRING_PROPS_PATH]
+            entries[SPRING_PROPS_PATH] = SealedZipEntry(mergeSpringAotProperty(existing?.bytes), existing?.comment)
         }
+        addAncestorDirectories(entries.keys, directories)
 
         val tempPreSeal = Files.createTempFile("sbob-preseal-", ".jar")
         try {
-            writeDeterministicZip(tempPreSeal, entries)
+            writeDeterministicZip(tempPreSeal, entries, directories)
             val rawUniverse = FatJarUniverse.open(tempPreSeal, options.packagingLayout)
-            val universe = JarNameOverrideUniverse(rawUniverse, inputJar.fileName.toString())
+            val universe = (rawUniverse as? SnapshotUniverse)?.withJarName(inputJar.fileName.toString()) ?: rawUniverse
             val result = SbobGenerator.analyze(universe, options)
-            entries[SbobSealManifest.PATH_BASE_YAML] =
-                RuntimeProfileCodec.toYaml(result.baseProfile).toByteArray(StandardCharsets.UTF_8)
-            entries[SbobSealManifest.PATH_JVM_YAML] =
-                result.jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8)
-            entries[SbobSealManifest.PATH_CLASSES_ALLOW] =
-                result.classesAllow.toByteArray(StandardCharsets.UTF_8)
-            entries[SbobSealManifest.PATH_PROXIES_ALLOW] =
-                result.proxiesAllow.toByteArray(StandardCharsets.UTF_8)
-            entries[SbobSealManifest.PATH_LOADER_SHA256] =
-                result.loaderSha256.toByteArray(StandardCharsets.UTF_8)
-            entries[SbobSealManifest.PATH_SEAL_YAML] =
-                result.sealManifest.toYaml().toByteArray(StandardCharsets.UTF_8)
+            putSbobArtifacts(entries, result)
+            addAncestorDirectories(entries.keys, directories)
 
             outputJar.parent?.let { Files.createDirectories(it) }
-            writeDeterministicZip(outputJar, entries)
+            writeDeterministicZip(outputJar, entries, directories)
             return result
         } finally {
             Files.deleteIfExists(tempPreSeal)
         }
     }
 
-    private class JarNameOverrideUniverse(
-        private val delegate: ClasspathUniverse,
-        override val jarName: String,
-    ) : ClasspathUniverse by delegate
+    private class SealedZipEntry(
+        val bytes: ByteArray,
+        val comment: String? = null,
+    )
+
+    private fun readInputEntries(
+        inputJar: Path,
+        entries: MutableMap<String, SealedZipEntry>,
+        directories: MutableSet<String>,
+    ) {
+        ZipFile(inputJar.toFile()).use { zip ->
+            val enum = zip.entries()
+            while (enum.hasMoreElements()) {
+                val entry = enum.nextElement()
+                val name = entry.name
+                if (name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
+                    continue
+                }
+                if (entry.isDirectory) {
+                    directories.add(if (name.endsWith('/')) name else "$name/")
+                } else {
+                    val bytes = zip.getInputStream(entry).use { it.readAllBytes() }
+                    entries[name] = SealedZipEntry(bytes, entry.comment)
+                }
+            }
+        }
+    }
+
+    private fun putSbobArtifacts(
+        entries: MutableMap<String, SealedZipEntry>,
+        result: GeneratorResult,
+    ) {
+        entries[SbobSealManifest.PATH_BASE_YAML] =
+            SealedZipEntry(RuntimeProfileCodec.toYaml(result.baseProfile).toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_JVM_YAML] =
+            SealedZipEntry(result.jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_CLASSES_ALLOW] =
+            SealedZipEntry(result.classesAllow.toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_PROXIES_ALLOW] =
+            SealedZipEntry(result.proxiesAllow.toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_LOADER_SHA256] =
+            SealedZipEntry(result.loaderSha256.toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_SEAL_YAML] =
+            SealedZipEntry(result.sealManifest.toYaml().toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun addAncestorDirectories(
+        filePaths: Iterable<String>,
+        directories: MutableSet<String>,
+    ) {
+        for (path in filePaths) {
+            var slash = path.indexOf('/')
+            while (slash >= 0) {
+                val dir = path.substring(0, slash + 1)
+                if (dir != "/") {
+                    directories.add(dir)
+                }
+                slash = path.indexOf('/', slash + 1)
+            }
+        }
+    }
 
     private fun mergeSpringAotProperty(existing: ByteArray?): ByteArray {
         val props = Properties()
@@ -108,13 +152,31 @@ public object JarSealer {
 
     private fun writeDeterministicZip(
         target: Path,
-        entries: Map<String, ByteArray>,
+        entries: Map<String, SealedZipEntry>,
+        directories: Set<String>,
     ) {
         ZipOutputStream(Files.newOutputStream(target)).use { zos ->
-            for (name in entries.keys.sorted()) {
-                val bytes = entries.getValue(name)
-                zos.putNextEntry(createZipEntry(name, bytes))
-                zos.write(bytes)
+            val orderedNames = buildList {
+                if (META_INF_DIR in directories) {
+                    add(META_INF_DIR)
+                }
+                if (MANIFEST_PATH in entries) {
+                    add(MANIFEST_PATH)
+                }
+                val rest = sortedSetOf<String>()
+                rest.addAll(directories)
+                rest.addAll(entries.keys)
+                rest.remove(META_INF_DIR)
+                rest.remove(MANIFEST_PATH)
+                addAll(rest)
+            }
+            for (name in orderedNames) {
+                val entryData = entries[name]
+                val bytes = entryData?.bytes ?: emptyBytes
+                zos.putNextEntry(createZipEntry(name, bytes, entryData?.comment))
+                if (bytes.isNotEmpty()) {
+                    zos.write(bytes)
+                }
                 zos.closeEntry()
             }
         }
@@ -123,9 +185,16 @@ public object JarSealer {
     private fun createZipEntry(
         name: String,
         bytes: ByteArray,
+        comment: String?,
     ): ZipEntry {
-        val entry = ZipEntry(name).apply { timeLocal = fixedLocalTime }
-        if (name.endsWith(".jar")) {
+        val entry =
+            ZipEntry(name).apply {
+                timeLocal = fixedLocalTime
+                if (comment != null) {
+                    this.comment = comment
+                }
+            }
+        if (name.endsWith('/') || name.endsWith(".jar")) {
             entry.method = ZipEntry.STORED
             entry.size = bytes.size.toLong()
             entry.compressedSize = bytes.size.toLong()

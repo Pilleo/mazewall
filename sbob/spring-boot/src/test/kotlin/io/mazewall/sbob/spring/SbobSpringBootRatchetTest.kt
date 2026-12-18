@@ -36,11 +36,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.boot.SpringApplication
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.Ordered
 import org.springframework.mock.env.MockEnvironment
 import java.lang.classfile.ClassFile
 import java.lang.constant.ClassDesc
@@ -52,10 +55,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.util.concurrent.Callable
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
@@ -63,7 +64,7 @@ import java.util.jar.JarOutputStream
 
 class SbobSpringBootRatchetTest {
     @Test
-    fun `defers Servlet, Reactive, Child Management, and MQ traffic until root ContextRefreshedEvent completes Stage K1`(
+    fun `ignores child ApplicationReadyEvent and executes Ordered HIGHEST_PRECEDENCE Stage K1 ratchet on root ApplicationReadyEvent`(
         @TempDir tmp: Path,
     ) {
         val backend = RecordingBackend()
@@ -83,13 +84,8 @@ class SbobSpringBootRatchetTest {
         )
         rootContext.register(SampleRatchetBeansConfig::class.java)
 
-        val deferredMqStarted = AtomicBoolean(false)
-        val servletGate = PreRatchetServletFilter(runtimeContext.gateController)
-        val webGate = PreRatchetWebFilter(runtimeContext.gateController)
-        val managementGate = ManagementChildTrafficGate(runtimeContext.gateController)
-
-        // Simulate child Actuator management.server.port context refreshing before root Stage K1:
-        // child ContextRefreshedEvent must NOT prematurely engage Stage K1.
+        // Simulate child Actuator management.server.port context publishing ApplicationReadyEvent:
+        // child context must NOT prematurely engage Stage K1.
         val childManagementContext = AnnotationConfigApplicationContext()
         childManagementContext.parent = rootContext
         childManagementContext.registerBean(
@@ -98,80 +94,35 @@ class SbobSpringBootRatchetTest {
             java.util.function.Supplier { SbobStageK1RatchetListener(runtimeContext) },
         )
         childManagementContext.refresh()
-        assertNull(runtimeContext.stageK1Receipt(), "Child management refresh must not trigger root Stage K1")
-        assertFalse(runtimeContext.gateController.isReleased())
+        childManagementContext.publishEvent(
+            ApplicationReadyEvent(SpringApplication(), emptyArray(), childManagementContext, Duration.ZERO),
+        )
+        assertNull(runtimeContext.stageK1Receipt(), "Child management ApplicationReadyEvent must not trigger root Stage K1")
         assertTrue(backend.events.isEmpty())
-
-        // Start a blocking Servlet request + child-port request and a non-blocking reactive request
-        // prior to root refresh completing.
-        val servletEntered = CountDownLatch(1)
-        val servletCompleted = CountDownLatch(1)
-        val servletReleasedAfterStageK1 = AtomicBoolean(false)
-        val servletThread =
-            Thread(
-                {
-                    servletEntered.countDown()
-                    servletGate.filterRequest {
-                        servletReleasedAfterStageK1.set(runtimeContext.stageK1Receipt() != null && backend.events.lastOrNull() == "SECCOMP")
-                        servletCompleted.countDown()
-                    }
-                },
-                "sbob-test-servlet",
-            )
-        servletThread.start()
-        assertTrue(servletEntered.await(5, TimeUnit.SECONDS))
-
-        val reactiveDone = AtomicBoolean(false)
-        val startNanos = System.nanoTime()
-        val reactiveFuture =
-            webGate.filterReactive {
-                reactiveDone.set(true)
-                CompletableFuture.completedFuture("REACTIVE_OK:${runtimeContext.stageK1Receipt() != null}")
-            }
-        val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
-        assertTrue(elapsedMillis < 250, "Reactive gate must return immediately without blocking event loop, took ${elapsedMillis}ms")
-        assertFalse(reactiveFuture.isDone, "Reactive chain must remain suspended until Stage K1 release")
-        assertFalse(reactiveDone.get())
-
-        val childBlocked = AtomicBoolean(true)
-        val childThread =
-            Thread(
-                {
-                    managementGate.servletFilter.filterRequest { childBlocked.set(false) }
-                },
-                "sbob-test-mgmt-child",
-            )
-        childThread.start()
-        Thread.sleep(40)
-        assertTrue(childBlocked.get(), "Child management gate must remain closed until Stage K1")
 
         Phase0Probe.initialized.set(false)
         rootContext.refresh()
+        // Bean/WebServer startup and CommandLineRunner/ApplicationRunner run BEFORE ApplicationReadyEvent;
+        // Stage K1 must remain deferred until ApplicationReadyEvent fires.
+        assertNull(runtimeContext.stageK1Receipt(), "Stage K1 must remain deferred during refresh prior to ApplicationReadyEvent")
+        assertFalse(Phase0Probe.initialized.get())
+        assertTrue(backend.events.isEmpty())
 
-        assertTrue(servletCompleted.await(5, TimeUnit.SECONDS), "Servlet worker should proceed after Stage K1")
-        assertTrue(servletReleasedAfterStageK1.get())
-        assertEquals("REACTIVE_OK:true", reactiveFuture.get(5, TimeUnit.SECONDS))
-        assertTrue(reactiveDone.get())
-        childThread.join(5_000)
-        assertFalse(childBlocked.get())
+        val listener = rootContext.getBean(SbobStageK1RatchetListener::class.java)
+        assertEquals(Ordered.HIGHEST_PRECEDENCE, listener.order)
+
+        rootContext.publishEvent(
+            ApplicationReadyEvent(SpringApplication(), emptyArray(), rootContext, Duration.ZERO),
+        )
 
         assertTrue(Phase0Probe.initialized.get(), "phase0PreInitClasses must be initialized prior to Stage K1 TSYNC")
         assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), backend.events)
         assertNotNull(runtimeContext.stageK1Receipt())
 
-        val bpp = rootContext.getBean(MessageListenerDeferralBeanPostProcessor::class.java)
-        assertEquals(listOf("conventionalMessageListenerContainer", "deferrableContainer"), bpp.deferredBeanNames().sorted())
-        val mqA = rootContext.getBean("deferrableContainer", SampleDeferrableContainer::class.java)
-        val mqB = rootContext.getBean("conventionalMessageListenerContainer", SampleConventionalMessageListenerContainer::class.java)
-        assertTrue(mqA.started.get() && !mqA.autoStartupFlag.get())
-        assertTrue(mqB.started.get() && !mqB.isAutoStartup())
-        assertEquals(listOf("deferrableContainer", "conventionalMessageListenerContainer"), SampleOrderTracker.startedOrder)
-
-        runtimeContext.gateController.deferUntilReleased { deferredMqStarted.set(true) }
-        assertTrue(deferredMqStarted.get(), "Post-release deferrals run immediately")
-
         // Second invocation is idempotent and does not re-install kernel filters.
-        val listener = rootContext.getBean(SbobStageK1RatchetListener::class.java)
+        rootContext.publishEvent(
+            ApplicationReadyEvent(SpringApplication(), emptyArray(), rootContext, Duration.ZERO),
+        )
         listener.ratchetRootContext(rootContext)
         assertEquals(2, backend.events.size)
 
@@ -201,7 +152,6 @@ class SbobSpringBootRatchetTest {
         }
         val ex1 = assertThrows<SbobFailureException> { listener1.ratchetRootContext(devContext) }
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex1.exitCode)
-        assertNotNull(badProfileCtx.gateController.failure())
 
         val loggingProfileCtx = SbobRuntimeContext(profile = sampleHotspotProfile(emptyList()), haltOnFailure = false, backend = RecordingBackend())
         val listener2 = SbobStageK1RatchetListener(loggingProfileCtx, envVarsProvider = { mapOf("LOGGING_FILE_NAME" to "/tmp/app.log") })
@@ -224,14 +174,6 @@ class SbobSpringBootRatchetTest {
         val sqCtx = SbobRuntimeContext(profile = ioUringProfile, procFdInfoDir = fdInfoDir, haltOnFailure = false, backend = RecordingBackend())
         val ex3 = assertThrows<SbobFailureException> { SbobStageK1RatchetListener(sqCtx).ratchetRootContext(cleanContext) }
         assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, ex3.exitCode)
-
-        // Timed-out Servlet gate throws IllegalStateException when Stage K1 never completes.
-        val timeoutGate = PreRatchetServletFilter(
-            io.mazewall.sbob.runtime
-            .PreRatchetGateController(),
-            timeoutMillis = 15L,
-        )
-        assertThrows<IllegalStateException> { timeoutGate.filterRequest { } }
     }
 
     @Test
@@ -244,23 +186,26 @@ class SbobSpringBootRatchetTest {
 
         // Without SbobRuntimeContext or active agent, nothing is registered.
         runner.run { ctx ->
-            assertFalse(ctx.containsBean("preRatchetServletFilter"))
-            assertFalse(ctx.containsBean("preRatchetWebFilter"))
+            assertFalse(ctx.containsBean("sbobRuntimeContext"))
             assertFalse(ctx.containsBean("sbobStageK1RatchetListener"))
             assertFalse(ctx.containsBean("sbobEnclaveDispatcher"))
         }
 
-        // With explicit SbobRuntimeContext bean, Stage K1 auto-configuration registers all beans and ratchets.
+        // With explicit SbobRuntimeContext bean, Stage K1 auto-configuration registers only listener and dispatcher.
         val explicitBackend = RecordingBackend()
         val explicitContext = SbobRuntimeContext(profile = sampleHotspotProfile(emptyList()), haltOnFailure = false, backend = explicitBackend)
         runner.withBean(SbobRuntimeContext::class.java, { explicitContext }).run { ctx ->
-            assertTrue(ctx.containsBean("preRatchetServletFilter"))
-            assertTrue(ctx.containsBean("preRatchetWebFilter"))
-            assertTrue(ctx.containsBean("managementChildTrafficGate"))
-            assertTrue(ctx.containsBean("messageListenerDeferralBeanPostProcessor"))
+            assertFalse(ctx.containsBean("preRatchetServletFilter"))
+            assertFalse(ctx.containsBean("preRatchetWebFilter"))
+            assertFalse(ctx.containsBean("managementChildTrafficGate"))
+            assertFalse(ctx.containsBean("messageListenerDeferralBeanPostProcessor"))
             assertTrue(ctx.containsBean("sbobStageK1RatchetListener"))
             assertTrue(ctx.containsBean("sbobEnclaveDispatcher"))
-            assertTrue(explicitContext.gateController.isReleased())
+            assertNull(explicitContext.stageK1Receipt())
+            ctx.publishEvent(
+                ApplicationReadyEvent(SpringApplication(), emptyArray(), ctx.sourceApplicationContext, Duration.ZERO),
+            )
+            assertNotNull(explicitContext.stageK1Receipt())
         }
 
         // With live SbobAgent state (DRY_RUN mode), SbobRuntimeContext auto-wires from active agent.
@@ -276,11 +221,68 @@ class SbobSpringBootRatchetTest {
             )
             runner.run { ctx ->
                 val resolved = ctx.getBean(SbobRuntimeContext::class.java)
-                assertTrue(resolved.gateController.isReleased())
+                assertNull(resolved.stageK1Receipt())
+                ctx.publishEvent(
+                    ApplicationReadyEvent(SpringApplication(), emptyArray(), ctx.sourceApplicationContext, Duration.ZERO),
+                )
                 assertNotNull(resolved.stageK1Receipt())
                 val dispatcher = ctx.getBean(SbobEnclaveDispatcher::class.java)
                 assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
             }
+        } finally {
+            resetAgentStateForTest()
+        }
+    }
+
+    @Test
+    fun `agent ApplicationContextInitializer wires root AOT contexts when active and skips child or uninstrumented contexts`(
+        @TempDir tmp: Path,
+    ) {
+        val initializer = SbobAgentApplicationContextInitializer()
+
+        val uninstrumented = AnnotationConfigApplicationContext().apply { environment = MockEnvironment() }
+        initializer.initialize(uninstrumented)
+        uninstrumented.refresh()
+        assertFalse(uninstrumented.containsBean("sbobRuntimeContext"))
+        assertFalse(uninstrumented.containsBean("sbobStageK1RatchetListener"))
+        assertFalse(uninstrumented.containsBean("sbobEnclaveDispatcher"))
+        uninstrumented.close()
+
+        val rawJar = buildMinimalAotJar(tmp.resolve("init-raw.jar"))
+        val sealedJar = tmp.resolve("init-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        try {
+            SbobAgent.initializeInProcess(
+                options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false),
+                instrumentation = NoopInstrumentation(),
+                flagInput = StartupFlagCheckInput(emptyList()),
+                backend = RecordingBackend(),
+            )
+            val rootCtx = AnnotationConfigApplicationContext().apply { environment = MockEnvironment() }
+            initializer.initialize(rootCtx)
+            rootCtx.refresh()
+
+            val childCtx = AnnotationConfigApplicationContext().apply {
+                parent = rootCtx
+                environment = MockEnvironment()
+            }
+            initializer.initialize(childCtx)
+            childCtx.refresh()
+            assertFalse(childCtx.containsBeanDefinition("sbobRuntimeContext"))
+            assertFalse(childCtx.beanFactory.containsSingleton("sbobRuntimeContext"))
+
+            val resolved = rootCtx.getBean(SbobRuntimeContext::class.java)
+            assertNotNull(rootCtx.getBean(SbobStageK1RatchetListener::class.java))
+            assertTrue(rootCtx.getBean(SbobEnclaveDispatcher::class.java).executor() is DryRunEnclaveExecutor)
+            assertNull(resolved.stageK1Receipt())
+
+            rootCtx.publishEvent(
+                ApplicationReadyEvent(SpringApplication(), emptyArray(), rootCtx, Duration.ZERO),
+            )
+            assertNotNull(resolved.stageK1Receipt())
+
+            childCtx.close()
+            rootCtx.close()
         } finally {
             resetAgentStateForTest()
         }
@@ -366,6 +368,9 @@ class SbobSpringBootRatchetTest {
         initializer.initialize(springCtx)
         springCtx.register(SampleRatchetBeansConfig::class.java)
         springCtx.refresh()
+        springCtx.publishEvent(
+            ApplicationReadyEvent(SpringApplication(), emptyArray(), springCtx, Duration.ZERO),
+        )
 
         val initializedRuntime = springCtx.getBean(SbobRuntimeContext::class.java)
         assertNotNull(initializedRuntime.bundle)
@@ -428,6 +433,9 @@ class SbobSpringBootRatchetTest {
         appCtx.registerBean(SbobRuntimeContext::class.java, java.util.function.Supplier { dryContext })
         appCtx.registerBean(SbobStageK1RatchetListener::class.java, java.util.function.Supplier { SbobStageK1RatchetListener(dryContext) })
         appCtx.refresh()
+        appCtx.publishEvent(
+            ApplicationReadyEvent(SpringApplication(), emptyArray(), appCtx, Duration.ZERO),
+        )
         assertNotNull(dryContext.stageK1Receipt())
 
         val callerThread = Thread.currentThread()
@@ -615,59 +623,7 @@ class SbobSpringBootRatchetTest {
     @Configuration(proxyBeanMethods = false)
     class SampleRatchetBeansConfig {
         @Bean
-        fun messageListenerDeferralBeanPostProcessor(ctx: SbobRuntimeContext): MessageListenerDeferralBeanPostProcessor = MessageListenerDeferralBeanPostProcessor(ctx.gateController)
-
-        @Bean
         fun sbobStageK1RatchetListener(ctx: SbobRuntimeContext): SbobStageK1RatchetListener = SbobStageK1RatchetListener(ctx)
-
-        @Bean
-        fun deferrableContainer(): SampleDeferrableContainer {
-            SampleOrderTracker.startedOrder.clear()
-            return SampleDeferrableContainer("deferrableContainer")
-        }
-
-        @Bean
-        fun conventionalMessageListenerContainer(): SampleConventionalMessageListenerContainer = SampleConventionalMessageListenerContainer("conventionalMessageListenerContainer")
-    }
-
-    object SampleOrderTracker {
-        val startedOrder: MutableList<String> = mutableListOf()
-    }
-
-    class SampleDeferrableContainer(
-        private val beanId: String,
-    ) : DeferrableMessageListenerContainer {
-        val autoStartupFlag = AtomicBoolean(true)
-        val started = AtomicBoolean(false)
-
-        override fun isAutoStartupEnabled(): Boolean = autoStartupFlag.get()
-
-        override fun disableAutoStartup() {
-            autoStartupFlag.set(false)
-        }
-
-        override fun startContainer() {
-            started.set(true)
-            SampleOrderTracker.startedOrder.add(beanId)
-        }
-    }
-
-    class SampleConventionalMessageListenerContainer(
-        private val beanId: String,
-    ) {
-        private var autoStartup: Boolean = true
-        val started = AtomicBoolean(false)
-
-        fun isAutoStartup(): Boolean = autoStartup
-
-        fun setAutoStartup(autoStartup: Boolean) {
-            this.autoStartup = autoStartup
-        }
-
-        fun start() {
-            started.set(true)
-            SampleOrderTracker.startedOrder.add(beanId)
-        }
     }
 
     object Phase0Probe {
