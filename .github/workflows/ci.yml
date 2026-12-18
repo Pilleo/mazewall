@@ -152,6 +152,7 @@ jobs:
               run: >-
                   ./gradlew -PincludeSpringIntegration=true
                   :portals:codegen:functionalTest
+                  :sbob:gradle-plugin:functionalTest
                   :integrations:spring:mazewall-spring-boot:check
                   :integrations:spring:mazewall-spring-boot:assemble
                   :integrations:spring:mazewall-spring-boot-starter:check

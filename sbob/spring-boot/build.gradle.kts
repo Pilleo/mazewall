@@ -107,6 +107,8 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform()
     dependsOn(agentBundle)
     dependsOn(tasks.named("jar"))
+    maxHeapSize = "1536m"
+    systemProperty("junit.jupiter.execution.timeout.default", "4 m")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     jvmArgumentProviders.add(agentBundleProvider)
     jvmArgumentProviders.add(realAppClasspathProvider)

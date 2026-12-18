@@ -10,6 +10,11 @@ import java.lang.annotation.Target;
 /**
  * Marks a handler method or enclave entrypoint whose bean-scoped capability subgraph
  * must be sliced into {@code scopedEntrypoints} during static SBoB analysis.
+ *
+ * <p>This annotation has {@link RetentionPolicy#CLASS} and serves strictly as build-time
+ * metadata; there is no automatic Spring AOP interception at runtime. Confined execution
+ * must dispatch explicitly via {@code SbobEnclaveDispatcher.execute(id, action)} (or
+ * {@code SbobEnclaveRunner.execute(id, action)} outside Spring).
  */
 @Retention(RetentionPolicy.CLASS)
 @Target(ElementType.METHOD)

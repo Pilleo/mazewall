@@ -1,0 +1,30 @@
+pluginManagement {
+    def sbobRepo = providers.gradleProperty('sbobRepository').orNull
+    def sbobOfflineRepo = providers.gradleProperty('sbobOfflineRepo').orNull
+    repositories {
+        if (sbobRepo != null && !sbobRepo.isBlank()) {
+            maven {
+                url = new File(sbobRepo).toURI()
+                content {
+                    includeGroupByRegex('io\\.mazewall.*')
+                }
+            }
+        }
+        if (sbobOfflineRepo != null && !sbobOfflineRepo.isBlank()) {
+            maven {
+                url = new File(sbobOfflineRepo).toURI()
+                content {
+                    excludeGroupByRegex('io\\.mazewall.*')
+                }
+            }
+        } else {
+            gradlePluginPortal()
+            mavenCentral()
+        }
+    }
+    plugins {
+        id 'io.mazewall.sbob' version providers.gradleProperty('sbobVersion').get()
+    }
+}
+
+rootProject.name = 'sbob-plugin-consumer'

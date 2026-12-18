@@ -404,6 +404,9 @@ internal object PathRouter {
         if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/") || path.startsWith("sbob/")) {
             return IntegrationsFlags(false, false, true, false)
         }
+        if (path.startsWith("tests/consumers/sbob-plugin/")) {
+            return IntegrationsFlags(false, false, true, false)
+        }
         if (path.startsWith("tests/consumers/") || path.startsWith("tests/repository/")) {
             return IntegrationsFlags(false, false, false, true)
         }
