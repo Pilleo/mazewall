@@ -66,13 +66,17 @@ internal object ImmutablePathVerifier {
         return HostIdentity(uids = uids, gids = gids, capEff = capEff)
     }
 
+    fun hasPtraceCapability(identity: HostIdentity): Boolean = (identity.capEff and CAP_SYS_PTRACE_BIT) != 0L
+
+    fun hasDacOverrideCapability(identity: HostIdentity): Boolean = (identity.capEff and CAP_DAC_OVERRIDE_BIT) != 0L
+
     fun verifyHostCapabilities(identity: HostIdentity) {
-        if ((identity.capEff and CAP_SYS_PTRACE_BIT) != 0L) {
+        if (hasPtraceCapability(identity)) {
             throw SecurityException(
                 "Refusing SealedProcessSpawner with effective CAP_SYS_PTRACE (host can attach to non-dumpable helper)",
             )
         }
-        if ((identity.capEff and CAP_DAC_OVERRIDE_BIT) != 0L) {
+        if (hasDacOverrideCapability(identity)) {
             throw SecurityException(
                 "Refusing SealedProcessSpawner with effective CAP_DAC_OVERRIDE (host can overwrite root-owned binaries)",
             )

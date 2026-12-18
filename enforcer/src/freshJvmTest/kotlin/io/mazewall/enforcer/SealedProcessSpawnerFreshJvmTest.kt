@@ -68,11 +68,14 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
     private companion object {
         fun testSecurityPolicy(): SpawnerSecurityPolicy {
             val isRoot = Files.getAttribute(Path.of("/proc/self"), "unix:uid").let { (it as Number).toLong() == 0L }
+            val hostIdentity = ImmutablePathVerifier.readHostIdentity()
+            val hasPtrace = ImmutablePathVerifier.hasPtraceCapability(hostIdentity)
+            val hasDacOverride = ImmutablePathVerifier.hasDacOverrideCapability(hostIdentity)
             return SpawnerSecurityPolicy(
-                verifyImmutablePaths = !isRoot,
+                verifyImmutablePaths = !isRoot && !hasDacOverride,
                 verifyHelperClasspathImmutable = false,
                 allowDirectoryClasspath = true,
-                verifyNoDangerousCapabilities = !isRoot,
+                verifyNoDangerousCapabilities = !isRoot && !hasPtrace && !hasDacOverride,
             )
         }
     }
@@ -174,6 +177,25 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
                         .arg(ArgSlot.ScopedPath("file", allowedDir, writable = false))
                         .build()
 
+                val hostIdentity = ImmutablePathVerifier.readHostIdentity()
+                if (ImmutablePathVerifier.hasPtraceCapability(hostIdentity) ||
+                    ImmutablePathVerifier.hasDacOverrideCapability(hostIdentity)
+                ) {
+                    assertThrows<SecurityException> {
+                        SealedProcessSpawner
+                            .builder()
+                            .register("cat", template)
+                            .openWithPolicy(
+                                SpawnerSecurityPolicy(
+                                    verifyImmutablePaths = false,
+                                    verifyHelperClasspathImmutable = false,
+                                    allowDirectoryClasspath = true,
+                                    verifyNoDangerousCapabilities = true,
+                                ),
+                            )
+                    }
+                }
+
                 val spawner = SealedProcessSpawner.builder().register("cat", template).openWithPolicy(testSecurityPolicy())
                 try {
                     val okProc = spawner.spawn("cat", mapOf("file" to "ok.txt"))
@@ -245,7 +267,8 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
                 assertTrue(statusLines.any { it.startsWith("Seccomp:") && it.trim().endsWith("2") }, "Expected Seccomp=2 in helper: $statusLines")
 
                 val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()
-                if (uid != 0L) {
+                val hostIdentity = ImmutablePathVerifier.readHostIdentity()
+                if (uid != 0L && !ImmutablePathVerifier.hasPtraceCapability(hostIdentity)) {
                     assertThrows<AccessDeniedException> {
                         Files.newByteChannel(Path.of("/proc/${ready.helperPid}/mem")).close()
                     }
