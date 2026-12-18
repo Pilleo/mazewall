@@ -4,7 +4,9 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.schema.ExitCode
@@ -44,24 +46,54 @@ internal class MazewallKernelEnforcementBackend(
         writablePaths: Set<Path>,
         tsync: Boolean,
     ) {
+        applyProcessLandlockWriteAllowlist(writablePaths, tsync, denyExecute = false, denyTcpBind = false)
+    }
+
+    override fun applyProcessLandlockWriteAllowlist(
+        writablePaths: Set<Path>,
+        tsync: Boolean,
+        denyExecute: Boolean,
+        denyTcpBind: Boolean,
+    ) {
         if (tsync && !probeCapabilities().landlockTsyncSupported) {
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
                 "LANDLOCK_RESTRICT_SELF_TSYNC (Linux 7.0+ ABI v8) is required for path-scoped Stage K1 narrowing",
             )
         }
-        // Baseline read-only Landlock rules are applied per-worker or when kernel ABI supports TSynC;
-        // Stage K0/K1 W0 & W1 write blocking is simultaneously enforced by Seccomp TSYNC.
+        try {
+            ProcessLockdown.installWriteAllowlist(
+                ProcessLockdown.WriteAllowlistSpec(
+                    writablePaths = writablePaths,
+                    denyExecute = denyExecute,
+                    denyTcpBind = denyTcpBind,
+                    tsync = tsync,
+                ),
+            )
+        } catch (ex: UnsupportedKernelFeatureException) {
+            failConfinement("Landlock write-allowlist kernel feature unavailable", ex)
+        } catch (ex: IllegalStateException) {
+            failConfinement("Landlock write-allowlist enforcement failed", ex)
+        } catch (ex: IllegalArgumentException) {
+            failConfinement("Landlock write-allowlist path configuration invalid", ex)
+        } catch (ex: UnsupportedOperationException) {
+            failConfinement("Landlock write-allowlist unsupported on host platform", ex)
+        }
     }
 
     override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {
-        val caps = probeCapabilities()
-        if (!caps.isLinux || !caps.landlockTsyncSupported) {
-            throw SbobFailureException(
-                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
-                "Linux 7.0+ per-task io_uring + Landlock TSYNC confinement required when JVM_EFFECT_IO_URING is enabled",
-            )
-        }
+        throw SbobFailureException(
+            ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+            "Per-task io_uring restriction (allowConnect=$allowConnect) is not yet supported; disallow JVM_EFFECT_IO_URING in SBoB policy",
+        )
+    }
+
+    private fun failConfinement(
+        context: String,
+        cause: Throwable,
+    ): Nothing {
+        val detail = cause.message?.let { "$context: $it" } ?: context
+        throw SbobFailureException(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, detail, cause = cause)
     }
 
     override fun hasActiveIoUringSqPollThread(): Boolean = scanFdInfoDirForSqThread(procFdInfoDir)

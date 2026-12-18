@@ -1,5 +1,6 @@
 package io.mazewall.sbob.agent
 
+import io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter
 import io.mazewall.sbob.runtime.BytecodeGuardEngine
 import io.mazewall.sbob.runtime.ClassLoadDecision
 import io.mazewall.sbob.runtime.ClassLoadRequest
@@ -21,6 +22,7 @@ public class SbobClassFileTransformer(
     private val agentClassLoader: ClassLoader? = SbobClassFileTransformer::class.java.classLoader,
     private val systemClassLoader: ClassLoader? = ClassLoader.getSystemClassLoader(),
     private val hiddenCallerResolver: () -> String? = Companion::defaultHiddenCallerResolver,
+    private val rewriteNativeLoadCalls: Boolean = true,
 ) : ClassFileTransformer {
     /** Intercepts module-aware class definition and retransformation events. */
     public override fun transform(
@@ -65,7 +67,12 @@ public class SbobClassFileTransformer(
                 hiddenNestHostInternal = hiddenHost,
             )
         return when (val decision = guardEngine.evaluate(request)) {
-            is ClassLoadDecision.Allow -> null
+            is ClassLoadDecision.Allow ->
+                if (rewriteNativeLoadCalls && (loaderKind == LoaderKind.LAUNCHED_CLASSLOADER || isHidden)) {
+                    NativeLibraryCallSiteRewriter.rewriteIfNeeded(bytes, loader)
+                } else {
+                    null
+                }
             is ClassLoadDecision.RejectWithPoison -> {
                 System.err.println("[SBOB-AGENT POISON_CLASS] ${decision.reason}")
                 decision.poisonBytes

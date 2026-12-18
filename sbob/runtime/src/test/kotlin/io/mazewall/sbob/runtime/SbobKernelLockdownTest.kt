@@ -245,6 +245,101 @@ class SbobKernelLockdownTest {
         assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, err.exitCode)
     }
 
+    @Test
+    fun `Stage K0 and Stage K1 propagate denyExecute and denyTcpBind from process effects`() {
+        val k0Caps =
+            KernelCapabilities(
+                isLinux = true,
+                seccompSupported = true,
+                seccompTsyncSupported = true,
+                landlockSupported = true,
+                landlockAbiVersion = 8,
+                landlockTsyncSupported = true,
+            )
+        val backend = RecordingBackend(k0Caps)
+        val profile =
+            sampleProfile(
+                required =
+                    listOf(
+                        JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                        JvmEffect.JVM_EFFECT_FS_READ,
+                        JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                        JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                    ),
+                absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING),
+                drops = listOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                tsyncPolicy = LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1,
+            )
+
+        SbobKernelLockdown.engageStageK0(
+            StageK0Request(
+                profile = profile,
+                flagInput = StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n"),
+            ),
+            backend,
+        )
+        assertEquals(1, backend.landlockCalls.size)
+        val k0Call = backend.landlockCalls[0]
+        assertEquals(false, k0Call.tsync)
+        assertEquals(true, k0Call.denyExecute)
+        assertEquals(false, k0Call.denyTcpBind)
+
+        SbobKernelLockdown.engageStageK1(
+            StageK1Request(profile),
+            backend,
+        )
+        assertEquals(2, backend.landlockCalls.size)
+        val k1Call = backend.landlockCalls[1]
+        assertEquals(true, k1Call.tsync)
+        assertEquals(true, k1Call.denyExecute)
+        assertEquals(true, k1Call.denyTcpBind)
+    }
+
+    @Test
+    fun `live backend fails closed for unsupported io_uring restriction and invalid Landlock config`() {
+        val backend =
+            io.mazewall.sbob.runtime.internal
+                .MazewallKernelEnforcementBackend()
+
+        val ioUringConnectErr =
+            assertThrows<SbobFailureException> {
+                backend.applyPerTaskIoUringRestriction(allowConnect = true)
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, ioUringConnectErr.exitCode)
+
+        val ioUringDenyErr =
+            assertThrows<SbobFailureException> {
+                backend.applyPerTaskIoUringRestriction(allowConnect = false)
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, ioUringDenyErr.exitCode)
+
+        val missingPathErr =
+            assertThrows<SbobFailureException> {
+                backend.applyProcessLandlockWriteAllowlist(
+                    writablePaths = setOf(Path.of("/definitely/missing/sbob-landlock-path")),
+                    tsync = false,
+                    denyExecute = false,
+                    denyTcpBind = false,
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, missingPathErr.exitCode)
+
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+            backend.probeCapabilities().landlockTsyncSupported,
+            "Skipping non-TSYNC rejection check on TSYNC-capable kernel",
+        )
+        val tsyncErr =
+            assertThrows<SbobFailureException> {
+                backend.applyProcessLandlockWriteAllowlist(
+                    writablePaths = emptySet(),
+                    tsync = true,
+                    denyExecute = true,
+                    denyTcpBind = true,
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, tsyncErr.exitCode)
+    }
+
     private fun sampleProfile(
         runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT,
         required: List<JvmEffect> = listOf(JvmEffect.JVM_EFFECT_NET_ACCEPT, JvmEffect.JVM_EFFECT_FS_READ),
@@ -291,10 +386,18 @@ class SbobKernelLockdownTest {
         )
     }
 
+    private data class LandlockCall(
+        val writablePaths: Set<Path>,
+        val tsync: Boolean,
+        val denyExecute: Boolean,
+        val denyTcpBind: Boolean,
+    )
+
     private class RecordingBackend(
         private val caps: KernelCapabilities,
     ) : KernelEnforcementBackend {
         val events = mutableListOf<String>()
+        val landlockCalls = mutableListOf<LandlockCall>()
 
         override fun probeCapabilities(): KernelCapabilities = caps
 
@@ -307,6 +410,17 @@ class SbobKernelLockdownTest {
             tsync: Boolean,
         ) {
             events.add("LANDLOCK:tsync=$tsync")
+            landlockCalls.add(LandlockCall(writablePaths, tsync, denyExecute = false, denyTcpBind = false))
+        }
+
+        override fun applyProcessLandlockWriteAllowlist(
+            writablePaths: Set<Path>,
+            tsync: Boolean,
+            denyExecute: Boolean,
+            denyTcpBind: Boolean,
+        ) {
+            events.add("LANDLOCK:tsync=$tsync")
+            landlockCalls.add(LandlockCall(writablePaths, tsync, denyExecute, denyTcpBind))
         }
 
         override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {

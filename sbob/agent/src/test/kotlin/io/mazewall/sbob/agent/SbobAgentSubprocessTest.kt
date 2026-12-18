@@ -292,4 +292,194 @@ class SbobAgentSubprocessTest {
             }
         }
         """.trimIndent()
+
+    @Test
+    fun `executes sealed Fat JAR with bundled native driver under live javaagent and enforces staging tampering and K1 cutoff`(
+        @TempDir tmp: Path,
+    ) {
+        val agentJar = Path.of(requireNotNull(System.getProperty("sbob.agent.bundleJar")) { "Missing sbob.agent.bundleJar property" })
+        assertTrue(Files.isRegularFile(agentJar))
+
+        val nativeBytes = "SBOB-AUTHORIZED-DUMMY-SO-V1-0123456789ABCDEF".toByteArray(StandardCharsets.UTF_8)
+        val expectedSha =
+            io.mazewall.sbob.schema.Sha256
+                .hex(nativeBytes)
+        val sealedJar = buildAndSealNativeDriverJar(tmp, agentJar, nativeBytes)
+        val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+
+        val authorized = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-authorized"))
+        assertEquals(0, authorized.exitCode, "Authorized driver load stderr=${authorized.stderr}")
+        assertTrue(
+            authorized.stdout.contains("STAGED_DLOPEN_REACHED:") &&
+                authorized.stdout.contains("lib-$expectedSha.so"),
+            "Expected System.load to hit TOCTOU-staged lib-$expectedSha.so, stdout=${authorized.stdout}",
+        )
+
+        val tampered = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-tampered"))
+        assertEquals(0, tampered.exitCode, "Tampered driver load stderr=${tampered.stderr}")
+        assertTrue(
+            tampered.stdout.contains("GUARD_SECURITY_BLOCKED:"),
+            "Expected tampered driver to be blocked by SecurityException, stdout=${tampered.stdout}",
+        )
+
+        val afterK1 = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-after-k1"))
+        assertEquals(0, afterK1.exitCode, "Post-K1 driver load stderr=${afterK1.stderr}")
+        assertTrue(
+            afterK1.stdout.contains("POST_K1_SECURITY_BLOCKED:"),
+            "Expected post-K1 authorized driver load to be blocked by SecurityException, stdout=${afterK1.stdout}",
+        )
+    }
+
+    private fun buildAndSealNativeDriverJar(
+        tmp: Path,
+        agentJar: Path,
+        nativeBytes: ByteArray,
+    ): Path {
+        val srcDir = tmp.resolve("native-src")
+        val outDir = tmp.resolve("native-classes")
+        Files.createDirectories(outDir)
+
+        val sources =
+            listOf(
+                writeFixtureJava(srcDir, "org/springframework/boot/loader/launch/JarLauncher.java", jarLauncherJava()),
+                writeFixtureJava(srcDir, "com/acme/orders/OrderApplication.java", nativeOrderAppJava()),
+                writeFixtureJava(srcDir, "com/acme/orders/DriverLoader.java", driverLoaderJava()),
+                writeFixtureJava(srcDir, "com/acme/orders/OrderApplication__ApplicationContextInitializer.java", aotInitJava()),
+            )
+        val compiler = requireNotNull(javax.tools.ToolProvider.getSystemJavaCompiler()) { "JDK javac required" }
+        compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).use { fm ->
+            val units = fm.getJavaFileObjectsFromPaths(sources)
+            val ok =
+                compiler
+                    .getTask(
+                        null,
+                        fm,
+                        null,
+                        listOf("--release", "25", "-cp", agentJar.toString(), "-d", outDir.toString()),
+                        null,
+                        units,
+                    ).call()
+            assertTrue(ok, "Failed to compile native driver subprocess fixture classes")
+        }
+
+        val rawJar = tmp.resolve("native-raw.jar")
+        val manifest =
+            listOf(
+                "Manifest-Version: 1.0",
+                "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
+                "Spring-Boot-Version: 4.2.0",
+                "Start-Class: com.acme.orders.OrderApplication",
+            ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
+        JarOutputStream(Files.newOutputStream(rawJar)).use { jos ->
+            writeZipEntry(jos, "META-INF/MANIFEST.MF", manifest)
+            writeZipEntry(jos, "META-INF/native/libdriver.so", nativeBytes)
+            val compiled = Files.walk(outDir).use { s -> s.filter { Files.isRegularFile(it) }.sorted().toList() }
+            for (path in compiled) {
+                val rel = outDir.relativize(path).toString().replace('\\', '/')
+                val target =
+                    if (rel.startsWith("org/springframework/boot/loader/")) {
+                        rel
+                    } else {
+                        "BOOT-INF/classes/$rel"
+                    }
+                writeZipEntry(jos, target, Files.readAllBytes(path))
+            }
+        }
+
+        val sealedJar = tmp.resolve("native-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        return sealedJar
+    }
+
+    private fun writeFixtureJava(
+        root: Path,
+        relPath: String,
+        content: String,
+    ): Path {
+        val target = root.resolve(relPath)
+        Files.createDirectories(target.parent)
+        Files.writeString(target, content, StandardCharsets.UTF_8)
+        return target
+    }
+
+    private fun writeZipEntry(
+        jos: JarOutputStream,
+        name: String,
+        bytes: ByteArray,
+    ) {
+        jos.putNextEntry(JarEntry(name))
+        jos.write(bytes)
+        jos.closeEntry()
+    }
+
+    private fun nativeOrderAppJava(): String =
+        """
+        package com.acme.orders;
+
+        import io.mazewall.sbob.runtime.NativeLibraryLoadGuard;
+        import java.io.InputStream;
+        import java.nio.charset.StandardCharsets;
+        import java.nio.file.Files;
+        import java.nio.file.Path;
+        import java.util.jar.JarEntry;
+        import java.util.jar.JarFile;
+
+        public final class OrderApplication {
+            public static void main(String[] args) throws Exception {
+                String mode = args.length > 0 ? args[0] : "";
+                byte[] driverBytes;
+                try (JarFile jf = new JarFile(System.getProperty("java.class.path"))) {
+                    JarEntry entry = jf.getJarEntry("META-INF/native/libdriver.so");
+                    if (entry == null) {
+                        throw new IllegalStateException("Missing META-INF/native/libdriver.so");
+                    }
+                    try (InputStream in = jf.getInputStream(entry)) {
+                        driverBytes = in.readAllBytes();
+                    }
+                }
+                Path dir = Files.createTempDirectory("driver-extract-");
+                Path soPath = dir.resolve("untrusted-driver.so");
+                if ("--load-tampered".equals(mode)) {
+                    Files.write(soPath, "TAMPERED-BYTES".getBytes(StandardCharsets.UTF_8));
+                    try {
+                        DriverLoader.load(soPath.toString());
+                        System.out.println("UNEXPECTED_TAMPERED_SUCCESS");
+                    } catch (SecurityException ex) {
+                        System.out.println("GUARD_SECURITY_BLOCKED:" + ex.getMessage());
+                    }
+                    return;
+                }
+                Files.write(soPath, driverBytes);
+                if ("--load-after-k1".equals(mode)) {
+                    NativeLibraryLoadGuard.markSteadyState();
+                    try {
+                        DriverLoader.load(soPath.toString());
+                        System.out.println("UNEXPECTED_AFTER_K1_SUCCESS");
+                    } catch (SecurityException ex) {
+                        System.out.println("POST_K1_SECURITY_BLOCKED:" + ex.getMessage());
+                    }
+                    return;
+                }
+                try {
+                    DriverLoader.load(soPath.toString());
+                    System.out.println("UNEXPECTED_LOADED");
+                } catch (UnsatisfiedLinkError err) {
+                    System.out.println("STAGED_DLOPEN_REACHED:" + err.getMessage());
+                }
+            }
+        }
+        """.trimIndent()
+
+    private fun driverLoaderJava(): String =
+        """
+        package com.acme.orders;
+
+        public final class DriverLoader {
+            private DriverLoader() {}
+
+            public static void load(String path) {
+                System.load(path);
+            }
+        }
+        """.trimIndent()
 }

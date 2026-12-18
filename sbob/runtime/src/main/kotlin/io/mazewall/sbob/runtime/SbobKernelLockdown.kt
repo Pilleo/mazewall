@@ -33,6 +33,15 @@ public interface KernelEnforcementBackend {
         tsync: Boolean,
     )
 
+    public fun applyProcessLandlockWriteAllowlist(
+        writablePaths: Set<Path>,
+        tsync: Boolean,
+        denyExecute: Boolean,
+        denyTcpBind: Boolean,
+    ) {
+        applyProcessLandlockWriteAllowlist(writablePaths, tsync)
+    }
+
     public fun applyPerTaskIoUringRestriction(allowConnect: Boolean)
 
     public fun hasActiveIoUringSqPollThread(): Boolean
@@ -93,9 +102,16 @@ public object SbobKernelLockdown {
         val caps = backend.probeCapabilities()
         requireBaselineKernel(caps, request.profile, plan.requiresIoUringPerTaskRestriction)
 
+        val denyExecute = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_PROCESS_EXEC in request.profile.processEffects.absentAndDenied
+        val denyTcpBind = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in request.profile.processEffects.absentAndDenied
         val applyLandlock = plan.landlockWritePaths != null && caps.landlockSupported && caps.landlockAbiVersion >= 1
         if (applyLandlock) {
-            backend.applyProcessLandlockWriteAllowlist(checkNotNull(plan.landlockWritePaths), tsync = false)
+            backend.applyProcessLandlockWriteAllowlist(
+                writablePaths = checkNotNull(plan.landlockWritePaths),
+                tsync = false,
+                denyExecute = denyExecute,
+                denyTcpBind = denyTcpBind,
+            )
         }
         if (plan.requiresIoUringPerTaskRestriction) {
             backend.applyPerTaskIoUringRestriction(plan.allowIoUringConnect)
@@ -126,6 +142,7 @@ public object SbobKernelLockdown {
         for (internalClass in plan.phase0PreInitClasses) {
             request.phase0ClassInitializer(internalClass)
         }
+        NativeLibraryLoadGuard.markSteadyState()
         if (plan.verifyNoIoUringSqThread && detectSqThread(request.procFdInfoDir, backend)) {
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
@@ -134,7 +151,20 @@ public object SbobKernelLockdown {
         }
         val caps = backend.probeCapabilities()
         requireBaselineKernel(caps, request.profile, requiresAbiV8 = plan.verifyNoIoUringSqThread)
-        val landlockTsync = applyStageK1Landlock(plan, request.profile.runtimeInvariants.landlockTsyncPolicy, caps, backend)
+        val deniedOrDropped =
+            request.profile.processEffects.absentAndDenied +
+                request.profile.processEffects.steadyStatePostStartupDrop
+        val denyExecute = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_PROCESS_EXEC in deniedOrDropped
+        val denyTcpBind = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in deniedOrDropped
+        val landlockTsync =
+            applyStageK1Landlock(
+                plan,
+                request.profile.runtimeInvariants.landlockTsyncPolicy,
+                caps,
+                backend,
+                denyExecute,
+                denyTcpBind,
+            )
         backend.installProcessSeccomp(plan.seccompPolicy)
         return StageK1Receipt(
             plan = plan,
@@ -149,11 +179,18 @@ public object SbobKernelLockdown {
         tsyncPolicy: LandlockTsyncPolicy,
         caps: KernelCapabilities,
         backend: KernelEnforcementBackend,
+        denyExecute: Boolean,
+        denyTcpBind: Boolean,
     ): Boolean {
         val narrowed = plan.landlockNarrowedWritePaths ?: return false
         return when {
             caps.landlockTsyncSupported -> {
-                backend.applyProcessLandlockWriteAllowlist(narrowed, tsync = true)
+                backend.applyProcessLandlockWriteAllowlist(
+                    writablePaths = narrowed,
+                    tsync = true,
+                    denyExecute = denyExecute,
+                    denyTcpBind = denyTcpBind,
+                )
                 true
             }
             plan.requiresPathScopedLandlockTsync || tsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
