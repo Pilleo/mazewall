@@ -87,6 +87,21 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         return res.getOrThrow("prctl(PR_GET_DUMPABLE)")
     }
 
+    private data class ThreadSeccompBaseline(
+        val seccomp: Long,
+        val noNewPrivs: Long,
+        val dumpable: Long,
+        val filters: Int?,
+    )
+
+    private fun currentThreadSeccompFilters(): Int? =
+        Files
+            .readAllLines(Path.of("/proc/thread-self/status"))
+            .firstOrNull { it.startsWith("Seccomp_filters:") }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.toIntOrNull()
+
     // Warm subprocess FFM downcalls past OpenJDK 25's 127-call LambdaForm.customize() threshold
     // before JFR pinning recording so concurrent virtual threads never synchronize on cold handles.
     private fun warmUpSubprocessDowncalls() {
@@ -127,7 +142,8 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                 val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                 val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
                 val dumpable = prctlDumpable()
-                Triple(seccomp, nnp, dumpable)
+                val filters = currentThreadSeccompFilters()
+                ThreadSeccompBaseline(seccomp, nnp, dumpable, filters)
             }, ForkJoinPool.commonPool())
                 .get(10, TimeUnit.SECONDS)
 
@@ -190,7 +206,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                 }
             }
             assertTrue(pinnedInLauncher.isEmpty(), "Pinned virtual threads detected: $pinnedInLauncher")
-            assertVirtualThreadCarriersClean()
+            assertVirtualThreadCarriersClean(commonPoolBaseline)
 
             val commonPoolAfter =
                 CompletableFuture
@@ -198,8 +214,9 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                     val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                     val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
                     val dumpable = prctlDumpable()
+                    val filters = currentThreadSeccompFilters()
                     assertEquals(0, ProcessBuilder("/bin/true").start().waitFor())
-                    Triple(seccomp, nnp, dumpable)
+                    ThreadSeccompBaseline(seccomp, nnp, dumpable, filters)
                 }, ForkJoinPool.commonPool())
                     .get(10, TimeUnit.SECONDS)
 
@@ -210,7 +227,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         }
     }
 
-    private fun assertVirtualThreadCarriersClean() {
+    private fun assertVirtualThreadCarriersClean(baseline: ThreadSeccompBaseline) {
         val checks =
             (0 until 50).map {
                 val future = CompletableFuture<Unit>()
@@ -218,8 +235,9 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
                     try {
                         val seccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                         val nnp = LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("PR_GET_NO_NEW_PRIVS")
-                        assertEquals(0L, seccomp, "Virtual thread carrier seccomp must remain 0")
-                        assertEquals(0L, nnp, "Virtual thread carrier no_new_privs must remain 0")
+                        assertEquals(baseline.seccomp, seccomp, "Virtual thread carrier seccomp must match baseline")
+                        assertEquals(baseline.noNewPrivs, nnp, "Virtual thread carrier no_new_privs must match baseline")
+                        assertEquals(baseline.filters, currentThreadSeccompFilters(), "Virtual thread carrier Seccomp_filters depth must match baseline")
                         future.complete(Unit)
                     } catch (failure: Throwable) {
                         future.completeExceptionally(failure)
