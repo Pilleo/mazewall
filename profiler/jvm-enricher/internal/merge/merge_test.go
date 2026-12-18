@@ -698,3 +698,172 @@ func TestKubescapePatternMatchingAndMultiArgvRunOncePreservation(t *testing.T) {
 		t.Fatalf("expected 2 distinct spec.execs entries in SBOB, got %+v", rp.Spec.Execs)
 	}
 }
+
+func TestMergerPreservesCachedIdentityAfterPodDeletionAndCapsPartitions(t *testing.T) {
+	deltasDir := t.TempDir()
+	outDir := t.TempDir()
+	fixturesDir := t.TempDir()
+
+	cid1 := strings.Repeat("1", 64)
+	cid2 := strings.Repeat("2", 64)
+	cid3 := strings.Repeat("3", 64)
+	pod1 := "11111111-aaaa-bbbb-cccc-000000000001"
+	pod2 := "22222222-aaaa-bbbb-cccc-000000000002"
+	pod3 := "33333333-aaaa-bbbb-cccc-000000000003"
+
+	mapPath := filepath.Join(fixturesDir, "cmap.json")
+	if err := os.WriteFile(mapPath, []byte(`{"`+cid1+`":{"namespace":"prod","workload_kind":"Deployment","workload_name":"orders-api","pod_name":"orders-api-1","container_name":"orders-api"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeDelta := func(fileName string, seq uint64, podUID, cid string) {
+		doc := schema.DeltaDocument{
+			SchemaVersion: 1,
+			Node:          "node-1",
+			Seq:           seq,
+			Containers: []schema.ContainerDelta{{
+				PodUID:        podUID,
+				ContainerID:   cid,
+				CgroupID:      seq,
+				JVMLabel:      allowlist.Temurin25Label,
+				JVMBuildID:    allowlist.Temurin25BuildID,
+				JVMSHA256:     allowlist.Temurin25JVMSHA256,
+				QualityCounts: schema.QualityCounts{Resolved: 1},
+				Observations: []schema.DeltaObservation{{
+					Class:             "open",
+					Syscall:           "openat",
+					BehaviorKey:       "open:/etc/hosts:O_RDONLY",
+					Path:              "/etc/hosts",
+					OpenFlags:         []string{"O_RDONLY"},
+					CanonicalStackID:  "s1",
+					NormalizedStackID: "ns1",
+					Frames:            []schema.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.App.run"}},
+					Count:             1,
+				}},
+			}},
+		}
+		raw, _ := json.MarshalIndent(doc, "", "  ")
+		if err := os.WriteFile(filepath.Join(deltasDir, fileName), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Run 1: resolve orders-api identity -> emits orders-api SBOB profile.
+	writeDelta("delta-node-1-000001-1.v1.json", 1, pod1, cid1)
+	if _, err := RunOnce(context.Background(), Config{
+		DeltasDir:        deltasDir,
+		OutputDir:        outDir,
+		ContainerMapPath: mapPath,
+		EmitSBOB:         true,
+		Subject:          "container",
+	}); err != nil {
+		t.Fatalf("RunOnce 1 failed: %v", err)
+	}
+
+	// Run 2: resolver no longer knows pod1/cid1 (simulates pod deletion/rollout) -> cached identity persists!
+	emptyMapPath := filepath.Join(fixturesDir, "empty-cmap.json")
+	if err := os.WriteFile(emptyMapPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc2, err := RunOnce(context.Background(), Config{
+		DeltasDir:        deltasDir,
+		OutputDir:        outDir,
+		ContainerMapPath: emptyMapPath,
+		EmitSBOB:         true,
+		Subject:          "container",
+	})
+	if err != nil {
+		t.Fatalf("RunOnce 2 failed: %v", err)
+	}
+	if len(doc2.Workloads) != 1 || doc2.Workloads[0].Identity.WorkloadName != "orders-api" {
+		t.Fatalf("expected persisted workload identity orders-api after pod removal, got %+v", doc2.Workloads)
+	}
+	matches, _ := filepath.Glob(filepath.Join(outDir, "sbob", "orders-api-*.sbob040.yaml"))
+	if len(matches) != 1 {
+		t.Fatalf("expected preserved sbob/orders-api-*.sbob040.yaml, got %v", matches)
+	}
+
+	// Run 3: ingest 2 more partitions with MaxPartitions=2 -> oldest (pod1) is evicted, pod2 and pod3 kept.
+	writeDelta("delta-node-1-000002-2.v1.json", 2, pod2, cid2)
+	writeDelta("delta-node-1-000003-3.v1.json", 3, pod3, cid3)
+	doc3, err := RunOnce(context.Background(), Config{
+		DeltasDir:     deltasDir,
+		OutputDir:     outDir,
+		EmitSBOB:      true,
+		Subject:       "container",
+		MaxPartitions: 2,
+	})
+	if err != nil {
+		t.Fatalf("RunOnce 3 with MaxPartitions=2 failed: %v", err)
+	}
+	if len(doc3.Workloads) != 2 {
+		t.Fatalf("expected 2 partitions retained under MaxPartitions=2, got %d", len(doc3.Workloads))
+	}
+	kept := map[string]bool{}
+	for _, w := range doc3.Workloads {
+		kept[w.PodUID] = true
+	}
+	if kept[pod1] || !kept[pod2] || !kept[pod3] {
+		t.Fatalf("expected oldest partition pod1 evicted and pod2/pod3 kept, got %v", kept)
+	}
+}
+
+func TestK8sHTTPResolverPrefersControllerOwnerReference(t *testing.T) {
+	cid := strings.Repeat("f", 64)
+	podUID := "99999999-1111-2222-3333-444444444444"
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/pods":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"metadata": map[string]any{
+						"name":      "web-rs-abc",
+						"namespace": "apps",
+						"uid":       podUID,
+						"ownerReferences": []map[string]any{
+							{"kind": "ConfigMap", "name": "non-controller-ref", "controller": false},
+							{"kind": "ReplicaSet", "name": "web-rs", "controller": true},
+						},
+					},
+					"status": map[string]any{
+						"containerStatuses": []map[string]any{{
+							"name":        "jvm",
+							"containerID": "containerd://" + cid,
+							"imageID":     "docker.io/library/eclipse-temurin@sha256:aaa",
+						}},
+					},
+				}},
+			})
+		case "/apis/apps/v1/namespaces/apps/replicasets/web-rs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"metadata": map[string]any{
+					"ownerReferences": []map[string]any{
+						{"kind": "CustomResource", "name": "umbrella-non-ctrl", "controller": false},
+						{"kind": "Deployment", "name": "web-deploy", "controller": true},
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	res, err := NewK8sHTTPResolver(srv.URL, "test-tok", certPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := res.Resolve(context.Background(), podUID, cid)
+	if err != nil || !ok {
+		t.Fatalf("Resolve failed: ok=%v err=%v", ok, err)
+	}
+	if id.WorkloadKind != "Deployment" || id.WorkloadName != "web-deploy" || id.ContainerName != "jvm" {
+		t.Fatalf("expected controller owner Deployment/web-deploy, got %+v", id)
+	}
+}

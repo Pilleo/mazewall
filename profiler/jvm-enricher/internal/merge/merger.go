@@ -18,7 +18,10 @@ import (
 	"io.mazewall/jvm-enricher/internal/schema"
 )
 
-const mergerStateFileName = ".merger-state.json"
+const (
+	mergerStateFileName        = ".merger-state.json"
+	DefaultMaxMergerPartitions = 256
+)
 
 type obsDedupKey struct {
 	BehaviorKey       string `json:"behavior_key"`
@@ -26,21 +29,24 @@ type obsDedupKey struct {
 }
 
 type partitionAccum struct {
-	PartitionKey        string                     `json:"partition_key"`
-	PodUID              string                     `json:"pod_uid,omitempty"`
-	ContainerID         string                     `json:"container_id,omitempty"`
-	CgroupID            uint64                     `json:"cgroup_id"`
-	JVMLabel            string                     `json:"jvm_label"`
-	JVMBuildID          string                     `json:"jvm_build_id"`
-	JVMSHA256           string                     `json:"jvm_sha256"`
-	TruncatedCategories map[string]bool            `json:"truncated_categories,omitempty"`
-	QualityCounts       schema.QualityCounts       `json:"quality_counts"`
-	UnpinnedRejections  []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty"`
+	PartitionKey        string                             `json:"partition_key"`
+	PodUID              string                             `json:"pod_uid,omitempty"`
+	ContainerID         string                             `json:"container_id,omitempty"`
+	CgroupID            uint64                             `json:"cgroup_id"`
+	JVMLabel            string                             `json:"jvm_label"`
+	JVMBuildID          string                             `json:"jvm_build_id"`
+	JVMSHA256           string                             `json:"jvm_sha256"`
+	Identity            WorkloadIdentity                   `json:"identity,omitempty"`
+	LastSeenOrder       uint64                             `json:"last_seen_order,omitempty"`
+	TruncatedCategories map[string]bool                    `json:"truncated_categories,omitempty"`
+	QualityCounts       schema.QualityCounts               `json:"quality_counts"`
+	UnpinnedRejections  []schema.UnpinnedRejection         `json:"unpinned_rejections,omitempty"`
 	Observations        map[string]schema.DeltaObservation `json:"observations"`
 }
 
 type mergerState struct {
 	SchemaVersion  int                        `json:"schema_version"`
+	NextOrder      uint64                     `json:"next_order,omitempty"`
 	ProcessedFiles map[string]bool            `json:"processed_files"`
 	Partitions     map[string]*partitionAccum `json:"partitions"`
 }
@@ -55,13 +61,25 @@ type Config struct {
 	K8sResolver             *K8sHTTPResolver
 	EmitSBOB                bool
 	Subject                 string
+	MaxPartitions           int
+}
+
+// Validate checks required directories and SBOB subject options before reconciliation.
+func (cfg Config) Validate() error {
+	if cfg.DeltasDir == "" || cfg.OutputDir == "" {
+		return errors.New("--deltas-dir and --output-dir are required")
+	}
+	if cfg.EmitSBOB || cfg.ProfilePath == "" {
+		return cfg.validateSubject()
+	}
+	return nil
 }
 
 // RunOnce idempotently ingests new `delta-*.v1.json` files from DeltasDir using `.merger-state.json`
 // and writes `jvm-stack-enrichment.v1.{json,yaml}` plus optional `runtime-profile.sbob040.yaml`.
 func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
-	if cfg.DeltasDir == "" || cfg.OutputDir == "" {
-		return EnrichmentDocument{}, errors.New("--deltas-dir and --output-dir are required")
+	if err := cfg.Validate(); err != nil {
+		return EnrichmentDocument{}, err
 	}
 	if err := os.MkdirAll(cfg.OutputDir, 0755); err != nil {
 		return EnrichmentDocument{}, fmt.Errorf("create output-dir %s: %w", cfg.OutputDir, err)
@@ -109,6 +127,12 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 		ingestDeltaDocument(st, &doc)
 		st.ProcessedFiles[name] = true
 	}
+
+	maxPartitions := cfg.MaxPartitions
+	if maxPartitions <= 0 {
+		maxPartitions = DefaultMaxMergerPartitions
+	}
+	evictOldestPartitions(st, maxPartitions)
 
 	prof, err := LoadKubescapeProfile(cfg.ProfilePath)
 	if err != nil {
@@ -165,10 +189,11 @@ func RunOnce(ctx context.Context, cfg Config) (EnrichmentDocument, error) {
 
 	for _, pk := range partKeys {
 		pa := st.Partitions[pk]
-		var identity WorkloadIdentity
+		identity := pa.Identity
 		for _, r := range resolvers {
 			if id, ok, rErr := r.Resolve(ctx, pa.PodUID, pa.ContainerID); rErr == nil && ok {
 				identity = id
+				pa.Identity = id
 				break
 			}
 		}
@@ -431,6 +456,30 @@ func sanitizeSBOBSlug(rawName, groupKey string) string {
 	return stem + "-" + hex.EncodeToString(sum[:4])
 }
 
+func evictOldestPartitions(st *mergerState, maxPartitions int) {
+	if maxPartitions <= 0 || len(st.Partitions) <= maxPartitions {
+		return
+	}
+	type partOrder struct {
+		key   string
+		order uint64
+	}
+	all := make([]partOrder, 0, len(st.Partitions))
+	for pk, pa := range st.Partitions {
+		all = append(all, partOrder{key: pk, order: pa.LastSeenOrder})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].order != all[j].order {
+			return all[i].order < all[j].order
+		}
+		return all[i].key < all[j].key
+	})
+	excess := len(all) - maxPartitions
+	for i := 0; i < excess; i++ {
+		delete(st.Partitions, all[i].key)
+	}
+}
+
 func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {
 	for _, c := range doc.Containers {
 		pk := partitionAccumKey(c)
@@ -449,6 +498,8 @@ func ingestDeltaDocument(st *mergerState, doc *schema.DeltaDocument) {
 			}
 			st.Partitions[pk] = pa
 		}
+		st.NextOrder++
+		pa.LastSeenOrder = st.NextOrder
 		pa.QualityCounts.Resolved += c.QualityCounts.Resolved
 		pa.QualityCounts.ColdUnready += c.QualityCounts.ColdUnready
 		pa.QualityCounts.DefinitionTimeout += c.QualityCounts.DefinitionTimeout
