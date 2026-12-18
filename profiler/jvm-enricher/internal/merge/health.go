@@ -13,11 +13,12 @@ import (
 
 // MergerMetricsSnapshot captures point-in-time counters for the unprivileged merger.
 type MergerMetricsSnapshot struct {
-	ReconcilesTotal      uint64
-	ReconcileErrorsTotal uint64
-	ProcessedDeltaFiles  uint64
-	WorkloadsActive      uint64
-	SBOBProfilesEmitted  uint64
+	ReconcilesTotal          uint64
+	ReconcileErrorsTotal     uint64
+	ProcessedDeltaFiles      uint64
+	WorkloadsActive          uint64
+	SBOBProfilesEmitted      uint64
+	KubescapeWorkloadsJoined uint64
 }
 
 // HealthServer serves lightweight stdlib `/healthz`, `/readyz`, and `/metrics` endpoints.
@@ -142,6 +143,10 @@ func (s *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("# HELP mw_merger_sbob_profiles_emitted Isolated SBOB 0.4.0 profiles emitted in latest pass.\n")
 	b.WriteString("# TYPE mw_merger_sbob_profiles_emitted gauge\n")
 	fmt.Fprintf(&b, "mw_merger_sbob_profiles_emitted %d\n", snap.SBOBProfilesEmitted)
+
+	b.WriteString("# HELP mw_merger_kubescape_workloads_joined Active JVM workloads joined against live Kubescape storage profiles.\n")
+	b.WriteString("# TYPE mw_merger_kubescape_workloads_joined gauge\n")
+	fmt.Fprintf(&b, "mw_merger_kubescape_workloads_joined %d\n", snap.KubescapeWorkloadsJoined)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

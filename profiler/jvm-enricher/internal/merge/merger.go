@@ -32,6 +32,7 @@ const (
 	DefaultMaxTotalObservations     = 16384
 	DefaultMaxUnpinnedRejections    = 1024
 	defaultIdentityRefreshInterval  = 5 * time.Minute
+	defaultKubescapeRefreshInterval = 60 * time.Second
 )
 
 type partitionAccum struct {
@@ -66,6 +67,7 @@ type Config struct {
 	NetworkNeighborhoodPath     string
 	ContainerMapPath            string
 	K8sResolver                 *K8sHTTPResolver
+	KubescapeJoin               bool
 	EmitSBOB                    bool
 	Subject                     string
 	MaxPartitions               int
@@ -83,22 +85,28 @@ func (cfg Config) Validate() error {
 	if cfg.DeltasDir == "" || cfg.OutputDir == "" {
 		return errors.New("--deltas-dir and --output-dir are required")
 	}
+	if cfg.KubescapeJoin && cfg.K8sResolver == nil {
+		return errors.New("--kubescape-join requires --k8s-resolve (or K8sResolver)")
+	}
 	return cfg.validateSubject()
 }
 
 // Runner maintains in-memory merger state across continuous reconciliation ticks and avoids
 // redundant rewrites or K8s API polls when nothing has changed.
 type Runner struct {
-	cfg            Config
-	statePath      string
-	st             *mergerState
-	hasEmitted     bool
-	pendingFlush   bool
-	lastDoc        EnrichmentDocument
-	lastProfSig    string
-	lastNNSig      string
-	lastMapSig     string
-	lastK8sSync    time.Time
+	cfg               Config
+	statePath         string
+	st                *mergerState
+	hasEmitted        bool
+	pendingFlush      bool
+	lastDoc           EnrichmentDocument
+	lastProfSig       string
+	lastNNSig         string
+	lastMapSig        string
+	lastK8sSync       time.Time
+	lastKubescapeSync time.Time
+	cachedKubescape   map[kubescapeWorkloadKey]KubescapeWorkloadProfiles
+	lastKubescapeSig  string
 }
 
 // NewRunner validates cfg, loads any persisted `.merger-state.json`, and returns a reusable Runner.
@@ -143,6 +151,9 @@ func fileSignature(p string) string {
 }
 
 func outputsMissing(cfg Config) bool {
+	if _, err := os.Stat(filepath.Join(cfg.OutputDir, ArtifactManifestFileName)); err != nil {
+		return true
+	}
 	if _, err := os.Stat(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json")); err != nil {
 		return true
 	}
@@ -217,9 +228,13 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 	evictOldestPartitions(st, maxPartitions)
 
 	unresolvedK8s := false
+	hasResolvedWorkload := false
 	targetPodUIDs := make(map[string]bool)
 	targetCIDs := make(map[string]bool)
 	for _, pa := range st.Partitions {
+		if pa.Identity.Namespace != "" && pa.Identity.WorkloadName != "" {
+			hasResolvedWorkload = true
+		}
 		if (pa.PodUID != "" || pa.ContainerID != "") && pa.Identity.WorkloadName == "" && pa.Identity.Namespace == "" {
 			unresolvedK8s = true
 		}
@@ -237,7 +252,8 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 
 	hasK8sTargets := len(targetPodUIDs) > 0 || len(targetCIDs) > 0
 	needK8sPoll := cfg.K8sResolver != nil && hasK8sTargets && (!r.hasEmitted || ingestedNew || r.pendingFlush || unresolvedK8s || time.Since(r.lastK8sSync) >= defaultIdentityRefreshInterval)
-	if r.hasEmitted && !ingestedNew && !prunedFiles && !inputsChanged && !r.pendingFlush && !needK8sPoll && !outputsMissing(cfg) {
+	needKubescapeDue := cfg.KubescapeJoin && cfg.K8sResolver != nil && hasResolvedWorkload && (!r.hasEmitted || r.lastKubescapeSync.IsZero() || time.Since(r.lastKubescapeSync) >= defaultKubescapeRefreshInterval)
+	if r.hasEmitted && !ingestedNew && !prunedFiles && !inputsChanged && !r.pendingFlush && !needK8sPoll && !needKubescapeDue && !outputsMissing(cfg) {
 		return r.lastDoc, nil
 	}
 
@@ -296,6 +312,29 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 		r.pendingFlush = true
 	}
 
+	if cfg.KubescapeJoin && cfg.K8sResolver != nil {
+		var resolvedIDs []WorkloadIdentity
+		for _, pk := range partKeys {
+			pa := st.Partitions[pk]
+			if pa.Identity.Namespace != "" && pa.Identity.WorkloadName != "" {
+				resolvedIDs = append(resolvedIDs, pa.Identity)
+			}
+		}
+		if len(resolvedIDs) > 0 && (!r.hasEmitted || ingestedNew || r.pendingFlush || identityChanged || r.lastKubescapeSync.IsZero() || time.Since(r.lastKubescapeSync) >= defaultKubescapeRefreshInterval) {
+			fetched, err := cfg.K8sResolver.fetchKubescapeProfilesForWorkloads(ctx, resolvedIDs, r.cachedKubescape)
+			if err != nil {
+				return EnrichmentDocument{}, err
+			}
+			r.cachedKubescape = fetched
+			r.lastKubescapeSync = time.Now()
+			ksSig := kubescapeProfilesSignature(fetched)
+			if ksSig != r.lastKubescapeSig {
+				r.lastKubescapeSig = ksSig
+				r.pendingFlush = true
+			}
+		}
+	}
+
 	if r.hasEmitted && !ingestedNew && !prunedFiles && !inputsChanged && !r.pendingFlush && !outputsMissing(cfg) {
 		r.lastProfSig = profSig
 		r.lastNNSig = nnSig
@@ -338,7 +377,28 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 			return obsSlice[i].NormalizedStackID < obsSlice[j].NormalizedStackID
 		})
 
-		matched, unmatched := JoinContainerObservations(identity.ContainerName, obsSlice, prof, nn)
+		partProf, partNN := prof, nn
+		var ksProfRef, ksNetRef string
+		if cfg.KubescapeJoin {
+			if kp, ok := r.cachedKubescape[workloadKeyForIdentity(identity)]; ok {
+				partJoined := false
+				if kp.Profile != nil {
+					partProf = kp.Profile
+					ksProfRef = kp.ProfileRef
+					partJoined = true
+				}
+				if kp.Network != nil {
+					partNN = kp.Network
+					ksNetRef = kp.NetworkRef
+					partJoined = true
+				}
+				if partJoined {
+					enrichDoc.KubescapeWorkloadsJoined++
+				}
+			}
+		}
+
+		matched, unmatched := JoinContainerObservations(identity.ContainerName, obsSlice, partProf, partNN)
 		var trunc []string
 		for c := range pa.TruncatedCategories {
 			trunc = append(trunc, c)
@@ -354,6 +414,8 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 			JVMLabel:              pa.JVMLabel,
 			JVMBuildID:            pa.JVMBuildID,
 			JVMSHA256:             pa.JVMSHA256,
+			KubescapeProfileRef:   ksProfRef,
+			KubescapeNetworkRef:   ksNetRef,
 			TruncatedCategories:   trunc,
 			QualityCounts:         pa.QualityCounts,
 			UnpinnedRejections:    pa.UnpinnedRejections,
@@ -365,6 +427,7 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 	if err := atomicWriteJSON(filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.json"), enrichDoc, !cfg.CompactJSON); err != nil {
 		return EnrichmentDocument{}, err
 	}
+	emittedFiles := []string{"jvm-stack-enrichment.v1.json"}
 
 	yamlPath := filepath.Join(cfg.OutputDir, "jvm-stack-enrichment.v1.yaml")
 	if cfg.SkipYAML {
@@ -375,17 +438,23 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 		if err := atomicWriteYAML(yamlPath, enrichDoc); err != nil {
 			return EnrichmentDocument{}, err
 		}
+		emittedFiles = append(emittedFiles, "jvm-stack-enrichment.v1.yaml")
 	}
 
 	if cfg.EmitSBOB {
 		if err := cfg.validateSubject(); err != nil {
 			return EnrichmentDocument{}, err
 		}
-		sbobCount, err := emitSBOBManifests(cfg.OutputDir, cfg.Subject, enrichDoc.Workloads)
+		sbobCount, sbobFiles, err := emitSBOBManifests(cfg.OutputDir, cfg.Subject, enrichDoc.Workloads)
 		if err != nil {
 			return EnrichmentDocument{}, err
 		}
 		enrichDoc.SBOBProfilesEmitted = sbobCount
+		emittedFiles = append(emittedFiles, sbobFiles...)
+	}
+
+	if _, err := WriteArtifactManifest(cfg.OutputDir, emittedFiles); err != nil {
+		return EnrichmentDocument{}, err
 	}
 
 	if err := atomicWriteJSON(r.statePath, st, false); err != nil {
@@ -427,10 +496,10 @@ func (cfg Config) validateSubject() error {
 	return fmt.Errorf("invalid SBOB subject %q (expected \"container\" or \"host\")", cfg.Subject)
 }
 
-func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment) (int, error) {
+func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment) (int, []string, error) {
 	sbobDir := filepath.Join(outputDir, "sbob")
 	if err := os.MkdirAll(sbobDir, 0755); err != nil {
-		return 0, fmt.Errorf("create sbob dir %s: %w", sbobDir, err)
+		return 0, nil, fmt.Errorf("create sbob dir %s: %w", sbobDir, err)
 	}
 
 	type workloadGroup struct {
@@ -495,11 +564,11 @@ func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment
 		g := groupMap[k]
 		sbobBytes, err := BuildSBOB040(g.sbobName, subject, g.workloads)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		fileName := g.slug + ".sbob040.yaml"
 		if err := atomicWriteFile(filepath.Join(sbobDir, fileName), sbobBytes); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		keepFiles[fileName] = true
 		if len(keys) == 1 {
@@ -521,7 +590,7 @@ func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment
 
 	existing, err := os.ReadDir(sbobDir)
 	if err != nil {
-		return 0, fmt.Errorf("read sbob dir %s: %w", sbobDir, err)
+		return 0, nil, fmt.Errorf("read sbob dir %s: %w", sbobDir, err)
 	}
 	for _, e := range existing {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sbob040.yaml") {
@@ -534,24 +603,65 @@ func emitSBOBManifests(outputDir, subject string, workloads []WorkloadEnrichment
 
 	idxBytes, err := json.MarshalIndent(indexDoc, "", "  ")
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := atomicWriteFile(filepath.Join(sbobDir, "index.json"), append(idxBytes, '\n')); err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+
+	emittedRel := make([]string, 0, len(keepFiles)+2)
+	emittedRel = append(emittedRel, "sbob/index.json")
+	for fn := range keepFiles {
+		emittedRel = append(emittedRel, "sbob/"+fn)
 	}
 
 	topLevelPath := filepath.Join(outputDir, "runtime-profile.sbob040.yaml")
 	if len(keys) == 1 {
 		if err := atomicWriteFile(topLevelPath, singleYAML); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
+		emittedRel = append(emittedRel, "runtime-profile.sbob040.yaml")
 	} else {
 		// Never leave a mixed or stale single-workload top-level profile when 0 or >1 workloads exist.
 		if err := os.Remove(topLevelPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return 0, err
+			return 0, nil, err
 		}
 	}
-	return len(keys), nil
+	sort.Strings(emittedRel)
+	return len(keys), emittedRel, nil
+}
+
+func kubescapeProfilesSignature(profiles map[kubescapeWorkloadKey]KubescapeWorkloadProfiles) string {
+	if len(profiles) == 0 {
+		return ""
+	}
+	keys := make([]kubescapeWorkloadKey, 0, len(profiles))
+	for k := range profiles {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].Namespace != keys[j].Namespace {
+			return keys[i].Namespace < keys[j].Namespace
+		}
+		if keys[i].WorkloadKind != keys[j].WorkloadKind {
+			return keys[i].WorkloadKind < keys[j].WorkloadKind
+		}
+		if keys[i].WorkloadName != keys[j].WorkloadName {
+			return keys[i].WorkloadName < keys[j].WorkloadName
+		}
+		if keys[i].ContainerName != keys[j].ContainerName {
+			return keys[i].ContainerName < keys[j].ContainerName
+		}
+		return keys[i].TemplateHash < keys[j].TemplateHash
+	})
+	var b strings.Builder
+	for _, k := range keys {
+		v := profiles[k]
+		fmt.Fprintf(&b, "%s/%s/%s/%s/%s=%s|%s|%s\n",
+			k.Namespace, k.WorkloadKind, k.WorkloadName, k.ContainerName, k.TemplateHash,
+			v.ProfileRef, v.NetworkRef, v.ResourceVersion)
+	}
+	return b.String()
 }
 
 func sanitizeSBOBSlug(rawName, groupKey string) string {

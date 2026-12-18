@@ -1,5 +1,8 @@
 # MazeWall external HotSpot collector assets
 
+> [!NOTE]
+> **Maintenance freeze (2026-12-18):** `profiler/hotspot-agentless` is retained on Track 4 as an archived historical snapshot and is excluded from Dependabot dependency updates. Active Kubescape JVM stack enrichment and SBOB 0.4.0 export live in [`profiler/jvm-enricher/`](../jvm-enricher/README.md).
+
 This is the single canonical Go collector source tree. Kotlin evidence and local
 asset admission/readiness decisions are internal integration components behind the
 explicit public strategy. The approved [integration plan](https://github.com/Pilleo/mazewall/blob/a28cbe293289f2549858aa232d9e6ebd7c4756dd/docs/superpowers/plans/2026-10-03-mazewall-hotspot-profiler-integration.md)

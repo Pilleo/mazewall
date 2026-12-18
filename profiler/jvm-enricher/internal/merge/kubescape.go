@@ -26,10 +26,11 @@ type KubescapeProfile struct {
 }
 
 type kubescapeMeta struct {
-	Name        string            `yaml:"name" json:"name"`
-	Namespace   string            `yaml:"namespace,omitempty" json:"namespace,omitempty"`
-	Labels      map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
-	Annotations map[string]string `yaml:"annotations,omitempty" json:"annotations,omitempty"`
+	Name            string            `yaml:"name" json:"name"`
+	Namespace       string            `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	ResourceVersion string            `yaml:"resourceVersion,omitempty" json:"resourceVersion,omitempty"`
+	Labels          map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Annotations     map[string]string `yaml:"annotations,omitempty" json:"annotations,omitempty"`
 }
 
 type kubescapeProfileSpec struct {
@@ -111,8 +112,9 @@ type EnrichmentDocument struct {
 	NetworkNeighborhoodRef string                     `json:"network_neighborhood_ref,omitempty" yaml:"network_neighborhood_ref,omitempty"`
 	ProcessedDeltaFiles    []string                   `json:"processed_delta_files" yaml:"processed_delta_files"`
 	UnpinnedRejections     []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty" yaml:"unpinned_rejections,omitempty"`
-	Workloads              []WorkloadEnrichment       `json:"workloads" yaml:"workloads"`
-	SBOBProfilesEmitted    int                        `json:"-" yaml:"-"`
+	Workloads                []WorkloadEnrichment       `json:"workloads" yaml:"workloads"`
+	SBOBProfilesEmitted      int                        `json:"-" yaml:"-"`
+	KubescapeWorkloadsJoined int                        `json:"-" yaml:"-"`
 }
 
 // WorkloadEnrichment captures matched and unmatched JVM call-stack observations for one container partition.
@@ -125,6 +127,8 @@ type WorkloadEnrichment struct {
 	JVMLabel              string                     `json:"jvm_label" yaml:"jvm_label"`
 	JVMBuildID            string                     `json:"jvm_build_id" yaml:"jvm_build_id"`
 	JVMSHA256             string                     `json:"jvm_sha256" yaml:"jvm_sha256"`
+	KubescapeProfileRef   string                     `json:"kubescape_profile_ref,omitempty" yaml:"kubescape_profile_ref,omitempty"`
+	KubescapeNetworkRef   string                     `json:"kubescape_network_ref,omitempty" yaml:"kubescape_network_ref,omitempty"`
 	TruncatedCategories   []string                   `json:"truncated_categories,omitempty" yaml:"truncated_categories,omitempty"`
 	QualityCounts         schema.QualityCounts       `json:"quality_counts" yaml:"quality_counts"`
 	UnpinnedRejections    []schema.UnpinnedRejection `json:"unpinned_rejections,omitempty" yaml:"unpinned_rejections,omitempty"`
@@ -139,21 +143,10 @@ type JoinedObservation struct {
 	Observation      schema.DeltaObservation `json:"observation" yaml:"observation"`
 }
 
-// LoadKubescapeProfile parses a Kubescape ContainerProfile or ApplicationProfile YAML/JSON file.
-func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
-	if path == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return nil, fmt.Errorf("read kubescape profile %s: %w", path, err)
-	}
-	var prof KubescapeProfile
-	if err := yaml.Unmarshal(raw, &prof); err != nil {
-		return nil, fmt.Errorf("parse kubescape profile %s: %w", path, err)
-	}
-	if prof.Kind != "ContainerProfile" && prof.Kind != "ApplicationProfile" {
-		return nil, fmt.Errorf("unexpected Kubescape profile kind %q (expected ContainerProfile or ApplicationProfile)", prof.Kind)
+// indexKubescapeProfile populates prof.Containers consistently for file and K8s API decoded profiles.
+func indexKubescapeProfile(prof *KubescapeProfile) {
+	if prof == nil {
+		return
 	}
 	prof.Containers = make(map[string]kubescapeContainer)
 	if len(prof.Spec.Opens) > 0 || len(prof.Spec.Execs) > 0 || len(prof.Spec.Syscalls) > 0 || len(prof.Spec.Egress) > 0 || len(prof.Spec.Ingress) > 0 {
@@ -172,6 +165,25 @@ func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
 			prof.Containers[c.Name] = c
 		}
 	}
+}
+
+// LoadKubescapeProfile parses a Kubescape ContainerProfile or ApplicationProfile YAML/JSON file.
+func LoadKubescapeProfile(path string) (*KubescapeProfile, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("read kubescape profile %s: %w", path, err)
+	}
+	var prof KubescapeProfile
+	if err := yaml.Unmarshal(raw, &prof); err != nil {
+		return nil, fmt.Errorf("parse kubescape profile %s: %w", path, err)
+	}
+	if prof.Kind != "ContainerProfile" && prof.Kind != "ApplicationProfile" {
+		return nil, fmt.Errorf("unexpected Kubescape profile kind %q (expected ContainerProfile or ApplicationProfile)", prof.Kind)
+	}
+	indexKubescapeProfile(&prof)
 	return &prof, nil
 }
 
@@ -183,6 +195,27 @@ func kubescapeTopLevelContainerName(meta kubescapeMeta) string {
 		return name
 	}
 	return "default"
+}
+
+// indexNetworkNeighborhood populates nn.Containers consistently for file and K8s API decoded neighborhoods.
+func indexNetworkNeighborhood(nn *KubescapeNetworkNeighborhood) {
+	if nn == nil {
+		return
+	}
+	nn.Containers = make(map[string]kubescapeNetCtr)
+	if len(nn.Spec.Egress) > 0 || len(nn.Spec.Ingress) > 0 {
+		name := kubescapeTopLevelContainerName(nn.Metadata)
+		nn.Containers[name] = kubescapeNetCtr{
+			Name:    name,
+			Egress:  nn.Spec.Egress,
+			Ingress: nn.Spec.Ingress,
+		}
+	}
+	for _, list := range [][]kubescapeNetCtr{nn.Spec.Containers, nn.Spec.InitContainers, nn.Spec.EphemeralContainers} {
+		for _, c := range list {
+			nn.Containers[c.Name] = c
+		}
+	}
 }
 
 // LoadNetworkNeighborhood parses a Kubescape NetworkNeighborhood or unified ContainerProfile YAML/JSON file.
@@ -201,20 +234,7 @@ func LoadNetworkNeighborhood(path string) (*KubescapeNetworkNeighborhood, error)
 	if nn.Kind != "NetworkNeighborhood" && nn.Kind != "ContainerProfile" {
 		return nil, fmt.Errorf("unexpected Kubescape kind %q (expected NetworkNeighborhood or ContainerProfile)", nn.Kind)
 	}
-	nn.Containers = make(map[string]kubescapeNetCtr)
-	if len(nn.Spec.Egress) > 0 || len(nn.Spec.Ingress) > 0 {
-		name := kubescapeTopLevelContainerName(nn.Metadata)
-		nn.Containers[name] = kubescapeNetCtr{
-			Name:    name,
-			Egress:  nn.Spec.Egress,
-			Ingress: nn.Spec.Ingress,
-		}
-	}
-	for _, list := range [][]kubescapeNetCtr{nn.Spec.Containers, nn.Spec.InitContainers, nn.Spec.EphemeralContainers} {
-		for _, c := range list {
-			nn.Containers[c.Name] = c
-		}
-	}
+	indexNetworkNeighborhood(&nn)
 	return &nn, nil
 }
 

@@ -38,6 +38,7 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 	for _, d := range docs {
 		kind, _ := d["kind"].(string)
 		if kind == "ClusterRole" {
+			var sawKubescapeRule bool
 			rules, _ := d["rules"].([]any)
 			for _, r := range rules {
 				rm, _ := r.(map[string]any)
@@ -47,6 +48,15 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 						t.Fatalf("ClusterRole must be read-only (get/list), got verb %v", v)
 					}
 				}
+				groups, _ := rm["apiGroups"].([]any)
+				for _, g := range groups {
+					if g == "spdx.softwarecomposition.kubescape.io" {
+						sawKubescapeRule = true
+					}
+				}
+			}
+			if !sawKubescapeRule {
+				t.Fatalf("ClusterRole must grant read-only spdx.softwarecomposition.kubescape.io access")
 			}
 		}
 		if kind == "NetworkPolicy" {
@@ -62,6 +72,9 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 			}
 			if !seenPorts[9090] || !seenPorts[9091] {
 				t.Fatalf("NetworkPolicy ingress must allow ports 9090 and 9091, got %v", seenPorts)
+			}
+			if seenPorts[9092] {
+				t.Fatalf("NetworkPolicy must not expose loopback-only artifacts port 9092 by default")
 			}
 		}
 		if kind != "DaemonSet" {
@@ -139,23 +152,33 @@ func TestDaemonSetManifestInvariants(t *testing.T) {
 			}
 		}
 		mPorts := merger["ports"].([]any)
-		if mPorts[0].(map[string]any)["containerPort"] != 9091 {
-			t.Fatalf("expected merger containerPort 9091, got %v", mPorts[0])
+		if len(mPorts) != 1 || mPorts[0].(map[string]any)["containerPort"] != 9091 {
+			t.Fatalf("expected only merger containerPort 9091 exposed by default, got %v", mPorts)
 		}
 		if merger["livenessProbe"] == nil || merger["readinessProbe"] == nil {
 			t.Fatalf("merger must configure livenessProbe and readinessProbe")
 		}
-		var hasNodeArg, hasListenArg bool
+		var hasNodeArg, hasListenArg, hasKubescapeJoin, hasEmitYAMLFalse, hasPrettyFalse bool
 		for _, a := range merger["args"].([]any) {
-			switch a {
+			s, _ := a.(string)
+			switch s {
 			case "--node-name=$(NODE_NAME)":
 				hasNodeArg = true
 			case "--listen-addr=0.0.0.0:9091":
 				hasListenArg = true
+			case "--kubescape-join":
+				hasKubescapeJoin = true
+			case "--emit-yaml=false":
+				hasEmitYAMLFalse = true
+			case "--pretty=false":
+				hasPrettyFalse = true
+			}
+			if len(s) >= len("--artifacts-listen-addr") && s[:len("--artifacts-listen-addr")] == "--artifacts-listen-addr" {
+				t.Fatalf("merger must not enable --artifacts-listen-addr by default: %v", s)
 			}
 		}
-		if !hasNodeArg || !hasListenArg {
-			t.Fatalf("merger missing --node-name or --listen-addr arg: %v", merger["args"])
+		if !hasNodeArg || !hasListenArg || !hasKubescapeJoin || !hasEmitYAMLFalse || !hasPrettyFalse {
+			t.Fatalf("merger missing expected default args: %v", merger["args"])
 		}
 	}
 	if !foundDS {

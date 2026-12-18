@@ -368,6 +368,21 @@ func (r *K8sHTTPResolver) Resolve(ctx context.Context, podUID, containerID strin
 	return idx.Resolve(ctx, podUID, containerID)
 }
 
+type k8sHTTPError struct {
+	StatusCode int
+	Path       string
+	Body       string
+}
+
+func (e *k8sHTTPError) Error() string {
+	return fmt.Sprintf("k8s API %s returned %d: %s", e.Path, e.StatusCode, e.Body)
+}
+
+func isK8sHTTPStatus(err error, code int) bool {
+	var he *k8sHTTPError
+	return errors.As(err, &he) && he.StatusCode == code
+}
+
 func (r *K8sHTTPResolver) getJSON(ctx context.Context, relPath string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+relPath, nil)
 	if err != nil {
@@ -393,7 +408,11 @@ func (r *K8sHTTPResolver) getJSON(ctx context.Context, relPath string, out any) 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("k8s API %s returned %d: %s", relPath, resp.StatusCode, strings.TrimSpace(string(body)))
+		return &k8sHTTPError{
+			StatusCode: resp.StatusCode,
+			Path:       relPath,
+			Body:       strings.TrimSpace(string(body)),
+		}
 	}
 	return json.Unmarshal(body, out)
 }
