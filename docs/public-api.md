@@ -28,7 +28,7 @@ The checked-in Kotlin ABI dumps in `enforcer/api`, `profiler/api`, `platform/api
 
 ### Portal application and generated-code ABI
 
-- [Runtime](/portals/runtime/api/runtime.api) covers configuration and its Java overloads and Kotlin default bridges, service lookup and typed submission, grants, results, diagnostics, and profiles. Generated stubs and dispatchers also link to the broker, operation, request writer, codec, method, and exception-mapping types in that snapshot.
+- [Runtime](/portals/runtime/api/runtime.api) covers configuration and its Java overloads and Kotlin default bridges, service lookup and typed submission, codegen-free `RawPortal` and `RawPortalHandler`, grants, results, diagnostics, and profiles. Generated stubs and dispatchers also link to the broker, operation, request writer, codec, method, and exception-mapping types in that snapshot.
 - [Codegen](/portals/codegen/api/codegen.api) covers the plugin entry point, its DSL for service registration and group catalogs, and the host-call rules. Task implementations and generator internals can evolve with the plugin.
 - [Worker](/portals/worker/api/worker.api) covers the bundled launcher and factory contracts and the generated-configuration check used by the plugin. Applications use the runtime and generated service stubs. The launcher and generated-code bridges are maintained for artifact linkage.
 

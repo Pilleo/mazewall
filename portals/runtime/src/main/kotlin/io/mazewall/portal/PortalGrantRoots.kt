@@ -37,6 +37,10 @@ public class PortalGrantRoots private constructor(
     private val directories: Map<PortalGrantRootId, Path>,
     private val recipients: Set<PortalGrantRecipient>?,
 ) {
+    internal val isEmpty: Boolean get() = directories.isEmpty()
+
+    internal val isScoped: Boolean get() = recipients != null
+
     internal fun directory(id: PortalGrantRootId): Path = directories[id] ?: throw IllegalArgumentException("unknown portal grant root: ${id.value}")
 
     internal fun validateRecipients(manifests: List<PortalServiceManifest>) {

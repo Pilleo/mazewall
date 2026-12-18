@@ -47,7 +47,7 @@ internal data class PortalIsolatedLaunchRequest(
             .formatHex(MessageDigest.getInstance("SHA-256").digest(encode()))
 
     companion object {
-        val METHOD: PortalMethod = PortalMethod.Generated(Int.MIN_VALUE + 2)
+        val METHOD: PortalMethod = PortalInternalMethods.ISOLATED_LAUNCH_REQUEST
 
         private val SELECTOR = Regex("[a-z0-9][a-z0-9._-]{0,63}")
         private val SESSION = Regex("[0-9a-f]{32}")

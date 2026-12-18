@@ -992,6 +992,34 @@ public final class io/mazewall/portal/ProcessBroker : java/lang/AutoCloseable {
 public final class io/mazewall/portal/ProcessBroker$Companion {
 }
 
+public final class io/mazewall/portal/RawPortal : java/lang/AutoCloseable {
+	public static final field Companion Lio/mazewall/portal/RawPortal$Companion;
+	public static final fun builder (Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/RawPortal$Builder;
+	public fun close ()V
+	public final fun invoke (Ljava/lang/String;[BLjava/util/List;)[B
+	public final fun invoke (Ljava/lang/String;[B[Lio/mazewall/portal/Capability$ReadFd;)[B
+	public final fun openReadOnly (Lio/mazewall/portal/PortalGrantRootId;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;
+	public final fun openReadOnly-EowjWXk (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;
+}
+
+public final class io/mazewall/portal/RawPortal$Builder {
+	public final fun cgroupRoot (Ljava/nio/file/Path;)Lio/mazewall/portal/RawPortal$Builder;
+	public final fun grantRoots (Lio/mazewall/portal/PortalGrantRoots;)Lio/mazewall/portal/RawPortal$Builder;
+	public final fun launchProfile (Lio/mazewall/portal/PortalLaunchProfile;)Lio/mazewall/portal/RawPortal$Builder;
+	public final fun limits (Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/RawPortal$Builder;
+	public final fun open ()Lio/mazewall/portal/RawPortal;
+	public final fun restartBudget (Lio/mazewall/portal/PortalRestartBudget;)Lio/mazewall/portal/RawPortal$Builder;
+	public final fun workerProfile (Lio/mazewall/portal/PortalWorkerProfile;)Lio/mazewall/portal/RawPortal$Builder;
+}
+
+public final class io/mazewall/portal/RawPortal$Companion {
+	public final fun builder (Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/RawPortal$Builder;
+}
+
+public abstract interface class io/mazewall/portal/RawPortalHandler {
+	public abstract fun handle (Ljava/lang/String;[BLjava/util/List;)[B
+}
+
 public final class io/mazewall/portal/WorkerPolicyDenial {
 	public final fun getIsolationGroup ()Ljava/lang/String;
 	public final fun getObservedAt ()Ljava/time/Instant;

@@ -24,7 +24,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Live resource remote handles** — Represent stateful host/worker resources across Portal RPC boundaries (`issue-008` at `archive/pre-doc-prune`).
 - **Passive Java record DTO allowlist & constructor equivalence** — Tighten codegen DTO reconstruction guarantees (`issue-274`, `issue-457` at `archive/pre-doc-prune`).
 - **Micronaut JSON HTTP pilot & Spring Jackson assessment** — Intercept one finite HTTP JSON body via Micronaut first, then evaluate Spring Jackson (`issue-388`, `issue-106` at `archive/pre-doc-prune`).
-- **Pre-exec Landlock inheritance & codegen-free `RawPortal`** — Spawn `:portals:worker` via `MazewallProcess`'s `posix_spawn` to lower `:portals` from Linux 7.0+ (ABI v8) to Linux 5.13+ (ABI v1) and add a raw `(toolId, ByteArray, ReadFds) -> ByteArray` entrypoint without Gradle KotlinPoet codegen ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
+- **Pre-exec Landlock inheritance & codegen-free `RawPortal` (Shipped Experimental — Track 2B)** — Direct `:portals:worker` processes spawn via pre-exec Landlock + `TSYNC` Seccomp (Linux 5.13+ / ABI v1+), and `RawPortal` + `RawPortalHandler` provide a codegen-free `(toolId, ByteArray, ReadFds) -> ByteArray` entrypoint with split `--raw-classpath`, post-Seccomp `URLClassLoader`, and provenance-enforced `ReadFd` transfers ([portals.md](../architecture/portals.md)). *Deferred `RawPortal` enhancements:* `diagnostics()`, `denialObservation`, `STATEFUL_SINGLETON` mode, and `PortalIsolatedLauncherService` raw-mode support.
 
 ## Profiler, Benchmarking & DX
 

@@ -27,6 +27,22 @@ internal object PortalPreExecLauncher {
     private const val USE_CONTAINER_SUPPORT_FLAG = "-XX:+UseContainerSupport"
     private const val NO_CONTAINER_SUPPORT_FLAG = "-XX:-UseContainerSupport"
     private const val ACTIVE_PROCESSOR_COUNT_PREFIX = "-XX:ActiveProcessorCount="
+    private const val MAZEWALL_PROP_PREFIX = "-Dio.mazewall."
+    private const val IDLE_TIMEOUT_PROP_PREFIX = "-Dio.mazewall.portal.worker.idleTimeoutMs="
+
+    private val EXACT_FORBIDDEN_JVM_ARGS: Set<String> =
+        setOf(
+            "-cp",
+            "-classpath",
+            "--class-path",
+        )
+
+    private val ENV_JVM_INJECTION_VARS: List<String> =
+        listOf(
+            "JAVA_TOOL_OPTIONS",
+            "_JAVA_OPTIONS",
+            "JDK_JAVA_OPTIONS",
+        )
 
     private val FORBIDDEN_JVM_ARG_PREFIXES: List<String> =
         listOf(
@@ -39,11 +55,16 @@ internal object PortalPreExecLauncher {
             "-XX:OnError=",
             "-XX:OnOutOfMemoryError=",
             "--patch-module",
+            "-XX:+EnableJVMCI",
+            "-XX:+UseJVMCICompiler",
+            "--class-path=",
+            "@",
         )
 
     fun resolvePreExecReadOnlyPaths(
         workerClasspath: String,
         workerBundle: Path? = null,
+        extraReadOnlyPaths: Collection<Path> = emptyList(),
     ): Set<Path> {
         val paths = LinkedHashSet<Path>()
         val javaHome = Path.of(System.getProperty("java.home")).toRealPath()
@@ -58,18 +79,26 @@ internal object PortalPreExecLauncher {
         if (workerBundle != null && Files.exists(workerBundle)) {
             paths.add(workerBundle.toRealPath())
         }
+        for (extra in extraReadOnlyPaths) {
+            if (Files.exists(extra)) {
+                paths.add(extra.toRealPath())
+            }
+        }
         return paths
     }
 
     fun validateWorkerJvmArgs(jvmArgs: List<String>) {
         for (arg in jvmArgs) {
-            for (forbidden in FORBIDDEN_JVM_ARG_PREFIXES) {
-                require(!arg.startsWith(forbidden)) {
-                    "Portal worker JVM argument is forbidden under hardened launch policy: $arg"
-                }
+            require(!isForbiddenJvmArg(arg)) {
+                "Portal worker JVM argument is forbidden under hardened launch policy: $arg"
             }
         }
     }
+
+    private fun isForbiddenJvmArg(arg: String): Boolean =
+        FORBIDDEN_JVM_ARG_PREFIXES.any(arg::startsWith) ||
+            arg in EXACT_FORBIDDEN_JVM_ARGS ||
+            (arg.startsWith(MAZEWALL_PROP_PREFIX) && !arg.startsWith(IDLE_TIMEOUT_PROP_PREFIX))
 
     fun buildPreExecJvmArgs(
         extraJvmArgs: List<String>,
@@ -99,7 +128,12 @@ internal object PortalPreExecLauncher {
         val builder = ProcessBuilder(command)
         preparation?.prepare(builder)
         val preparedCommand = java.util.List.copyOf(builder.command())
-        val env = java.util.Map.copyOf(builder.environment())
+        require(preparedCommand == command) {
+            "portal launch preparation must not modify the worker command line"
+        }
+        val builderEnv = builder.environment()
+        ENV_JVM_INJECTION_VARS.forEach(builderEnv::remove)
+        val env = java.util.Map.copyOf(builderEnv)
         val workingDir = builder.directory()?.toPath() ?: Path.of(System.getProperty("user.dir"))
         return MaterializedLaunchContext(preparedCommand, env, workingDir)
     }
@@ -109,11 +143,12 @@ internal object PortalPreExecLauncher {
         preparation: JvmLaunchPreparation?,
         workerBundle: Path?,
         logNewExec: Boolean,
+        extraReadOnlyPaths: Collection<Path> = emptyList(),
     ): PreExecLandlockLaunchResult {
         val classpath = requireNotNull(spec.classpath) { "pre-exec worker requires curated classpath" }
         val hardenedSpec = spec.copy(extraJvmArgs = buildPreExecJvmArgs(spec.extraJvmArgs))
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
-        val readOnlyPaths = resolvePreExecReadOnlyPaths(classpath, workerBundle)
+        val readOnlyPaths = resolvePreExecReadOnlyPaths(classpath, workerBundle, extraReadOnlyPaths)
         val context = materializeLaunchContext(initialCommand, preparation)
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(

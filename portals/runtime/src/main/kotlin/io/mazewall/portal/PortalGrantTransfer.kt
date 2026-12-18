@@ -43,6 +43,7 @@ internal class PortalGrantTransfer(
     private val recipient: PortalServiceId,
     private val method: PortalMethod.Generated,
     private val scopedSlots: List<PortalGrantRootId?>,
+    private val requireProvenance: Boolean = false,
 ) {
     fun <T> run(block: () -> T): T = ScopedValue.where(current, this).call<T, Throwable> { block() }
 
@@ -58,6 +59,9 @@ internal class PortalGrantTransfer(
         }
         grants.forEachIndexed { index, grant ->
             val provenance = grant.provenance
+            if (requireProvenance && provenance == null) {
+                reject("Portal grant requires broker-issued provenance")
+            }
             if (provenance != null && (provenance.issuer !== issuer || provenance.recipient != recipient)) {
                 reject("Portal grant is not authorized for the selected runtime, service and method")
             }
@@ -70,6 +74,12 @@ internal class PortalGrantTransfer(
 
     companion object {
         private val current: ScopedValue<PortalGrantTransfer> = ScopedValue.newInstance()
+
+        fun forRawPortal(
+            issuer: PortalGrantIssuer,
+            recipient: PortalServiceId,
+            method: PortalMethod.Generated,
+        ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient, method, emptyList(), requireProvenance = true)
 
         fun forMethod(
             issuer: PortalGrantIssuer,
