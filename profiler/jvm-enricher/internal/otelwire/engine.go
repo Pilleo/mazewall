@@ -397,11 +397,11 @@ func (e *Engine) EnrollTarget(t allowlist.AdmittedTarget) error {
 	e.targetsMu.Lock()
 	defer e.targetsMu.Unlock()
 
-	if prev, already := e.targets[t.PID]; already && prev.StartTicks == t.StartTicks && prev.CgroupID == t.CgroupID {
+	prev, already := e.targets[t.PID]
+	if already && prev.StartTicks == t.StartTicks && prev.CgroupID == t.CgroupID {
 		return nil
-	} else if already && prev.CgroupID != 0 {
-		e.decrementCgroupLocked(cgMap, prev.CgroupID)
 	}
+	sameCgroup := already && prev.CgroupID == t.CgroupID
 
 	val := targetMetaValue{
 		StartTicks: t.StartTicks,
@@ -410,13 +410,16 @@ func (e *Engine) EnrollTarget(t allowlist.AdmittedTarget) error {
 	if err := pidMap.Put(t.PID, val); err != nil {
 		return fmt.Errorf("enroll pid %d in target_pids: %w", t.PID, err)
 	}
-	if t.CgroupID != 0 {
+	if t.CgroupID != 0 && !sameCgroup {
 		nextRef := e.cgroupRefs[t.CgroupID] + 1
 		if err := cgMap.Put(t.CgroupID, nextRef); err != nil {
 			_ = pidMap.Delete(t.PID)
 			return fmt.Errorf("enroll cgroup %d in target_cgroups: %w", t.CgroupID, err)
 		}
 		e.cgroupRefs[t.CgroupID] = nextRef
+	}
+	if already && !sameCgroup && prev.CgroupID != 0 {
+		e.decrementCgroupLocked(cgMap, prev.CgroupID)
 	}
 	e.targets[t.PID] = t
 	return nil
@@ -523,12 +526,20 @@ func (e *Engine) workerLoop(ctx context.Context) {
 			targetPID = ev.ExecParentTGID
 		}
 
+		lookupCtx := ctx
+		var cancelDrain context.CancelFunc
+		if ctx.Err() != nil {
+			lookupCtx, cancelDrain = context.WithTimeout(context.WithoutCancel(ctx), 250*time.Millisecond)
+		}
 		target, ok := e.lookupTarget(targetPID)
-		frames, status, err := e.store.LookupOrWait(ctx, cid, lookupPID, lookupTID, ev.CaptureBootNS)
+		frames, status, err := e.store.LookupOrWait(lookupCtx, cid, lookupPID, lookupTID, ev.CaptureBootNS)
 		if status == StatusDefinitionTimeout && cid != 0 && e.trc != nil {
 			if stackMap := e.trc.GetStackCacheMap(); stackMap != nil {
-				recovered, recErr := e.store.RecoverReference(ctx, nativeReferenceCache{m: stackMap}, cid, lookupPID, lookupTID)
+				recovered, recErr := e.store.RecoverReference(lookupCtx, nativeReferenceCache{m: stackMap}, cid, lookupPID, lookupTID)
 				if recErr != nil && (errors.Is(recErr, unix.EPERM) || errors.Is(recErr, unix.EACCES)) {
+					if cancelDrain != nil {
+						cancelDrain()
+					}
 					e.triggerFatal(fmt.Errorf("stack cache recovery denied: %w", recErr))
 					return
 				}
@@ -536,6 +547,9 @@ func (e *Engine) workerLoop(ctx context.Context) {
 					e.recoveries.Add(1)
 				}
 			}
+		}
+		if cancelDrain != nil {
+			cancelDrain()
 		}
 
 		out := EnrichedEvent{

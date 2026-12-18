@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -57,11 +59,13 @@ type Scanner struct {
 	reconcileInterval time.Duration
 	onFatal           func(error)
 
-	mu         sync.Mutex
-	active     map[uint32]ActiveTarget
-	rejected   map[uint32]Rejection
-	pending    map[uint32]struct{}
-	reconcileWG sync.WaitGroup
+	mu              sync.Mutex
+	stopped         bool
+	active          map[uint32]ActiveTarget
+	rejected        map[uint32]Rejection
+	pending         map[uint32]struct{}
+	reconcileWG     sync.WaitGroup
+	totalRejections atomic.Uint64
 }
 
 func NewScanner(al *allowlist.Allowlist, host preflight.HostInfo, registrar TargetRegistrar, onFatal func(error)) *Scanner {
@@ -84,7 +88,13 @@ func (s *Scanner) Start(ctx context.Context) error {
 	if err := s.ScanOnce(); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return nil
+	}
 	s.reconcileWG.Add(1)
+	s.mu.Unlock()
 	go func() {
 		defer s.reconcileWG.Done()
 		t := time.NewTicker(s.reconcileInterval)
@@ -104,6 +114,14 @@ func (s *Scanner) Start(ctx context.Context) error {
 	return nil
 }
 
+// Stop marks the scanner stopped under mu (preventing new NotifyExec spawns) and waits for goroutines.
+func (s *Scanner) Stop() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+	s.reconcileWG.Wait()
+}
+
 // Wait blocks until background reconciliation and retry goroutines exit after ctx cancellation.
 func (s *Scanner) Wait() {
 	s.reconcileWG.Wait()
@@ -116,6 +134,10 @@ func (s *Scanner) NotifyExec(ctx context.Context, pid uint32, expectedTicks uint
 		return
 	}
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
 	if cur, ok := s.active[pid]; ok && (expectedTicks == 0 || cur.Target.StartTicks == expectedTicks) {
 		s.mu.Unlock()
 		return
@@ -125,9 +147,8 @@ func (s *Scanner) NotifyExec(ctx context.Context, pid uint32, expectedTicks uint
 		return
 	}
 	s.pending[pid] = struct{}{}
-	s.mu.Unlock()
-
 	s.reconcileWG.Add(1)
+	s.mu.Unlock()
 	go func() {
 		defer s.reconcileWG.Done()
 		defer func() {
@@ -181,11 +202,15 @@ func (s *Scanner) ScanOnce() error {
 		}
 	}
 
+	type staleTarget struct {
+		pid   uint32
+		ticks uint64
+	}
 	s.mu.Lock()
-	var stale []uint32
-	for pid := range s.active {
+	var stale []staleTarget
+	for pid, cur := range s.active {
 		if !livePIDs[pid] {
-			stale = append(stale, pid)
+			stale = append(stale, staleTarget{pid: pid, ticks: cur.Target.StartTicks})
 		}
 	}
 	for pid, rej := range s.rejected {
@@ -196,8 +221,8 @@ func (s *Scanner) ScanOnce() error {
 	}
 	s.mu.Unlock()
 
-	for _, pid := range stale {
-		if err := s.evictPID(pid); err != nil {
+	for _, st := range stale {
+		if err := s.evictPID(st.pid, st.ticks); err != nil {
 			return err
 		}
 	}
@@ -214,7 +239,7 @@ func (s *Scanner) inspectPID(pid uint32, expectedTicks uint64) (bool, error) {
 	statRaw, err := os.ReadFile(filepath.Join(s.procRoot, strconv.FormatUint(uint64(pid), 10), "stat"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
-			_ = s.evictPID(pid)
+			_ = s.evictPID(pid, 0)
 			return true, nil
 		}
 		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
@@ -236,8 +261,9 @@ func (s *Scanner) inspectPID(pid uint32, expectedTicks uint64) (bool, error) {
 			s.mu.Unlock()
 			return true, nil
 		}
+		oldTicks := cur.Target.StartTicks
 		s.mu.Unlock()
-		if err := s.evictPID(pid); err != nil {
+		if err := s.evictPID(pid, oldTicks); err != nil {
 			return true, err
 		}
 	} else if rej, ok := s.rejected[pid]; ok {
@@ -286,16 +312,15 @@ func (s *Scanner) inspectPID(pid uint32, expectedTicks uint64) (bool, error) {
 	return true, nil
 }
 
-func (s *Scanner) evictPID(pid uint32) error {
+func (s *Scanner) evictPID(pid uint32, expectedOldTicks uint64) error {
 	s.mu.Lock()
-	_, ok := s.active[pid]
-	if ok {
-		delete(s.active, pid)
-	}
-	s.mu.Unlock()
-	if !ok {
+	cur, ok := s.active[pid]
+	if !ok || (expectedOldTicks != 0 && cur.Target.StartTicks != expectedOldTicks) {
+		s.mu.Unlock()
 		return nil
 	}
+	delete(s.active, pid)
+	s.mu.Unlock()
 	return s.registrar.RemoveTarget(pid)
 }
 
@@ -305,6 +330,7 @@ func (s *Scanner) recordRejection(pid uint32, ticks uint64, reason string, err e
 	if prev, ok := s.rejected[pid]; ok && prev.StartTicks == ticks && prev.Reason == reason {
 		return
 	}
+	s.totalRejections.Add(1)
 	s.rejected[pid] = Rejection{
 		PID:        pid,
 		StartTicks: ticks,
@@ -313,7 +339,12 @@ func (s *Scanner) recordRejection(pid uint32, ticks uint64, reason string, err e
 	}
 }
 
-// Snapshot returns current active targets and recorded rejections.
+// TotalRejections returns the monotonically increasing count of unique rejected target instances.
+func (s *Scanner) TotalRejections() uint64 {
+	return s.totalRejections.Load()
+}
+
+// Snapshot returns current active targets and deterministically sorted recorded rejections.
 func (s *Scanner) Snapshot() ([]ActiveTarget, []Rejection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -321,9 +352,21 @@ func (s *Scanner) Snapshot() ([]ActiveTarget, []Rejection) {
 	for _, a := range s.active {
 		act = append(act, a)
 	}
+	sort.Slice(act, func(i, j int) bool {
+		return act[i].Target.PID < act[j].Target.PID
+	})
 	rej := make([]Rejection, 0, len(s.rejected))
 	for _, r := range s.rejected {
 		rej = append(rej, r)
 	}
+	sort.Slice(rej, func(i, j int) bool {
+		if rej[i].PID != rej[j].PID {
+			return rej[i].PID < rej[j].PID
+		}
+		if rej[i].Reason != rej[j].Reason {
+			return rej[i].Reason < rej[j].Reason
+		}
+		return rej[i].Error < rej[j].Error
+	})
 	return act, rej
 }

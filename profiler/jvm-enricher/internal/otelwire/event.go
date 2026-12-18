@@ -259,9 +259,6 @@ func formatAbstractUnix(raw []byte) string {
 	var b strings.Builder
 	b.WriteByte('@')
 	for _, ch := range raw {
-		if ch == 0 {
-			break
-		}
 		if ch >= 0x20 && ch <= 0x7e {
 			b.WriteByte(ch)
 		} else {

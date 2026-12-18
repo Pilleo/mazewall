@@ -13,19 +13,13 @@ import (
 	"io.mazewall/jvm-enricher/internal/schema"
 )
 
-const atFDCWD int32 = -100
+const (
+	atFDCWD int32 = -100
 
-var protectedPrefixes = []string{
-	"/etc",
-	"/proc/self",
-	"/var/run/secrets",
-	"/bin",
-	"/usr/bin",
-	"/sbin",
-	"/usr/sbin",
-	"/lib",
-	"/usr/lib",
-}
+	DefaultEphemeralPortMin          = schema.DefaultEphemeralPortMin
+	DefaultLoopbackEphemeralThreshold = schema.DefaultLoopbackEphemeralThreshold
+	DefaultRemoteEphemeralThreshold   = schema.DefaultRemoteEphemeralThreshold
+)
 
 var (
 	uuidSegRe    = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -37,28 +31,22 @@ var (
 
 // IsProtectedPrefix reports whether cleanPath sits at or beneath a protected system/secret prefix.
 func IsProtectedPrefix(p string) bool {
-	cleaned := path.Clean(p)
-	for _, prefix := range protectedPrefixes {
-		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
-			return true
-		}
-	}
-	return false
+	return schema.IsProtectedPrefix(p)
 }
 
 // NormalizePath normalizes volatile tokens outside protected prefixes while keeping
-// non-AT_FDCWD relative paths explicitly marked `relative:`.
+// non-absolute paths explicitly marked `relative:` and preserving leading `..` traversals.
 func NormalizePath(raw string, dirFD int32) string {
 	if raw == "" {
 		return ""
 	}
 	if !strings.HasPrefix(raw, "/") {
-		cleanedRel := strings.TrimPrefix(path.Clean("/"+raw), "/")
-		cleanedRel = normalizeRelativeSegments(cleanedRel)
-		if dirFD != atFDCWD {
-			return "relative:" + cleanedRel
+		cleanedRel := path.Clean(raw)
+		if cleanedRel == "" {
+			return "relative:"
 		}
-		return cleanedRel
+		cleanedRel = normalizeRelativeSegments(cleanedRel)
+		return "relative:" + cleanedRel
 	}
 	cleaned := path.Clean(raw)
 	if IsProtectedPrefix(cleaned) {
@@ -119,40 +107,24 @@ func normalizeSegment(seg string) string {
 // CollapseDeepestDynamicSegment collapses the deepest non-wildcard segment of a normalized path
 // outside protected prefixes into `*`. Returns false if the path is protected or already minimal.
 func CollapseDeepestDynamicSegment(normPath string) (string, bool) {
-	if normPath == "" || normPath == "/" || strings.HasPrefix(normPath, "relative:") {
-		return normPath, false
-	}
-	cleaned := path.Clean(normPath)
-	if IsProtectedPrefix(cleaned) {
-		return cleaned, false
-	}
-	segs := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
-	if len(segs) <= 1 {
-		return cleaned, false
-	}
-	for i := len(segs) - 1; i >= 1; i-- {
-		if segs[i] != "*" && segs[i] != "" {
-			segs[i] = "*"
-			candidate := "/" + strings.Join(segs[:i+1], "/")
-			if IsProtectedPrefix(candidate) {
-				return cleaned, false
-			}
-			return candidate, true
-		}
-	}
-	return cleaned, false
+	return schema.CollapseDeepestDynamicSegment(normPath)
 }
 
 // DecodeOpenFlags decodes Linux x86-64 O_* bitmasks into sorted canonical flag names.
 func DecodeOpenFlags(flags uint64) []string {
 	var out []string
-	switch flags & 0x3 {
-	case 0:
-		out = append(out, "O_RDONLY")
-	case 1:
-		out = append(out, "O_WRONLY")
-	case 2:
-		out = append(out, "O_RDWR")
+	isOPath := (flags & 0x200000) != 0
+	if !isOPath {
+		switch flags & 0x3 {
+		case 0:
+			out = append(out, "O_RDONLY")
+		case 1:
+			out = append(out, "O_WRONLY")
+		case 2:
+			out = append(out, "O_RDWR")
+		case 3:
+			out = append(out, "O_ACCMODE_3")
+		}
 	}
 	remaining := flags &^ uint64(0x3)
 	bitFlags := []struct {

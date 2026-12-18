@@ -3,6 +3,7 @@ package aggregate
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,8 @@ type partitionState struct {
 	Quality             schema.QualityCounts
 	Buckets             map[string]*classBucket
 	TruncatedCategories map[string]bool
+	EphemeralPorts      map[string]map[uint16]struct{}
+	EphemeralLatched    map[string]bool
 }
 
 // Stats summarizes cumulative delta flush, category truncation, and retention GC counters.
@@ -66,15 +69,18 @@ type Stats struct {
 
 // Aggregator normalizes, deduplicates, and quota-bounds JVM syscall stacks per container partition.
 type Aggregator struct {
-	mu             sync.Mutex
-	node           string
-	quotas         map[string]int
-	seq            uint64
-	windowStartNS  uint64
-	flushes        uint64
-	truncatedTotal uint64
-	evictedFiles   uint64
-	partitions     map[string]*partitionState
+	mu                    sync.Mutex
+	node                  string
+	quotas                map[string]int
+	seq                   uint64
+	windowStartNS         uint64
+	lastWindowEndNS       uint64
+	hasFlushed            bool
+	lastFlushedRejections []schema.UnpinnedRejection
+	flushes               uint64
+	truncatedTotal        uint64
+	evictedFiles          uint64
+	partitions            map[string]*partitionState
 }
 
 // NewAggregator creates a bounded delta Aggregator with Phase 3 defaults.
@@ -142,6 +148,8 @@ func (a *Aggregator) getOrCreatePartition(ev otelwire.EnrichedEvent, meta discov
 		JVMSHA256:           ev.Target.JVMSHA256,
 		Buckets:             make(map[string]*classBucket),
 		TruncatedCategories: make(map[string]bool),
+		EphemeralPorts:      make(map[string]map[uint16]struct{}),
+		EphemeralLatched:    make(map[string]bool),
 	}
 	if p.CgroupID == 0 {
 		p.CgroupID = ev.Event.CgroupID
@@ -205,6 +213,69 @@ func (a *Aggregator) Record(ev otelwire.EnrichedEvent, meta discovery.LocalConta
 		return
 	}
 
+	var portPtr *uint16
+	if ev.Event.NetHasPort {
+		portCopy := ev.Event.NetPort
+		portPtr = &portCopy
+	}
+	if class == "net" && portPtr != nil && *portPtr >= DefaultEphemeralPortMin {
+		dir := "egress"
+		if ev.Event.Kind == otelwire.EventBind {
+			dir = "ingress"
+		}
+		proto := ev.Event.NetProto
+		if proto == "" {
+			proto = "unknown"
+		}
+		peerKey := fmt.Sprintf("%s:%s:%s", dir, proto, ev.Event.NetAddr)
+		threshold := DefaultRemoteEphemeralThreshold
+		if ip, parseErr := netip.ParseAddr(ev.Event.NetAddr); parseErr == nil && ip.IsLoopback() {
+			threshold = DefaultLoopbackEphemeralThreshold
+		}
+		collapsedKey := fmt.Sprintf("net:%s:<ephemeral>", peerKey)
+		if !p.EphemeralLatched[peerKey] {
+			seen := p.EphemeralPorts[peerKey]
+			if seen == nil {
+				seen = make(map[uint16]struct{})
+				p.EphemeralPorts[peerKey] = seen
+			}
+			seen[*portPtr] = struct{}{}
+			if len(seen) > threshold {
+				p.EphemeralLatched[peerKey] = true
+				delete(p.EphemeralPorts, peerKey)
+				prefix := fmt.Sprintf("net:%s:", peerKey)
+				for itemKey, item := range bucket.items {
+					if item.NetPort != nil && *item.NetPort >= DefaultEphemeralPortMin && strings.HasPrefix(itemKey.behaviorKey, prefix) {
+						delete(bucket.items, itemKey)
+						ck := obsKey{behaviorKey: collapsedKey, normalizedStackID: itemKey.normalizedStackID}
+						if existing, exists := bucket.items[ck]; exists {
+							existing.Count += item.Count
+							if item.FirstSeenNS != 0 && (existing.FirstSeenNS == 0 || item.FirstSeenNS < existing.FirstSeenNS) {
+								existing.FirstSeenNS = item.FirstSeenNS
+							}
+							if item.LastSeenNS > existing.LastSeenNS {
+								existing.LastSeenNS = item.LastSeenNS
+							}
+						} else {
+							item.BehaviorKey = collapsedKey
+							item.NetPort = nil
+							bucket.items[ck] = item
+						}
+					}
+				}
+			}
+		}
+		if p.EphemeralLatched[peerKey] {
+			behaviorKey = collapsedKey
+			portPtr = nil
+			k = obsKey{behaviorKey: behaviorKey, normalizedStackID: normStackID}
+			if existing, exists := bucket.items[k]; exists {
+				mergeObservation(existing, ev.Event.CaptureBootNS)
+				return
+			}
+		}
+	}
+
 	limit := a.quotas[class]
 	if limit > 0 && len(bucket.items) >= limit {
 		if class == "open" {
@@ -228,11 +299,6 @@ func (a *Aggregator) Record(ev otelwire.EnrichedEvent, meta discovery.LocalConta
 		}
 	}
 
-	var portPtr *uint16
-	if ev.Event.NetHasPort {
-		portCopy := ev.Event.NetPort
-		portPtr = &portCopy
-	}
 	obsPath := normPath
 	if ev.Event.Kind == otelwire.EventConnect || ev.Event.Kind == otelwire.EventBind {
 		obsPath = ""
@@ -274,23 +340,37 @@ func mergeObservation(obs *schema.DeltaObservation, seenNS uint64) {
 func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejection) schema.DeltaDocument {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	_, doc := a.flushWindowLocked(nowNS, rejections, true)
+	return doc
+}
 
+func sortSchemaRejections(in []schema.UnpinnedRejection) []schema.UnpinnedRejection {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PID != out[j].PID {
+			return out[i].PID < out[j].PID
+		}
+		if out[i].Reason != out[j].Reason {
+			return out[i].Reason < out[j].Reason
+		}
+		return out[i].Error < out[j].Error
+	})
+	return out
+}
+
+func (a *Aggregator) flushWindowLocked(nowNS uint64, rejections []schema.UnpinnedRejection, allowEmpty bool) (bool, schema.DeltaDocument) {
 	if nowNS == 0 {
 		nowNS = uint64(time.Now().UnixNano())
 	}
-	a.seq++
-	doc := schema.DeltaDocument{
-		SchemaVersion:     1,
-		Node:              a.node,
-		Seq:               a.seq,
-		WindowStartNS:     a.windowStartNS,
-		WindowEndNS:       nowNS,
-		PolicyEligibility: false,
-		CoverageComplete:  false,
-		GCEvictedFiles:    a.evictedFiles,
-		Containers:        make([]schema.ContainerDelta, 0, len(a.partitions)),
+	if nowNS < a.lastWindowEndNS {
+		nowNS = a.lastWindowEndNS
 	}
+	sortedRej := sortSchemaRejections(rejections)
 
+	containers := make([]schema.ContainerDelta, 0, len(a.partitions))
 	keys := make([]string, 0, len(a.partitions))
 	for pk := range a.partitions {
 		keys = append(keys, pk)
@@ -304,8 +384,6 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 			for _, item := range bucket.items {
 				obsList = append(obsList, *item)
 			}
-			bucket.items = make(map[obsKey]*schema.DeltaObservation)
-			bucket.truncated = false
 		}
 		sort.Slice(obsList, func(i, j int) bool {
 			if obsList[i].Class != obsList[j].Class {
@@ -323,13 +401,12 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 		}
 		sort.Strings(trunc)
 		a.truncatedTotal += uint64(len(trunc))
-		p.TruncatedCategories = make(map[string]bool)
 
 		if len(obsList) == 0 && p.Quality == (schema.QualityCounts{}) && len(trunc) == 0 {
 			continue
 		}
 
-		cd := schema.ContainerDelta{
+		containers = append(containers, schema.ContainerDelta{
 			PodUID:              p.PodUID,
 			ContainerID:         p.ContainerID,
 			CgroupID:            p.CgroupID,
@@ -341,21 +418,50 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 			TruncatedCategories: trunc,
 			QualityCounts:       p.Quality,
 			Observations:        obsList,
+		})
+	}
+
+	if !allowEmpty && len(containers) == 0 && a.hasFlushed && slices.Equal(sortedRej, a.lastFlushedRejections) {
+		a.lastWindowEndNS = nowNS
+		a.windowStartNS = nowNS
+		return false, schema.DeltaDocument{
+			SchemaVersion:      1,
+			Node:               a.node,
+			Seq:                a.seq,
+			WindowStartNS:      a.windowStartNS,
+			WindowEndNS:        nowNS,
+			PolicyEligibility:  false,
+			CoverageComplete:   false,
+			GCEvictedFiles:     a.evictedFiles,
+			UnpinnedRejections: sortedRej,
+			Containers:         []schema.ContainerDelta{},
 		}
-		p.Quality = schema.QualityCounts{}
-		doc.Containers = append(doc.Containers, cd)
 	}
+
 	a.partitions = make(map[string]*partitionState)
+	a.seq++
+	a.lastWindowEndNS = nowNS
+	a.hasFlushed = true
+	a.lastFlushedRejections = sortedRej
 
-	if len(rejections) > 0 {
-		doc.UnpinnedRejections = slices.Clone(rejections)
+	doc := schema.DeltaDocument{
+		SchemaVersion:      1,
+		Node:               a.node,
+		Seq:                a.seq,
+		WindowStartNS:      a.windowStartNS,
+		WindowEndNS:        nowNS,
+		PolicyEligibility:  false,
+		CoverageComplete:   false,
+		GCEvictedFiles:     a.evictedFiles,
+		UnpinnedRejections: sortedRej,
+		Containers:         containers,
 	}
-
 	a.windowStartNS = nowNS
-	return doc
+	return true, doc
 }
 
 // FlushToDir writes a unique non-overwriting atomic delta file and enforces retention GC caps.
+// Unchanged empty windows after the initial flush are skipped without consuming delta files.
 func (a *Aggregator) FlushToDir(outputDir string, nowNS uint64, rejections []schema.UnpinnedRejection, maxFiles int, maxBytes int64) (string, schema.DeltaDocument, error) {
 	if maxFiles <= 0 {
 		maxFiles = DefaultMaxDeltaFiles
@@ -367,7 +473,13 @@ func (a *Aggregator) FlushToDir(outputDir string, nowNS uint64, rejections []sch
 		return "", schema.DeltaDocument{}, fmt.Errorf("create deltas dir %s: %w", outputDir, err)
 	}
 
-	doc := a.FlushWindow(nowNS, rejections)
+	a.mu.Lock()
+	shouldWrite, doc := a.flushWindowLocked(nowNS, rejections, false)
+	a.mu.Unlock()
+	if !shouldWrite {
+		return "", doc, nil
+	}
+
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", schema.DeltaDocument{}, err
@@ -375,7 +487,7 @@ func (a *Aggregator) FlushToDir(outputDir string, nowNS uint64, rejections []sch
 	raw = append(raw, '\n')
 
 	safeNode := sanitizeNodeName(doc.Node)
-	fileName := fmt.Sprintf("delta-%s-%06d-%d.v1.json", safeNode, doc.Seq, doc.WindowEndNS)
+	fileName := fmt.Sprintf("delta-%s-%020d-%06d.v1.json", safeNode, doc.WindowEndNS, doc.Seq)
 	targetPath := filepath.Join(outputDir, fileName)
 	tmpPath := targetPath + ".tmp"
 
