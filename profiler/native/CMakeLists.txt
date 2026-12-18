@@ -273,6 +273,9 @@ add_custom_command(OUTPUT "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OB
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveStackContextWorkload.java"
         "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}"
     DEPENDS tests/LiveStackContextWorkload.java "${LIVE_HELPER_SOURCE}" "${LIVE_OBSERVER_SOURCE}" "${LIVE_RETRANSFORM_AGENT_JAR}" VERBATIM)
+add_custom_target(live_stack_test_classes ALL
+    DEPENDS "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}")
+add_dependencies(live_stack_test_classes live_retransform_agent_jar)
 foreach(startup_case only shared missing loader mismatch annotated)
     add_test(NAME live_stack_agent_${startup_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
@@ -299,7 +302,7 @@ add_custom_command(OUTPUT "${LIVE_FIXTURE_JAR}"
         -C "${AGENT_TEST_CLASSES}" io/mazewall/ffi/internal
     DEPENDS "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}" VERBATIM)
 add_custom_target(live_stack_fixture_jar ALL DEPENDS "${LIVE_FIXTURE_JAR}")
-add_dependencies(live_stack_fixture_jar live_stack_participant)
+add_dependencies(live_stack_fixture_jar live_stack_test_classes live_stack_participant)
 set(LIVE_PREPARATION_CASES deployment enrollment enrollment_minimum deployment_shared enrollment_shared deployment_negative deployment_absent_binding)
 if(NOT Java_VERSION_STRING STREQUAL "25.0.5")
     list(APPEND LIVE_PREPARATION_CASES host_runtime_refusal)
@@ -431,6 +434,7 @@ add_custom_command(
 )
 add_custom_command(
     OUTPUT "${AGENT_TEST_CLASSES}/RedefinitionWorkload.class" "${AGENT_TEST_CLASSES}/RedefinitionAgent.class"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
     COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionAgent.java"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/RedefinitionAgent.java"
     VERBATIM
@@ -441,7 +445,8 @@ add_custom_command(
     DEPENDS "${AGENT_TEST_CLASSES}/RedefinitionAgent.class" "${CMAKE_CURRENT_SOURCE_DIR}/tests/redefinition-agent.mf"
     VERBATIM
 )
-add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/redefinition-agent.jar" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class" "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}")
+add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/redefinition-agent.jar" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class")
+add_dependencies(agent_workload_test_classes live_stack_test_classes)
 foreach(boundary_mode enabled disabled)
     add_test(NAME agent_open_boundary_${boundary_mode}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}" OpenBoundaryWorkload
