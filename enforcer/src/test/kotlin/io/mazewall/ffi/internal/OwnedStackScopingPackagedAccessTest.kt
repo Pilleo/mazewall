@@ -227,131 +227,135 @@ class OwnedStackScopingPackagedAccessTest {
                 "foreign-loader",
             )
         for (scenario in cases) {
-            val lines = java.nio.file.Files
-                .readAllLines(original)
-                .toMutableList()
-
-            fun row(role: String): Int = lines.indexOfFirst { it.startsWith("$role\t") }.also { check(it >= 0) }
-            when (scenario) {
-                "bad-build", "sys-build" -> {
-                    val index = row(if (scenario == "sys-build") "libsyslookup" else "libnio")
-                    val columns = lines[index].split('\t').toMutableList()
-                    check(columns.size == 5 && columns[3].isNotEmpty())
-                    columns[3] = (if (columns[3][0] == '0') "1" else "0") + columns[3].substring(1)
-                    lines[index] = columns.joinToString("\t")
-                }
-                "sys-digest" -> {
-                    val index = row("libsyslookup")
-                    val columns = lines[index].split('\t').toMutableList()
-                    columns[2] = (if (columns[2][0] == '0') "1" else "0") + columns[2].substring(1)
-                    lines[index] = columns.joinToString("\t")
-                }
-                "sys-missing" -> lines.removeAt(row("libsyslookup"))
-                "missing" -> lines.removeAt(row("libgcc_s"))
-                "missing-zip" -> lines.removeAt(row("libzip"))
-                "extra" -> lines.add(lines[row("agent")].replaceFirst("agent\t", "unexpected\t"))
-                "duplicate" -> lines.add(lines[row("agent")])
-                "alias" -> lines[row("libpthread")] = lines[row("libdl")].replaceFirst("libdl\t", "libpthread\t")
-                "swapped" -> {
-                    val first = row("libnio")
-                    val second = row("libjava")
-                    val a = lines[first].split('\t').toMutableList()
-                    val b = lines[second].split('\t').toMutableList()
-                    for (field in 1..3) {
-                        val temp = a[field]
-                        a[field] = b[field]
-                        b[field] = temp
-                    }
-                    lines[first] = a.joinToString("\t")
-                    lines[second] = b.joinToString("\t")
-                }
-                "bad-digest" -> {
-                    val index = row("helper")
-                    val columns = lines[index].split('\t').toMutableList()
-                    columns[2] = "0".repeat(64)
-                    columns[3] = "sha256:" + columns[2]
-                    lines[index] = columns.joinToString("\t")
-                }
-                "binding", "dependency", "absent-binding", "foreign-loader" -> Unit
-                else -> error("unexpected negative fixture")
-            }
-            val directory = java.nio.file.Path
-                .of("build", "managed-t4-fixture")
-            java.nio.file.Files
-                .createDirectories(directory)
-            val manifest = java.nio.file.Files
-                .createTempFile(directory, "reject-$scenario-", ".tsv")
-                .toAbsolutePath()
-            java.nio.file.Files
-                .write(manifest, lines)
-            val arguments = java.nio.file.Files
-                .createTempFile(directory, "args-$scenario-", ".txt")
-                .toAbsolutePath()
-            val expectedArgument = "-Dmazewall.fixture.expected=$original"
-            val argumentLines = java.nio.file.Files
-                .readAllLines(originalArgs)
-            check(argumentLines.count { it == expectedArgument } == 1)
-            val changedArgs = argumentLines
-                .map {
-                if (it == expectedArgument) {
-                    "-Dmazewall.fixture.expected=$manifest"
-                } else if (it.startsWith("-Dmazewall.fixture.vmArguments=")) {
-                    "-Dmazewall.fixture.vmArguments=$arguments"
-                } else {
-                    it
-                }
-            }.toMutableList()
-            val foreign = scenario == "foreign-loader"
-            if (foreign) changedArgs.add(0, "-Djava.system.class.loader=io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture\$DelegatingLoader")
-            java.nio.file.Files
-                .write(arguments, changedArgs)
-            val sha = java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(
-                    java.nio.file.Files
-                    .readAllBytes(manifest),
-                )
-            val argsSha = java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(
-                    java.nio.file.Files
-                    .readAllBytes(arguments),
-                )
-            println(
-                "MANAGED_T4_NEGATIVE_INPUT scenario=$scenario manifest=$manifest sha256=${java.util.HexFormat.of().formatHex(
-                    sha,
-                )} arguments=$arguments sha256=${java.util.HexFormat.of().formatHex(argsSha)}",
-            )
-            val output = runChild(classpath, "t4-reject-$scenario", foreign, manifest.toString(), arguments.toString())
-            println(output)
-            if (foreign) {
-                assertTrue(output.contains("mazewall live startup: wrong defining loader"), output)
-                assertTrue(output.contains("MANAGED_T4_EARLY_LOADER_REAPED"), output)
-            } else {
-                assertTrue(output.contains("MANAGED_T4_REJECTED:t4-reject-$scenario"), output)
-            }
-            assertTrue(
-                sha.contentEquals(
-                    java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(
-                    java.nio.file.Files
-                    .readAllBytes(manifest),
-                ),
-                ),
-            )
-            assertTrue(
-                argsSha.contentEquals(
-                    java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(
-                    java.nio.file.Files
-                    .readAllBytes(arguments),
-                ),
-                ),
-            )
+            verifyT4NegativeScenario(classpath, original, originalArgs, scenario)
         }
     }
+
+    private fun verifyT4NegativeScenario(
+        classpath: List<String>,
+        original: java.nio.file.Path,
+        originalArgs: java.nio.file.Path,
+        scenario: String,
+    ) {
+        val lines = java.nio.file.Files
+            .readAllLines(original)
+            .toMutableList()
+        mutateT4ExpectedManifest(lines, scenario)
+        val directory = java.nio.file.Path
+            .of("build", "managed-t4-fixture")
+        java.nio.file.Files
+            .createDirectories(directory)
+        val manifest = java.nio.file.Files
+            .createTempFile(directory, "reject-$scenario-", ".tsv")
+            .toAbsolutePath()
+        java.nio.file.Files
+            .write(manifest, lines)
+        val arguments = java.nio.file.Files
+            .createTempFile(directory, "args-$scenario-", ".txt")
+            .toAbsolutePath()
+        val foreign = scenario == "foreign-loader"
+        writeT4NegativeArguments(original, originalArgs, manifest, arguments, foreign)
+        val sha = sha256(manifest)
+        val argsSha = sha256(arguments)
+        val hex = java.util.HexFormat.of()
+        println("MANAGED_T4_NEGATIVE_INPUT scenario=$scenario manifest=$manifest sha256=${hex.formatHex(sha)} arguments=$arguments sha256=${hex.formatHex(argsSha)}")
+        val output = runChild(classpath, "t4-reject-$scenario", foreign, manifest.toString(), arguments.toString())
+        println(output)
+        if (foreign) {
+            assertTrue(output.contains("mazewall live startup: wrong defining loader"), output)
+            assertTrue(output.contains("MANAGED_T4_EARLY_LOADER_REAPED"), output)
+        } else {
+            assertTrue(output.contains("MANAGED_T4_REJECTED:t4-reject-$scenario"), output)
+        }
+        assertTrue(sha.contentEquals(sha256(manifest)))
+        assertTrue(argsSha.contentEquals(sha256(arguments)))
+    }
+
+    private fun mutateT4ExpectedManifest(
+        lines: MutableList<String>,
+        scenario: String,
+    ) {
+        fun row(role: String): Int = lines.indexOfFirst { it.startsWith("$role\t") }.also { check(it >= 0) }
+        when (scenario) {
+            "bad-build", "sys-build" -> mutateManifestColumn(lines, row(if (scenario == "sys-build") "libsyslookup" else "libnio"), 3)
+            "sys-digest" -> mutateManifestColumn(lines, row("libsyslookup"), 2)
+            "sys-missing" -> lines.removeAt(row("libsyslookup"))
+            "missing" -> lines.removeAt(row("libgcc_s"))
+            "missing-zip" -> lines.removeAt(row("libzip"))
+            "extra" -> lines.add(lines[row("agent")].replaceFirst("agent\t", "unexpected\t"))
+            "duplicate" -> lines.add(lines[row("agent")])
+            "alias" -> lines[row("libpthread")] = lines[row("libdl")].replaceFirst("libdl\t", "libpthread\t")
+            "swapped" -> swapManifestEntries(lines, row("libnio"), row("libjava"))
+            "bad-digest" -> {
+                val index = row("helper")
+                val columns = lines[index].split('\t').toMutableList()
+                columns[2] = "0".repeat(64)
+                columns[3] = "sha256:" + columns[2]
+                lines[index] = columns.joinToString("\t")
+            }
+            "binding", "dependency", "absent-binding", "foreign-loader" -> Unit
+            else -> error("unexpected negative fixture")
+        }
+    }
+
+    private fun mutateManifestColumn(
+        lines: MutableList<String>,
+        index: Int,
+        column: Int,
+    ) {
+        val columns = lines[index].split('\t').toMutableList()
+        check(columns.size == 5 && columns[column].isNotEmpty())
+        columns[column] = (if (columns[column][0] == '0') "1" else "0") + columns[column].substring(1)
+        lines[index] = columns.joinToString("\t")
+    }
+
+    private fun swapManifestEntries(
+        lines: MutableList<String>,
+        first: Int,
+        second: Int,
+    ) {
+        val a = lines[first].split('\t').toMutableList()
+        val b = lines[second].split('\t').toMutableList()
+        for (field in 1..3) {
+            val temp = a[field]
+            a[field] = b[field]
+            b[field] = temp
+        }
+        lines[first] = a.joinToString("\t")
+        lines[second] = b.joinToString("\t")
+    }
+
+    private fun writeT4NegativeArguments(
+        original: java.nio.file.Path,
+        originalArgs: java.nio.file.Path,
+        manifest: java.nio.file.Path,
+        arguments: java.nio.file.Path,
+        foreign: Boolean,
+    ) {
+        val expectedArgument = "-Dmazewall.fixture.expected=$original"
+        val argumentLines = java.nio.file.Files
+            .readAllLines(originalArgs)
+        check(argumentLines.count { it == expectedArgument } == 1)
+        val changedArgs = argumentLines
+            .map {
+                when {
+                    it == expectedArgument -> "-Dmazewall.fixture.expected=$manifest"
+                    it.startsWith("-Dmazewall.fixture.vmArguments=") -> "-Dmazewall.fixture.vmArguments=$arguments"
+                    else -> it
+                }
+            }.toMutableList()
+        if (foreign) changedArgs.add(0, "-Djava.system.class.loader=io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture\$DelegatingLoader")
+        java.nio.file.Files
+            .write(arguments, changedArgs)
+    }
+
+    private fun sha256(path: java.nio.file.Path): ByteArray =
+        java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(
+                java.nio.file.Files
+                .readAllBytes(path),
+            )
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "mazewall.managed.t4.fixture.classpath", matches = ".+")
@@ -607,33 +611,7 @@ class OwnedStackScopingPackagedAccessTest {
         argumentsOverride: String? = null,
         childArgs: List<String> = emptyList(),
     ): String {
-        val command = mutableListOf(
-            java.nio.file.Path
-            .of(System.getProperty("java.home"), "bin", "java")
-            .toString(),
-        )
-        if (alternateLoader) command.add("-Djava.system.class.loader=io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture\$DelegatingLoader")
-        if (mode == "valid" || mode.startsWith("t4")) command.add("-Xlog:class+load=info:stdout")
-        if (mode.startsWith("t4")) {
-            command.addAll(
-                listOf(
-                "-XX:+DisableAttachMechanism",
-                    "-XX:-EnableDynamicAgentLoading",
-                    "-Xshare:off",
-                "-XX:+UnlockExperimentalVMOptions",
-                    "-XX:-EnableJVMCI",
-                    "--enable-native-access=ALL-UNNAMED",
-                "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
-                "-Dmazewall.fixture.expected=" + (expectedOverride ?: requireNotNull(System.getProperty("mazewall.managed.t4.fixture.expected"))),
-                "-Dmazewall.fixture.vmArguments=" + (argumentsOverride ?: requireNotNull(System.getProperty("mazewall.managed.t4.fixture.vmArguments"))),
-                "-agentpath:" + requireNotNull(System.getProperty("mazewall.managed.t4.fixture.agent")) + "=live-stack=only",
-            ),
-            )
-        }
-        if (mode == "producer") command.add("--enable-native-access=ALL-UNNAMED")
-        command.addAll(listOf("-cp", classpath.joinToString(java.io.File.pathSeparator), "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture"))
-        if (mode != "valid") command.add(mode)
-        command.addAll(childArgs)
+        val command = buildChildCommand(classpath, mode, alternateLoader, expectedOverride, argumentsOverride, childArgs)
         val child = ProcessBuilder(command).redirectErrorStream(true).start()
         val output = StringBuilder()
         val overflow = java.util.concurrent.atomic
@@ -651,107 +629,163 @@ class OwnedStackScopingPackagedAccessTest {
         pump.start()
         var primary: Throwable? = null
         try {
-            val pipes = if (mode.startsWith("t4")) {
-                if (!alternateLoader) check(fixtureReady.await(15, TimeUnit.SECONDS)) { "fixture did not reach parent handoff" }
-                val childFd = java.nio.file.Path
-                    .of("/proc", child.pid().toString(), "fd")
-                val pipeNames = listOf("0", "1").map {
-                    java.nio.file.Files
-                    .readSymbolicLink(childFd.resolve(it))
-                    .toString()
-                }
-                check(pipeNames.distinct().size == 2 && pipeNames.all { it.startsWith("pipe:[") })
-                java.nio.file.Files
-                    .list(
-                        java.nio.file.Path
-                        .of("/proc/self/fd"),
-                    ).use { paths ->
-                    val candidates = paths.toList()
-                    pipeNames.map { pipe ->
-                        val matches = candidates.filter { path ->
-                            try {
-                                java.nio.file.Files
-                                    .readSymbolicLink(path)
-                                    .toString() == pipe
-                            } catch (_: java.nio.file.NoSuchFileException) {
-                                false
-                            }
-                        }
-                        check(matches.size == 1) { "owned parent pipe descriptor unavailable or ambiguous: $pipe" }
-                        matches.single() to pipe
-                    }
-                }.also {
-                    if (!alternateLoader) child.outputStream.write(71)
-                    child.outputStream.close()
-                }
-            } else {
-                emptyList()
-            }
+            val pipes = if (mode.startsWith("t4")) handoffT4ChildPipes(child, alternateLoader, fixtureReady) else emptyList()
             assertTrue(child.waitFor(30, TimeUnit.SECONDS), "child timed out")
             pump.join(5000)
             assertFalse(pump.isAlive, "output pump still running")
-            if (mode.startsWith("t4")) {
-                for ((fd, original) in pipes) {
-                    val current = try {
-                        java.nio.file.Files
-                            .readSymbolicLink(fd)
-                            .toString()
-                    } catch (_: java.nio.file.NoSuchFileException) {
-                        null
-                    }
-                    check(current != original) { "original owned pipe still open: $fd" }
-                }
-                output.appendLine("MANAGED_T4_PIPE_RECEIPT count=${pipes.size}")
-            }
+            if (mode.startsWith("t4")) verifyT4ChildPipesClosed(pipes, output)
             assertFalse(overflow.get(), "child output exceeded bound")
-            if (alternateLoader && mode == "t4-reject-foreign-loader") {
-                assertTrue(child.exitValue() != 0, output.toString())
-                check(output.contains("mazewall live startup: wrong defining loader")) { output.toString() }
-                output.appendLine("MANAGED_T4_EARLY_LOADER_REAPED")
-            } else {
-                assertEquals(0, child.exitValue(), output.toString())
-            }
+            verifyChildExitStatus(child, mode, alternateLoader, output)
             assertTrue(descendants.none { it.isAlive }, "observed child descendant still alive")
             println("MANAGED_CHILD_REAPED pid=${child.pid()} exit=${child.exitValue()} observedDescendants=${descendants.size} pumpAlive=${pump.isAlive}")
         } catch (failure: Throwable) {
             primary = failure
         }
-        run {
-            try {
-                if (child.isAlive) {
-                    child.destroyForcibly()
-                    child.waitFor(5, TimeUnit.SECONDS)
-                }
-                pump.join(5000)
-                assertFalse(child.isAlive, "child still alive after teardown")
-                assertFalse(pump.isAlive, "output pump still running after teardown")
-            } catch (teardown: Throwable) {
-                if (teardown is InterruptedException) Thread.currentThread().interrupt()
-                val failure = primary
-                if (failure == null) throw teardown
-                try {
-                    System.err.println("MANAGED_T4_TEARDOWN_FAILURE")
-                } catch (_: Throwable) {
-                    // Keep the original failure even if the receipt stream itself fails.
-                }
-                if (teardown !== failure) {
-                    try {
-                        failure.addSuppressed(teardown)
-                    } catch (_: Throwable) {
-                        // The retained primary must survive metadata failure.
-                    }
-                }
-            }
-            val failure = primary
-            if (failure != null && !pump.isAlive) {
-                try {
-                    failure.addSuppressed(IllegalStateException("Captured child output after pump exit (overflow=${overflow.get()}):\n$output"))
-                } catch (_: Throwable) {
-                    // Diagnostic construction and attachment must not replace the original failure.
-                }
-            }
-        }
+        primary = teardownChildProcess(child, pump, output, overflow, primary)
         primary?.let { throw it }
         return output.toString()
+    }
+
+    private fun buildChildCommand(
+        classpath: List<String>,
+        mode: String,
+        alternateLoader: Boolean,
+        expectedOverride: String?,
+        argumentsOverride: String?,
+        childArgs: List<String>,
+    ): List<String> {
+        val command = mutableListOf(
+            java.nio.file.Path
+                .of(System.getProperty("java.home"), "bin", "java")
+                .toString(),
+        )
+        if (alternateLoader) command.add("-Djava.system.class.loader=io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture\$DelegatingLoader")
+        if (mode == "valid" || mode.startsWith("t4")) command.add("-Xlog:class+load=info:stdout")
+        if (mode.startsWith("t4")) {
+            command.addAll(
+                listOf(
+                    "-XX:+DisableAttachMechanism",
+                    "-XX:-EnableDynamicAgentLoading",
+                    "-Xshare:off",
+                    "-XX:+UnlockExperimentalVMOptions",
+                    "-XX:-EnableJVMCI",
+                    "--enable-native-access=ALL-UNNAMED",
+                    "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
+                    "-Dmazewall.fixture.expected=" + (expectedOverride ?: requireNotNull(System.getProperty("mazewall.managed.t4.fixture.expected"))),
+                    "-Dmazewall.fixture.vmArguments=" + (argumentsOverride ?: requireNotNull(System.getProperty("mazewall.managed.t4.fixture.vmArguments"))),
+                    "-agentpath:" + requireNotNull(System.getProperty("mazewall.managed.t4.fixture.agent")) + "=live-stack=only",
+                ),
+            )
+        }
+        if (mode == "producer") command.add("--enable-native-access=ALL-UNNAMED")
+        command.addAll(listOf("-cp", classpath.joinToString(java.io.File.pathSeparator), "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture"))
+        if (mode != "valid") command.add(mode)
+        command.addAll(childArgs)
+        return command
+    }
+
+    private fun handoffT4ChildPipes(
+        child: Process,
+        alternateLoader: Boolean,
+        fixtureReady: java.util.concurrent.CountDownLatch,
+    ): List<Pair<java.nio.file.Path, String>> {
+        if (!alternateLoader) check(fixtureReady.await(15, TimeUnit.SECONDS)) { "fixture did not reach parent handoff" }
+        val childFd = java.nio.file.Path
+            .of("/proc", child.pid().toString(), "fd")
+        val pipeNames = listOf("0", "1").map {
+            java.nio.file.Files
+            .readSymbolicLink(childFd.resolve(it))
+            .toString()
+        }
+        check(pipeNames.distinct().size == 2 && pipeNames.all { it.startsWith("pipe:[") })
+        val pipes = java.nio.file.Files
+            .list(
+                java.nio.file.Path
+            .of("/proc/self/fd"),
+            ).use { paths ->
+            val candidates = paths.toList()
+            pipeNames.map { pipe -> findSingleOwnedPipeFd(candidates, pipe) }
+        }
+        if (!alternateLoader) child.outputStream.write(71)
+        child.outputStream.close()
+        return pipes
+    }
+
+    private fun findSingleOwnedPipeFd(
+        candidates: List<java.nio.file.Path>,
+        pipe: String,
+    ): Pair<java.nio.file.Path, String> {
+        val matches = candidates.filter { path ->
+            try {
+                java.nio.file.Files
+                    .readSymbolicLink(path)
+                    .toString() == pipe
+            } catch (_: java.nio.file.NoSuchFileException) {
+                false
+            }
+        }
+        check(matches.size == 1) { "owned parent pipe descriptor unavailable or ambiguous: $pipe" }
+        return matches.single() to pipe
+    }
+
+    private fun verifyT4ChildPipesClosed(
+        pipes: List<Pair<java.nio.file.Path, String>>,
+        output: StringBuilder,
+    ) {
+        for ((fd, original) in pipes) {
+            val current = try {
+                java.nio.file.Files
+                    .readSymbolicLink(fd)
+                    .toString()
+            } catch (_: java.nio.file.NoSuchFileException) {
+                null
+            }
+            check(current != original) { "original owned pipe still open: $fd" }
+        }
+        output.appendLine("MANAGED_T4_PIPE_RECEIPT count=${pipes.size}")
+    }
+
+    private fun verifyChildExitStatus(
+        child: Process,
+        mode: String,
+        alternateLoader: Boolean,
+        output: StringBuilder,
+    ) {
+        if (alternateLoader && mode == "t4-reject-foreign-loader") {
+            assertTrue(child.exitValue() != 0, output.toString())
+            check(output.contains("mazewall live startup: wrong defining loader")) { output.toString() }
+            output.appendLine("MANAGED_T4_EARLY_LOADER_REAPED")
+        } else {
+            assertEquals(0, child.exitValue(), output.toString())
+        }
+    }
+
+    private fun teardownChildProcess(
+        child: Process,
+        pump: Thread,
+        output: StringBuilder,
+        overflow: java.util.concurrent.atomic.AtomicBoolean,
+        primary: Throwable?,
+    ): Throwable? {
+        try {
+            if (child.isAlive) {
+                child.destroyForcibly()
+                child.waitFor(5, TimeUnit.SECONDS)
+            }
+            pump.join(5000)
+            assertFalse(child.isAlive, "child still alive after teardown")
+            assertFalse(pump.isAlive, "output pump still running after teardown")
+        } catch (teardown: Throwable) {
+            if (teardown is InterruptedException) Thread.currentThread().interrupt()
+            val failure = primary ?: throw teardown
+            runCatching { System.err.println("MANAGED_T4_TEARDOWN_FAILURE") }
+            if (teardown !== failure) runCatching { failure.addSuppressed(teardown) }
+        }
+        if (primary != null && !pump.isAlive) {
+            runCatching {
+                primary.addSuppressed(IllegalStateException("Captured child output after pump exit (overflow=${overflow.get()}):\n$output"))
+            }
+        }
+        return primary
     }
 }
