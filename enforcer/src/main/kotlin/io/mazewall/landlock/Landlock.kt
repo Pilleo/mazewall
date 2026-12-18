@@ -208,7 +208,7 @@ internal object Landlock {
     /**
      * Applies a restrictive Landlock ruleset that handles all categories but only
      * allows JVM classpath reads. This forces synchronous denials on the calling thread,
-     * which can be caught and resolved by the IterativeProfiler without needing audit logs.
+     * which can be surfaced directly without needing audit logs.
      */
     fun applyRestrictiveBarrier() {
         val session = LandlockSession(policy = null)

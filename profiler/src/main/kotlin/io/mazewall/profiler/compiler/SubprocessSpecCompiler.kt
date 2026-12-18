@@ -417,10 +417,13 @@ internal object SubprocessSpecCompiler {
         if (zoneLess in IMDS_ADDRESSES) {
             warnings.add("IMDS/cloud metadata endpoint observed ($host); consider proxy or network egress controls")
         }
-        runCatching { InetAddress.getByName(zoneLess) }.getOrNull()?.let { addr ->
+        try {
+            val addr = InetAddress.getByName(zoneLess)
             if (addr.isLinkLocalAddress && zoneLess !in IMDS_ADDRESSES) {
                 warnings.add("link-local endpoint observed ($host)")
             }
+        } catch (_: java.net.UnknownHostException) {
+            // Unresolvable hostnames carry no link-local classification warning.
         }
     }
 
@@ -490,7 +493,12 @@ internal object SubprocessSpecCompiler {
         interpreters: MutableSet<Path>,
     ) {
         if (!Files.isRegularFile(exec)) return
-        val linkage = runCatching { ElfInterpreterParser.parse(exec) }.getOrNull()
+        val linkage =
+            try {
+                ElfInterpreterParser.parse(exec)
+            } catch (_: java.io.IOException) {
+                null
+            }
         if (linkage is ElfLinkage.Dynamic) {
             interpreters.add(linkage.resolvedInterpreter)
         }

@@ -30,18 +30,9 @@ internal class ManagedProcessCapture private constructor(
         vararg readers: Callable<String>,
     ): List<String> {
         val executor = Executors.newFixedThreadPool(readers.size) { runnable -> Thread(runnable, "process-capture").apply { isDaemon = true } }
-        val capture = runCatching { captureOutput(executor, timeout, readers) }
-        val cleanupFailure = stopReader(executor, timeout)
-        return capture.fold(
-            onSuccess = { output ->
-                cleanupFailure?.let { throw it }
-                output
-            },
-            onFailure = { failure ->
-                cleanupFailure?.let(failure::addSuppressed)
-                throw failure
-            },
-        )
+        return AutoCloseable { stopReader(executor, timeout)?.let { throw it } }.use {
+            captureOutput(executor, timeout, readers)
+        }
     }
 
     private fun captureOutput(

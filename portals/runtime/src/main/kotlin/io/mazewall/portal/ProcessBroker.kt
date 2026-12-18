@@ -478,23 +478,20 @@ public class ProcessBroker internal constructor(
             resources: PortalSnapshotResources,
             grants: List<Capability.ReadFd>,
             action: () -> ByteArray,
-        ): ByteArray {
-            var primary: Throwable? = null
-            val result = try {
-                duplicateGrantsOrFailClosed(resources, grants)
-                action()
-            } catch (failure: Throwable) {
-                primary = failure
-                null
-            }
-            val retireFailure = runCatching {
-                val retirement = resources.retire()
-                retirement.failure ?: if (!retirement.complete) IllegalStateException("failed to retire portal request grants") else null
-            }.getOrElse { it }
-            if (primary != null) throwWithCleanupFailure(primary, retireFailure)
-            if (retireFailure != null) throw retireFailure
-            return checkNotNull(result)
-        }
+        ): ByteArray =
+            io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                action = {
+                    duplicateGrantsOrFailClosed(resources, grants)
+                    action()
+                },
+                cleanup = {
+                    attempt {
+                        val retirement = resources.retire()
+                        retirement.failure?.let { throw it }
+                        check(retirement.complete) { "failed to retire portal request grants" }
+                    }
+                },
+            )
 
         private fun duplicateGrantsOrFailClosed(
             resources: PortalSnapshotResources,
@@ -630,9 +627,12 @@ private fun awaitBrokerStartup(
     deadline: Deadline,
 ): Boolean {
     if (completion == null || completion.count == 0L) return true
-    val result = runCatching { completion.await(deadline.remainingMillis().coerceAtLeast(0).toLong(), TimeUnit.MILLISECONDS) }
-    if (result.exceptionOrNull() is InterruptedException) Thread.currentThread().interrupt()
-    return result.getOrDefault(false)
+    return try {
+        completion.await(deadline.remainingMillis().coerceAtLeast(0).toLong(), TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    }
 }
 
 private fun awaitBrokerCloseOperation(operation: CloseOperation): BrokerCloseResult =

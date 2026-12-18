@@ -418,45 +418,6 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             )
 
         /**
-         * Unsafely creates a [FileDescriptor] from a raw integer.
-         * Does NOT claim the FD in the epoch - for retired FDs, creates a non-live token.
-         * Prefer the role-specific factories ([generic], [unixSocket], [ruleset], [oPath], [seccompNotif], [granted]).
-         *
-         * WARNING: This method will NOT revive retired file descriptors. For kernel-reused
-         * integers from dup/accept/SCM_RIGHTS, retain and consume the native acquisition result instead.
-         *
-         * DANGER (2026-08-24 incident): a token minted around an integer you do not own
-         * is a loaded weapon. Calling [close] on it performs a real close(int) in this
-         * JVM and destroys whatever happens to hold that number (/dev/urandom seed fd,
-         * classloader jars, pipes), surfacing later as EBADF in unrelated code such as
-         * Files.createTempDirectory. Only pass integers obtained from an open this
-         * process owns; see platform test ForeignFdGuard for the enforcement guardrail.
-         *
-         * @param value The raw Linux file descriptor integer.
-         * @param arena Optional arena bound to this descriptor's native lifetime.
-         * @return A type-safe [FileDescriptor] in the [FdState.Open] state.
-         */
-        @Deprecated(
-            message = "Use role-specific factories for borrowed descriptors, or getFdOrThrow on a native acquisition result for owned descriptors. " +
-                "This method creates non-live tokens for retired FDs and should not be used in production code.",
-            level = DeprecationLevel.ERROR,
-        )
-        public fun <R : FileDescriptorRole> unsafe(
-            value: Int,
-            arena: NativeArena? = null,
-        ): FileDescriptor<R, FdState.Open, FdOwnership.Unowned> {
-            if (value >= 0 && FdEpoch.isRetired(value)) {
-                // Retired FD: mint a non-live token (generation 0, closed)
-                // This prevents leftover Open tokens from operating on reused integers
-                return FileDescriptor(
-                    FdLifecycle(value, arena, 0L, FileDescriptorRole.Generic, ownership = FdOwnership.Unowned, closed = true),
-                )
-            }
-            // Non-retired or negative: delegate to open which will claim a new generation
-            return open(value, arena, FileDescriptorRole.Generic, FdOwnership.Unowned)
-        }
-
-        /**
          * Creates a Generic-role file descriptor token from a raw integer.
          * Does NOT claim ownership - the returned token is Unowned and cannot be closed.
          * For real FDs that this process owns, consume the native acquisition result with getFdOrThrow.
@@ -509,28 +470,6 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             value: Int,
             arena: NativeArena? = null,
         ): FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Granted, FdOwnership.Unowned)
-
-        // SUPPRESSION-RATIONALE: Binary migration signature is retained, but raw integers always fail before ownership can be fabricated.
-
-        /**
-         * Binary compatibility shim. Raw integers carry no evidence of ownership.
-         * Consume the result of a native acquisition with getFdOrThrow instead.
-         */
-        @Deprecated("Raw descriptor adoption is disabled; consume a native acquisition result with getFdOrThrow")
-        @Suppress("UnusedParameter")
-        public fun <R : FileDescriptorRole> adopt(
-            value: Int,
-            role: R,
-            arena: NativeArena? = null,
-        ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = error("Raw descriptor adoption is disabled; consume a native acquisition result with getFdOrThrow")
-
-        // SUPPRESSION-RATIONALE: Binary migration signature is retained, but replacement always fails before touching any descriptor.
-        @Deprecated("Raw descriptor replacement is disabled; use a native acquisition receipt")
-        @Suppress("UnusedParameter")
-        public fun <R : FileDescriptorRole> replace(
-            value: Int,
-            arena: NativeArena? = null,
-        ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = error("Raw descriptor replacement is disabled; use a native acquisition receipt")
 
         @JvmSynthetic
         internal fun <R : FileDescriptorRole> acquired(

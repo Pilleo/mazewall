@@ -649,7 +649,7 @@ internal class RealNativeStackContexts private constructor(
             if (!agentArtifact.isAbsolute || agentArtifact != checkedPath || agentArtifact.toRealPath() != checkedPath) {
                 throw NativeRefusal(LiveFailure(LiveFailureStatus.Unsupported, LiveFailureReason.RuntimeMismatch))
             }
-            val arena = Arena.ofAuto()
+            val arena = Arena.global()
             val lookup = SymbolLookup.libraryLookup(agentArtifact, arena)
             val linker = Linker.nativeLinker()
             val info = linker.downcallHandle(lookup.find("mazewall_live_info_v1").orElseThrow(), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))

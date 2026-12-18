@@ -142,10 +142,14 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 try {
                     claimed = awaitAccepted(handoff, accepted, process, deadline)
                 } catch (failure: Throwable) {
-                    runCatching { handoff.cancel() }.exceptionOrNull()?.let(failure::addSuppressed)
+                    val retirement = io.mazewall.platform.fd
+                        .ResourceRetirement()
+                    retirement.record(failure)
+                    retirement.attempt { handoff.cancel() }
                     process.destroyForciblyWithDescendants()
-                    pokeAcceptLoop(endpoint.socketPath, failure)
+                    pokeAcceptLoop(endpoint.socketPath, retirement.failure ?: failure)
                     accepted.cancel(true)
+                    retirement.finish()
                     throw failure
                 }
             }
@@ -272,9 +276,13 @@ internal class PortalIsolatedLinuxLauncherBackend(
                     setOwner(socketPath, credentials)
                     return WorkerEndpoint(directory, socketPath, listener)
                 } catch (failure: Throwable) {
-                    listener?.let { runCatching { RealSocketManager.close(it) }.exceptionOrNull()?.let(failure::addSuppressed) }
-                    runCatching { Files.deleteIfExists(socketPath) }.exceptionOrNull()?.let(failure::addSuppressed)
-                    runCatching { Files.deleteIfExists(directory) }.exceptionOrNull()?.let(failure::addSuppressed)
+                    val retirement = io.mazewall.platform.fd
+                        .ResourceRetirement()
+                    retirement.record(failure)
+                    listener?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
+                    retirement.attempt { Files.deleteIfExists(socketPath) }
+                    retirement.attempt { Files.deleteIfExists(directory) }
+                    retirement.finish()
                     throw failure
                 }
             }

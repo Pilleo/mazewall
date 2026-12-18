@@ -43,7 +43,13 @@ internal object StraceLogParser {
         get() = System
             .getProperty("sun.jnu.encoding")
             ?.takeIf(String::isNotBlank)
-            ?.let { runCatching { Charset.forName(it) }.getOrNull() }
+            ?.let { name ->
+                try {
+                    Charset.forName(name)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
             ?: Charsets.UTF_8
     private val inet = Regex("""sin_port=htons\((\d+)\).*sin_addr=inet_addr\("([^"]+)"\)""")
     private val inetRev = Regex("""sin_addr=inet_addr\("([^"]+)"\).*sin_port=htons\((\d+)\)""")

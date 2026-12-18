@@ -98,8 +98,12 @@ internal object RealPortalCgroupController : PortalCgroupController {
         } catch (failure: Throwable) {
             failure
         }
-        val cleanup = runCatching { Files.deleteIfExists(owned) }.exceptionOrNull()
-        throw if (cleanup == null) primary else CleanupFailures.merge(primary, cleanup)
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
+        retirement.record(primary)
+        retirement.attempt { Files.deleteIfExists(owned) }
+        retirement.finish()
+        throw primary
     }
 
     private fun setupFailure(failure: IOException): PortalCgroupUnavailableException =
@@ -149,7 +153,12 @@ internal object RealPortalCgroupController : PortalCgroupController {
     }
 
     override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage {
-        fun value(name: String): String? = runCatching { Files.readString(handle.directory.resolve(name), StandardCharsets.UTF_8).trim() }.getOrNull()
+        fun value(name: String): String? =
+            try {
+                Files.readString(handle.directory.resolve(name), StandardCharsets.UTF_8).trim()
+            } catch (_: IOException) {
+                null
+            }
         val memoryEvents =
             value("memory.events")
                 ?.lineSequence()
@@ -179,9 +188,14 @@ internal object RealPortalCgroupController : PortalCgroupController {
             unavailable("delegated root must be a real directory")
         }
         val enabledControllers =
-            runCatching { Files.readString(root.resolve("cgroup.subtree_control"), StandardCharsets.UTF_8).trim().split(Regex("\\s+")) }
-                .getOrElse { unavailable("delegated root has no readable cgroup.subtree_control") }
-                .toSet()
+            try {
+                Files
+                    .readString(root.resolve("cgroup.subtree_control"), StandardCharsets.UTF_8)
+                    .trim()
+                    .split(Regex("\\s+"))
+            } catch (_: IOException) {
+                unavailable("delegated root has no readable cgroup.subtree_control")
+            }.toSet()
         if (profile.memoryMaxBytes != null && "memory" !in enabledControllers) {
             unavailable("delegated root does not enable the memory controller for child groups")
         }

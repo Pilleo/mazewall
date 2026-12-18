@@ -76,7 +76,15 @@ internal class PortalWorkerDriver(
         }
     }
 
-    private fun captureFailure(action: () -> Unit): Throwable? = runCatching(action).exceptionOrNull()
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain reply/close failure so independent driver teardown completes with fatal precedence.
+    @Suppress("TooGenericExceptionCaught")
+    private fun captureFailure(action: () -> Unit): Throwable? =
+        try {
+            action()
+            null
+        } catch (failure: Throwable) {
+            failure
+        }
 
     // Dispatch, capability retirement, and reply transmission are distinct terminal boundaries;
     // fatal failures must retain their identity and a failed send must never append another frame.

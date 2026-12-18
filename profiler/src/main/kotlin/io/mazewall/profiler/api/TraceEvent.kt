@@ -29,8 +29,11 @@ public sealed interface ObservedSyscall {
 
     public companion object {
         public fun parse(raw: String): ObservedSyscall =
-            runCatching { Known(Syscall.valueOf(raw.uppercase(Locale.ROOT))) }
-                .getOrElse { Unknown(raw) }
+            try {
+                Known(Syscall.valueOf(raw.uppercase(Locale.ROOT)))
+            } catch (_: IllegalArgumentException) {
+                Unknown(raw)
+            }
     }
 }
 

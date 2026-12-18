@@ -20,7 +20,7 @@ To ensure mazewall is production-grade, secure, and maintainable, all code chang
     - New daemon, handshake, or session protocol: sealed state + `evaluate(state, event)` + effects. Do not assign `state =` inside I/O.
     - New supervisor/syscall decision: sealed `SupervisorRoute` / `SupervisedKind`, exhaustive `when`, no `else ->` on those types.
     - Unit-test the matrix without UNIX sockets. Interpreter tests may use `MockNativeEngine`.
-    - Adding a sealed subtype: update `ArchitectureTest.sealedSecurityOutcomesHaveAClosedSubclassSet` in the same commit.
+    - Adding a sealed subtype: update `SealedSecurityOutcomesArchitectureTest` in the same commit.
     - Silent `else` on sealed/enum/`Boolean` `when` is a Detekt error (`ElseCaseInsteadOfExhaustiveWhen` via `detektMain`). Do not add a file-list source scan.
     - `mazewall.LongIfElseChain` warns on an if/else chain of 4 or more branches. `mazewall.EnumStateWithNullablePayload` uses Kotlin Analysis API type resolution to warn when a non-sealed class stores a `*State`/`*Phase` enum beside a nullable field (ignoring sealed state machines and bare enums without nullable payloads).
     - `EPERM` / `EACCES`: rethrow or `Rejected` / `Abort`. Never `recover { 0 }`.

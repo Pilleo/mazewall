@@ -81,16 +81,16 @@ internal object RawPortalWorkerBootstrap {
     ): RawPortalDispatcherHandle {
         val urls = config.handlerClasspath.map { it.toUri().toURL() }.toTypedArray()
         val loader = URLClassLoader(urls, parentLoader)
-        try {
-            val handler = loadAndInstantiateHandler(config.handlerClassName, loader)
-            val dispatcher = PortalWorkerDispatcher { method, payload, capabilities ->
-                dispatchRaw(handler, method, payload, capabilities)
-            }
-            return RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })
-        } catch (failure: Throwable) {
-            val closeFailure = runCatching { loader.close() }.exceptionOrNull()
-            throw closeFailure?.let { CleanupFailures.merge(failure, it) } ?: failure
-        }
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = {
+                val handler = loadAndInstantiateHandler(config.handlerClassName, loader)
+                val dispatcher = PortalWorkerDispatcher { method, payload, capabilities ->
+                    dispatchRaw(handler, method, payload, capabilities)
+                }
+                RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })
+            },
+            rollback = { loader.close() },
+        )
     }
 
     private fun requireOptionValue(

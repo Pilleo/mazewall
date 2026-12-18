@@ -47,7 +47,6 @@ internal class ProfilerDaemonManager(
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
         private const val SHUTDOWN_WAIT_MS = 100L
-        private const val SHUTDOWN_POLL_INTERVAL_MS = 10L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private const val SESSION_SHUTDOWN_GRACE_SECONDS = 30L
         private val INSTANCE_DEFAULT = ProfilerDaemonManager()
@@ -171,16 +170,15 @@ internal class ProfilerDaemonManager(
             } finally {
                 socketManager.close(fd)
             }
-        } catch (ignored: Exception) {
+        } catch (_: java.io.IOException) {
+            // Caller escalates via destroyForcibly().
+            return
+        } catch (_: IllegalStateException) {
             // Caller escalates via destroyForcibly().
             return
         }
-        // Bounded liveness poll instead of a fixed sleep (issue-20260823-172000).
-        val deadline = System.currentTimeMillis() + SHUTDOWN_WAIT_MS
         try {
-            while (process.isAlive && System.currentTimeMillis() < deadline) {
-                Thread.sleep(SHUTDOWN_POLL_INTERVAL_MS)
-            }
+            process.waitFor(SHUTDOWN_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

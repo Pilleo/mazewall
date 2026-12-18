@@ -317,6 +317,7 @@ internal class ProfilerSessionHandler(
      * Each early result below is a terminal exactly-one-reply classification. Keeping that classification
      * explicit prevents ACK, notification-gone, interruption, and transport paths from replying twice.
      */
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [legacy-sync-boundary] Preserved for legacy mock tests until migrated to beginNotification.
     context(arena: NativeArena)
     fun processNotification(
         notif: ManagedSegment,
@@ -473,6 +474,8 @@ internal class ProfilerSessionHandler(
         return NotifResult.PASS_THROUGH
     }
 
+    // SUPPRESSION-RATIONALE: [legacy-sync-boundary] Preserved for legacy mock tests until migrated to beginNotification; records secondary error-reply failures after session termination.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun failTransport(
         handshake: HandshakeSession.Active,

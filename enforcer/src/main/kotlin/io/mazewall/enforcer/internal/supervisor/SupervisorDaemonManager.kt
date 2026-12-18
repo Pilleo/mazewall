@@ -92,7 +92,6 @@ internal class SupervisorDaemonManager
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
         private const val SHUTDOWN_WAIT_MS = 2_000L
-        private const val SHUTDOWN_POLL_INTERVAL_MS = 10L
         private const val MOCK_SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private val INSTANCE_DEFAULT = SupervisorDaemonManager()
@@ -365,7 +364,7 @@ internal class SupervisorDaemonManager
     private fun observeDaemonExit(process: Process) {
         val exitCode = try {
             process.waitFor()
-        } catch (expectedInterruption: InterruptedException) {
+        } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return
         }
@@ -430,11 +429,9 @@ internal class SupervisorDaemonManager
     }
 
     private fun awaitDaemonExit(process: Process) {
-        val deadline = System.currentTimeMillis() + shutdownWaitMs
+        if (shutdownWaitMs <= 0L) return
         try {
-            while (process.isAlive && System.currentTimeMillis() < deadline) {
-                Thread.sleep(SHUTDOWN_POLL_INTERVAL_MS)
-            }
+            process.waitFor(shutdownWaitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

@@ -219,6 +219,7 @@ internal object DiagnosticTriageRunner {
  * rendered into the report while containment and policy decisions remain unaffected.
  * Shared by the self snapshot and existing probes; fatal JVM errors are never caught.
  */
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [diagnostic-probe-boundary] Optional host diagnostic probes render non-fatal exceptions into the report without affecting containment.
 private inline fun captureOptional(
     onFailure: (Exception) -> String,
     action: () -> String,

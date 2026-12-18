@@ -160,8 +160,11 @@ private fun retireFatalUnreturnedSlot(
 ) {
     if (returnedToPool) return
     PortalInvocationRetirement.retain(slot.retired, fatal)
-    runCatching { destroySlotNow(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
-    runCatching { scheduleRecycle(slot) }.exceptionOrNull()?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
+    val retirement = io.mazewall.platform.fd
+        .ResourceRetirement()
+    retirement.record(fatal)
+    retirement.attempt { destroySlotNow(slot) }
+    retirement.attempt { scheduleRecycle(slot) }
 }
 
 @Suppress("TooGenericExceptionCaught") // Separates protocol validation failures from trusted host exceptions while keeping checkout owned.

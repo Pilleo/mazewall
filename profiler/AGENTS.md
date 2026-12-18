@@ -27,7 +27,7 @@ The `ProfilerDaemonEngine` uses a non-blocking reactor loop that delegates sessi
 - Transferring the seccomp listener file descriptor to the daemon requires standard UNIX domain sockets and `SCM_RIGHTS` ancillary control messages. Ensure the FFM memory structure representing the `msghdr` and `cmsghdr` payload blocks remains byte-aligned.
 
 ### 5. Strace Descendant Tracing Boundaries
-- The `StraceProfiler` spawns JVM workloads directly under `strace -f`.
+- Descendant strace (`DescendantStrace`) spawns JVM floor workloads directly under `strace -f`.
 
 ---
 

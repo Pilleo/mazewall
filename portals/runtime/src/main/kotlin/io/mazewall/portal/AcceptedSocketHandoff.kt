@@ -156,7 +156,16 @@ internal class AcceptedSocketHandoff(
             PendingRetirement.None -> return true
             is PendingRetirement.Owned -> claim.descriptor
         }
-        val failure = runCatching { retire(pending) }.exceptionOrNull()
+
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Record retirement failure before completing pending state and rethrowing.
+        @Suppress("TooGenericExceptionCaught")
+        val failure =
+            try {
+                retire(pending)
+                null
+            } catch (cause: Throwable) {
+                cause
+            }
         completePendingRetirement(pending, failure)
         if (failure != null) throw failure
         return true

@@ -72,7 +72,11 @@ internal class PortalIsolatedLauncherLock private constructor(
                     checkNotNull(lock) { "another isolated launcher owns the service lock" },
                 )
             } catch (failure: Throwable) {
-                runCatching { channel.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                val retirement = io.mazewall.platform.fd
+                    .ResourceRetirement()
+                retirement.record(failure)
+                retirement.attempt { channel.close() }
+                retirement.finish()
                 throw failure
             }
         }

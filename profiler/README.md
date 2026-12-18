@@ -114,7 +114,7 @@ Three profiling strategies are available depending on your environment and what 
 
 The operator API is `MazewallProfiler.open().use { it.profile { workload() } }`. There is no `profile(Class)` / `TraceableWorkload` contract.
 
-`IterativeProfiler` is deprecated (not a tracer). `StraceProfiler` is deprecated. Descendant strace is an internal floor probe (`DescendantStrace`), not how you profile application code. `AUTO` never selects STRACE.
+Descendant strace is an internal floor probe (`DescendantStrace`), not how you profile application code. `AUTO` never selects STRACE.
 
 `result.toPolicy()` and `result.toDsl()` refuse incomplete coverage (for example
 `io_uring` syscalls with no destinations). There is no public `allowIncomplete`
@@ -129,18 +129,7 @@ The default. An out-of-process daemon intercepts every syscall on the profiled t
 - `io_uring` operations bypass syscall interception (see [IO_URING_PROFILING.md](IO_URING_PROFILING.md) for solutions)
 - Requires `ptrace_scope ≤ 1` or a container with `SYS_PTRACE` if cross-process path resolution is needed
 
-### Tier A — Iterative Landlock Profiler
-
-Runs the workload under a progressively tightening Landlock policy. When a path access is denied, the path is whitelisted and the workload retries. Converges to the minimal filesystem ruleset.
-
-> [!CAUTION]
-> Because the workload restarts on each violation, any side effects (DB writes, outbound messages) will execute multiple times. Use idempotent workloads or mock external systems.
-
-The iterative implementation is internal test/lab code. Application consumers use
-the owned `MazewallProfiler.open().use { session -> session.profile { workload() } }`
-entry point described above.
-
-### Tier P — Descendant `strace` Profiler
+### Tier P — Descendant `strace` Probe
 
 Wraps a subprocess under `strace -f` and parses the syscall log stream asynchronously. Useful for tracing legacy workloads or child JVM processes without modifying their code.
 
@@ -192,7 +181,6 @@ For detailed design and lifecycle rules, see [docs/architecture/profiler-usernot
 - **`Profiler` / `ProfilerDaemon`**: Implements the out-of-process `USER_NOTIF` engine. The daemon receives the seccomp listener FD via UNIX socket `SCM_RIGHTS` passing, intercepts trapped syscalls, resolves paths via `process_vm_readv`, and sends an ACK back to release the worker thread.
 - **`ProfilerTraceListener`**: Bridge between the daemon and the JVM — receives `TraceEvent`s and correlates them with JVM stack traces via `ThreadRegistry`.
 - **`MazewallProfiler`**: Owned session, strategy selection, coverage on the result. eBPF fails closed until a collector exists.
-- **`IterativeProfiler`**: Deprecated deny-and-retry Landlock learning loop.
 - **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` for floor dumps. Not operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 
@@ -226,11 +214,8 @@ profiler/src/main/kotlin/io/mazewall/profiler/
 ├── compiler/
 │   └── BobCompiler.kt         # Compiles raw TraceEvents into a BillOfBehavior
 │
-├── iterative/
-│   └── IterativeProfiler.kt   # Landlock deny-and-retry learning loop (Tier A)
-│
 ├── strace/
-│   └── StraceProfiler.kt      # strace-based profiler (Tier P)
+│   └── StraceWorkloadRunner.kt # Internal child workload runner for DescendantStrace
 │
 └── triage/
     └── (internal diagnostic tooling)
