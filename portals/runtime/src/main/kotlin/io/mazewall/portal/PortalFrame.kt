@@ -11,9 +11,11 @@ public sealed class PortalKind(
 
     public data object Response : PortalKind(2)
 
-    public data object Error : PortalKind(3)
+    public data object Error : PortalKind(WIRE_ERROR)
 
     public companion object {
+        private const val WIRE_ERROR: Byte = 3
+
         public fun fromWire(wire: Byte): PortalKind =
             when (wire) {
                 Request.wire -> Request
@@ -32,7 +34,7 @@ public sealed class PortalMethod(
 
     public data object Checksum : PortalMethod(2)
 
-    public data object Sleep : PortalMethod(3)
+    public data object Sleep : PortalMethod(LAST_BUILTIN_METHOD_ID)
 
     /** A stable code-generated service method; builtin ids remain reserved. */
     public data class Generated public constructor(
@@ -113,12 +115,13 @@ public class PortalFrame(
         public const val HEADER_SIZE: Int = 24
         public const val MAX_PAYLOAD: Int = 8 * 1024 * 1024
         public const val MAX_FDS: Int = 8
+        private const val UNSIGNED_BYTE_MASK = 0xFF
         internal val MAGIC: ByteArray = byteArrayOf('M'.code.toByte(), 'W'.code.toByte(), 'P'.code.toByte(), '1'.code.toByte())
 
         public fun parseHeader(bytes: ByteArray): ParsedHeader {
             require(bytes.size == HEADER_SIZE) { "header must be $HEADER_SIZE bytes" }
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-            val magic = ByteArray(4)
+            val magic = ByteArray(MAGIC.size)
             buf.get(magic)
             require(magic.contentEquals(MAGIC)) { "bad portal magic" }
             val kind = PortalKind.fromWire(buf.get())
@@ -127,7 +130,7 @@ public class PortalFrame(
             val requestId = buf.int
             val method = PortalMethod.fromWire(buf.int)
             val payloadLen = buf.int
-            val fdCount = buf.get().toInt() and 0xff
+            val fdCount = buf.get().toInt() and UNSIGNED_BYTE_MASK
             require(payloadLen in 0..MAX_PAYLOAD) { "payloadLen $payloadLen" }
             require(fdCount in 0..MAX_FDS) { "fdCount $fdCount" }
             if (kind == PortalKind.Response || kind == PortalKind.Error) {
