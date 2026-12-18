@@ -270,9 +270,7 @@ func (s *Scanner) inspectPID(pid uint32, expectedTicks uint64) (bool, error) {
 	}
 
 	if err := preflight.CheckTargetContainerIsolation(s.host, target.PID, target.UID, target.CgroupPath, target.CgroupID); err != nil {
-		if errors.Is(err, allowlist.ErrUnpinnedJVM) {
-			s.recordRejection(pid, ticks, "isolation_rejected", err)
-		}
+		s.recordRejection(pid, ticks, "isolation_rejected", err)
 		return true, nil
 	}
 

@@ -89,10 +89,87 @@ func TestBuildSBOB040ConformanceAndGoldenFixtures(t *testing.T) {
 }
 
 func TestSBOBExecArgsMultiRunTokenFallback(t *testing.T) {
-	got := sbobExecArgs([]string{"/bin/tool", "/tmp/⋯⋯/a/⋯⋯"})
+	got := sbobExecArgs([]string{"/bin/tool", "/tmp/⋯⋯/a/⋯⋯"}, false)
 	want := []string{sbobExecRunToken}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("sbobExecArgs embedded double run-token = %v, want %v", got, want)
+	}
+}
+
+func TestBuildSBOB040TruncatedArgvConformance(t *testing.T) {
+	frame := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.Runner.exec"}}
+	longArg := strings.Repeat("x", 127)
+	workloads := []WorkloadEnrichment{{
+		PartitionKey: "p-trunc",
+		JVMLabel:     allowlist.Temurin25Label,
+		JVMBuildID:   allowlist.Temurin25BuildID,
+		JVMSHA256:    allowlist.Temurin25JVMSHA256,
+		UnmatchedObservations: []schema.DeltaObservation{
+			{
+				Class:             "exec",
+				Syscall:           "execve",
+				BehaviorKey:       "exec:/usr/bin/env:argv=many",
+				Path:              "/usr/bin/env",
+				ExecArgs:          []string{"env", "A=1", "B=2", "C=3", "D=4", "E=5", "F=6", "G=7"},
+				ExecArgsTruncated: true,
+				CanonicalStackID:  "s-many",
+				NormalizedStackID: "ns-many",
+				Frames:            frame,
+				Count:             1,
+			},
+			{
+				Class:             "exec",
+				Syscall:           "execve",
+				BehaviorKey:       "exec:/usr/bin/python3:argv=long",
+				Path:              "/usr/bin/python3",
+				ExecArgs:          []string{"/usr/bin/python3", "-c", longArg},
+				ExecArgsTruncated: true,
+				CanonicalStackID:  "s-long",
+				NormalizedStackID: "ns-long",
+				Frames:            frame,
+				Count:             1,
+			},
+		},
+	}}
+
+	yamlBytes, err := BuildSBOB040("trunc-test", "container", workloads)
+	if err != nil {
+		t.Fatalf("BuildSBOB040 truncated failed: %v", err)
+	}
+	rp := decodeSBOBViaJSON(t, yamlBytes)
+	if errs := profile.Validate(&rp); len(errs) > 0 {
+		t.Fatalf("sbob-go profile.Validate failed on truncated argv: %v\n%s", errs, string(yamlBytes))
+	}
+	assertZeroExtraFields(t, &rp)
+
+	var allowExecs []match.Entry
+	for _, ex := range rp.Spec.Execs {
+		for _, a := range ex.Args {
+			if match.UnmatchableArg(a) {
+				t.Fatalf("unmatchable truncated arg %q in %v", a, ex.Args)
+			}
+		}
+		if _, err := regexp.Compile(match.ArgvRegexp(ex.Args, "\x00")); err != nil {
+			t.Fatalf("ArgvRegexp(%v) failed: %v", ex.Args, err)
+		}
+		allowExecs = append(allowExecs, match.Entry{Path: ex.Path, Args: ex.Args})
+	}
+
+	// Trailing "⋯⋯" matches 8 args + extra trailing arguments, and replaced long slot ("⋯") matches the full untruncated arg.
+	for _, allowed := range []match.Entry{
+		{Path: "/usr/bin/env", Args: []string{"env", "A=1", "B=2", "C=3", "D=4", "E=5", "F=6", "G=7", "H=8", "I=9"}},
+		{Path: "/usr/bin/python3", Args: []string{"/usr/bin/python3", "-c", longArg + "-tail", "--verbose"}},
+	} {
+		ok, err := match.Allowed(match.SurfaceExec, allowExecs, nil, allowed)
+		if err != nil || !ok {
+			t.Fatalf("expected ALLOWED truncated exec %+v, got ok=%v err=%v", allowed, ok, err)
+		}
+	}
+	if ok, err := match.Allowed(match.SurfaceExec, allowExecs, nil, match.Entry{
+		Path: "/usr/bin/env",
+		Args: []string{"env", "EVIL=1"},
+	}); err != nil || ok {
+		t.Fatalf("expected DENIED mismatched exec, got ok=%v err=%v", ok, err)
 	}
 }
 

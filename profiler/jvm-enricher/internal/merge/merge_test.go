@@ -603,3 +603,98 @@ func TestMergerHealthServerLifecycle(t *testing.T) {
 	checkStatus(http.MethodGet, "/healthz", http.StatusServiceUnavailable, "unhealthy")
 	checkStatus(http.MethodGet, "/readyz", http.StatusServiceUnavailable, "not ready")
 }
+
+func TestKubescapePatternMatchingAndMultiArgvRunOncePreservation(t *testing.T) {
+	prof := &KubescapeProfile{
+		Containers: map[string]kubescapeContainer{
+			"app": {
+				Name: "app",
+				Opens: []kubescapeOpen{
+					{Path: "/tmp/work/*/data.bin", Flags: []string{"O_RDONLY"}},
+					{Path: "/tmp/jobs/⋯/req-⋯.tmp", Flags: []string{"O_WRONLY"}},
+					{Path: "/var/log/app/*", Flags: []string{"O_WRONLY"}},
+				},
+			},
+		},
+	}
+	obs := []schema.DeltaObservation{
+		{Class: "open", BehaviorKey: "1", Path: "/tmp/work/tenant-a/data.bin", OpenFlags: []string{"O_RDONLY"}},
+		{Class: "open", BehaviorKey: "2", Path: "/tmp/jobs/<uuid>/req-<uuid>.tmp", OpenFlags: []string{"O_WRONLY", "O_CREAT"}},
+		{Class: "open", BehaviorKey: "3", Path: "/var/log/app/sub/events.log", OpenFlags: []string{"O_WRONLY"}},
+		{Class: "open", BehaviorKey: "4", Path: "/tmp/jobs/<uuid>/other.tmp", OpenFlags: []string{"O_WRONLY"}},
+		{Class: "open", BehaviorKey: "5", Path: "/tmp/work/a/b/data.bin", OpenFlags: []string{"O_RDONLY"}},
+	}
+	matched, unmatched := JoinContainerObservations("app", obs, prof, nil)
+	if len(matched) != 3 || len(unmatched) != 2 {
+		t.Fatalf("expected 3 matched (mid-path *, inline req-⋯.tmp, trailing /*) and 2 unmatched, got matched=%+v unmatched=%+v", matched, unmatched)
+	}
+
+	// Verify two distinct ExecArgs for the same Path and NormalizedStackID survive RunOnce merge into SBOB spec.execs.
+	deltasDir := t.TempDir()
+	outDir := t.TempDir()
+	doc := schema.DeltaDocument{
+		SchemaVersion: 1,
+		Node:          "node-1",
+		Seq:           1,
+		Containers: []schema.ContainerDelta{{
+			PodUID:        "pod-exec",
+			ContainerID:   strings.Repeat("e", 64),
+			CgroupID:      99,
+			JVMLabel:      allowlist.Temurin25Label,
+			JVMBuildID:    allowlist.Temurin25BuildID,
+			JVMSHA256:     allowlist.Temurin25JVMSHA256,
+			QualityCounts: schema.QualityCounts{Resolved: 2},
+			Observations: []schema.DeltaObservation{
+				{
+					Class:             "exec",
+					Syscall:           "execve",
+					BehaviorKey:       "exec:/usr/bin/git:argv=1111",
+					Path:              "/usr/bin/git",
+					ExecArgs:          []string{"/usr/bin/git", "status"},
+					CanonicalStackID:  "s-same",
+					NormalizedStackID: "ns-same",
+					Frames:            []schema.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.Git.run"}},
+					Count:             1,
+				},
+				{
+					Class:             "exec",
+					Syscall:           "execve",
+					BehaviorKey:       "exec:/usr/bin/git:argv=2222",
+					Path:              "/usr/bin/git",
+					ExecArgs:          []string{"/usr/bin/git", "log"},
+					CanonicalStackID:  "s-same",
+					NormalizedStackID: "ns-same",
+					Frames:            []schema.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.Git.run"}},
+					Count:             1,
+				},
+			},
+		}},
+	}
+	raw, _ := json.MarshalIndent(doc, "", "  ")
+	if err := os.WriteFile(filepath.Join(deltasDir, "delta-node-1-000001-1.v1.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	outDoc, err := RunOnce(context.Background(), Config{
+		DeltasDir: deltasDir,
+		OutputDir: outDir,
+		EmitSBOB:  true,
+		Subject:   "container",
+	})
+	if err != nil {
+		t.Fatalf("RunOnce failed: %v", err)
+	}
+	if len(outDoc.Workloads) != 1 || len(outDoc.Workloads[0].UnmatchedObservations) != 2 {
+		t.Fatalf("expected both distinct argv observations preserved, got %+v", outDoc.Workloads)
+	}
+	sbobRaw, err := os.ReadFile(filepath.Join(outDir, "runtime-profile.sbob040.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rp sbobRuntimeProfile
+	if err := yaml.Unmarshal(sbobRaw, &rp); err != nil {
+		t.Fatal(err)
+	}
+	if len(rp.Spec.Execs) != 2 {
+		t.Fatalf("expected 2 distinct spec.execs entries in SBOB, got %+v", rp.Spec.Execs)
+	}
+}

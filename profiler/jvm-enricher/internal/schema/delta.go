@@ -80,6 +80,7 @@ type DeltaObservation struct {
 	NetAddr           string       `json:"net_addr,omitempty" yaml:"net_addr,omitempty"`
 	NetPort           *uint16      `json:"net_port,omitempty" yaml:"net_port,omitempty"`
 	ExecArgs          []string     `json:"exec_args,omitempty" yaml:"exec_args,omitempty"`
+	ExecArgsTruncated bool         `json:"exec_args_truncated,omitempty" yaml:"exec_args_truncated,omitempty"`
 	SpawnCorrelated   bool         `json:"spawn_correlated,omitempty" yaml:"spawn_correlated,omitempty"`
 	CanonicalStackID  string       `json:"canonical_stack_id" yaml:"canonical_stack_id"`
 	NormalizedStackID string       `json:"normalized_stack_id" yaml:"normalized_stack_id"`
