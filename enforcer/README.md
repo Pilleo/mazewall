@@ -119,7 +119,9 @@ var installation = ProcessLockdown.install(
 System.out.println(installation.getFilterDepth());
 ```
 
-The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and `MAZEWALL_STRICT`.
+The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and `MAZEWALL_STRICT`
+(`MAZEWALL_STRICT` also blocks raw `fork`/`vfork`, non-`CLONE_THREAD` or `CLONE_NEW_*`
+`clone` forks, and cross-process inspection syscalls such as `ptrace` and `pidfd_getfd`).
 The `MAZEWALL` preset denies execution of external programs, so finish any
 required child-process startup before installing it. Installation is irreversible,
 requires kernel thread synchronization, and throws on refusal or failure.
