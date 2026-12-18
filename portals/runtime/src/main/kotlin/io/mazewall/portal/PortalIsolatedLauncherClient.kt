@@ -72,12 +72,16 @@ internal object PortalIsolatedLauncherClient {
                 )
             return PortalIsolatedLaunchAcquisition(receipt, channel, worker)
         } catch (failure: Throwable) {
-            worker?.let { runCatching { RealSocketManager.close(it) }.exceptionOrNull()?.let(failure::addSuppressed) }
+            val retirement = io.mazewall.platform.fd
+                .ResourceRetirement()
+            retirement.record(failure)
+            worker?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
             if (channel != null) {
-                runCatching { channel.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                retirement.attempt { channel.close() }
             } else {
-                runCatching { RealSocketManager.close(socket) }.exceptionOrNull()?.let(failure::addSuppressed)
+                retirement.attempt { RealSocketManager.close(socket) }
             }
+            retirement.finish()
             throw failure
         }
     }

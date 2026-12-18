@@ -34,7 +34,14 @@ public object EbpfCapability {
         uidMap: Path = Path.of("/proc/self/uid_map"),
         euid: Int? = null,
     ): EbpfLoad {
-        val statusText = runCatching { Files.readString(status) }.getOrNull()
+        val statusText =
+            try {
+                Files.readString(status)
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
         val resolvedEuid = euid ?: statusText?.let { parseEuid(it) } ?: 1
         val inInitNs = sameNamespace(selfNsUser, initNsUser, uidMap)
         val capEff = statusText?.let { parseCapEff(it) }
@@ -84,20 +91,29 @@ public object EbpfCapability {
         initNs: Path,
         uidMap: Path,
     ): Boolean {
-        val fromUidMap = runCatching {
-            if (Files.exists(uidMap)) {
-                parseInitUserNamespace(Files.readString(uidMap))
-            } else {
+        val fromUidMap =
+            try {
+                if (Files.exists(uidMap)) {
+                    parseInitUserNamespace(Files.readString(uidMap))
+                } else {
+                    null
+                }
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: SecurityException) {
                 null
             }
-        }.getOrNull()
 
         if (fromUidMap != null) {
             return fromUidMap
         }
 
-        return runCatching {
+        return try {
             Files.isSameFile(selfNs, initNs)
-        }.getOrDefault(false)
+        } catch (_: java.io.IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }

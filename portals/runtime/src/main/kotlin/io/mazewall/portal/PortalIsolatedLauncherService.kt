@@ -132,9 +132,13 @@ internal class PortalIsolatedLauncherService private constructor(
                     serviceLock,
                 )
             } catch (failure: Throwable) {
-                server?.let { runCatching { RealSocketManager.close(it) }.exceptionOrNull()?.let(failure::addSuppressed) }
-                runCatching { Files.deleteIfExists(registry.socketPath) }.exceptionOrNull()?.let(failure::addSuppressed)
-                runCatching { serviceLock.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                val retirement = io.mazewall.platform.fd
+                    .ResourceRetirement()
+                retirement.record(failure)
+                server?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
+                retirement.attempt { Files.deleteIfExists(registry.socketPath) }
+                retirement.attempt { serviceLock.close() }
+                retirement.finish()
                 throw failure
             }
         }
@@ -152,8 +156,12 @@ internal object PortalIsolatedLauncherMain {
         val registry = PortalIsolatedLauncherInstallation.load(Path.of(args.single()))
         val service = PortalIsolatedLauncherService.open(registry)
         val hook = Thread.ofPlatform().unstarted {
-            runCatching(service::close).exceptionOrNull()?.let {
-                System.err.println("isolated launcher shutdown failed: ${it.message ?: it.javaClass.simpleName}")
+            try {
+                service.close()
+            } catch (failure: java.io.IOException) {
+                System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
+            } catch (failure: IllegalStateException) {
+                System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
             }
         }
         Runtime.getRuntime().addShutdownHook(hook)

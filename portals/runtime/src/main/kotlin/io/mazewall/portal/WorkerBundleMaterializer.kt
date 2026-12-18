@@ -51,19 +51,20 @@ public object WorkerBundleMaterializer {
         val destination = cache.resolve(cacheDirectoryName(artifact, cacheKey)).normalize()
         if (Files.exists(destination)) return verifiedMaterialization(source, destination, artifact.sha256)
         val staging = Files.createTempDirectory(cache, ".worker-")
-        val result = try {
-            extractBundle(source, staging)
-            Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase())
-            verifiedMaterialization(source, staging, artifact.sha256)
-            if (publish(staging, destination, move)) {
-                materializedBundle(destination, artifact.sha256)
-            } else {
-                verifiedMaterialization(source, destination, artifact.sha256)
-            }
-        } catch (failure: Throwable) {
-            val cleanup = runCatching { retireStaging(staging, deleteStaging) }.exceptionOrNull()
-            throw if (cleanup == null) failure else CleanupFailures.merge(failure, cleanup)
-        }
+        val result =
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    extractBundle(source, staging)
+                    Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase())
+                    verifiedMaterialization(source, staging, artifact.sha256)
+                    if (publish(staging, destination, move)) {
+                        materializedBundle(destination, artifact.sha256)
+                    } else {
+                        verifiedMaterialization(source, destination, artifact.sha256)
+                    }
+                },
+                rollback = { retireStaging(staging, deleteStaging) },
+            )
         retireStaging(staging, deleteStaging)
         return result
     }
@@ -135,8 +136,7 @@ public object WorkerBundleMaterializer {
             false
         } catch (failure: FileSystemException) {
             // Linux's JDK atomic move can surface ENOTEMPTY as a generic FileSystemException.
-            val collision = runCatching { ErrnoMapping.isDirectoryNotEmptyReason(failure.reason) }
-                .getOrElse { throw CleanupFailures.merge(failure, it) }
+            val collision = ErrnoMapping.isDirectoryNotEmptyReason(failure.reason)
             if (!collision) throw failure
             false
         }

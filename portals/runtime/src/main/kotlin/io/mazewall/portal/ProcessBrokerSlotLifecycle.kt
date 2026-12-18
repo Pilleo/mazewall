@@ -173,28 +173,38 @@ internal class WorkerOwnership(
     )
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
 
+    // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment failures instead of terminating the pool.
+    @Suppress("TooGenericExceptionCaught")
     fun scheduleRecycle(dead: WorkerSlot) {
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
             stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
         }
         try {
-            maintenance.execute {
-                runCatching {
-                    check(destroyer.destroySlot(dead)) { "failed to retire dead portal worker" }
-                    if (getLifecycle() != ProcessBrokerLifecycle.Running || !consumeReplacementAttempt()) return@runCatching
-                    val fresh = spawnWorkerFn()
-                    synchronized(registries.lifecycleGate) { if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh) }
-                    // On rejection the provisional owner stays registered for close to retire.
-                }.exceptionOrNull()?.let { failure ->
-                    if (failure is ContainmentChildLaunch.Refused) stopAdmissionAfterWorkerLoss(requireNotNull(failure.message))
-                    logger.log(Level.WARNING, "failed to replenish portal worker", failure)
-                }
-            }
+            maintenance.execute { replenishWorker(dead) }
         } catch (closed: RejectedExecutionException) {
             logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
-            runCatching { destroyer.destroySlot(dead) }.exceptionOrNull()?.let { failure ->
+            try {
+                destroyer.destroySlot(dead)
+            } catch (failure: Throwable) {
                 logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
             }
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment failures instead of terminating the pool.
+    @Suppress("TooGenericExceptionCaught")
+    private fun replenishWorker(dead: WorkerSlot) {
+        try {
+            check(destroyer.destroySlot(dead)) { "failed to retire dead portal worker" }
+            if (getLifecycle() != ProcessBrokerLifecycle.Running || !consumeReplacementAttempt()) return
+            val fresh = spawnWorkerFn()
+            synchronized(registries.lifecycleGate) { if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh) }
+            // On rejection the provisional owner stays registered for close to retire.
+        } catch (refused: ContainmentChildLaunch.Refused) {
+            stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
+            logger.log(Level.WARNING, "failed to replenish portal worker", refused)
+        } catch (failure: Throwable) {
+            logger.log(Level.WARNING, "failed to replenish portal worker", failure)
         }
     }
 
@@ -242,8 +252,16 @@ internal class WorkerOwnership(
         if (!pooled) destroyer.destroySlot(slot)
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain handoff in acceptedHandoffs if cancel fails with any Throwable.
+    @Suppress("TooGenericExceptionCaught")
     fun retireHandoff(handoff: AcceptedSocketHandoff) {
-        val failure = runCatching { handoff.cancel() }.exceptionOrNull()
+        val failure =
+            try {
+                handoff.cancel()
+                null
+            } catch (cause: Throwable) {
+                cause
+            }
         failure?.let {
             registries.acceptedHandoffs.add(handoff)
             logger.log(Level.WARNING, "failed to retire accepted portal socket", failure)
@@ -511,9 +529,13 @@ internal fun awaitMaintenance(
     deadline: Deadline,
 ): Boolean {
     val waitMs = deadline.remainingMillis().toLong()
-    val result = runCatching { maintenance.awaitTermination(waitMs, TimeUnit.MILLISECONDS) }
-    if (result.exceptionOrNull() is InterruptedException) Thread.currentThread().interrupt()
-    val stopped = result.getOrDefault(false)
+    val stopped =
+        try {
+            maintenance.awaitTermination(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     if (!stopped) logger.warning("portal maintenance did not terminate before broker cleanup")
     return stopped
 }

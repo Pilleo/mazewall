@@ -9,6 +9,10 @@ exceptions:
     TooGenericExceptionCaught:
         active: true
         allowedExceptionNameRegex: "^$"
+    SwallowedException:
+        active: true
+        severity: error
+        allowedExceptionNameRegex: "^_$"
 
 style:
     ForbiddenMethodCall:

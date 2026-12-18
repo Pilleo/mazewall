@@ -133,12 +133,10 @@ public class RawPortal private constructor(
                     policy = policy,
                     launchProfile = launchProfile,
                 )
-            try {
-                broker.start()
-            } catch (failure: Throwable) {
-                val cleanup = runCatching { broker.close() }.exceptionOrNull()
-                throwWithCleanupFailure(failure, cleanup)
-            }
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = { broker.start() },
+                rollback = { broker.close() },
+            )
             val transfer = PortalGrantTransfer.forRawPortal(issuer, RawPortalProtocol.RAW_SERVICE_ID, PortalInternalMethods.RAW_INVOKE)
             return RawPortal(broker, issuer, transfer, effectiveLimits)
         }

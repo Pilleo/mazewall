@@ -746,6 +746,7 @@ style:
             - "LongIfElseChain"
             - "EnumStateWithNullablePayload"
             - "ForbiddenMethodCall"
+            - "MaxFileLength"
     ForbiddenVoid:
         active: true
         ignoreOverridden: false

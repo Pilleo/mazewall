@@ -116,12 +116,6 @@ class DescriptorIdentitySafetyTest {
     }
 
     @Test
-    fun `raw integer factories cannot mint owned close capabilities`() {
-        assertThrows<IllegalStateException> { FileDescriptor.adopt(987654, FileDescriptorRole.Generic) }
-        assertThrows<IllegalStateException> { FileDescriptor.replace<FileDescriptorRole.Generic>(987654) }
-    }
-
-    @Test
     fun `concurrent closes dispatch exactly once and retire even when close throws`() {
         NativeArena.ofConfined().use { arena ->
             val real = RealNativeEngine

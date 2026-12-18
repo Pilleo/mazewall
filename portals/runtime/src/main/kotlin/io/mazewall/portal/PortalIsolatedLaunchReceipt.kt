@@ -58,9 +58,15 @@ internal data class PortalIsolatedLaunchReceipt(
             require(values[0] == "2") { "unsupported isolated launch receipt format" }
             val brokerPid = canonicalPid(values[2])
             val workerPid = canonicalPid(values[3])
+            val launchId =
+                try {
+                    UUID.fromString(values[1])
+                } catch (invalid: IllegalArgumentException) {
+                    throw IllegalArgumentException("invalid isolated launch UUID", invalid)
+                }
             val receipt =
                 PortalIsolatedLaunchReceipt(
-                    launchId = requireNotNull(runCatching { UUID.fromString(values[1]) }.getOrNull()) { "invalid isolated launch UUID" },
+                    launchId = launchId,
                     brokerVisiblePid = brokerPid,
                     workerPid = workerPid,
                     generation = PortalWorkerGeneration(values[4], values[5], values[6]),

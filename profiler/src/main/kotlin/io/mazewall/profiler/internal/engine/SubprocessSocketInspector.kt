@@ -182,10 +182,13 @@ internal object SubprocessSocketInspector {
     }
 
     private fun readTgidFromProc(tid: Tid): Int? =
-        runCatching {
+        try {
             Files.readString(Path.of("/proc/${tid.value}/status"))
-        }.getOrNull()
-            ?.lineSequence()
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }?.lineSequence()
             ?.firstNotNullOfOrNull { line ->
                 TGID_LINE_REGEX
                     .find(line)

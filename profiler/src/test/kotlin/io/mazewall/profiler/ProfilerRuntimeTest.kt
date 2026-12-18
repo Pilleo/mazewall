@@ -35,6 +35,7 @@ import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import io.mazewall.seccomp.BpfProgram
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.parallel.Isolated
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -59,6 +60,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Isolated
 class ProfilerRuntimeTest {
     enum class StartupFailure { InvalidAck, EndOfStream, NativeRead, ThrownRead }
 
@@ -310,7 +312,7 @@ class ProfilerRuntimeTest {
         assertNotNull(SupervisorSocketUtils::class.java.getMethod("sendDescriptor", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
         assertNotNull(
             SupervisorSeccompNotifInstaller::class.java.getMethod(
-                "install",
+                "installOwned",
                 String::class.java,
                 BpfProgram::class.java,
                 Boolean::class.javaPrimitiveType,
@@ -322,7 +324,7 @@ class ProfilerRuntimeTest {
         )
         assertNotNull(
             SupervisorSeccompNotifInstaller::class.java.getMethod(
-                "install",
+                "installOwned",
                 NativeEngine::class.java,
                 Boolean::class.javaPrimitiveType,
                 String::class.java,

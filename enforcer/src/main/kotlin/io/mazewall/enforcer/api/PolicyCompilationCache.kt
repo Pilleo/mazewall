@@ -11,7 +11,7 @@ import io.mazewall.platform.syscall.Syscall
  * INVARIANT (issue-20260823-171953): the cache key is the PROGRAM-RELEVANT PROJECTION of a
  * [PolicyDefinition] — default action, syscall actions, and arg-inspection flags. Landlock
  * filesystem paths must NOT participate: they never influence BPF output, and including them
- * made dynamic policies (e.g. IterativeProfiler discovery) leak one dead entry per iteration.
+ * made dynamic policies leak one dead entry per iteration.
  */
 internal object PolicyCompilationCache {
     private data class CacheKey(

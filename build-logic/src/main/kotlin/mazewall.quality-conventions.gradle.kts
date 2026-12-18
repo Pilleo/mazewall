@@ -32,7 +32,7 @@ configure<DetektExtension> {
     val sharedConfig = file("$rootDir/config/detekt/detekt.yml")
     val zone0Config = file("$rootDir/config/detekt/detekt-zone0.yml")
     if (sharedConfig.isFile) {
-        if (project.path in setOf(":platform", ":enforcer") && zone0Config.isFile) {
+        if (project.path in setOf(":platform", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker") && zone0Config.isFile) {
             config.setFrom(files(sharedConfig, zone0Config))
         } else {
             config.setFrom(files(sharedConfig))

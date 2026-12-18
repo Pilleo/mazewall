@@ -130,10 +130,14 @@ internal data class PortalParentAuthorization(
             val childPid = canonicalPid(values[2])
             val isolatedIdentity =
                 if (isolated) {
+                    val launchUuid =
+                        try {
+                            java.util.UUID.fromString(values[3])
+                        } catch (invalid: IllegalArgumentException) {
+                            throw IllegalArgumentException("invalid isolated launch UUID", invalid)
+                        }
                     PortalIsolatedLaunchIdentity(
-                        requireNotNull(runCatching { java.util.UUID.fromString(values[3]) }.getOrNull()) {
-                            "invalid isolated launch UUID"
-                        },
+                        launchUuid,
                         canonicalPid(values[4]),
                     )
                 } else {

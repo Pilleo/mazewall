@@ -74,19 +74,34 @@ internal class PortalGenerationCaptures {
         private val cancellationEnded = CountDownLatch(1)
         val cancelFailure = java.util.concurrent.atomic
             .AtomicReference<Throwable?>()
+
+        // SUPPRESSION-RATIONALE: [worker-boundary] Preserve action outcome (including Error) on the capture CompletableFuture.
+        @Suppress("TooGenericExceptionCaught")
         private val thread: Thread = Thread.ofPlatform().daemon(true).name("portal-generation-capture").unstarted {
             try {
-                result.complete(runCatching(action))
+                val outcome =
+                    try {
+                        Result.success(action())
+                    } catch (cause: Throwable) {
+                        Result.failure(cause)
+                    }
+                result.complete(outcome)
             } finally {
                 ended.countDown()
             }
         }
 
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture interrupt/close failure (including Error) so mayForget retains ownership.
+        @Suppress("TooGenericExceptionCaught")
         private val cancellation = Thread.ofPlatform().daemon(true).name("portal-generation-cancel").unstarted {
             try {
                 // Thread.interrupt may synchronously execute a channel's blocking close.
                 // Its callback is physical IO too, never startup/control-plane work.
-                cancelFailure.set(runCatching(thread::interrupt).exceptionOrNull())
+                try {
+                    thread.interrupt()
+                } catch (cause: Throwable) {
+                    cancelFailure.set(cause)
+                }
             } finally {
                 cancellationEnded.countDown()
             }

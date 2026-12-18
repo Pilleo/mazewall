@@ -196,11 +196,15 @@ private fun handleSpawnFailure(
     val failedLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS))
     synchronized(state.registries.lifecycleGate) { state.onFailedLifecycle(failedLifecycle) }
     attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
-    val cleanupFailure = runCatching { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }.exceptionOrNull()
+    val retirement = io.mazewall.platform.fd
+        .ResourceRetirement()
+    retirement.record(failure)
+    retirement.attempt { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }
     attempt.pump?.snapshot()?.let { diagnostics ->
-        failure.addSuppressed(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
+        retirement.record(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
     }
-    throwWithCleanupFailure(failure, cleanupFailure)
+    retirement.finish()
+    throw failure
 }
 
 internal data class WorkerCanaries(

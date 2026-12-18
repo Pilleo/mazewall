@@ -334,6 +334,8 @@ internal class ProfilerTraceListener(
         return fatalCleanup
     }
 
+    // SUPPRESSION-RATIONALE: [collector-boundary] Record FAILED outcome and release latch if the background collector thread crashes.
+    @Suppress("TooGenericExceptionCaught")
     private fun runCollectorWorker() {
         try {
             runBlocking {
@@ -508,6 +510,8 @@ internal class ProfilerTraceListener(
             false
         }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Report command write failures as TraceCommandWriteResult.Threw to callers.
+    @Suppress("TooGenericExceptionCaught")
     private fun sendCommand(commandByte: Byte): TraceCommandWriteResult {
         try {
             val res = ProfilerNativeCommandWriter.writeByte(native.memory, socketFd, commandByte)

@@ -136,8 +136,8 @@ public object PortalWorkerMain {
         val group = args.indexOf("--worker-group").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
         val auditCanary = args.indexOf("--audit-canary").takeIf { it >= 0 }?.let { Path.of(args[it + 1]) }
         var rawHandle: RawPortalDispatcherHandle? = null
-        val workerFailure =
-            runCatching {
+        io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+            action = {
                 runWorker(
                     transport,
                     receiptLifetime = receiptLifetime,
@@ -157,14 +157,11 @@ public object PortalWorkerMain {
                         }
                     },
                 )
-            }.exceptionOrNull()
-        val closeFailure = runCatching { rawHandle?.closeable?.close() }.exceptionOrNull()
-        val terminal =
-            closeFailure?.let {
-                io.mazewall.platform.fd.CleanupFailures
-                    .merge(workerFailure, it)
-            } ?: workerFailure
-        terminal?.let { throw it }
+            },
+            cleanup = {
+                attempt { rawHandle?.closeable?.close() }
+            },
+        )
     }
 
     private fun createWorkerDispatcher(
@@ -299,9 +296,12 @@ public object PortalWorkerMain {
         val launchIndex = args.indexOf("--isolated-launch-id")
         if (launchIndex < 0) return null
         require(args.count { it == "--isolated-launch-id" } == 1) { "duplicate isolated launch identity" }
-        return requireNotNull(
-            runCatching { java.util.UUID.fromString(requireNotNull(args.getOrNull(launchIndex + 1))) }.getOrNull(),
-        ) { "invalid isolated launch UUID" }
+        val rawUuid = requireNotNull(args.getOrNull(launchIndex + 1)) { "invalid isolated launch UUID" }
+        return try {
+            java.util.UUID.fromString(rawUuid)
+        } catch (invalid: IllegalArgumentException) {
+            throw IllegalArgumentException("invalid isolated launch UUID", invalid)
+        }
     }
 
     /** Owns startup until readiness; the driver acquires transport ownership only after publication. */
@@ -346,24 +346,18 @@ public object PortalWorkerMain {
             publishReady(installed)
             initialized
         } catch (failure: Throwable) {
-            var terminal = failure
+            val retirement = io.mazewall.platform.fd
+                .ResourceRetirement()
+            retirement.record(failure)
             // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
-            runCatching {
+            retirement.attempt {
                 System.err.println("portal worker startup rejected: ${failure.message?.take(1024) ?: failure.javaClass.simpleName}")
                 System.err.flush()
-            }.exceptionOrNull()?.let {
-                terminal = io.mazewall.platform.fd.CleanupFailures
-                    .merge(terminal, it)
             }
-            runCatching(transport::close).exceptionOrNull()?.let {
-                terminal = io.mazewall.platform.fd.CleanupFailures
-                .merge(terminal, it)
-            }
-            runCatching { receipt?.let(receiptLifetime::executionEnded) }.exceptionOrNull()?.let {
-                terminal = io.mazewall.platform.fd.CleanupFailures
-                .merge(terminal, it)
-            }
-            throw terminal
+            retirement.attempt { transport.close() }
+            retirement.attempt { receipt?.let(receiptLifetime::executionEnded) }
+            retirement.finish()
+            throw failure
         }
         // Main return need not end a JVM containing guest-created non-daemon threads.
         finishWorkerExecution(driver, installed, receiptLifetime)
@@ -374,13 +368,10 @@ public object PortalWorkerMain {
         actualReceipt: InstallationReceipt,
         receiptLifetime: PortalWorkerReceiptLifetime,
     ) {
-        val failure = runCatching { driver.run() }.exceptionOrNull()
-        val retirementFailure = runCatching { receiptLifetime.executionEnded(actualReceipt) }.exceptionOrNull()
-        val terminal = retirementFailure?.let {
-            io.mazewall.platform.fd.CleanupFailures
-            .merge(failure, it)
-        } ?: failure
-        terminal?.let { throw it }
+        io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+            action = { driver.run() },
+            cleanup = { attempt { receiptLifetime.executionEnded(actualReceipt) } },
+        )
     }
 
     internal fun publishDispatcherTable(raw: String?): PortalDispatcherPublication = PortalDispatcherRegistry.publishStrict(raw)

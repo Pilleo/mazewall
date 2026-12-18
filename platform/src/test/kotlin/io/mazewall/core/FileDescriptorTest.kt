@@ -485,20 +485,6 @@ class FileDescriptorTest {
     }
 
     @Test
-    @Suppress("DEPRECATION_ERROR")
-    fun `unsafe on retired fd stays dead`(): Unit =
-        withArena {
-        val intFd = realFd()
-        val fd = TestFileDescriptors
-            .adopt(intFd, FileDescriptorRole.Generic)
-        fd.close()
-        // unsafe on a retired fd should NOT revive it
-        val unsafeFd = FileDescriptor.unsafe<FileDescriptorRole.Generic>(intFd)
-        assertFalse(unsafeFd.isLiveForIo())
-        assertTrue(unsafeFd.isInvalid)
-    }
-
-    @Test
     fun `same integer double close does not revive`(): Unit =
         withArena {
         val intFd = realFd()

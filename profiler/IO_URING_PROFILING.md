@@ -29,7 +29,7 @@ This is the most practical approach for most Java developers.
 *   **Evidence:** Conventional I/O is visible to syscall profiling within the observed workload and coverage limits. Review the [coverage report](README.md#quick-start) before using it as policy input. A deployment that uses `io_uring` needs separate evidence and enforcement review for that transport.
 
 ### Strategy A: Iterative Learning (Deprecated)
-`IterativeProfiler` deny-and-retry is **not** a tracer. Prefer Strategy H, or Strategy P once the eBPF collector exists. `ProfileStrategy.EBPF` currently fails closed instead of falling back to exception scraping.
+Prefer Strategy H, or Strategy P once the eBPF collector exists. `ProfileStrategy.EBPF` currently fails closed instead of falling back to exception scraping.
 
 ### Strategy P: Privileged Tracing (eBPF)
 Used for deep, transparent observability in environments where root/elevated privileges are acceptable.

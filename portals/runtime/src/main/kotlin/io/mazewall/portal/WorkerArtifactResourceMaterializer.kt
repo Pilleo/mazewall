@@ -28,20 +28,15 @@ internal object WorkerArtifactResourceMaterializer {
             return PortalWorkerArtifact(destination, digest)
         }
         val staging = Files.createTempFile(cache, ".worker-artifact-", ".tmp")
-        try {
-            require(copyResource(resource, staging) == digest) { "worker resource digest mismatch" }
-            require(!Files.isSymbolicLink(destination)) { "worker resource cache destination is a symbolic link" }
-            Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
-            return PortalWorkerArtifact(destination, digest)
-        } catch (failure: Throwable) {
-            val cleanup = runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()
-            throw (
-                cleanup?.let {
-                io.mazewall.platform.fd.CleanupFailures
-                .merge(failure, it)
-            } ?: failure
-            )
-        }
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = {
+                require(copyResource(resource, staging) == digest) { "worker resource digest mismatch" }
+                require(!Files.isSymbolicLink(destination)) { "worker resource cache destination is a symbolic link" }
+                Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
+                PortalWorkerArtifact(destination, digest)
+            },
+            rollback = { Files.deleteIfExists(staging) },
+        )
     }
 
     private fun copyResource(

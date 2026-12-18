@@ -233,56 +233,6 @@ internal object SupervisorSeccompNotifInstaller {
             start()
         }
 
-    // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
-    @Suppress("UnusedParameter")
-    public fun install(
-        socketPath: String,
-        filter: BpfProgram<BpfStatus.Verified>,
-        processWide: Boolean = false,
-        connectWithRetry: (String) -> Int = { error("Raw Int connect is disabled; use installOwned") },
-        sendDescriptor: (Int, Int) -> Boolean = { sockFd, fd -> SupervisorSocketUtils.sendDescriptor(sockFd, fd) },
-        onFilterApplied: () -> Unit = {},
-        onSocketConnected: (socketFd: Int, readyLatch: CountDownLatch) -> Unit,
-    ) {
-        error("Raw descriptor callbacks are disabled; use installOwned")
-    }
-
-    // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
-    @Suppress("UnusedParameter")
-    public fun install(
-        native: NativeEngine,
-        userNotifSupported: Boolean,
-        socketPath: String,
-        filter: BpfProgram<BpfStatus.Verified>,
-        processWide: Boolean,
-        connectWithRetry: (String) -> Int,
-        sendDescriptor: (Int, Int) -> Boolean,
-        onFilterApplied: () -> Unit = {},
-        onSocketConnected: (socketFd: Int, readyLatch: CountDownLatch) -> Unit,
-    ) {
-        error("Raw descriptor callbacks are disabled; use installOwned")
-    }
-
-    // SUPPRESSION-RATIONALE: The binary migration overload retains its parameters but rejects before invoking callbacks or installing irreversible filters.
-    @Deprecated("Raw descriptor callbacks are disabled; use installOwned")
-    @Suppress("UnusedParameter")
-    public fun install(
-        native: NativeEngine,
-        userNotifSupported: Boolean,
-        socketPath: String,
-        filter: BpfProgram<BpfStatus.Verified>,
-        processWide: Boolean,
-        connectWithRetry: (String) -> Int,
-        sendDescriptor: (Int, Int) -> Boolean,
-        onFilterApplied: () -> Unit,
-        installationGate: SeccompInstallationGate,
-        onSocketConnected: (socketFd: Int, readyLatch: CountDownLatch) -> Unit,
-    ) {
-        error("Raw descriptor callbacks are disabled; use installOwned")
-    }
-
     public fun installOwned(
         socketPath: String,
         filter: BpfProgram<BpfStatus.Verified>,

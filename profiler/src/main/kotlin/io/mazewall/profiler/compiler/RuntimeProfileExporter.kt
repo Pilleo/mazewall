@@ -273,7 +273,12 @@ internal object RuntimeProfileExporter {
         return unbracketed.substringBefore('%')
     }
 
-    private fun parseIpLiteral(candidate: String): String? = runCatching { InetAddress.ofLiteral(candidate).hostAddress }.getOrNull()
+    private fun parseIpLiteral(candidate: String): String? =
+        try {
+            InetAddress.ofLiteral(candidate).hostAddress
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     private fun looksLikeMalformedIp(candidate: String): Boolean = candidate.count { it == ':' } >= IPV6_MIN_COLONS || candidate.all { it.isDigit() || it == '.' }
 

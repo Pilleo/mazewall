@@ -239,8 +239,11 @@ internal object SubprocessProfileRunner {
     }
 
     private fun readKernelRelease(): String =
-        runCatching { Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim() }
-            .getOrElse { System.getProperty("os.version") ?: "unknown" }
+        try {
+            Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim()
+        } catch (_: java.io.IOException) {
+            System.getProperty("os.version") ?: "unknown"
+        }
 
     private class StreamCaptureState {
         private val out = ByteArrayOutputStream()

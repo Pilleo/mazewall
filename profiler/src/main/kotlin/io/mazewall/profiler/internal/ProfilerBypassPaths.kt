@@ -26,10 +26,15 @@ internal object ProfilerBypassPaths {
                 ?.let(::addAll)
         }
         candidates.forEach { candidate ->
-            runCatching {
-                Paths.get(candidate).toRealPath()
-            }.getOrNull()
-                ?.let(::add)
+            try {
+                add(Paths.get(candidate).toRealPath())
+            } catch (_: java.nio.file.InvalidPathException) {
+                // Skip malformed host path entries during loader-noise root discovery.
+            } catch (_: java.io.IOException) {
+                // Skip unreadable or missing host path entries during loader-noise root discovery.
+            } catch (_: SecurityException) {
+                // Skip inaccessible host path entries during loader-noise root discovery.
+            }
         }
     }
 }

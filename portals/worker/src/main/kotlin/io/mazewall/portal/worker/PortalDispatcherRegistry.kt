@@ -97,11 +97,16 @@ internal fun PortalDispatcherTable.Builder.bootstrapFromProperty(raw: String?): 
     for (entry in raw.split(',')) {
         // Compatibility bootstrap is tolerant of malformed entries, but it
         // must never overwrite an already-registered method ID.
-        runCatching { registerEntry(entry.trim(), replace = false) }
-            .fold(
-                onSuccess = { count++ },
-                onFailure = { System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${it.message ?: it.javaClass.simpleName}") },
-            )
+        try {
+            registerEntry(entry.trim(), replace = false)
+            count++
+        } catch (invalidEntry: IllegalArgumentException) {
+            System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${invalidEntry.message ?: invalidEntry.javaClass.simpleName}")
+        } catch (invalidEntry: IllegalStateException) {
+            System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${invalidEntry.message ?: invalidEntry.javaClass.simpleName}")
+        } catch (invalidEntry: ReflectiveOperationException) {
+            System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${invalidEntry.message ?: invalidEntry.javaClass.simpleName}")
+        }
     }
     return count
 }
