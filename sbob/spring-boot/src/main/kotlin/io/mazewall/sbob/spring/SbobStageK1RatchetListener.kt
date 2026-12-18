@@ -4,9 +4,9 @@ import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.StageK1Receipt
 import io.mazewall.sbob.runtime.StageK1Request
 import io.mazewall.sbob.schema.SbobFailureException
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationListener
-import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
@@ -15,25 +15,26 @@ import java.util.LinkedHashMap
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Root-context Stage K1 steady-state kernel ratchet running at `Ordered.LOWEST_PRECEDENCE` on root
- * `ContextRefreshedEvent` so primary, separate management (`management.server.port`), and secondary
- * servers finish binding before Phase-0 capabilities drop and traffic gates release.
+ * Root-context Stage K1 steady-state kernel ratchet running at [Ordered.HIGHEST_PRECEDENCE] on
+ * [ApplicationReadyEvent] so `CommandLineRunner`/`ApplicationRunner` setup and WebServer port
+ * binds complete under Stage K0, while Stage K1 lockdown engages strictly before Spring Boot
+ * transitions `ReadinessState.ACCEPTING_TRAFFIC`.
  */
 public class SbobStageK1RatchetListener(
     private val runtimeContext: SbobRuntimeContext,
     private val envVarsProvider: () -> Map<String, String> = { System.getenv() },
-) : ApplicationListener<ContextRefreshedEvent>,
+) : ApplicationListener<ApplicationReadyEvent>,
     Ordered {
-    override fun getOrder(): Int = Ordered.LOWEST_PRECEDENCE
+    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
 
-    override fun onApplicationEvent(event: ContextRefreshedEvent) {
+    override fun onApplicationEvent(event: ApplicationReadyEvent) {
         if (event.applicationContext.parent != null) {
             return
         }
         ratchetRootContext(event.applicationContext)
     }
 
-    /** Executes idempotent ADR-001 Stage K1 lockdown against [context] and releases traffic gates. */
+    /** Executes idempotent ADR-001 Stage K1 lockdown against [context]. */
     @Suppress("TooGenericExceptionCaught")
     public fun ratchetRootContext(context: ApplicationContext): StageK1Receipt {
         runtimeContext.stageK1Receipt()?.let { return it }
@@ -57,7 +58,6 @@ public class SbobStageK1RatchetListener(
                     runtimeContext.backend,
                 )
             runtimeContext.recordStageK1(receipt)
-            runtimeContext.gateController.release()
             receipt
         } catch (ex: Throwable) {
             handleRatchetFailure(ex)
@@ -81,7 +81,6 @@ public class SbobStageK1RatchetListener(
     }
 
     private fun handleRatchetFailure(ex: Throwable): Nothing {
-        runtimeContext.gateController.fail(ex)
         if (ex is SbobFailureException) {
             System.err.println("[${ex.exitCode.name} (${ex.exitCode.code})] ${ex.message.orEmpty()}")
             if (runtimeContext.haltOnFailure) {

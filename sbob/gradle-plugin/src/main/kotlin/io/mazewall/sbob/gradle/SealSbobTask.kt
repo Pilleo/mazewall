@@ -46,6 +46,9 @@ public abstract class SealSbobTask : DefaultTask() {
     @get:Input
     public abstract val embedSpringAotProperty: Property<Boolean>
 
+    @get:Input
+    public abstract val strictLibraryClassLoading: Property<Boolean>
+
     @get:Optional
     @get:Input
     public abstract val referenceDateUtc: Property<String>
@@ -57,14 +60,16 @@ public abstract class SealSbobTask : DefaultTask() {
     public fun seal() {
         val options =
             TaskOptionsMapper.buildOptions(
-                layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR),
-                containerJarPath = containerJarPath.orNull,
-                nativeBinaryPath = null,
-                profileName = profileName.orNull,
-                waiversFile = waiversFile.orNull?.asFile,
-                assertVendor = assertVendor.getOrElse(false),
-                embedSpringAotProperty = embedSpringAotProperty.getOrElse(true),
-                referenceDateRaw = referenceDateUtc.orNull,
+                TaskOptionsMapper.OptionsRequest(
+                    layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR),
+                    containerJarPath = containerJarPath.orNull,
+                    profileName = profileName.orNull,
+                    waiversFile = waiversFile.orNull?.asFile,
+                    assertVendor = assertVendor.getOrElse(false),
+                    embedSpringAotProperty = embedSpringAotProperty.getOrElse(true),
+                    strictLibraryClassLoading = strictLibraryClassLoading.getOrElse(false),
+                    referenceDateRaw = referenceDateUtc.orNull,
+                ),
             )
         JarSealer.sealFatJar(
             inputJar = inputJar.get().asFile.toPath(),

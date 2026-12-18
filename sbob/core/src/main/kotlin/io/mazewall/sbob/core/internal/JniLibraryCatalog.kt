@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core.internal
 
+import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
@@ -7,9 +8,9 @@ import io.mazewall.sbob.schema.SbobWaivers
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Modeled third-party JNI library catalog (Netty 4.2 Epoll, Netty 4.2 io_uring) and waiver matching.
- * Other native drivers (sqlite-jdbc, DuckDB, RocksDB, ...) are onboarded through audited
- * `JNI_NATIVE_SUMMARY` waivers rather than unverified built-in models.
+ * Modeled third-party JNI library catalog (Netty 4.2 Epoll, Netty 4.2 io_uring, Tomcat 11 APR/OpenSSL wrapper)
+ * and waiver matching. Other native drivers (sqlite-jdbc, DuckDB, RocksDB, ...) are onboarded through
+ * audited `JNI_NATIVE_SUMMARY` waivers rather than unverified built-in models.
  */
 internal object JniLibraryCatalog {
     data class JniModel(
@@ -19,6 +20,7 @@ internal object JniLibraryCatalog {
         val steadyStateEffects: Set<JvmEffect>,
         val startupScratchUnpack: Boolean,
         val phase0PreInitClass: String?,
+        val jniUpcallTargets: List<String> = emptyList(),
     )
 
     val builtinModels: List<JniModel> = listOf(
@@ -66,6 +68,19 @@ internal object JniLibraryCatalog {
             startupScratchUnpack = true,
             phase0PreInitClass = "io/netty/channel/uring/IoUring",
         ),
+        JniModel(
+            catalogId = "org.apache.tomcat.embed:tomcat-embed-core:11",
+            classPrefix = "org/apache/tomcat/jni/",
+            phase0Effects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+            ),
+            steadyStateEffects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+            ),
+            startupScratchUnpack = false,
+            phase0PreInitClass = null,
+        ),
     )
 
     fun findBuiltinForClass(internalClassName: String): JniModel? = builtinModels.firstOrNull { model -> internalClassName.startsWith(model.classPrefix) }
@@ -105,7 +120,33 @@ internal object JniLibraryCatalog {
             steadyStateEffects = waiver.steadyStateEffects ?: waiver.declaredEffects,
             startupScratchUnpack = JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in waiver.declaredEffects,
             phase0PreInitClass = waiver.phase0PreInitClass,
+            jniUpcallTargets = waiver.allowedTargets,
         )
+    }
+
+    fun collectPhase0PreInitClasses(
+        reachableClasses: Set<String>,
+        nativeMethods: Set<MethodSignature>,
+        waivers: SbobWaivers,
+        splitOnly: Boolean = false,
+    ): Set<String> {
+        val result = sortedSetOf<String>()
+        for (model in builtinModels) {
+            val preInit = model.phase0PreInitClass ?: continue
+            if (splitOnly && model.steadyStateEffects == model.phase0Effects) {
+                continue
+            }
+            if (reachableClasses.any { it.startsWith(model.classPrefix) }) {
+                result.add(preInit)
+            }
+        }
+        for (native in nativeMethods) {
+            val waiver = resolveWaiver(native.toString(), waivers) ?: continue
+            if (!splitOnly || waiver.steadyStateEffects != null) {
+                waiver.phase0PreInitClass?.let(result::add)
+            }
+        }
+        return result
     }
 
     /**

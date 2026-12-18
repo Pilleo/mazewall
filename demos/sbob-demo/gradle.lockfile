@@ -187,6 +187,7 @@ org.ow2.asm:asm:9.11.1=jacocoAnt
 org.slf4j:slf4j-api:2.0.19=ktlint,ktlintRuleset
 org.snakeyaml:snakeyaml-engine:3.2=detekt,runtimeClasspath,testRuntimeClasspath
 org.springframework.boot:spring-boot-dependencies:4.2.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+org.springframework.boot:spring-boot:4.2.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.springframework:spring-aop:7.1.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.springframework:spring-beans:7.1.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.springframework:spring-context:7.1.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath

@@ -24,7 +24,7 @@ class SbobDemoUnitTest {
         assertEquals(0, report.act3.normalLaunchExitCode)
         assertTrue(report.act3.poisonClassBlocked)
         assertEquals(ExitCode.ERR_FORBIDDEN_JVM_CACHE_FLAG.code, report.act3.aotCacheFlagExitCode)
-        assertTrue(report.act4.deferredMqStartedAfterK1)
+        assertTrue(report.act4.ratchetIdempotent)
         assertEquals(JvmEffect.entries.size, report.act5.aiToolDeniedEffectCount)
         assertTrue(report.act5.graalBenchmarkReport.isSound)
     }

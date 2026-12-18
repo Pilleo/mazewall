@@ -136,6 +136,7 @@ public data class SbobJvmProfile(
     public data class Audit(
         public val appliedWaivers: List<AppliedWaiver> = emptyList(),
         public val referenceDateUtc: String? = null,
+        public val boundedLibraryEscapes: List<String> = emptyList(),
     )
 
     /** Summary of an applied build-time waiver committed inside `sbob-jvm.yaml`. */
@@ -296,6 +297,9 @@ internal object SbobJvmProfileCodec {
         if (audit.referenceDateUtc != null && (audit.appliedWaivers.isNotEmpty() || audit.referenceDateUtc.isNotEmpty())) {
             out["referenceDateUtc"] = audit.referenceDateUtc
         }
+        if (audit.boundedLibraryEscapes.isNotEmpty()) {
+            out["boundedLibraryEscapes"] = audit.boundedLibraryEscapes
+        }
         return out
     }
 
@@ -421,6 +425,7 @@ internal object SbobJvmProfileCodec {
         return SbobJvmProfile.Audit(
             appliedWaivers = waivers,
             referenceDateUtc = map.optionalString("referenceDateUtc"),
+            boundedLibraryEscapes = map.optionalStringList("boundedLibraryEscapes"),
         )
     }
 

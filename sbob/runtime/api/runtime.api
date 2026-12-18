@@ -168,17 +168,6 @@ public final class io/mazewall/sbob/runtime/NativeLibraryLoadGuard {
 	public static final fun markSteadyState ()V
 }
 
-public final class io/mazewall/sbob/runtime/PreRatchetGateController {
-	public fun <init> ()V
-	public final fun awaitRelease (JLjava/util/concurrent/TimeUnit;)Z
-	public final fun completionFuture ()Ljava/util/concurrent/CompletableFuture;
-	public final fun deferUntilReleased (Ljava/lang/Runnable;)V
-	public final fun fail (Ljava/lang/Throwable;)V
-	public final fun failure ()Ljava/lang/Throwable;
-	public final fun isReleased ()Z
-	public final fun release ()V
-}
-
 public abstract interface class io/mazewall/sbob/runtime/SbobEnclaveExecutor {
 	public abstract fun execute (Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;Lio/mazewall/enforcer/api/Policy;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 }

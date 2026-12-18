@@ -30,9 +30,8 @@ internal class SbobContextAvailableCondition : AnyNestedCondition(ConfigurationP
 }
 
 /**
- * Spring Boot auto-configuration wiring pre-ratchet HTTP/management traffic gates, MQ startup
- * deferral, and Stage K1 steady-state kernel ratchet when a [SbobRuntimeContext] bean or active
- * SBoB `-javaagent` is present.
+ * Spring Boot auto-configuration wiring Stage K1 steady-state kernel ratchet and scoped enclave
+ * dispatch when a [SbobRuntimeContext] bean or active SBoB `-javaagent` is present.
  */
 @AutoConfiguration
 public open class SbobStageK1AutoConfiguration {
@@ -43,27 +42,6 @@ public open class SbobStageK1AutoConfiguration {
         checkNotNull(SbobRuntimeContext.fromActiveAgentOrNull()) {
             "Expected active SbobAgent runtime state when ActiveSbobAgentCondition matched"
         }
-
-    @Bean
-    @Conditional(SbobContextAvailableCondition::class)
-    @ConditionalOnMissingBean(PreRatchetServletFilter::class)
-    public open fun preRatchetServletFilter(runtimeContext: SbobRuntimeContext): PreRatchetServletFilter = PreRatchetServletFilter(runtimeContext.gateController)
-
-    @Bean
-    @Conditional(SbobContextAvailableCondition::class)
-    @ConditionalOnMissingBean(PreRatchetWebFilter::class)
-    public open fun preRatchetWebFilter(runtimeContext: SbobRuntimeContext): PreRatchetWebFilter = PreRatchetWebFilter(runtimeContext.gateController)
-
-    @Bean
-    @Conditional(SbobContextAvailableCondition::class)
-    @ConditionalOnMissingBean(ManagementChildTrafficGate::class)
-    public open fun managementChildTrafficGate(runtimeContext: SbobRuntimeContext): ManagementChildTrafficGate = ManagementChildTrafficGate(runtimeContext.gateController)
-
-    @Bean
-    @Conditional(SbobContextAvailableCondition::class)
-    @ConditionalOnMissingBean(MessageListenerDeferralBeanPostProcessor::class)
-    public open fun messageListenerDeferralBeanPostProcessor(runtimeContext: SbobRuntimeContext): MessageListenerDeferralBeanPostProcessor =
-        MessageListenerDeferralBeanPostProcessor(runtimeContext.gateController)
 
     @Bean
     @Conditional(SbobContextAvailableCondition::class)

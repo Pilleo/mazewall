@@ -24,6 +24,8 @@ public class SbobClassFileTransformer(
     private val hiddenCallerResolver: () -> String? = Companion::defaultHiddenCallerResolver,
     private val rewriteNativeLoadCalls: Boolean = true,
 ) : ClassFileTransformer {
+    private val platformClassLoader: ClassLoader? = ClassLoader.getPlatformClassLoader()
+
     /** Intercepts module-aware class definition and retransformation events. */
     public override fun transform(
         module: Module?,
@@ -85,7 +87,7 @@ public class SbobClassFileTransformer(
         className: String?,
     ): LoaderKind =
         when {
-            loader == null -> LoaderKind.BOOTSTRAP
+            loader == null || loader === platformClassLoader -> LoaderKind.BOOTSTRAP
             loader === agentClassLoader && agentClassLoader !== systemClassLoader -> LoaderKind.AGENT
             loader === systemClassLoader ->
                 if (className != null && className.startsWith(BOOT_LOADER_PREFIX)) {

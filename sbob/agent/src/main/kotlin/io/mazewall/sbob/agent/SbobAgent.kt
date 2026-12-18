@@ -7,7 +7,6 @@ import io.mazewall.sbob.runtime.ArchiveLayoutDetector
 import io.mazewall.sbob.runtime.BytecodeGuardEngine
 import io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
-import io.mazewall.sbob.runtime.PreRatchetGateController
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.StageK0Receipt
 import io.mazewall.sbob.runtime.StageK0Request
@@ -21,12 +20,11 @@ import java.util.jar.JarFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-/** Snapshot of verified seal state, Stage K0 receipt, and shared traffic gate held after `premain`. */
+/** Snapshot of verified seal state and Stage K0 receipt held after `premain`. */
 public data class AgentRuntimeState(
     public val bundle: VerifiedSealBundle,
     public val options: AgentOptions,
     public val stageK0Receipt: StageK0Receipt,
-    public val gateController: PreRatchetGateController,
 )
 
 /**
@@ -131,7 +129,6 @@ public object SbobAgent {
                 bundle = bundle,
                 options = options,
                 stageK0Receipt = k0Receipt,
-                gateController = PreRatchetGateController(),
             )
         activeStateRef = runtimeState
         return runtimeState

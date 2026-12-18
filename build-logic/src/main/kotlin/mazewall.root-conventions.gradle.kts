@@ -343,6 +343,12 @@ val detektWarningTargets =
             "reports/detekt/integrationTest.xml",
         ),
         DetektInventoryTarget("tests-sbob-spring-boot", ":sbob:spring-boot", "detektTest", "reports/detekt/test.xml"),
+        DetektInventoryTarget(
+            "tests-sbob-spring-boot-integration",
+            ":sbob:spring-boot",
+            "detektIntegrationTest",
+            "reports/detekt/integrationTest.xml",
+        ),
     )
 
 val detektWarningReports =

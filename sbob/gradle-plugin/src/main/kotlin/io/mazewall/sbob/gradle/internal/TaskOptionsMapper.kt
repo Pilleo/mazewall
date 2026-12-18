@@ -10,32 +10,37 @@ import java.time.LocalDate
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object TaskOptionsMapper {
-    fun buildOptions(
-        layout: PackagingLayout,
-        containerJarPath: String?,
-        nativeBinaryPath: String?,
-        profileName: String?,
-        waiversFile: File?,
-        assertVendor: Boolean,
-        embedSpringAotProperty: Boolean,
-        referenceDateRaw: String?,
-    ): GeneratorOptions {
+    data class OptionsRequest(
+        val layout: PackagingLayout,
+        val containerJarPath: String? = null,
+        val nativeBinaryPath: String? = null,
+        val profileName: String? = null,
+        val waiversFile: File? = null,
+        val assertVendor: Boolean = false,
+        val embedSpringAotProperty: Boolean = true,
+        val strictLibraryClassLoading: Boolean = false,
+        val referenceDateRaw: String? = null,
+    )
+
+    fun buildOptions(request: OptionsRequest): GeneratorOptions {
+        val file = request.waiversFile
         val waivers =
-            if (waiversFile != null && Files.isRegularFile(waiversFile.toPath())) {
-                SbobWaivers.fromYaml(Files.readString(waiversFile.toPath()))
+            if (file != null && Files.isRegularFile(file.toPath())) {
+                SbobWaivers.fromYaml(Files.readString(file.toPath()))
             } else {
                 SbobWaivers()
             }
-        val refDate = referenceDateRaw?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
+        val refDate = request.referenceDateRaw?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
         return GeneratorOptions(
-            packagingLayout = layout,
-            containerJarPath = containerJarPath,
-            nativeBinaryPath = nativeBinaryPath,
-            profileName = profileName,
-            assertVendor = assertVendor,
+            packagingLayout = request.layout,
+            containerJarPath = request.containerJarPath,
+            nativeBinaryPath = request.nativeBinaryPath,
+            profileName = request.profileName,
+            assertVendor = request.assertVendor,
             waivers = waivers,
             referenceDateUtc = refDate,
-            embedSpringAotProperty = embedSpringAotProperty,
+            embedSpringAotProperty = request.embedSpringAotProperty,
+            strictLibraryClassLoading = request.strictLibraryClassLoading,
         )
     }
 }

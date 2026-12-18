@@ -119,6 +119,9 @@ internal class SnapshotUniverse(
         return if (resolved === index) this else SnapshotUniverse(identity, resolved, hygieneError)
     }
 
+    /** Returns this universe with an updated [jarName] while preserving [SnapshotUniverse] Multi-Release support. */
+    fun withJarName(newJarName: String): SnapshotUniverse = SnapshotUniverse(identity.copy(jarName = newJarName), index, hygieneError)
+
     override fun findClassBytes(internalName: String): ByteArray? = index.classBytesByName[internalName]
 
     override fun readResource(path: String): ByteArray? = index.resourcesByPath[path]?.firstOrNull()

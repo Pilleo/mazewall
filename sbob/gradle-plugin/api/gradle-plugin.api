@@ -23,6 +23,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
+	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -56,6 +57,7 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getSealedOutputJar ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getSpringBootVersion ()Lorg/gradle/api/provider/Property;
 	public abstract fun getStartClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
@@ -86,6 +88,7 @@ public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/Defa
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
 	public abstract fun getSealedOutputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public final fun seal ()V
 }

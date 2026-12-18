@@ -5,6 +5,9 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.tasks.bundling.Jar
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -22,7 +25,65 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
 
+class StubSpringBootPlugin : Plugin<Project> {
+    override fun apply(target: Project) {
+        target.tasks.register("bootJar", Jar::class.java) { jarTask ->
+            jarTask.archiveFileName.set("boot-auto-wired.jar")
+            jarTask.destinationDirectory.convention(target.layout.buildDirectory.dir("libs"))
+        }
+    }
+}
+
 class SbobGradlePluginTest {
+    @Test
+    fun `auto-wires bootJar archive to inputJar when org_springframework_boot plugin is applied`(
+        @TempDir tmp: Path,
+    ) {
+        val project = ProjectBuilder.builder().withProjectDir(tmp.toFile()).build()
+        project.pluginManager.apply("io.mazewall.sbob")
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        assertFalse(ext.inputJar.isPresent)
+        assertFalse(ext.strictLibraryClassLoading.get())
+
+        project.pluginManager.apply("org.springframework.boot")
+        val bootJarTask = project.tasks.getByName("bootJar") as Jar
+        val expectedBootJar =
+            bootJarTask.archiveFile
+                .get()
+                .asFile
+                .toPath()
+        assertEquals(
+            expectedBootJar,
+            ext.inputJar
+                .get()
+                .asFile
+                .toPath(),
+        )
+
+        val genTask = project.tasks.getByName("generateSbob") as GenerateSbobTask
+        val sealTask = project.tasks.getByName("sealSbob") as SealSbobTask
+        assertEquals(
+            expectedBootJar,
+            genTask.inputJar
+                .get()
+                .asFile
+                .toPath(),
+        )
+        assertEquals(
+            expectedBootJar,
+            sealTask.inputJar
+                .get()
+                .asFile
+                .toPath(),
+        )
+        assertFalse(genTask.strictLibraryClassLoading.get())
+        assertFalse(sealTask.strictLibraryClassLoading.get())
+
+        ext.strictLibraryClassLoading.set(true)
+        assertTrue(genTask.strictLibraryClassLoading.get())
+        assertTrue(sealTask.strictLibraryClassLoading.get())
+    }
+
     @Test
     fun `registers extension and executes generateSbob sealSbob generateGraalvmSbob and printJlinkCommand`(
         @TempDir tmp: Path,

@@ -2,6 +2,7 @@ package io.mazewall.sbob.runtime
 
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
@@ -21,8 +22,6 @@ import java.lang.constant.MethodTypeDesc
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipEntry
@@ -204,38 +203,80 @@ class BytecodeGuardAndGateTest {
     }
 
     @Test
-    fun `coordinates Servlet gate, non-blocking future, deferred MQ listeners, and fail-closed errors`() {
-        val gate = PreRatchetGateController()
-        val deferredOrder = mutableListOf<String>()
-        gate.deferUntilReleased { deferredOrder.add("kafka-1") }
-        gate.deferUntilReleased { deferredOrder.add("rabbit-2") }
-        assertTrue(deferredOrder.isEmpty())
-        assertFalse(gate.isReleased())
+    fun `allows BOOTSTRAP JDK internal hidden classes while rejecting non-JDK hosts or non-bootstrap null hosts`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildBoot4AotJar(tmp.resolve("hidden-raw.jar"))
+        val sealedJar = tmp.resolve("hidden-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        val engine = BytecodeGuardEngine(SealVerifier.loadVerifiedFatJar(sealedJar))
+        val validCaller = "java/lang/invoke/InnerClassLambdaMetafactory"
 
-        val startedWaiter = CountDownLatch(1)
-        val worker =
-            Thread.ofPlatform().start {
-                startedWaiter.countDown()
-                gate.awaitRelease(5, TimeUnit.SECONDS)
-            }
-        assertTrue(startedWaiter.await(2, TimeUnit.SECONDS))
-        val future = gate.completionFuture()
-        assertFalse(future.isDone)
-
-        gate.release()
-        worker.join(2000)
-        assertTrue(gate.isReleased())
-        assertTrue(future.isDone)
-        assertEquals(listOf("kafka-1", "rabbit-2"), deferredOrder)
-        gate.deferUntilReleased { deferredOrder.add("immediate-3") }
-        assertEquals(listOf("kafka-1", "rabbit-2", "immediate-3"), deferredOrder)
-
-        val failingGate = PreRatchetGateController()
-        failingGate.fail(IllegalStateException("seccomp tsync failed"))
-        val ex = assertThrows<IllegalStateException> { failingGate.awaitRelease(1, TimeUnit.SECONDS) }
-        assertTrue(ex.cause is IllegalStateException)
-        assertTrue(failingGate.completionFuture().isCompletedExceptionally)
-        assertThrows<IllegalStateException> { failingGate.deferUntilReleased {} }
+        assertEquals(
+            ClassLoadDecision.Allow,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.BOOTSTRAP,
+                    internalClassName = null,
+                    classfileBytes = byteArrayOf(1, 2, 3),
+                    isHiddenClass = true,
+                    hiddenLookupCallerInternal = validCaller,
+                    hiddenNestHostInternal = null,
+                ),
+            ),
+        )
+        assertEquals(
+            ClassLoadDecision.Allow,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.BOOTSTRAP,
+                    internalClassName = null,
+                    classfileBytes = byteArrayOf(1, 2, 3),
+                    isHiddenClass = true,
+                    hiddenLookupCallerInternal = validCaller,
+                    hiddenNestHostInternal = "jdk/internal/misc/Unsafe",
+                ),
+            ),
+        )
+        assertInstanceOf(
+            ClassLoadDecision.RejectWithPoison::class.java,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.BOOTSTRAP,
+                    internalClassName = null,
+                    classfileBytes = byteArrayOf(1, 2, 3),
+                    isHiddenClass = true,
+                    hiddenLookupCallerInternal = validCaller,
+                    hiddenNestHostInternal = "com/evil/Host",
+                ),
+            ),
+        )
+        assertInstanceOf(
+            ClassLoadDecision.RejectWithPoison::class.java,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.BOOTSTRAP,
+                    internalClassName = null,
+                    classfileBytes = byteArrayOf(1, 2, 3),
+                    isHiddenClass = true,
+                    hiddenLookupCallerInternal = "com/evil/Injector",
+                    hiddenNestHostInternal = "java/lang/String",
+                ),
+            ),
+        )
+        assertInstanceOf(
+            ClassLoadDecision.RejectWithPoison::class.java,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.LAUNCHED_CLASSLOADER,
+                    internalClassName = null,
+                    classfileBytes = byteArrayOf(1, 2, 3),
+                    isHiddenClass = true,
+                    hiddenLookupCallerInternal = validCaller,
+                    hiddenNestHostInternal = null,
+                ),
+            ),
+        )
     }
 
     private class ByteClassLoader(

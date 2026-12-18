@@ -367,7 +367,7 @@ jobs:
               if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               env:
                   WRAPPER_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*') }}
-                  DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'sbob/schema/gradle.lockfile', 'sbob/annotations/gradle.lockfile', 'sbob/core/gradle.lockfile', 'sbob/runtime/gradle.lockfile', 'sbob/agent/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
+                  DEPS_HASH: ${{ hashFiles('infra/dev/Containerfile', 'gradle/wrapper/*', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'build-logic/gradle/verification-metadata.xml', 'gradle.properties', 'build-logic/gradle.properties', 'gradle.lockfile', 'settings-gradle.lockfile', 'build-logic/gradle.lockfile', 'build-logic/settings-gradle.lockfile', 'platform/gradle.lockfile', 'sbob/schema/gradle.lockfile', 'sbob/annotations/gradle.lockfile', 'sbob/core/gradle.lockfile', 'sbob/runtime/gradle.lockfile', 'sbob/agent/gradle.lockfile', 'sbob/spring-boot/gradle.lockfile', 'enforcer/gradle.lockfile', 'profiler/gradle.lockfile', 'portals/gradle.lockfile', 'portals/*/gradle.lockfile', 'test-support/*/gradle.lockfile') }}
               run: |
                   set -euo pipefail
                   cache_hash="$(./scripts/ci_cache_key.sh)"
@@ -441,7 +441,7 @@ jobs:
                   fi
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck|:sbob:agent:kernelCheck) ;;
+                          :kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck|:sbob:agent:kernelCheck|:sbob:spring-boot:kernelCheck) ;;
                           *)
                               echo "ERROR: Unexpected baseline kernel task: $task" >&2
                               exit 1

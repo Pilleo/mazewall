@@ -23,8 +23,13 @@ class MultiReleaseAndSinkTest {
     fun `multi-release overlay replaces the base class only when its version is at most the target JDK`(
         @TempDir tmp: Path,
     ) {
-        val active = SbobGenerator.analyze(FatJarUniverse.open(buildMrApp(tmp.resolve("mr21.jar"), overlayVersion = 21, multiRelease = true)))
+        val activeJar = buildMrApp(tmp.resolve("mr21.jar"), overlayVersion = 21, multiRelease = true)
+        val active = SbobGenerator.analyze(FatJarUniverse.open(activeJar))
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in active.processEffects)
+
+        val sealed = JarSealer.sealFatJar(activeJar, tmp.resolve("mr21-sealed.jar"))
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in sealed.processEffects)
+        assertEquals("mr21.jar", sealed.jvmProfile.subject.jarName)
 
         val future = SbobGenerator.analyze(FatJarUniverse.open(buildMrApp(tmp.resolve("mr99.jar"), overlayVersion = 99, multiRelease = true)))
         assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in future.processEffects)

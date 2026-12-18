@@ -33,6 +33,7 @@ internal enum class BaselineKernelTarget(
     PORTALS_WORKER(":portals:worker:kernelCheck"),
     PORTALS_RUNTIME(":portals:runtime:kernelCheck"),
     SBOB_AGENT(":sbob:agent:kernelCheck"),
+    SBOB_SPRING_BOOT(":sbob:spring-boot:kernelCheck"),
 }
 
 internal data class RoutingDecision(
@@ -433,7 +434,8 @@ internal object PathRouter {
             path in PORTALS_RUNTIME_EXACT
 
     private fun isSbobKernelPath(path: String): Boolean =
-        path.startsWith("sbob/runtime/") ||
+        path.startsWith("sbob/core/") ||
+            path.startsWith("sbob/runtime/") ||
             path.startsWith("sbob/agent/") ||
             path.startsWith("sbob/spring-boot/")
 
@@ -454,7 +456,7 @@ internal object PathRouter {
             return listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME)
         }
         if (isSbobKernelPath(path)) {
-            return listOf(BaselineKernelTarget.SBOB_AGENT)
+            return listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT)
         }
         if (path in SAFE_SKIP_EXACT || BASELINE_KERNEL_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return emptyList()

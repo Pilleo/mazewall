@@ -189,7 +189,7 @@ public object SbobPolicyCompiler {
         }
         val narrowedLandlock =
             when {
-                writableOverridePaths.isNotEmpty() && writeProfile == WriteProfile.W2 -> writableOverridePaths
+                writableOverridePaths.isNotEmpty() && writeProfile == WriteProfile.W2 -> w0SinkWritePaths + writableOverridePaths
                 droppedWrite -> w0SinkWritePaths
                 else -> null
             }

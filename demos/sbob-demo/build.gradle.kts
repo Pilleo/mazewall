@@ -73,6 +73,7 @@ dependencies {
     implementation(project(":platform"))
     implementation(platform(libs.spring.boot4.bom))
     implementation("org.springframework:spring-context")
+    implementation("org.springframework.boot:spring-boot")
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

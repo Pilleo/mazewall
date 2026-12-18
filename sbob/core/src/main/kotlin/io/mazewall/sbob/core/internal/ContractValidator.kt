@@ -15,6 +15,7 @@ import java.util.Properties
  */
 internal object ContractValidator {
     private const val MIN_APP_CLASSFILE_MAJOR = 65
+    private const val MIN_CGLIB_CLASSFILE_MAJOR = 52
     private const val MIN_LIB_CLASSFILE_MAJOR = 45
     private const val MIN_SPRING_BOOT_MAJOR = 4
     private const val MIN_CLASSFILE_HEADER_BYTES = 8
@@ -165,11 +166,12 @@ internal object ContractValidator {
         for (appClass in universe.appClassNames) {
             val bytes = universe.findClassBytes(appClass) ?: continue
             val major = readClassMajor(appClass, bytes)
-            if (major < MIN_APP_CLASSFILE_MAJOR || major > maxMajor) {
+            val minMajor = if (isSpringAotCglibClass(appClass)) MIN_CGLIB_CLASSFILE_MAJOR else MIN_APP_CLASSFILE_MAJOR
+            if (major < minMajor || major > maxMajor) {
                 throw SbobFailureException(
                     ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
                     "Application class '$appClass' has unsupported classfile major $major " +
-                        "(expected $MIN_APP_CLASSFILE_MAJOR..$maxMajor)",
+                        "(expected $minMajor..$maxMajor)",
                 )
             }
         }
@@ -184,6 +186,10 @@ internal object ContractValidator {
                 )
             }
         }
+    }
+
+    private fun isSpringAotCglibClass(internalName: String): Boolean {
+        return "\$\$SpringCGLIB\$\$" in internalName || "\$\$FastClassBySpringCGLIB\$\$" in internalName
     }
 
     private fun readClassMajor(
