@@ -493,4 +493,17 @@ internal abstract class ConfinedHelperRuntimeHarness {
         assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), helper.receiveFrame(deadline).frame)
         helper.sendFrame(Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, setup.binding, setup.deadline))
     }
+
+    internal fun runAsProbe(
+        directory: Path,
+        body: () -> Unit,
+    ) {
+        this.directory = directory
+        nativeBoundary()
+        try {
+            body()
+        } finally {
+            resetNative()
+        }
+    }
 }
