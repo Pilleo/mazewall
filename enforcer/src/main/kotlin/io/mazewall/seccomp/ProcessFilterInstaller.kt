@@ -80,7 +80,7 @@ internal object ProcessFilterInstaller {
         )
 
     internal val MAZEWALL_STRICT_BLOCKED_SYSCALLS: Set<Syscall> =
-        OPENSEARCH_BLOCKED_SYSCALLS + DENY_PROCESS_CREATION_BLOCKED_SYSCALLS
+        OPENSEARCH_BLOCKED_SYSCALLS + DENY_PROCESS_CREATION_BLOCKED_SYSCALLS + Syscall.CLONE
 
     internal data class InstalledProcessFilter(
         val filterDepth: Int,
