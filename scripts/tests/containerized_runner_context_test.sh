@@ -100,6 +100,7 @@ FIXTURE_ENDPOINT=unix:///var/run/docker.sock BUILDX_BUILDER=external RUNNER_EXPE
     "$runner" :enforcer:test > "$fixture/local.log" 2>&1
 grep -q -- '^--host unix:///var/run/docker.sock build ' "$RUNNER_TRACE"
 grep -q -- '^--host unix:///var/run/docker.sock run ' "$RUNNER_TRACE"
+grep -q -- '--pids-limit=8192' "$RUNNER_TRACE"
 grep -q -- '-e MAZEWALL_FRESH_KERNEL_EVIDENCE' "$RUNNER_TRACE"
 : > "$RUNNER_TRACE"
 DOCKER_HOST=unix:///tmp/local-fixture.sock FIXTURE_ENDPOINT=tcp://remote.invalid:2376 \

@@ -15,6 +15,7 @@ internal object WorkflowValidator {
     private val GATE_LANE_ENUM_RE = Regex("""[A-Z0-9_]+\s*=\s*"([a-z0-9-]+)"""")
     private val STEP_OUTPUT_REF_RE = Regex("""steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)""")
     private val PREPARE_OUTPUT_REF_RE = Regex("""needs\.prepare-ci-tool\.outputs\.([A-Za-z0-9_-]+)""")
+    private val INPUTS_EXPR_RE = Regex("""\$\{\{\s*inputs\.""")
     private val DEPENDABOT_EXPECTED_IGNORES = setOf(
         "org.apache.logging.log4j:*",
         "com.thoughtworks.xstream:*",
@@ -144,6 +145,7 @@ internal object WorkflowValidator {
         validateJobSecurityInvariants(ciJobs, violations)
         validatePublishWiring(ciJobs, publishDoc, violations)
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
+        validatePerfReportWorkflow(repoRoot, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
         validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
@@ -736,14 +738,81 @@ internal object WorkflowValidator {
         if ("closed" !in prTypes) {
             violations.add("cache-cleanup.yml: must trigger on pull_request types: [closed]")
         }
+        if (asListOfMaps(cleanupOn?.get("schedule")).isEmpty()) {
+            violations.add("cache-cleanup.yml: must declare schedule for prune-default-branch")
+        }
         val topPerms = asStringMap(cleanupDoc["permissions"])
         if (topPerms == null || topPerms.isNotEmpty()) {
             violations.add("cache-cleanup.yml: must declare empty top-level permissions: {}")
         }
-        val cleanupJob = asStringMap(asStringMap(cleanupDoc["jobs"])?.get("cleanup"))
+        val cleanupJobs = asStringMap(cleanupDoc["jobs"])
+        val cleanupJob = asStringMap(cleanupJobs?.get("cleanup"))
+        val cleanupIf = cleanupJob?.get("if") as? String ?: ""
+        if ("github.event_name == 'pull_request'" !in cleanupIf) {
+            violations.add("cache-cleanup.yml: cleanup job if must guard on github.event_name == 'pull_request'")
+        }
         val perms = asStringMap(cleanupJob?.get("permissions")) ?: emptyMap()
         if (perms["actions"] != "write" || "contents" in perms || "packages" in perms) {
             violations.add("cache-cleanup.yml: cleanup job permissions must scope strictly to actions: write")
+        }
+
+        val pruneJob = asStringMap(cleanupJobs?.get("prune-default-branch"))
+        if (pruneJob == null) {
+            violations.add("cache-cleanup.yml: missing prune-default-branch job")
+            return
+        }
+        val pruneIf = pruneJob["if"] as? String ?: ""
+        if ("github.event_name == 'schedule'" !in pruneIf || "github.event_name == 'workflow_dispatch'" !in pruneIf) {
+            violations.add("cache-cleanup.yml: prune-default-branch must trigger only on schedule or workflow_dispatch")
+        }
+        val pruneConcurrency = asStringMap(pruneJob["concurrency"])
+        if (pruneConcurrency?.get("cancel-in-progress") != false) {
+            violations.add("cache-cleanup.yml: prune-default-branch must set concurrency.cancel-in-progress: false")
+        }
+        val prunePerms = asStringMap(pruneJob["permissions"]) ?: emptyMap()
+        if (prunePerms["actions"] != "write" || prunePerms["contents"] != "read" || "packages" in prunePerms) {
+            violations.add("cache-cleanup.yml: prune-default-branch permissions must be actions: write and contents: read")
+        }
+        for (step in asListOfMaps(pruneJob["steps"])) {
+            val run = step["run"] as? String ?: continue
+            if (INPUTS_EXPR_RE.containsMatchIn(run)) {
+                violations.add("cache-cleanup.yml: prune-default-branch must not interpolate inputs.* directly in run:")
+            }
+        }
+    }
+
+    internal fun validatePerfReportWorkflow(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ) {
+        val perfPath = repoRoot.resolve(".github/workflows/ci-perf-report.yml")
+        val perfDoc = loadSingleYamlMapping(perfPath, ".github/workflows/ci-perf-report.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing ci-perf-report.yml")
+                return
+            }
+        val onBlock = asStringMap(perfDoc["on"])
+        if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
+            violations.add("ci-perf-report.yml: must declare schedule trigger")
+        }
+        val topPerms = asStringMap(perfDoc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("ci-perf-report.yml: must declare empty top-level permissions: {}")
+        }
+        val perfJob = asStringMap(asStringMap(perfDoc["jobs"])?.get("perf-report"))
+        if (perfJob == null) {
+            violations.add("ci-perf-report.yml: missing perf-report job")
+            return
+        }
+        val perms = asStringMap(perfJob["permissions"]) ?: emptyMap()
+        if (perms["actions"] != "read" || perms["contents"] != "read" || perms.size != 2) {
+            violations.add("ci-perf-report.yml: perf-report permissions must be strictly actions: read and contents: read")
+        }
+        for (step in asListOfMaps(perfJob["steps"])) {
+            val run = step["run"] as? String ?: continue
+            if (INPUTS_EXPR_RE.containsMatchIn(run)) {
+                violations.add("ci-perf-report.yml: must not interpolate inputs.* directly in run:")
+            }
         }
     }
 

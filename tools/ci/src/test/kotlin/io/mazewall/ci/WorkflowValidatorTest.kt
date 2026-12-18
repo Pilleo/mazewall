@@ -284,6 +284,37 @@ class WorkflowValidatorTest {
         assertTrue(guardViolations.any { "cache-hit != 'true'" in it })
     }
 
+    @Test
+    fun `ci-perf-report workflow policy rejects write permissions and unvalidated input interpolation`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.createDirectories(tempDir.resolve(".github/workflows"))
+        Files.writeString(
+            tempDir.resolve(".github/workflows/ci-perf-report.yml"),
+            """
+            name: Bad Report
+            on:
+              workflow_dispatch: {}
+            permissions:
+              actions: write
+            jobs:
+              perf-report:
+                runs-on: ubuntu-26.04
+                permissions:
+                  actions: write
+                  contents: read
+                steps:
+                  - run: echo ${'$'}{{ inputs.runs }}
+            """.trimIndent(),
+        )
+        val violations = mutableListOf<String>()
+        WorkflowValidator.validatePerfReportWorkflow(tempDir, violations)
+        assertTrue(violations.any { "schedule" in it })
+        assertTrue(violations.any { "top-level permissions" in it })
+        assertTrue(violations.any { "strictly actions: read and contents: read" in it })
+        assertTrue(violations.any { "inputs.*" in it })
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.isDirectory(current.resolve(".git"))) {

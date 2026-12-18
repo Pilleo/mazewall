@@ -226,6 +226,7 @@ trap 'rm -rf "${PROBE_DIR}"' EXIT
 CONTAINER_ARGS=(
     --name "${CONTAINER_NAME}"
     --init
+    --pids-limit=8192
     --network host
     --userns "${USER_NAMESPACE}"
     --user "${CALLER_UID}:${CALLER_GID}"

@@ -104,6 +104,9 @@ tasks.withType<Test>().configureEach {
     systemProperty("io.mazewall.test", "true")
     systemProperty("junit.jupiter.execution.timeout.default", "2 m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
+    if (isCi) {
+        reports.html.required.set(false)
+    }
     jvmArgs(
         "--enable-native-access=ALL-UNNAMED",
         "-Dfile.encoding=UTF-8",
@@ -117,6 +120,7 @@ tasks.withType<Test>().configureEach {
         name == "confinedIntegrationTest" ||
         name == "rootfulContainerTest"
     ) {
+        jvmArgs("-XX:ErrorFile=build/test-results/$name/hs_err_pid%p.log")
         // Filter helper/inner classes out of JUnit Platform filenameScan() so forkEvery=1
         // does not spawn empty JVMs and maxParallelForks>1 does not skew round-robin parity.
         include("**/*Test.class", "**/*Tests.class", "**/*Spec.class")
@@ -159,6 +163,7 @@ tasks.withType<Test>().configureEach {
         }
     } else {
         val failedTestsOutputs = ConcurrentHashMap<String, StringBuilder>()
+        val inFlightTests = ConcurrentHashMap.newKeySet<String>()
         val maxCapturedOutputChars = 64 * 1024
         testLogging {
             events = setOf(TestLogEvent.FAILED)
@@ -183,15 +188,32 @@ tasks.withType<Test>().configureEach {
                 override fun afterSuite(
                     suite: TestDescriptor,
                     result: TestResult,
-                ) {}
+                ) {
+                    if (suite.parent == null && result.resultType == TestResult.ResultType.FAILURE && inFlightTests.isNotEmpty()) {
+                        println("\n========== TEST WORKER ABORTED WITH IN-FLIGHT TESTS ==========")
+                        for (orphanId in inFlightTests.sorted()) {
+                            println("Orphaned in-flight test: $orphanId")
+                            val output = failedTestsOutputs.remove(orphanId)?.toString()
+                            if (!output.isNullOrBlank()) {
+                                println("Captured stdout/stderr:")
+                                println(output)
+                            }
+                            println("--------------------------------------------------------------")
+                        }
+                        inFlightTests.clear()
+                    }
+                }
 
-                override fun beforeTest(testDescriptor: TestDescriptor) {}
+                override fun beforeTest(testDescriptor: TestDescriptor) {
+                    inFlightTests.add("${testDescriptor.className ?: "UnknownClass"}.${testDescriptor.name}")
+                }
 
                 override fun afterTest(
                     testDescriptor: TestDescriptor,
                     result: TestResult,
                 ) {
                     val testId = "${testDescriptor.className ?: "UnknownClass"}.${testDescriptor.name}"
+                    inFlightTests.remove(testId)
                     if (result.resultType == TestResult.ResultType.FAILURE) {
                         println("\n========== TEST FAILED ==========")
                         println(testId)
