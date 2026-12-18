@@ -205,40 +205,7 @@ internal class ProfilerTraceListener(
     fun start(reportStartup: ListenerStartupReporter) {
         check(!closed.get()) { "Listener is already closed" }
 
-        val startupLock = Any()
-        var startupReported = false
-        var startupSettled = false
-        var startupFailed = false
-        var readyPending = false
-        val reportOnce: ListenerStartupReporter = { status ->
-            val toEmit =
-                synchronized(startupLock) {
-                    when (status) {
-                        is SeccompListenerStartup.Ready -> {
-                            readyPending = true
-                            if (startupSettled && !startupFailed && !startupReported) {
-                                startupReported = true
-                                status
-                            } else {
-                                null
-                            }
-                        }
-                        is SeccompListenerStartup.Failed -> {
-                            startupFailed = true
-                            if (!startupReported) {
-                                startupReported = true
-                                status
-                            } else {
-                                null
-                            }
-                        }
-                    }
-                }
-            if (toEmit != null) {
-                reportStartup(toEmit)
-            }
-        }
-
+        val coordinator = StartupCoordinator(reportStartup)
         val arenaRef = AtomicReference<NativeArena?>()
         var readerStarted = false
         try {
@@ -247,7 +214,7 @@ internal class ProfilerTraceListener(
 
             workerThread =
                 startupHooks.startThread("trace-listener-${socketFd.value}") {
-                    runReaderWorker(inputStream, allocatedArena, reportOnce)
+                    runReaderWorker(inputStream, allocatedArena, coordinator::report)
                 }
             readerStarted = true
 
@@ -255,30 +222,65 @@ internal class ProfilerTraceListener(
                 startupHooks.startThread("trace-collector-${socketFd.value}") {
                     runCollectorWorker()
                 }
-            val pendingReadyToEmit =
-                synchronized(startupLock) {
-                    startupSettled = true
-                    if (readyPending && !startupFailed && !startupReported) {
-                        startupReported = true
-                        true
-                    } else {
-                        false
-                    }
-                }
-            if (pendingReadyToEmit) {
+            if (coordinator.markSettled()) {
                 reportStartup(SeccompListenerStartup.Ready)
             }
         } catch (startupFailure: Throwable) {
-            synchronized(startupLock) {
-                startupFailed = true
-            }
+            coordinator.markFailed()
             rollbackFailedStart(
                 startupFailure = startupFailure,
-                reportOnce = reportOnce,
+                reportOnce = coordinator::report,
                 readerStarted = readerStarted,
                 allocatedArena = arenaRef.get(),
             )
             throw startupFailure
+        }
+    }
+
+    private class StartupCoordinator(
+        private val reportStartup: ListenerStartupReporter,
+    ) {
+        private val lock = Any()
+        private var reported = false
+        private var settled = false
+        private var failed = false
+        private var readyPending = false
+
+        fun report(status: SeccompListenerStartup) {
+            val toEmit =
+                synchronized(lock) {
+                    when (status) {
+                        is SeccompListenerStartup.Ready -> {
+                            readyPending = true
+                            claimIf { settled && !failed }?.let { status }
+                        }
+                        is SeccompListenerStartup.Failed -> {
+                            failed = true
+                            claimIf { true }?.let { status }
+                        }
+                    }
+                }
+            if (toEmit != null) {
+                reportStartup(toEmit)
+            }
+        }
+
+        fun markSettled(): Boolean =
+            synchronized(lock) {
+                settled = true
+                readyPending && !failed && claimIf { true } != null
+            }
+
+        fun markFailed() {
+            synchronized(lock) {
+                failed = true
+            }
+        }
+
+        private inline fun claimIf(condition: () -> Boolean): Unit? {
+            if (!condition() || reported) return null
+            reported = true
+            return Unit
         }
     }
 
@@ -376,30 +378,35 @@ internal class ProfilerTraceListener(
     ) {
         reportOnce(SeccompListenerStartup.Failed(startupFailure))
         if (readerStarted) {
-            try {
-                closeWithResult()
-            } catch (rollbackFailure: Throwable) {
-                if (rollbackFailure !== startupFailure) startupFailure.addSuppressed(rollbackFailure)
-            }
-            allocatedArena?.let { arena ->
-                closeArenaOnce(arena)?.let { arenaFailure ->
-                    if (arenaFailure !== startupFailure) startupFailure.addSuppressed(arenaFailure)
-                }
-            }
+            suppressFailure(startupFailure) { closeWithResult() }
+            closeArenaSuppressed(allocatedArena, startupFailure)
         } else {
             eventQueue.close()
-            allocatedArena?.let { arena ->
-                closeArenaOnce(arena)?.let { arenaFailure ->
-                    if (arenaFailure !== startupFailure) startupFailure.addSuppressed(arenaFailure)
-                }
-            }
+            closeArenaSuppressed(allocatedArena, startupFailure)
             closed.set(true)
-            try {
-                closeSocketOnce()
-            } catch (rollbackFailure: Throwable) {
-                if (rollbackFailure !== startupFailure) startupFailure.addSuppressed(rollbackFailure)
-            }
+            suppressFailure(startupFailure) { closeSocketOnce() }
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Rollback helpers retain the primary failure across Exception or Error cleanup paths.
+    private fun suppressFailure(
+        primary: Throwable,
+        action: () -> Unit,
+    ) {
+        try {
+            action()
+        } catch (rollbackFailure: Throwable) {
+            if (rollbackFailure !== primary) primary.addSuppressed(rollbackFailure)
+        }
+    }
+
+    private fun closeArenaSuppressed(
+        allocatedArena: NativeArena?,
+        primary: Throwable,
+    ) {
+        val arena = allocatedArena ?: return
+        val arenaFailure = closeArenaOnce(arena) ?: return
+        if (arenaFailure !== primary) primary.addSuppressed(arenaFailure)
     }
 
     /**

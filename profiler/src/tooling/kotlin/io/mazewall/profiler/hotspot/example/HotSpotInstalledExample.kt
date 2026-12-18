@@ -13,13 +13,14 @@ import java.nio.file.Path
 
 /** Installed public-facade example; the operator supplies the literal helper argv prefix. */
 internal object HotSpotInstalledExample {
+    private const val EXPECTED_ARG_COUNT = 3
     private const val OPERATIONS = 20
     private const val WARMUPS = 40
     private const val PACE_MILLIS = 100L
 
     @JvmStatic
     fun main(args: Array<String>) {
-        require(args.size == 3) { "Usage: HotSpotInstalledExample <assets> <output-directory> <prefix-json-file>" }
+        require(args.size == EXPECTED_ARG_COUNT) { "Usage: HotSpotInstalledExample <assets> <output-directory> <prefix-json-file>" }
         val assets = Path.of(args[0]).toAbsolutePath()
         val output = Path.of(args[1]).toAbsolutePath()
         val prefix = Json.parseToJsonElement(Files.readString(Path.of(args[2]))).jsonArray.map { it.jsonPrimitive.content }

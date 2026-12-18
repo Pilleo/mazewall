@@ -227,28 +227,40 @@ internal object StraceLogParser {
         line: String,
         openParen: Int,
     ): String? {
-        var quoted = false
-        var escaped = false
-        var depth = 1
+        val state = ParenScannerState()
         for (index in openParen + 1 until line.length) {
-            val char = line[index]
-            if (quoted) {
-                if (escaped) {
-                    escaped = false
-                } else if (char == '\\') {
-                    escaped = true
-                } else if (char == '"') {
-                    quoted = false
-                }
-            } else {
-                when (char) {
-                    '"' -> quoted = true
-                    '(' -> depth++
-                    ')' -> if (--depth == 0) return line.substring(openParen + 1, index)
-                }
+            if (state.advance(line[index])) {
+                return line.substring(openParen + 1, index)
             }
         }
         return null
+    }
+
+    private class ParenScannerState {
+        private var quoted = false
+        private var escaped = false
+        private var depth = 1
+
+        fun advance(char: Char): Boolean {
+            if (quoted) {
+                advanceQuoted(char)
+                return false
+            }
+            when (char) {
+                '"' -> quoted = true
+                '(' -> depth++
+                ')' -> return --depth == 0
+            }
+            return false
+        }
+
+        private fun advanceQuoted(char: Char) {
+            when {
+                escaped -> escaped = false
+                char == '\\' -> escaped = true
+                char == '"' -> quoted = false
+            }
+        }
     }
 
     internal fun tokenizeArguments(arguments: String): List<String> {
@@ -319,14 +331,11 @@ internal object StraceLogParser {
         var outcome: DecodedPath? = null
         while (index < text.length && outcome == null) {
             val char = text[index++]
-            if (char == '"') {
-                outcome = finishQuoted(text, index, literal, bytes)
-            } else if (char != '\\' || index >= text.length) {
-                literal.append(char)
-            } else if (!flushLiteral(literal, bytes)) {
-                outcome = DecodedPath.Incomplete("pathname is not encodable as ${fileSystemCharset.name()}")
-            } else {
-                index = decodeEscape(text, index, bytes)
+            when {
+                char == '"' -> outcome = finishQuoted(text, index, literal, bytes)
+                char != '\\' || index >= text.length -> literal.append(char)
+                !flushLiteral(literal, bytes) -> outcome = DecodedPath.Incomplete("pathname is not encodable as ${fileSystemCharset.name()}")
+                else -> index = decodeEscape(text, index, bytes)
             }
         }
         return outcome ?: DecodedPath.Incomplete("strace did not terminate the quoted pathname")
@@ -433,11 +442,16 @@ internal object StraceLogParser {
         val failures: List<PathResolutionFailure>,
     )
 
-    private fun parseConnect(args: String): NetworkEndpoint? {
-        inet.find(args)?.let { return NetworkEndpoint(it.groupValues[2], it.groupValues[1].toInt()) }
-        inetRev.find(args)?.let { return NetworkEndpoint(it.groupValues[1], it.groupValues[2].toInt()) }
-        inet6.find(args)?.let { return NetworkEndpoint(it.groupValues[2], it.groupValues[1].toInt()) }
-        inet6Rev.find(args)?.let { return NetworkEndpoint(it.groupValues[1], it.groupValues[2].toInt()) }
-        return null
-    }
+    private fun parseConnect(args: String): NetworkEndpoint? =
+        matchHostPort(inet, args, hostGroup = 2, portGroup = 1)
+            ?: matchHostPort(inetRev, args, hostGroup = 1, portGroup = 2)
+            ?: matchHostPort(inet6, args, hostGroup = 2, portGroup = 1)
+            ?: matchHostPort(inet6Rev, args, hostGroup = 1, portGroup = 2)
+
+    private fun matchHostPort(
+        pattern: Regex,
+        args: String,
+        hostGroup: Int,
+        portGroup: Int,
+    ): NetworkEndpoint? = pattern.find(args)?.let { NetworkEndpoint(it.groupValues[hostGroup], it.groupValues[portGroup].toInt()) }
 }

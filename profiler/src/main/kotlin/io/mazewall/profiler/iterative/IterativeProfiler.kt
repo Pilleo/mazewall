@@ -64,41 +64,35 @@ internal object IterativeProfiler {
 
         while (true) {
             state = when (val currentState = state) {
-                is IterativeProfilerState.Running -> {
-                    if (currentState.iteration >= maxRetries) {
-                        IterativeProfilerState.Exceeded(currentState.policy)
-                    } else {
-                        val error = taskExecutor.executeTask(currentState.policy, task)
-                        if (error == null) {
-                            IterativeProfilerState.Converged(currentState.policy)
-                        } else {
-                            IterativeProfilerState.Analyzing(currentState.policy, error, currentState.iteration)
-                        }
-                    }
-                }
-                is IterativeProfilerState.Analyzing -> {
-                    val path = extractViolationPath(currentState.error, currentState.policy)
-                    if (path != null) {
-                        IterativeProfilerState.Updating(currentState.policy, path, currentState.iteration)
-                    } else {
-                        IterativeProfilerState.Failed(currentState.policy, currentState.error)
-                    }
-                }
+                is IterativeProfilerState.Running -> advanceRunning(currentState, maxRetries, task)
+                is IterativeProfilerState.Analyzing -> advanceAnalyzing(currentState)
                 is IterativeProfilerState.Updating -> {
                     val nextPolicy = updatePolicyForViolation(currentState.policy, currentState.path)
                     IterativeProfilerState.Running(nextPolicy, currentState.iteration + 1)
                 }
-                is IterativeProfilerState.Converged -> {
-                    return currentState.policy
-                }
-                is IterativeProfilerState.Exceeded -> {
-                    throw IterativeProfilingExhaustedException(maxRetries, currentState.policy)
-                }
-                is IterativeProfilerState.Failed -> {
-                    throw currentState.error
-                }
+                is IterativeProfilerState.Converged -> return currentState.policy
+                is IterativeProfilerState.Exceeded -> throw IterativeProfilingExhaustedException(maxRetries, currentState.policy)
+                is IterativeProfilerState.Failed -> throw currentState.error
             }
         }
+    }
+
+    private fun advanceRunning(
+        state: IterativeProfilerState.Running,
+        maxRetries: Int,
+        task: Runnable,
+    ): IterativeProfilerState {
+        if (state.iteration >= maxRetries) {
+            return IterativeProfilerState.Exceeded(state.policy)
+        }
+        val error = taskExecutor.executeTask(state.policy, task) ?: return IterativeProfilerState.Converged(state.policy)
+        return IterativeProfilerState.Analyzing(state.policy, error, state.iteration)
+    }
+
+    private fun advanceAnalyzing(state: IterativeProfilerState.Analyzing): IterativeProfilerState {
+        val path = extractViolationPath(state.error, state.policy)
+            ?: return IterativeProfilerState.Failed(state.policy, state.error)
+        return IterativeProfilerState.Updating(state.policy, path, state.iteration)
     }
 
     private fun updatePolicyForViolation(
@@ -212,32 +206,22 @@ internal object IterativeProfiler {
     private fun resolveAbsolutePath(
         msg: String,
         pathEnd: Int,
-    ): String? {
+    ): String {
         var start = pathEnd
-        while (start > 0) {
-            val prevChar = msg[start - 1]
-            if (isRestrictedSeparator(prevChar)) {
-                break
-            }
-            if (prevChar.isWhitespace()) {
-                val lastSlash = msg.lastIndexOf('/', start - 1)
-                if (lastSlash != -1) {
-                    var hasSeparator = false
-                    for (i in lastSlash until start) {
-                        if (isRestrictedSeparator(msg[i])) {
-                            hasSeparator = true
-                            break
-                        }
-                    }
-                    if (!hasSeparator) {
-                        start--
-                        continue
-                    }
-                }
-                break
-            }
+        while (start > 0 && canIncludePreviousChar(msg, start)) {
             start--
         }
         return msg.substring(start, pathEnd + 1)
+    }
+
+    private fun canIncludePreviousChar(
+        msg: String,
+        start: Int,
+    ): Boolean {
+        val prevChar = msg[start - 1]
+        if (isRestrictedSeparator(prevChar)) return false
+        if (!prevChar.isWhitespace()) return true
+        val lastSlash = msg.lastIndexOf('/', start - 1)
+        return lastSlash != -1 && (lastSlash until start).none { isRestrictedSeparator(msg[it]) }
     }
 }

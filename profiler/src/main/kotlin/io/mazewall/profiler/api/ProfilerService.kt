@@ -293,23 +293,27 @@ internal fun validateStackCaptureRuntimeBoundary(
     bypassRoots: List<Path>,
 ) {
     if (!captureStackTraces) return
-    for (arg in jvmInputArguments) {
-        if (!arg.startsWith(BOOT_CLASSPATH_APPEND_PREFIX)) continue
-        val entries = arg.substring(BOOT_CLASSPATH_APPEND_PREFIX.length).split(File.pathSeparator)
-        for (entry in entries) {
-            if (entry.isBlank()) continue
-            val resolved =
-                runCatching {
-                    val path = Path.of(entry)
-                    if (Files.exists(path)) path.toRealPath() else path
-                }.getOrNull() ?: continue
-            if (Files.isDirectory(resolved) && bypassRoots.none { resolved.startsWith(it) }) {
-                throw UnsupportedOperationException(
-                    "Synchronous profiler stack capture is unsupported with appended -Xbootclasspath/a directory " +
-                        "'$resolved' outside JVM loader bypass roots; re-run with captureStackTraces = false or " +
-                        "remove the directory from -Xbootclasspath/a:.",
-                )
-            }
+    for (entry in appendedBootClasspathEntries(jvmInputArguments)) {
+        val resolved = resolveBootClasspathPath(entry) ?: continue
+        if (Files.isDirectory(resolved) && bypassRoots.none { resolved.startsWith(it) }) {
+            throw UnsupportedOperationException(
+                "Synchronous profiler stack capture is unsupported with appended -Xbootclasspath/a directory " +
+                    "'$resolved' outside JVM loader bypass roots; re-run with captureStackTraces = false or " +
+                    "remove the directory from -Xbootclasspath/a:.",
+            )
         }
     }
 }
+
+private fun appendedBootClasspathEntries(jvmInputArguments: List<String>): Sequence<String> =
+    jvmInputArguments
+        .asSequence()
+        .filter { it.startsWith(BOOT_CLASSPATH_APPEND_PREFIX) }
+        .flatMap { it.substring(BOOT_CLASSPATH_APPEND_PREFIX.length).splitToSequence(File.pathSeparator) }
+        .filter { it.isNotBlank() }
+
+private fun resolveBootClasspathPath(entry: String): Path? =
+    runCatching {
+        val path = Path.of(entry)
+        if (Files.exists(path)) path.toRealPath() else path
+    }.getOrNull()

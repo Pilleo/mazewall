@@ -3,7 +3,6 @@ package io.mazewall.profiler.ffi
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -20,15 +19,15 @@ import java.lang.foreign.ValueLayout
 /**
  * A type-safe state machine for the seccomp notification handshake.
  */
-internal sealed class HandshakeSession {
-    abstract val notifId: Long
-    abstract val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>
+internal sealed interface HandshakeSession {
+    val notifId: Long
+    val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>
 
     /** Handshake initiated, event sent to JVM, waiting for 0xAC ACK. */
     class Active(
         override val notifId: Long,
         override val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-    ) : HandshakeSession() {
+    ) : HandshakeSession {
         fun acknowledged(deferredShutdownReason: String? = null) = Success(notifId, listenerFd, deferredShutdownReason)
 
         fun failed(reason: ProfilerHandshakeFailure = ProfilerHandshakeFailure.Transport) = Failed(notifId, listenerFd, reason)
@@ -137,20 +136,20 @@ internal sealed class HandshakeSession {
         override val notifId: Long,
         override val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         val deferredShutdownReason: String? = null,
-    ) : HandshakeSession()
+    ) : HandshakeSession
 
     /** Handshake failed; the session offers one error reply and terminates its listener. */
     class Failed(
         override val notifId: Long,
         override val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         val reason: ProfilerHandshakeFailure = ProfilerHandshakeFailure.Transport,
-    ) : HandshakeSession()
+    ) : HandshakeSession
 
     /** The event was acknowledged and the parent requested pass-through. */
     class PassedThrough(
         override val notifId: Long,
         override val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-    ) : HandshakeSession() {
+    ) : HandshakeSession {
         fun acknowledged() = Success(notifId, listenerFd)
     }
 }

@@ -2,6 +2,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.diagnostics.validateNotVirtual
+import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
@@ -9,6 +10,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
@@ -108,33 +110,7 @@ internal class ProfilerSession(
                 pathCache,
                 processWide,
             ) { fd, _, _, _, ready ->
-                val dispose = synchronized(lifecycleLock) {
-                    val late = closed.get()
-                    // A late socket still needs the ACK/pass-through protocol, but cannot publish
-                    // observations or resolve TIDs through an already closed session.
-                    val listener = ProfilerTraceListener(
-                        fd,
-                        CopyOnWriteArrayList(),
-                        null,
-                        if (late) ConcurrentHashMap() else pathCache,
-                        if (late) {
-                            { null }
-                        } else {
-                            state::threadFor
-                        },
-                        runtime.native,
-                        evidence = if (late) BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces = false) else evidence,
-                        maxDedupEntries = runtime.retentionLimits.maxDedupEntries,
-                    )
-                    listeners.add(listener)
-                    // start only launches the uncontained reader/collector; it does not await I/O.
-                    listener.start(ready)
-                    late
-                }
-                if (dispose) {
-                    closeWithResult()
-                    error("Profiler session closed during installation")
-                }
+                registerListenerForInstalledFd(fd, ready)
             }
             synchronized(lifecycleLock) {
                 check(!closed.get()) { "Profiler session closed during installation" }
@@ -142,13 +118,49 @@ internal class ProfilerSession(
                 installed = true
             }
         } finally {
-            val dispose = synchronized(lifecycleLock) {
-                if (!installed) state.remove(tid)
-                installations--
-                closed.get()
-            }
-            if (dispose) closeWithResult()
+            finishThreadInstall(tid, installed)
         }
+    }
+
+    private fun registerListenerForInstalledFd(
+        fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        ready: ListenerStartupReporter,
+    ) {
+        val dispose = synchronized(lifecycleLock) {
+            val late = closed.get()
+            // A late socket still needs the ACK/pass-through protocol, but cannot publish
+            // observations or resolve TIDs through an already closed session.
+            val listener = ProfilerTraceListener(
+                fd,
+                CopyOnWriteArrayList(),
+                null,
+                if (late) ConcurrentHashMap() else pathCache,
+                if (late) ({ null }) else state::threadFor,
+                runtime.native,
+                evidence = if (late) BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces = false) else evidence,
+                maxDedupEntries = runtime.retentionLimits.maxDedupEntries,
+            )
+            listeners.add(listener)
+            // start only launches the uncontained reader/collector; it does not await I/O.
+            listener.start(ready)
+            late
+        }
+        if (dispose) {
+            closeWithResult()
+            error("Profiler session closed during installation")
+        }
+    }
+
+    private fun finishThreadInstall(
+        tid: Tid,
+        installed: Boolean,
+    ) {
+        val dispose = synchronized(lifecycleLock) {
+            if (!installed) state.remove(tid)
+            installations--
+            closed.get()
+        }
+        if (dispose) closeWithResult()
     }
 
     @Suppress("TooGenericExceptionCaught") // Record aborted cleanup before propagating the original fatal error.

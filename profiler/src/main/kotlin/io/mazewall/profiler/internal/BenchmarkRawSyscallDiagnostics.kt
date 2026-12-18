@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal object BenchmarkRawSyscallDiagnostics {
     /** Enough for the 13,000-operation standard matrix while remaining strictly bounded. */
     private const val MAX_RECORDS = 16_384
+    private const val MAX_SYSCALL_ARGUMENTS = 6
     private val active = AtomicReference<Capture?>(null)
 
     fun begin(
@@ -52,18 +53,21 @@ internal object BenchmarkRawSyscallDiagnostics {
             syscallName: String,
             arguments: List<Long>,
         ): Record? {
-            if (!accepts(syscallName)) return null
-            if (
-                awaitFirstArgumentAdmission &&
-                (!firstArgumentAdmissionReady.get() || arguments.firstOrNull() !in admittedFirstArguments)
-            ) {
-                return null
-            }
+            if (!isAdmitted(syscallName, arguments)) return null
             if (reservedRecords.getAndIncrement() >= MAX_RECORDS) {
                 droppedRecords.incrementAndGet()
                 return null
             }
-            return Record(tid, syscallName, arguments.take(6), System.nanoTime()).also(records::add)
+            return Record(tid, syscallName, arguments.take(MAX_SYSCALL_ARGUMENTS), System.nanoTime()).also(records::add)
+        }
+
+        private fun isAdmitted(
+            syscallName: String,
+            arguments: List<Long>,
+        ): Boolean {
+            if (!accepts(syscallName)) return false
+            if (!awaitFirstArgumentAdmission) return true
+            return firstArgumentAdmissionReady.get() && arguments.firstOrNull() in admittedFirstArguments
         }
 
         val droppedCount: Long get() = droppedRecords.get()

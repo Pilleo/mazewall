@@ -216,121 +216,175 @@ class HotSpotPublicIntegrationTest {
         readoutJfr: Boolean = false,
     ) {
         val assets = Path.of(requireNotNull(System.getenv("MW_HOTSPOT_ASSET_TEST_DIR")))
+        val uri = requireNotNull(endpoint.resolvedUri)
+        require(uri.startsWith("unix://"))
+        val collector = "hs-current-${java.util.UUID.randomUUID()}"
+        val client = "$collector-client"
+        val readoutRecording = directory.resolve("readout.jfr")
+        val command =
+            buildCurrentJvmCommand(
+                endpoint = endpoint,
+                assets = assets,
+                directory = directory,
+                uri = uri,
+                collector = collector,
+                client = client,
+                dense = dense,
+                readoutRecording = if (readoutJfr) readoutRecording else null,
+            )
+        try {
+            val commandResult = HotSpotAcceptanceHarness.runCommand(command, timeoutSeconds = 120)
+            val evidenceName = verifyCurrentJvmOutcome(directory, dense, commandResult, endpoint, collector)
+            val destination = copyMeasurementArtifacts(directory, assets, collector, dense, evidenceName, commandResult.second)
+            if (readoutJfr) verifyJfrRecording(readoutRecording, destination)
+        } finally {
+            logCurrentJvmDiagnostics(directory)
+            HotSpotAcceptanceHarness.runCommand(endpoint.command("rm", "-f", collector))
+            HotSpotAcceptanceHarness.runCommand(endpoint.command("rm", "-f", client))
+        }
+    }
+
+    private fun buildCurrentJvmCommand(
+        endpoint: ContainerEndpoint,
+        assets: Path,
+        directory: Path,
+        uri: String,
+        collector: String,
+        client: String,
+        dense: Boolean,
+        readoutRecording: Path?,
+    ): List<String> {
         val root = Path.of(".").toAbsolutePath().normalize()
         val dist = root.resolve("build/install/tier-e-daemon/lib")
         val classes = root.resolve("build/classes/kotlin/integrationTest")
-        val uri = requireNotNull(endpoint.resolvedUri)
-        require(uri.startsWith("unix://"))
         val socket = Path.of(uri.removePrefix("unix://"))
         val gid = Files.getAttribute(socket, "unix:gid").toString()
         val uid = Files.getAttribute(directory, "unix:uid").toString()
-        val collector = "hs-current-${java.util.UUID.randomUUID()}"
-        val client = "$collector-client"
-        val docker = Path.of("/usr/bin/docker")
-        val readoutRecording = directory.resolve("readout.jfr")
-        val recordingArguments = if (readoutJfr) {
-            listOf(
-                "-XX:FlightRecorderOptions=stackdepth=128",
-                "-XX:StartFlightRecording=filename=$readoutRecording,settings=profile," +
-                    "dumponexit=true,maxsize=16m,jdk.ExecutionSample#period=1ms," +
-                    "jdk.ObjectAllocationSample#throttle=1000/s,jdk.JavaMonitorEnter#threshold=1ms",
-            )
-        } else {
-            emptyList()
-        }
-        try {
-            val commandResult = HotSpotAcceptanceHarness.runCommand(
-                endpoint.command(
-                    "run",
-                    "--pull=never",
-                    "--rm",
-                    "--name",
-                    client,
-                    "--user",
-                    uid,
-                    "--group-add",
-                    gid,
-                    "--pid=host",
-                "--mount",
-                    "type=bind,src=$directory,dst=$directory",
-                    "--mount",
-                    "type=bind,src=$assets,dst=$assets,readonly",
-                "--mount",
-                    "type=bind,src=$dist,dst=$dist,readonly",
-                    "--mount",
-                    "type=bind,src=$classes,dst=$classes,readonly",
-                "--mount",
-                    "type=bind,src=$docker,dst=$docker,readonly",
-                    "--mount",
-                    "type=bind,src=$socket,dst=$socket",
-                HotSpotAcceptanceHarness.JDK,
-                    "java",
-                    "-Xint",
-                    "-XX:+UseSerialGC",
-                    *recordingArguments.toTypedArray(),
-                    "-cp",
-                    "$dist/*:$classes",
-                "io.mazewall.profiler.hotspot.HotSpotSupportedWorkloadMain",
-                    assets.toString(),
-                    directory.toString(),
-                    uri,
-                    collector,
-                    if (dense) "600" else "20",
-                    "40",
-                    if (dense) "1" else "100",
-                ),
-                timeoutSeconds = 120,
-            )
-            val measurement = Json.parseToJsonElement(Files.readString(directory.resolve("current-measurement.json"))).jsonObject
-            assertEquals(if (dense) "600" else "20", measurement.getValue("operations").jsonPrimitive.content)
-            assertEquals("false", measurement.getValue("pending_ownership").jsonPrimitive.content)
-            val accepted = measurement.getValue("outcome").jsonPrimitive.content == "accepted"
-            if (!dense) assertTrue(accepted, commandResult.second)
-            val evidenceName = if (accepted) "current-evidence.json" else "current-failed-evidence.json"
-            val evidence = StructuredProfileEvidence.fromJson(Files.readString(directory.resolve(evidenceName)))
-            if (accepted) {
-                assertEquals(0, commandResult.first)
-                assertTrue(Files.readString(directory.resolve("current-result.txt")).startsWith("workload-value"))
-                assertTrue(evidence.finalized && evidence.summary.physicalDrainComplete)
-                assertEquals(0uL, evidence.pendingOccurrences)
+        val recordingArguments =
+            if (readoutRecording != null) {
+                listOf(
+                    "-XX:FlightRecorderOptions=stackdepth=128",
+                    "-XX:StartFlightRecording=filename=$readoutRecording,settings=profile," +
+                        "dumponexit=true,maxsize=16m,jdk.ExecutionSample#period=1ms," +
+                        "jdk.ObjectAllocationSample#throttle=1000/s,jdk.JavaMonitorEnter#threshold=1ms",
+                )
             } else {
-                assertTrue(commandResult.first != 0, "Rejected collection must retain a failing exit")
-                assertTrue(Files.exists(directory.resolve("current-failure.txt")))
+                emptyList()
             }
-            assertFalse(evidence.collectionLossComplete)
-            assertTrue(HotSpotAcceptanceHarness.command(endpoint.command("ps", "-a", "--filter", "name=$collector", "--format", "{{.Names}}")).isBlank())
-            val destination = Path.of("build/reports/hotspot-acceptance/$collector-${if (dense) "dense" else "current"}")
-            Files.createDirectories(destination)
-            Files.copy(directory.resolve(evidenceName), destination.resolve("evidence.json"))
-            Files.copy(directory.resolve("current-measurement.json"), destination.resolve("measurement.json"))
-            Files.writeString(destination.resolve("client-output.txt"), commandResult.second)
-            Files.copy(directory.resolve(if (accepted) "current-result.txt" else "current-failure.txt"), destination.resolve("result.txt"))
-            Files.copy(assets.resolve("manifest.json"), destination.resolve("assets-manifest.json"))
-            if (readoutJfr) {
-                assertTrue(Files.size(readoutRecording) > 0L, "Client JVM produced no JFR recording")
-                var vmInformationSeen = false
-                var executionSampleSeen = false
-                RecordingFile(readoutRecording).use { recording ->
-                    while (recording.hasMoreEvents()) {
-                        val eventName = recording.readEvent().eventType.name
-                        if (eventName == "jdk.JVMInformation") vmInformationSeen = true
-                        if (eventName == "jdk.ExecutionSample") executionSampleSeen = true
-                    }
-                }
-                assertTrue(vmInformationSeen, "No actual JVM identity event in recording")
-                assertTrue(executionSampleSeen, "No CPU samples; recording cannot diagnose readout")
-                Files.copy(readoutRecording, destination.resolve("readout.jfr"))
+        return endpoint.command(
+            "run",
+            "--pull=never",
+            "--rm",
+            "--name",
+            client,
+            "--user",
+            uid,
+            "--group-add",
+            gid,
+            "--pid=host",
+            "--mount",
+            "type=bind,src=$directory,dst=$directory",
+            "--mount",
+            "type=bind,src=$assets,dst=$assets,readonly",
+            "--mount",
+            "type=bind,src=$dist,dst=$dist,readonly",
+            "--mount",
+            "type=bind,src=$classes,dst=$classes,readonly",
+            "--mount",
+            "type=bind,src=/usr/bin/docker,dst=/usr/bin/docker,readonly",
+            "--mount",
+            "type=bind,src=$socket,dst=$socket",
+            HotSpotAcceptanceHarness.JDK,
+            "java",
+            "-Xint",
+            "-XX:+UseSerialGC",
+            *recordingArguments.toTypedArray(),
+            "-cp",
+            "$dist/*:$classes",
+            "io.mazewall.profiler.hotspot.HotSpotSupportedWorkloadMain",
+            assets.toString(),
+            directory.toString(),
+            uri,
+            collector,
+            if (dense) "600" else "20",
+            "40",
+            if (dense) "1" else "100",
+        )
+    }
+
+    private fun verifyCurrentJvmOutcome(
+        directory: Path,
+        dense: Boolean,
+        commandResult: Pair<Int, String>,
+        endpoint: ContainerEndpoint,
+        collector: String,
+    ): String {
+        val measurement = Json.parseToJsonElement(Files.readString(directory.resolve("current-measurement.json"))).jsonObject
+        assertEquals(if (dense) "600" else "20", measurement.getValue("operations").jsonPrimitive.content)
+        assertEquals("false", measurement.getValue("pending_ownership").jsonPrimitive.content)
+        val accepted = measurement.getValue("outcome").jsonPrimitive.content == "accepted"
+        if (!dense) assertTrue(accepted, commandResult.second)
+        val evidenceName = if (accepted) "current-evidence.json" else "current-failed-evidence.json"
+        val evidence = StructuredProfileEvidence.fromJson(Files.readString(directory.resolve(evidenceName)))
+        if (accepted) {
+            assertEquals(0, commandResult.first)
+            assertTrue(Files.readString(directory.resolve("current-result.txt")).startsWith("workload-value"))
+            assertTrue(evidence.finalized && evidence.summary.physicalDrainComplete)
+            assertEquals(0uL, evidence.pendingOccurrences)
+        } else {
+            assertTrue(commandResult.first != 0, "Rejected collection must retain a failing exit")
+            assertTrue(Files.exists(directory.resolve("current-failure.txt")))
+        }
+        assertFalse(evidence.collectionLossComplete)
+        assertTrue(HotSpotAcceptanceHarness.command(endpoint.command("ps", "-a", "--filter", "name=$collector", "--format", "{{.Names}}")).isBlank())
+        return evidenceName
+    }
+
+    private fun copyMeasurementArtifacts(
+        directory: Path,
+        assets: Path,
+        collector: String,
+        dense: Boolean,
+        evidenceName: String,
+        clientOutput: String,
+    ): Path {
+        val destination = Path.of("build/reports/hotspot-acceptance/$collector-${if (dense) "dense" else "current"}")
+        val accepted = evidenceName == "current-evidence.json"
+        Files.createDirectories(destination)
+        Files.copy(directory.resolve(evidenceName), destination.resolve("evidence.json"))
+        Files.copy(directory.resolve("current-measurement.json"), destination.resolve("measurement.json"))
+        Files.writeString(destination.resolve("client-output.txt"), clientOutput)
+        Files.copy(directory.resolve(if (accepted) "current-result.txt" else "current-failure.txt"), destination.resolve("result.txt"))
+        Files.copy(assets.resolve("manifest.json"), destination.resolve("assets-manifest.json"))
+        return destination
+    }
+
+    private fun verifyJfrRecording(
+        readoutRecording: Path,
+        destination: Path,
+    ) {
+        assertTrue(Files.size(readoutRecording) > 0L, "Client JVM produced no JFR recording")
+        var vmInformationSeen = false
+        var executionSampleSeen = false
+        RecordingFile(readoutRecording).use { recording ->
+            while (recording.hasMoreEvents()) {
+                val eventName = recording.readEvent().eventType.name
+                if (eventName == "jdk.JVMInformation") vmInformationSeen = true
+                if (eventName == "jdk.ExecutionSample") executionSampleSeen = true
             }
-        } finally {
-            val progress = directory.resolve("current-progress.txt")
-            if (Files.exists(progress)) println("Current-JVM progress: ${Files.readString(progress)}")
-            val failed = directory.resolve("current-failed-evidence.json")
-            if (Files.exists(failed)) {
-                val evidence = StructuredProfileEvidence.fromJson(Files.readString(failed))
-                println("Current-JVM failed readout received=${evidence.summary.received} paired=${evidence.records.size} pending=${evidence.pendingOccurrences} raw=${evidence.summary.rawJson}")
-            }
-            HotSpotAcceptanceHarness.runCommand(endpoint.command("rm", "-f", collector))
-            HotSpotAcceptanceHarness.runCommand(endpoint.command("rm", "-f", client))
+        }
+        assertTrue(vmInformationSeen, "No actual JVM identity event in recording")
+        assertTrue(executionSampleSeen, "No CPU samples; recording cannot diagnose readout")
+        Files.copy(readoutRecording, destination.resolve("readout.jfr"))
+    }
+
+    private fun logCurrentJvmDiagnostics(directory: Path) {
+        val progress = directory.resolve("current-progress.txt")
+        if (Files.exists(progress)) println("Current-JVM progress: ${Files.readString(progress)}")
+        val failed = directory.resolve("current-failed-evidence.json")
+        if (Files.exists(failed)) {
+            val evidence = StructuredProfileEvidence.fromJson(Files.readString(failed))
+            println("Current-JVM failed readout received=${evidence.summary.received} paired=${evidence.records.size} pending=${evidence.pendingOccurrences} raw=${evidence.summary.rawJson}")
         }
     }
 

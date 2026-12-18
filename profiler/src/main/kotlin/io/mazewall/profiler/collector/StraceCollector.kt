@@ -43,25 +43,35 @@ internal class StraceCollector(
                 Files.list(logDir).use { entries ->
                     entries
                         .toList()
-                        .mapNotNull { path ->
-                            if (!Files.isRegularFile(path)) return@mapNotNull null
-                            val name = path.fileName.toString()
-                            if (!name.startsWith(filePrefix)) return@mapNotNull null
-                            val tid = name.removePrefix(filePrefix).toIntOrNull() ?: return@mapNotNull null
-                            tid to path
-                        }.sortedBy { it.first }
+                        .mapNotNull { parseThreadTraceFile(it, filePrefix) }
+                        .sortedBy { it.first }
                 }
             return buildString {
-                for ((tid, file) in threadFiles) {
-                    for (line in Files.readAllLines(file)) {
-                        val trimmed = line.trim()
-                        if (trimmed.isEmpty()) continue
-                        if (trimmed.startsWith("+++") || trimmed.startsWith("---")) {
-                            append(trimmed).append('\n')
-                        } else {
-                            append(tid).append(' ').append(trimmed).append('\n')
-                        }
-                    }
+                threadFiles.forEach { (tid, file) -> appendThreadTraceLines(tid, file) }
+            }
+        }
+
+        private fun parseThreadTraceFile(
+            path: Path,
+            filePrefix: String,
+        ): Pair<Int, Path>? {
+            val name = path.fileName.toString()
+            if (!Files.isRegularFile(path) || !name.startsWith(filePrefix)) return null
+            val tid = name.removePrefix(filePrefix).toIntOrNull()
+            return tid?.let { it to path }
+        }
+
+        private fun StringBuilder.appendThreadTraceLines(
+            tid: Int,
+            file: Path,
+        ) {
+            for (line in Files.readAllLines(file)) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) continue
+                if (trimmed.startsWith("+++") || trimmed.startsWith("---")) {
+                    append(trimmed).append('\n')
+                } else {
+                    append(tid).append(' ').append(trimmed).append('\n')
                 }
             }
         }
@@ -139,10 +149,8 @@ internal class StraceCollector(
             ownedProcess = StraceProcessTree.start(cmd, tempOut, tempErr)
             StraceProcessTree.await(ownedProcess, workloadTimeout, "child strace process")
             val exitCode = ownedProcess.process.exitValue()
-            if (exitCode != 0) {
-                throw IllegalStateException(
-                    "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(checkNotNull(tempOut))}, Stderr: ${Files.readString(checkNotNull(tempErr))}",
-                )
+            check(exitCode == 0) {
+                "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(checkNotNull(tempOut))}, Stderr: ${Files.readString(checkNotNull(tempErr))}"
             }
             return readPerThreadTraceLogs(checkNotNull(tempLogDir))
         } catch (failure: Throwable) {
@@ -368,20 +376,30 @@ internal object StraceProcessTree {
         interruption: CleanupInterruption,
     ) {
         val deadline = System.nanoTime() + timeout.toNanos()
-        handles.forEach { handle ->
-            while (handle.isAlive) {
-                val remaining = deadline - System.nanoTime()
-                if (remaining <= 0) return@forEach
+        handles.forEach { awaitHandle(it, deadline, interruption) }
+    }
+
+    private fun awaitHandle(
+        handle: ProcessHandle,
+        deadline: Long,
+        interruption: CleanupInterruption,
+    ) {
+        while (handle.isAlive) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return
+            val waitResult =
                 try {
                     handle.onExit().get(remaining, TimeUnit.NANOSECONDS)
+                    true
                 } catch (_: InterruptedException) {
                     interruption.seen = true
+                    true
                 } catch (_: TimeoutException) {
-                    return@forEach
+                    false
                 } catch (_: ExecutionException) {
-                    return@forEach
+                    false
                 }
-            }
+            if (!waitResult) return
         }
     }
 

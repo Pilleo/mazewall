@@ -85,25 +85,27 @@ internal class HotSpotEvidenceAssembler(
                 "collector_attached" -> Unit
                 "event" -> acceptEvent(row)
                 "enrichment" -> acceptTerminal(row)
-                "recovery" -> {
-                    if (++recoveryCount > limits.maxTrackedOccurrences) throw HotSpotProtocolException("recovery record limit exceeded")
-                    if (expectation != null) {
-                        acceptRecovery(row)
-                    } else {
-                        row.objectValue.objectField("recovery")
-                    }
-                    val discard = row.byteSize > limits.maxRetainedBytes - bytes
-                    val nextBytes = if (discard) bytes else checkedRetainedAdd(bytes, row.byteSize)
-                    accountPayload(row.byteSize, if (discard) row.byteSize.toLong() else 0L)
-                    if (discard) {
-                        discardedRecoveries++
-                    } else {
-                        recoveries.add(row.rawJson)
-                        bytes = nextBytes
-                    }
-                }
+                "recovery" -> acceptRecoveryRecord(row)
                 "session_summary" -> acceptSummary(row)
                 else -> throw HotSpotProtocolException("unsupported collector record kind ${row.kind}")
+            }
+        }
+
+        private fun acceptRecoveryRecord(row: HotSpotWireRecord) {
+            if (++recoveryCount > limits.maxTrackedOccurrences) throw HotSpotProtocolException("recovery record limit exceeded")
+            if (expectation != null) {
+                acceptRecovery(row)
+            } else {
+                row.objectValue.objectField("recovery")
+            }
+            val discard = row.byteSize > limits.maxRetainedBytes - bytes
+            val nextBytes = if (discard) bytes else checkedRetainedAdd(bytes, row.byteSize)
+            accountPayload(row.byteSize, if (discard) row.byteSize.toLong() else 0L)
+            if (discard) {
+                discardedRecoveries++
+            } else {
+                recoveries.add(row.rawJson)
+                bytes = nextBytes
             }
         }
 
