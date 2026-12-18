@@ -220,11 +220,61 @@ internal object ConfinedHelperProcessFixture {
         cleanup.rethrow()
     }
 
+    private data class FixtureWorkspace(
+        val case: String,
+        val selected: Case,
+        val application: Path,
+        val outside: Path,
+        val childEffects: Boolean,
+        val childLog: Path,
+        val classpath: List<Path>,
+        val classpathDigests: List<String>,
+        val mapped: List<Path>,
+        val reviewed: List<ReviewedHelperSupport>,
+        val fault: WireFault,
+        val native: NativeEngine,
+        val ancestry: HelperSecurityObservation.Observation,
+        val resources: PreparedResourceSet,
+        val plan: PreparedHelperReadPlan,
+        val wrongRoot: PreparedPath?,
+    )
+
+    private class ChildTracker {
+        var child: ProcessHandle? = null
+        var observedHelper: SocketHelperProcess? = null
+        var observationStarted: Long = 0L
+        var creates: Int = 0
+    }
+
     fun runCase(
         case: String,
         observeChild: Boolean,
     ) {
         val selected = Case.valueOf(case)
+        val workspace = createFixtureWorkspace(case, selected, observeChild)
+        val tracker = ChildTracker()
+        try {
+            try {
+                createConfinedPool(workspace, tracker, observeChild).use { pool ->
+                    exercisePoolCase(pool, workspace, tracker, observeChild)
+                }
+            } finally {
+                if (tracker.child?.isAlive != true) workspace.plan.close()
+            }
+        } finally {
+            if (tracker.child?.isAlive != true) workspace.resources.close()
+            workspace.wrongRoot?.close()
+        }
+        check(tracker.child?.isAlive == false)
+        if (workspace.childEffects) verifyChildEffectEvidence(selected, workspace.childLog)
+        println("PASS case=$case child-retired=true creates=${tracker.creates}")
+    }
+
+    private fun createFixtureWorkspace(
+        case: String,
+        selected: Case,
+        observeChild: Boolean,
+    ): FixtureWorkspace {
         val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-helper-fixtures")), "$case-").toAbsolutePath()
         val application = Files.createDirectory(directory.resolve("application"))
         Files.writeString(application.resolve("file"), "confined-object")
@@ -232,15 +282,13 @@ internal object ConfinedHelperProcessFixture {
         check(Files.readString(outside) == "forbidden-object")
         Files.createSymbolicLink(application.resolve("escape"), outside)
         val childEffects = selected in setOf(Case.ForbiddenPreopen, Case.ForbiddenPinnedReopen, Case.ChildGc, Case.KernelBackpressure, Case.ResultCloseFailure)
-        val childLog = directory.resolve("child-effects.log")
         val classpath = runtimeClasspath(directory, childEffects)
         val classpathDigests = if (observeChild) classpath.map(ConfinedFixtureSupport::digest) else emptyList()
         val fault = WireFault(selected, LinuxNative.snapshot())
         LinuxNative.setEngine(fault)
         val native = LinuxNative.snapshot()
         val ancestry = HelperSecurityObservation().observeAncestry(Pid(ProcessHandle.current().pid().toInt()), native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
-        val mappingRows = Files.readAllLines(Path.of("/proc/self/maps"))
-        val mapped = mappedSupport(mappingRows)
+        val mapped = mappedSupport(Files.readAllLines(Path.of("/proc/self/maps")))
         val support = (classpath + mapped + listOf(Path.of(System.getProperty("java.home"), "lib/modules"))).map { it.toRealPath() }.distinct()
         check(support.size in 1..64)
         val reviewed = support.map { ReviewedHelperSupport(it, ConfinedFixtureSupport.digest(it)) }
@@ -250,190 +298,254 @@ internal object ConfinedHelperProcessFixture {
         println("CASE=$case kernel=${System.getProperty("os.version")} jdk=${System.getProperty("java.runtime.version")} arch=${System.getProperty("os.arch")} fixture=$directory")
         println("ANCESTRY=${ancestry.ancestry.canonical}")
         reviewed.forEach { println("SUPPORT path=${it.path} sha256=${it.sha256} no-writers=test-lifetime") }
-        var child: ProcessHandle? = null
-        var observedHelper: SocketHelperProcess? = null
-        var observationStarted = 0L
-        var creates = 0
         val wrongRoot = if (selected == Case.WrongRoot) PreparedPath.open(outside, native).also { fault.wrongRoot = it.descriptor.value } else null
         val resources = PreparedResourceSet.capture(policy.definition, native)
-        try {
-            val binding = HelperBinding(
-                ancestry.identity.pid,
-                ancestry.identity.startTimeTicks,
-                1,
-                resources.generation,
-                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(policy.toJson().toByteArray())),
-            )
-            val plan = PreparedHelperReadPlan.capture(policy, resources, binding, reviewed, HelperSupportLifetime.NoWriters, native, ancestry.ancestry)
-            try {
-                SocketHelperPool(PoolProvisioning.PrestartedConfined) {
-                    creates++
-                    if (observeChild) observationStarted = System.nanoTime()
-                    SocketHelperProcess
-                        .startConfined(classpath.joinToString(File.pathSeparator)) { builderProc ->
-                            if (observeChild) check(!hasInjectedJvmOptions(builderProc.environment())) { "Injected JVM option environment is present" }
-                            if (childEffects) {
-                                val command = builderProc.command()
-                                val main = command.indexOf(SocketHelperMain::class.java.name)
-                                check(main > 0)
-                                command[main] = ChildEffects::class.java.name
-                                command.addAll(main + 1, listOf(selected.name, outside.toString()))
-                                builderProc.redirectError(childLog.toFile())
-                            }
-                            builderProc.start()
-                        }.also {
-                            child = it.processHandle
-                            if (observeChild) observedHelper = it
-                        }
-                }.use { pool ->
-                    pool.prewarm()
-                    check(creates == 1 && requireNotNull(child).isAlive)
-                    if (observeChild) observeOwnedChild(requireNotNull(observedHelper), classpath, classpathDigests, mapped, observationStarted)
-                    println("CHILD pid=${child.pid()} start=${child.info().startInstant()}")
-                    val setupStarted = System.nanoTime()
-                    val cap = ConfinedDeadline.mint(native) { 5_000_000_000L }
-                    val session = pool.reserveConfined(plan, cap)
-                    session.use {
-                        val ready = session.setupConfined(cap).get(6, TimeUnit.SECONDS)
-                        if (fault.setupFault) {
-                            check(ready is ConfinedSetupResult.Rejected) { "Fault produced readiness: $ready" }
-                            check(fault.injected && fault.resultFd == null)
-                            when (selected) {
-                                Case.WrongRoot -> check(ready.reason == ConfinedRejectReason.Identity)
-                                Case.ForbiddenPreopen -> check(ready.reason == ConfinedRejectReason.RuntimeClosure)
-                                Case.PartialHeader, Case.PartialPayload, Case.MissingComplete, Case.KernelBackpressure -> {
-                                    check(ready.reason == ConfinedRejectReason.Timeout) { "Missing bounded setup timeout: $ready" }
-                                    bounded(setupStarted)
-                                }
-                                Case.Allowed, Case.RuntimeSupport, Case.WrongGeneration, Case.WrongPurpose,
-                                Case.LegacyOpen3, Case.LegacyAuthority4, Case.MissingExpected, Case.MissingReceived,
-                                Case.ForbiddenPinnedReopen, Case.ChildGc, Case.ResultCloseFailure, Case.OwnerDeath,
-                                -> error("Unexpected setup fault")
-                            }
-                            println("REJECTED case=$case reason=${ready.reason} errno=${ready.errno} readable-exports=0")
-                        } else {
-                            check(ready == ConfinedSetupResult.Ready(plan.manifest.binding)) { "Expected installed helper readiness, got $ready" }
-                            println("READY case=$case binding=${plan.manifest.binding.manifestDigest}")
-                            val request = ConfinedReadRequest(plan.manifest.binding, 1, HelperPurpose.Application, 0, "file")
-                            val result = session.readConfined(request, ConfinedDeadline.mint(native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
-                            check(result is SupervisorDescriptorResult.Opened) { "Allowed helper read refused: $result" }
-                            result.descriptor.use { owner ->
-                                val bytes = NativeArena.ofConfined().use { arena ->
-                                    val buffer = arena.allocate(64)
-                                    val count = native.memory.read(owner.handle, buffer, 64).getOrThrow("allowed direct FD read")
-                                    check(count in 1..64)
-                                    ByteArray(count.toInt()).also { readBytes ->
-                                        ManagedSegment.copy(buffer, 0, readBytes, 0, readBytes.size)
-                                        check(native.memory.read(owner.handle, buffer, 64).getOrThrow("allowed EOF") == 0L)
-                                    }
-                                }
-                                check(bytes.toString(Charsets.UTF_8) == "confined-object")
-                                val actual = Files.readAttributes(Path.of("/proc/self/fd/${owner.handle.value}"), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
-                                check(actual == Files.readAttributes(application.resolve("file"), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey())
-                                println("ALLOWED identity=$actual bytes=${bytes.size} EOF=true")
-                            }
-                            when (selected) {
-                                Case.OwnerDeath -> {
-                                    val acquired = requireNotNull(child)
-                                    println("OWNER_DEATH_READY ${acquired.pid()} ${acquired.info().startInstant().orElseThrow().toEpochMilli()}")
-                                    System.out.flush()
-                                    check(System.`in`.read() == 0x52) { "Owner fixture input ended before controlled death" }
-                                    error("Owner fixture must be killed while the sealed helper is idle")
-                                }
-                                Case.Allowed, Case.ChildGc -> {
-                                    val denied = session.readConfined(request.copy(id = 2, suffix = "escape"), ConfinedDeadline.mint(native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
-                                    check(denied is SupervisorDescriptorResult.Denied && denied.errno == 40) { "Symlink escape did not preserve ELOOP: $denied" }
-                                }
-                                Case.ForbiddenPinnedReopen -> {
-                                    val denied = session.readConfined(request.copy(id = 2, suffix = "forbidden-probe"), ConfinedDeadline.mint(native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
-                                    check(denied is SupervisorDescriptorResult.Denied && denied.errno in setOf(1, 13)) { "Forbidden pinned object was not denied by the kernel: $denied" }
-                                    println("FORBIDDEN pinned-reopen-errno=${denied.errno} readable-exports=0")
-                                }
-                                Case.RuntimeSupport -> {
-                                    val supportResult = session
-                                        .readConfined(
-                                            ConfinedReadRequest(plan.manifest.binding, 2, HelperPurpose.RuntimeSupport, 1, "."),
-                                            ConfinedDeadline.mint(native) { 5_000_000_000L },
-                                        ).get(6, TimeUnit.SECONDS)
-                                    check(supportResult is SupervisorDescriptorResult.Opened)
-                                    supportResult.descriptor.use { owner ->
-                                        val digest = MessageDigest.getInstance("SHA-256")
-                                        NativeArena.ofConfined().use { arena ->
-                                            val buffer = arena.allocate(65536)
-                                            while (true) {
-                                                val count = native.memory.read(owner.handle, buffer, 65536).getOrThrow("runtime support read")
-                                                check(count in 0..65536)
-                                                if (count == 0L) break
-                                                val bytes = ByteArray(count.toInt())
-                                                ManagedSegment.copy(buffer, 0, bytes, 0, bytes.size)
-                                                digest.update(bytes)
-                                            }
-                                        }
-                                        check(HexFormat.of().formatHex(digest.digest()) == reviewed.first().sha256)
-                                        println("RUNTIME exact-digest=true EOF=true index=1")
-                                    }
-                                }
-                                Case.WrongGeneration, Case.WrongPurpose, Case.LegacyOpen3, Case.LegacyAuthority4, Case.MissingExpected, Case.MissingReceived, Case.ResultCloseFailure -> {
-                                    fault.armed = true
-                                    val started = System.nanoTime()
-                                    val failure = runCatching {
-                                        session
-                                            .readConfined(
-                                                request.copy(id = 2),
-                                                ConfinedDeadline.mint(native) { 5_000_000_000L },
-                                            ).get(6, TimeUnit.SECONDS)
-                                    }.exceptionOrNull()
-                                    check(failure is ExecutionException) { "Read must reject internally without exposing a descriptor: $failure" }
-                                    check(fault.injected || selected == Case.ResultCloseFailure)
-                                    if (selected == Case.ResultCloseFailure) {
-                                        val rejected = failure.cause
-                                        check(
-                                            rejected is ConfinedHelperRejection && rejected.reason == ConfinedRejectReason.RuntimeClosure && rejected.errno == 5,
-                                        ) { "Native close errno was lost: $rejected" }
-                                    }
-                                    bounded(started)
-                                    if (selected == Case.MissingReceived || selected == Case.ResultCloseFailure) {
-                                        check(fault.resultFd != null && fault.resultCloses == 1)
-                                    } else {
-                                        check(fault.resultFd == null)
-                                    }
-                                    println("REJECTED case=$case cause=${failure.cause} result-fd=${fault.resultFd} quarantine-closes=${fault.resultCloses}")
-                                }
-                                Case.WrongRoot, Case.PartialHeader, Case.PartialPayload, Case.MissingComplete,
-                                Case.ForbiddenPreopen, Case.KernelBackpressure,
-                                -> error("Setup fault reached read")
-                            }
-                        }
+        val binding = HelperBinding(
+            ancestry.identity.pid,
+            ancestry.identity.startTimeTicks,
+            1,
+            resources.generation,
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(policy.toJson().toByteArray())),
+        )
+        val plan = PreparedHelperReadPlan.capture(policy, resources, binding, reviewed, HelperSupportLifetime.NoWriters, native, ancestry.ancestry)
+        return FixtureWorkspace(
+            case = case,
+            selected = selected,
+            application = application,
+            outside = outside,
+            childEffects = childEffects,
+            childLog = directory.resolve("child-effects.log"),
+            classpath = classpath,
+            classpathDigests = classpathDigests,
+            mapped = mapped,
+            reviewed = reviewed,
+            fault = fault,
+            native = native,
+            ancestry = ancestry,
+            resources = resources,
+            plan = plan,
+            wrongRoot = wrongRoot,
+        )
+    }
+
+    private fun createConfinedPool(
+        workspace: FixtureWorkspace,
+        tracker: ChildTracker,
+        observeChild: Boolean,
+    ): SocketHelperPool =
+        SocketHelperPool(PoolProvisioning.PrestartedConfined) {
+            tracker.creates++
+            if (observeChild) tracker.observationStarted = System.nanoTime()
+            SocketHelperProcess
+                .startConfined(workspace.classpath.joinToString(File.pathSeparator)) { builderProc ->
+                    if (observeChild) check(!hasInjectedJvmOptions(builderProc.environment())) { "Injected JVM option environment is present" }
+                    if (workspace.childEffects) {
+                        val command = builderProc.command()
+                        val main = command.indexOf(SocketHelperMain::class.java.name)
+                        check(main > 0)
+                        command[main] = ChildEffects::class.java.name
+                        command.addAll(main + 1, listOf(workspace.selected.name, workspace.outside.toString()))
+                        builderProc.redirectError(workspace.childLog.toFile())
                     }
-                    check(session.confinedRetired && !requireNotNull(child).isAlive && creates == 1)
-                    resources.validate()
+                    builderProc.start()
+                }.also {
+                    tracker.child = it.processHandle
+                    if (observeChild) tracker.observedHelper = it
                 }
-            } finally {
-                if (child?.isAlive != true) plan.close()
-            }
-        } finally {
-            if (child?.isAlive != true) resources.close()
-            wrongRoot?.close()
         }
-        check(child?.isAlive == false)
-        if (childEffects) {
-            check(Files.size(childLog) in 1..65536)
-            val evidence = Files.readString(childLog)
-            val expected = when (selected) {
-                Case.ForbiddenPreopen -> "CHILD_FORBIDDEN_PREOPEN"
-                Case.ForbiddenPinnedReopen -> "CHILD_PINNED_REOPEN"
-                Case.ChildGc -> "CHILD_GC cleared=true"
-                Case.KernelBackpressure -> "CHILD_BACKPRESSURE errno=11"
-                Case.ResultCloseFailure -> "CHILD_RESULT_CLOSE errno=5"
-                Case.Allowed, Case.RuntimeSupport, Case.WrongRoot, Case.WrongGeneration, Case.WrongPurpose,
-                Case.LegacyOpen3, Case.LegacyAuthority4, Case.PartialHeader, Case.PartialPayload,
-                Case.MissingComplete, Case.MissingExpected, Case.MissingReceived, Case.OwnerDeath,
-                -> error("No child effect")
-            }
-            check(expected in evidence) { "Child effect did not run: $evidence" }
-            println(evidence)
+
+    private fun exercisePoolCase(
+        pool: SocketHelperPool,
+        workspace: FixtureWorkspace,
+        tracker: ChildTracker,
+        observeChild: Boolean,
+    ) {
+        pool.prewarm()
+        val acquiredChild = requireNotNull(tracker.child)
+        check(tracker.creates == 1 && acquiredChild.isAlive)
+        if (observeChild) {
+            observeOwnedChild(requireNotNull(tracker.observedHelper), workspace.classpath, workspace.classpathDigests, workspace.mapped, tracker.observationStarted)
         }
-        println("PASS case=$case child-retired=true creates=$creates")
+        println("CHILD pid=${acquiredChild.pid()} start=${acquiredChild.info().startInstant()}")
+        val setupStarted = System.nanoTime()
+        val cap = ConfinedDeadline.mint(workspace.native) { 5_000_000_000L }
+        val session = pool.reserveConfined(workspace.plan, cap)
+        session.use {
+            val ready = session.setupConfined(cap).get(6, TimeUnit.SECONDS)
+            if (workspace.fault.setupFault) {
+                verifySetupRejected(workspace, ready, setupStarted)
+            } else {
+                verifyReadyCase(workspace, session, ready, acquiredChild)
+            }
+        }
+        check(session.confinedRetired && !acquiredChild.isAlive && tracker.creates == 1)
+        workspace.resources.validate()
+    }
+
+    private fun verifySetupRejected(
+        workspace: FixtureWorkspace,
+        ready: ConfinedSetupResult,
+        setupStarted: Long,
+    ) {
+        check(ready is ConfinedSetupResult.Rejected) { "Fault produced readiness: $ready" }
+        check(workspace.fault.injected && workspace.fault.resultFd == null)
+        when (workspace.selected) {
+            Case.WrongRoot -> check(ready.reason == ConfinedRejectReason.Identity)
+            Case.ForbiddenPreopen -> check(ready.reason == ConfinedRejectReason.RuntimeClosure)
+            Case.PartialHeader, Case.PartialPayload, Case.MissingComplete, Case.KernelBackpressure -> {
+                check(ready.reason == ConfinedRejectReason.Timeout) { "Missing bounded setup timeout: $ready" }
+                bounded(setupStarted)
+            }
+            Case.Allowed, Case.RuntimeSupport, Case.WrongGeneration, Case.WrongPurpose,
+            Case.LegacyOpen3, Case.LegacyAuthority4, Case.MissingExpected, Case.MissingReceived,
+            Case.ForbiddenPinnedReopen, Case.ChildGc, Case.ResultCloseFailure, Case.OwnerDeath,
+            -> error("Unexpected setup fault")
+        }
+        println("REJECTED case=${workspace.case} reason=${ready.reason} errno=${ready.errno} readable-exports=0")
+    }
+
+    private fun verifyReadyCase(
+        workspace: FixtureWorkspace,
+        session: SocketHelperPool.Session,
+        ready: ConfinedSetupResult,
+        acquiredChild: ProcessHandle,
+    ) {
+        check(ready == ConfinedSetupResult.Ready(workspace.plan.manifest.binding)) { "Expected installed helper readiness, got $ready" }
+        println("READY case=${workspace.case} binding=${workspace.plan.manifest.binding.manifestDigest}")
+        val request = ConfinedReadRequest(workspace.plan.manifest.binding, 1, HelperPurpose.Application, 0, "file")
+        verifyAllowedRead(session, request, workspace.native, workspace.application)
+        when (workspace.selected) {
+            Case.OwnerDeath -> triggerOwnerDeath(acquiredChild)
+            Case.Allowed, Case.ChildGc -> {
+                val denied = session.readConfined(request.copy(id = 2, suffix = "escape"), ConfinedDeadline.mint(workspace.native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
+                check(denied is SupervisorDescriptorResult.Denied && denied.errno == 40) { "Symlink escape did not preserve ELOOP: $denied" }
+            }
+            Case.ForbiddenPinnedReopen -> {
+                val denied = session.readConfined(request.copy(id = 2, suffix = "forbidden-probe"), ConfinedDeadline.mint(workspace.native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
+                check(denied is SupervisorDescriptorResult.Denied && denied.errno in setOf(1, 13)) { "Forbidden pinned object was not denied by the kernel: $denied" }
+                println("FORBIDDEN pinned-reopen-errno=${denied.errno} readable-exports=0")
+            }
+            Case.RuntimeSupport -> verifyRuntimeSupportRead(session, workspace)
+            Case.WrongGeneration, Case.WrongPurpose, Case.LegacyOpen3, Case.LegacyAuthority4, Case.MissingExpected, Case.MissingReceived, Case.ResultCloseFailure ->
+                verifyFaultedRead(session, request, workspace)
+            Case.WrongRoot, Case.PartialHeader, Case.PartialPayload, Case.MissingComplete,
+            Case.ForbiddenPreopen, Case.KernelBackpressure,
+            -> error("Setup fault reached read")
+        }
+    }
+
+    private fun verifyAllowedRead(
+        session: SocketHelperPool.Session,
+        request: ConfinedReadRequest,
+        native: NativeEngine,
+        application: Path,
+    ) {
+        val result = session.readConfined(request, ConfinedDeadline.mint(native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
+        check(result is SupervisorDescriptorResult.Opened) { "Allowed helper read refused: $result" }
+        result.descriptor.use { owner ->
+            val bytes = NativeArena.ofConfined().use { arena ->
+                val buffer = arena.allocate(64)
+                val count = native.memory.read(owner.handle, buffer, 64).getOrThrow("allowed direct FD read")
+                check(count in 1..64)
+                ByteArray(count.toInt()).also { readBytes ->
+                    ManagedSegment.copy(buffer, 0, readBytes, 0, readBytes.size)
+                    check(native.memory.read(owner.handle, buffer, 64).getOrThrow("allowed EOF") == 0L)
+                }
+            }
+            check(bytes.toString(Charsets.UTF_8) == "confined-object")
+            val actual = Files.readAttributes(Path.of("/proc/self/fd/${owner.handle.value}"), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+            check(actual == Files.readAttributes(application.resolve("file"), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey())
+            println("ALLOWED identity=$actual bytes=${bytes.size} EOF=true")
+        }
+    }
+
+    private fun triggerOwnerDeath(acquiredChild: ProcessHandle): Nothing {
+        println("OWNER_DEATH_READY ${acquiredChild.pid()} ${acquiredChild.info().startInstant().orElseThrow().toEpochMilli()}")
+        System.out.flush()
+        check(System.`in`.read() == 0x52) { "Owner fixture input ended before controlled death" }
+        error("Owner fixture must be killed while the sealed helper is idle")
+    }
+
+    private fun verifyRuntimeSupportRead(
+        session: SocketHelperPool.Session,
+        workspace: FixtureWorkspace,
+    ) {
+        val supportResult = session
+            .readConfined(
+                ConfinedReadRequest(workspace.plan.manifest.binding, 2, HelperPurpose.RuntimeSupport, 1, "."),
+                ConfinedDeadline.mint(workspace.native) { 5_000_000_000L },
+            ).get(6, TimeUnit.SECONDS)
+        check(supportResult is SupervisorDescriptorResult.Opened)
+        supportResult.descriptor.use { owner ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            NativeArena.ofConfined().use { arena ->
+                val buffer = arena.allocate(65536)
+                while (true) {
+                    val count = workspace.native.memory
+                        .read(owner.handle, buffer, 65536)
+                        .getOrThrow("runtime support read")
+                    check(count in 0..65536)
+                    if (count == 0L) break
+                    val bytes = ByteArray(count.toInt())
+                    ManagedSegment.copy(buffer, 0, bytes, 0, bytes.size)
+                    digest.update(bytes)
+                }
+            }
+            check(HexFormat.of().formatHex(digest.digest()) == workspace.reviewed.first().sha256)
+            println("RUNTIME exact-digest=true EOF=true index=1")
+        }
+    }
+
+    private fun verifyFaultedRead(
+        session: SocketHelperPool.Session,
+        request: ConfinedReadRequest,
+        workspace: FixtureWorkspace,
+    ) {
+        workspace.fault.armed = true
+        val started = System.nanoTime()
+        val failure = runCatching {
+            session
+                .readConfined(
+                    request.copy(id = 2),
+                    ConfinedDeadline.mint(workspace.native) { 5_000_000_000L },
+                ).get(6, TimeUnit.SECONDS)
+        }.exceptionOrNull()
+        check(failure is ExecutionException) { "Read must reject internally without exposing a descriptor: $failure" }
+        check(workspace.fault.injected || workspace.selected == Case.ResultCloseFailure)
+        if (workspace.selected == Case.ResultCloseFailure) {
+            val rejected = failure.cause
+            check(
+                rejected is ConfinedHelperRejection && rejected.reason == ConfinedRejectReason.RuntimeClosure && rejected.errno == 5,
+            ) { "Native close errno was lost: $rejected" }
+        }
+        bounded(started)
+        if (workspace.selected == Case.MissingReceived || workspace.selected == Case.ResultCloseFailure) {
+            check(workspace.fault.resultFd != null && workspace.fault.resultCloses == 1)
+        } else {
+            check(workspace.fault.resultFd == null)
+        }
+        println("REJECTED case=${workspace.case} cause=${failure.cause} result-fd=${workspace.fault.resultFd} quarantine-closes=${workspace.fault.resultCloses}")
+    }
+
+    private fun verifyChildEffectEvidence(
+        selected: Case,
+        childLog: Path,
+    ) {
+        check(Files.size(childLog) in 1..65536)
+        val evidence = Files.readString(childLog)
+        val expected = when (selected) {
+            Case.ForbiddenPreopen -> "CHILD_FORBIDDEN_PREOPEN"
+            Case.ForbiddenPinnedReopen -> "CHILD_PINNED_REOPEN"
+            Case.ChildGc -> "CHILD_GC cleared=true"
+            Case.KernelBackpressure -> "CHILD_BACKPRESSURE errno=11"
+            Case.ResultCloseFailure -> "CHILD_RESULT_CLOSE errno=5"
+            Case.Allowed, Case.RuntimeSupport, Case.WrongRoot, Case.WrongGeneration, Case.WrongPurpose,
+            Case.LegacyOpen3, Case.LegacyAuthority4, Case.PartialHeader, Case.PartialPayload,
+            Case.MissingComplete, Case.MissingExpected, Case.MissingReceived, Case.OwnerDeath,
+            -> error("No child effect")
+        }
+        check(expected in evidence) { "Child effect did not run: $evidence" }
+        println(evidence)
     }
 
     private fun readOwnedProc(
@@ -528,54 +640,80 @@ internal object ConfinedHelperProcessFixture {
                 val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
                 val size = iov.getIovLen()
                 val data = iov.getIovBase().reinterpret(size)
-                if (!injected && case == Case.WrongRoot && header.getMsgControllen() >= 20) {
-                    val control = CmsghdrSegment(header.getMsgControl().reinterpret(header.getMsgControllen()))
-                    val original = control.getDataFd()
-                    control.setDataFd(requireNotNull(wrongRoot))
-                    try {
-                        return real.networking.sendmsg(sockfd, msg, flags).also { if (it is LinuxNative.SyscallResult.Success) injected = true }
+                return when {
+                    !injected && case == Case.WrongRoot && header.getMsgControllen() >= 20 ->
+                        tamperWrongRoot(sockfd, msg, flags, header)
+                    !injected && size >= 15 && header.getMsgControllen() == 0L ->
+                        interceptUncontrolledFrame(sockfd, msg, flags, iov, data, size)
+                    else -> real.networking.sendmsg(sockfd, msg, flags)
+                }
+            }
+
+            private fun tamperWrongRoot(
+                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                msg: ManagedSegment,
+                flags: Int,
+                header: MsghdrSegment,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                val control = CmsghdrSegment(header.getMsgControl().reinterpret(header.getMsgControllen()))
+                val original = control.getDataFd()
+                control.setDataFd(requireNotNull(wrongRoot))
+                return try {
+                    real.networking.sendmsg(sockfd, msg, flags).also { if (it is LinuxNative.SyscallResult.Success) injected = true }
+                } finally {
+                    control.setDataFd(original)
+                }
+            }
+
+            private fun interceptUncontrolledFrame(
+                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                msg: ManagedSegment,
+                flags: Int,
+                iov: IovecSegment,
+                data: java.lang.foreign.MemorySegment,
+                size: Long,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                val tag = data.get(ValueLayout.JAVA_BYTE, 0).toInt() and 255
+                if (tag == 0x43 && case == Case.ForbiddenPreopen) injected = true
+                if (tag == 0x43 && case == Case.KernelBackpressure) {
+                    stopReceiving = true
+                    injected = true
+                }
+                if (tag == 0x40 && case in setOf(Case.PartialHeader, Case.PartialPayload)) {
+                    iov.setIovLen(if (case == Case.PartialHeader) 1 else 16)
+                    return try {
+                        real.networking.sendmsg(sockfd, msg, flags).also { if (it is LinuxNative.SyscallResult.Success) injected = true }
                     } finally {
-                        control.setDataFd(original)
+                        iov.setIovLen(size)
                     }
                 }
-                if (!injected && size >= 15 && header.getMsgControllen() == 0L) {
-                    val tag = data.get(ValueLayout.JAVA_BYTE, 0).toInt() and 255
-                    if (tag == 0x43 && case == Case.ForbiddenPreopen) injected = true
-                    if (tag == 0x43 && case == Case.KernelBackpressure) {
-                        stopReceiving = true
-                        injected = true
-                    }
-                    if (tag == 0x40 && case in setOf(Case.PartialHeader, Case.PartialPayload)) {
-                        iov.setIovLen(if (case == Case.PartialHeader) 1 else 16)
-                        try {
-                            return real.networking.sendmsg(sockfd, msg, flags).also { if (it is LinuxNative.SyscallResult.Success) injected = true }
-                        } finally {
-                            iov.setIovLen(size)
-                        }
-                    }
-                    if ((case == Case.MissingComplete && tag == 0x43) || (case == Case.MissingExpected && tag == 0x57) || (case == Case.MissingReceived && tag == 0x58)) {
-                        injected = true
-                        return LinuxNative.SyscallResult.Success(size)
-                    }
-                    if (tag == 0x41) {
-                        val change = when (case) {
-                            Case.LegacyOpen3 -> 0L to 3
-                            Case.LegacyAuthority4 -> 0L to 4
-                            Case.WrongGeneration -> 34L to 2
-                            Case.WrongPurpose -> 139L to 2
-                            Case.Allowed, Case.RuntimeSupport, Case.WrongRoot, Case.PartialHeader, Case.PartialPayload,
-                            Case.MissingComplete, Case.MissingExpected, Case.MissingReceived, Case.ForbiddenPreopen,
-                            Case.ForbiddenPinnedReopen, Case.ChildGc, Case.KernelBackpressure, Case.ResultCloseFailure, Case.OwnerDeath,
-                            -> null
-                        }
-                        if (change != null) {
-                            check(change.first < size)
-                            data.set(ValueLayout.JAVA_BYTE, change.first, change.second.toByte())
-                            injected = true
-                        }
-                    }
+                if ((case == Case.MissingComplete && tag == 0x43) || (case == Case.MissingExpected && tag == 0x57) || (case == Case.MissingReceived && tag == 0x58)) {
+                    injected = true
+                    return LinuxNative.SyscallResult.Success(size)
                 }
+                if (tag == 0x41) maybeMutateReadFrame(data, size)
                 return real.networking.sendmsg(sockfd, msg, flags)
+            }
+
+            private fun maybeMutateReadFrame(
+                data: java.lang.foreign.MemorySegment,
+                size: Long,
+            ) {
+                val change = when (case) {
+                    Case.LegacyOpen3 -> 0L to 3
+                    Case.LegacyAuthority4 -> 0L to 4
+                    Case.WrongGeneration -> 34L to 2
+                    Case.WrongPurpose -> 139L to 2
+                    Case.Allowed, Case.RuntimeSupport, Case.WrongRoot, Case.PartialHeader, Case.PartialPayload,
+                    Case.MissingComplete, Case.MissingExpected, Case.MissingReceived, Case.ForbiddenPreopen,
+                    Case.ForbiddenPinnedReopen, Case.ChildGc, Case.KernelBackpressure, Case.ResultCloseFailure, Case.OwnerDeath,
+                    -> null
+                }
+                if (change != null) {
+                    check(change.first < size)
+                    data.set(ValueLayout.JAVA_BYTE, change.first, change.second.toByte())
+                    injected = true
+                }
             }
 
             override fun recvmsg(

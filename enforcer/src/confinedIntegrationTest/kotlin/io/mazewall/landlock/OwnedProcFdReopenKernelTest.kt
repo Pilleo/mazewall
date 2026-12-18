@@ -11,6 +11,13 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.readString
+import io.mazewall.landlock.OwnedProcFdReopenSupport.attributes
+import io.mazewall.landlock.OwnedProcFdReopenSupport.awaitFifo
+import io.mazewall.landlock.OwnedProcFdReopenSupport.awaitWorker
+import io.mazewall.landlock.OwnedProcFdReopenSupport.descriptorInventory
+import io.mazewall.landlock.OwnedProcFdReopenSupport.environment
+import io.mazewall.landlock.OwnedProcFdReopenSupport.retireSetupOwners
+import io.mazewall.landlock.OwnedProcFdReopenSupport.write
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeFileSystem
@@ -293,6 +300,18 @@ class OwnedProcFdReopenKernelTest {
         }
     }
 
+    private data class KernelFixture(
+        val apps: List<Path>,
+        val outside: Path,
+        val roots: List<PreparedPath>,
+        val forbidden: PreparedPath,
+        val proc: PreparedPath,
+        val procOwner: SupervisorOwnedFd,
+        val dev: PreparedPath,
+        val ruleset: LandlockRuleset<RulesetState.Building>,
+        val nonregular: List<String>,
+    )
+
     private fun verifyKernelCase(
         caseName: String,
         fixtureRoot: String,
@@ -308,78 +327,8 @@ class OwnedProcFdReopenKernelTest {
         val receipts = mutableListOf<String>()
         var activeWorker: Thread? = null
         val execution = runCatching {
-            val apps = (0..1).map { index -> Files.createDirectory(root.resolve("application-$index")) }
-            val outside = Files.createDirectory(root.resolve("outside"))
-            apps.forEach { write(it.resolve("target"), "original-owned-object") }
-            write(outside.resolve("target"), "forbidden-distinct-object")
-            val keys = (apps.map { it.resolve("target") } + listOf(outside.resolve("target"))).map { path ->
-                val attrs = attributes(path)
-                check(attrs.isRegularFile && Files.isReadable(path))
-                check(Files.getPosixFilePermissions(path) == PosixFilePermissions.fromString("rw-------"))
-                receipts += "DAC path=$path uid=${Files.getAttribute(path, "unix:uid")} mode=${Files.getPosixFilePermissions(path)} key=${attrs.fileKey()}"
-                attrs.fileKey()
-            }
-            check(keys.distinct().size == keys.size)
-            check(Files.readString(outside.resolve("target")) == "forbidden-distinct-object")
-            check(apps.all { Files.readString(it.resolve("target")) == "original-owned-object" })
-            val roots = apps.map { PreparedPath.open(it, native).also(resources::add) }
-            val forbidden = PreparedPath.open(outside, native).also(resources::add)
-            val proc = PreparedPath.open(Path.of("/proc/self/fd"), native).also(resources::add)
-            val procOwner = SupervisorOwnedFd(proc.descriptor, native.fileSystem)
-            val dev = PreparedPath.open(Path.of("/dev"), native).also(resources::add)
-            val supportPaths = buildList {
-                val modules = Path.of(System.getProperty("java.home"), "lib/modules")
-                if (Files.exists(modules)) {
-                    check(Files.isRegularFile(modules))
-                    add(modules.toRealPath())
-                }
-                System.getProperty("java.class.path").split(File.pathSeparator).forEach { entry ->
-                    val path = Path.of(entry).toRealPath()
-                    if (Files.isDirectory(path)) {
-                        receipts += "PRELOAD_ONLY class-directory=$path grant=NONE"
-                    } else {
-                        check(path.toString().endsWith(".jar") && Files.isRegularFile(path))
-                        add(path)
-                    }
-                }
-            }.distinct()
-            val support = supportPaths.map { PreparedPath.open(it, native).also(resources::add) }
-            support.forEach { receipts += "SUPPORT fd=${it.descriptor.value} identity=${it.identity} grant=READ_FILE" }
-            (roots + listOf(forbidden, proc, dev)).forEach {
-                receipts += "OPATH fd=${it.descriptor.value} identity=${it.identity}"
-            }
-            receipts += "proc-grant=NONE forbidden-grant=NONE dev-grant=NONE injection=not-exercised seccomp=not-installed"
-            val nonregular = prepareNonregular(apps[0], roots[0].descriptor.value, resources, receipts)
-            Files.createSymbolicLink(apps[0].resolve("final-link"), outside.resolve("target"))
-            Files.createSymbolicLink(apps[0].resolve("middle-link"), outside)
-            Files.createSymbolicLink(apps[0].resolve("dangling-link"), outside.resolve("absent"))
-            Files.createSymbolicLink(apps[0].resolve("user-proc"), Path.of("/proc/self/fd/${forbidden.descriptor.value}"))
-            val ruleset = NativeArena.ofConfined().use { arena ->
-                with(arena) {
-                    val fd = when (val created = Landlock.tryCreateRuleset(Landlock.getFullAccessMask(abi), 0L, abi, native)) {
-                        is LandlockFdOutcome.Ok -> created.fd
-                        is LandlockFdOutcome.Err -> error("create ruleset errno=${created.errno}")
-                    }
-                    resources += SupervisorOwnedFd(fd, native.fileSystem)
-                    val rules = LandlockRuleset<RulesetState.Building>(fd, native)
-                    roots.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR) }
-                    support.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE) }
-                    rules
-                }
-            }
-            receipts += "RULESET fd=${ruleset.fd.value} abi=$abi handled=${Landlock.getFullAccessMask(abi)} net=0 application-grant=12 support-grant=4"
-            // Exercise the exact local code paths before restricting directory-based class reads.
-            val warm = Trace(native)
-            transaction(warm, roots[0], procOwner, "target", "original-owned-object", false) {}
-            rejectNonregular(warm, roots[0], procOwner, "directory")
-            val warmProbe = OwnedProcFdReopen(warm.engine, warm::metadata)
-            check(warmProbe.acquire(roots[0].descriptor, "final-link") is SupervisorDescriptorResult.Denied)
-            listOf(
-                "io.mazewall.landlock.LandlockRestrictOutcome\$Ok",
-                "io.mazewall.landlock.LandlockRestrictOutcome\$Err",
-                "io.mazewall.landlock.LandlockRuleset",
-                "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Denied",
-            ).forEach { Class.forName(it) }
+            val fixture = prepareKernelFixture(root, native, abi, resources, receipts)
+            warmUpLocalPaths(native, fixture.roots[0], fixture.procOwner)
             val barriers = ArrayBlockingQueue<Int>(1)
             val releases = ArrayBlockingQueue<Boolean>(1)
             val inspection = ArrayBlockingQueue<Int>(1)
@@ -388,112 +337,14 @@ class OwnedProcFdReopenKernelTest {
             val trace = Trace(native)
             // Construct this exact callable-reference class before denying output-directory reads.
             val escapeProbe = OwnedProcFdReopen(trace.engine, trace::metadata)
-            descriptorInventory(outside.resolve("target"), receipts)
+            descriptorInventory(fixture.outside.resolve("target"), receipts)
             val task = FutureTask {
-                check(!Thread.currentThread().isVirtual)
-                if (case != KernelCase.BASELINE) {
-                    when (val installed = Landlock.tryEnforceRuleset(ruleset, processWide = false)) {
-                        is LandlockRestrictOutcome.Ok -> trace.events += "INSTALLED thread=${Thread.currentThread().name} processWide=false"
-                        is LandlockRestrictOutcome.Err -> error("restrict_self errno=${installed.errno}")
-                    }
-                }
-                check(inspection.offer(native.process.gettid().value, 10, TimeUnit.SECONDS))
-                check(inspectionRelease.poll(10, TimeUnit.SECONDS) == true) { "worker envelope inspection timeout" }
-                when (case) {
-                    KernelCase.BASELINE -> {
-                        transaction(trace, roots[0], procOwner, "target", "original-owned-object", false) {}
-                        transaction(trace, forbidden, procOwner, "target", "forbidden-distinct-object", false) {}
-                    }
-                    KernelCase.ALLOWED -> transaction(trace, roots[0], procOwner, "target", "original-owned-object", false) {}
-                    KernelCase.FORBIDDEN -> transaction(trace, forbidden, procOwner, "target", "forbidden-distinct-object", true) {}
-                    KernelCase.RENAME_REPLACE, KernelCase.ROOT_RENAME_REPLACE, KernelCase.UNLINK, KernelCase.MOVE_OUTSIDE -> {
-                        variants.forEachIndexed { index, barrier ->
-                            trace.events += "VARIANT $case $barrier"
-                            var signalled = false
-                            val mutate = {
-                                check(!signalled)
-                                signalled = true
-                                check(barriers.offer(index, 10, TimeUnit.SECONDS))
-                                check(releases.poll(10, TimeUnit.SECONDS) == true) { "mutation release timeout" }
-                            }
-                            trace.afterFirstMetadata = if (barrier == Barrier.AFTER_METADATA) mutate else null
-                            transaction(trace, roots[index], procOwner, "target", "original-owned-object", false, case == KernelCase.UNLINK, true) {
-                                if (barrier == Barrier.AFTER_ACQUIRE) mutate()
-                            }
-                            check(signalled)
-                            trace.afterFirstMetadata = null
-                        }
-                    }
-                    KernelCase.NONREGULAR -> {
-                        nonregular.forEach { rejectNonregular(trace, roots[0], procOwner, it) }
-                        rejectNonregular(trace, dev, procOwner, "null")
-                        trace.events += "UNQUALIFIED block-device: no safe provisioned fixture"
-                    }
-                    KernelCase.ESCAPES -> {
-                        listOf(
-                            "../outside/target",
-                            outside.resolve("target").toString(),
-                            "../application-0-sibling/target",
-                            "final-link",
-                            "middle-link/target",
-                            "dangling-link",
-                            "user-proc/target",
-                        ).forEach { suffix ->
-                            val before = trace.reopens
-                            try {
-                                when (val result = escapeProbe.acquire(roots[0].descriptor, suffix)) {
-                                    is SupervisorDescriptorResult.Denied -> check(result.errno == 40 || result.errno == 18) { "escape errno=${result.errno}" }
-                                    is SupervisorDescriptorResult.Opened -> result.descriptor.use { error("Escape acquired: $suffix") }
-                                }
-                            } catch (rejected: IllegalArgumentException) {
-                                check(suffix.startsWith('/') || ".." in suffix.split('/'))
-                                trace.events += "LEXICAL_REJECT suffix=$suffix cause=$rejected"
-                            }
-                            check(trace.reopens == before)
-                        }
-                        when (val magic = escapeProbe.acquire(proc.descriptor, "${forbidden.descriptor.value}/target")) {
-                            is SupervisorDescriptorResult.Denied -> check(magic.errno == 40 || magic.errno == 18) { "proc magic-link errno=${magic.errno}" }
-                            is SupervisorDescriptorResult.Opened -> magic.descriptor.use { error("User proc magic link acquired") }
-                        }
-                        check(trace.reopens == 0 && trace.readable == 0 && trace.reads == 0)
-                        trace.events += "UNQUALIFIED bind-mount/mount-race: no separately provisioned fixture; resolve=0x0f asserted by host tests"
-                    }
-                }
-                check(trace.live.isEmpty()) { "Measured descriptors remain live: ${trace.live}" }
+                runWorkerTask(case, fixture, trace, variants, barriers, releases, inspection, inspectionRelease, escapeProbe)
             }
             val worker = Thread.ofPlatform().name("owned-proc-fd-landlock").unstarted(task)
             activeWorker = worker
             worker.start()
-            awaitWorker(worker, release = {
-                inspectionRelease.offer(true)
-                releases.offer(true)
-            }, retired = {
-                receipts += trace.events.toList()
-                receipts += "WORKER_RETIRED case=$case acquires=${trace.acquires} reopens=${trace.reopens} readable=${trace.readable} reads=${trace.reads} closes=${trace.closes} live=${trace.live}"
-            }) {
-                val tid = inspection.poll(10, TimeUnit.SECONDS)
-                if (tid == null && task.isDone) task.get(10, TimeUnit.SECONDS)
-                check(tid != null) { "worker installation/inspection barrier timeout" }
-                val status = Files.readString(Path.of("/proc/self/task/$tid/status"))
-                if (case != KernelCase.BASELINE) {
-                    check(status.lineSequence().any { it.startsWith("NoNewPrivs:") && it.substringAfter(':').trim() == "1" })
-                }
-                receipts += "WORKER_ENVELOPE tid=$tid status=$status"
-                val lsm = runCatching { Files.readString(Path.of("/proc/self/task/$tid/attr/current")) }
-                receipts += "WORKER_LSM tid=$tid receipt=${lsm.fold({ it }, { "UNREADABLE $it" })}"
-                check(inspectionRelease.offer(true, 10, TimeUnit.SECONDS))
-                if (isMutation(case)) {
-                    variants.forEachIndexed { index, barrier ->
-                        val ready = barriers.poll(10, TimeUnit.SECONDS)
-                        if (ready == null && task.isDone) task.get(10, TimeUnit.SECONDS)
-                        check(ready == index) { "mutation acquisition/metadata barrier timeout $case $barrier" }
-                        mutate(case, apps[index], outside, index)
-                        receipts += "MUTATED case=$case variant=$barrier"
-                        check(releases.offer(true, 10, TimeUnit.SECONDS))
-                    }
-                }
-                task.get(10, TimeUnit.SECONDS)
-            }
+            coordinateWorkerBarriers(case, fixture, worker, task, trace, inspection, inspectionRelease, barriers, releases, variants, receipts)
         }
         val failure = retireSetupOwners(activeWorker, resources, receipts, execution.exceptionOrNull())
         receipts.forEach(::println)
@@ -502,59 +353,274 @@ class OwnedProcFdReopenKernelTest {
         println("PASS case=$case worker-and-owners-retired=true")
     }
 
-    private fun awaitWorker(
-        worker: Thread,
-        release: () -> Unit,
-        retired: () -> Unit,
-        join: () -> Unit = { worker.join(10_000) },
-        operation: () -> Unit,
-    ) {
-        var interrupted = Thread.interrupted()
-        var failure: Throwable? = null
-
-        fun attempt(action: () -> Unit) {
-            runCatching(action).exceptionOrNull()?.let { caught ->
-                if (caught is InterruptedException) interrupted = true
-                failure = CleanupFailures.merge(failure, caught)
-            }
-            interrupted = Thread.interrupted() || interrupted
+    private fun prepareKernelFixture(
+        root: Path,
+        native: NativeEngine,
+        abi: Int,
+        resources: MutableList<AutoCloseable>,
+        receipts: MutableList<String>,
+    ): KernelFixture {
+        val apps = (0..1).map { index -> Files.createDirectory(root.resolve("application-$index")) }
+        val outside = Files.createDirectory(root.resolve("outside"))
+        apps.forEach { write(it.resolve("target"), "original-owned-object") }
+        write(outside.resolve("target"), "forbidden-distinct-object")
+        val keys = (apps.map { it.resolve("target") } + listOf(outside.resolve("target"))).map { path ->
+            val attrs = attributes(path)
+            check(attrs.isRegularFile && Files.isReadable(path))
+            check(Files.getPosixFilePermissions(path) == PosixFilePermissions.fromString("rw-------"))
+            receipts += "DAC path=$path uid=${Files.getAttribute(path, "unix:uid")} mode=${Files.getPosixFilePermissions(path)} key=${attrs.fileKey()}"
+            attrs.fileKey()
         }
-        try {
-            attempt {
-                if (interrupted) throw InterruptedException("Worker await was already interrupted")
-                operation()
-            }
-            attempt(release)
-            attempt(join)
-            if (worker.isAlive) {
-                attempt { error("Worker retirement timeout") }
-            } else {
-                // Termination detection publishes the trace even if join itself failed.
-                attempt(retired)
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
-        failure?.let { throw it }
+        check(keys.distinct().size == keys.size)
+        check(Files.readString(outside.resolve("target")) == "forbidden-distinct-object")
+        check(apps.all { Files.readString(it.resolve("target")) == "original-owned-object" })
+        val roots = apps.map { PreparedPath.open(it, native).also(resources::add) }
+        val forbidden = PreparedPath.open(outside, native).also(resources::add)
+        val proc = PreparedPath.open(Path.of("/proc/self/fd"), native).also(resources::add)
+        val procOwner = SupervisorOwnedFd(proc.descriptor, native.fileSystem)
+        val dev = PreparedPath.open(Path.of("/dev"), native).also(resources::add)
+        val support = collectSupportPaths(receipts).map { PreparedPath.open(it, native).also(resources::add) }
+        support.forEach { receipts += "SUPPORT fd=${it.descriptor.value} identity=${it.identity} grant=READ_FILE" }
+        (roots + listOf(forbidden, proc, dev)).forEach { receipts += "OPATH fd=${it.descriptor.value} identity=${it.identity}" }
+        receipts += "proc-grant=NONE forbidden-grant=NONE dev-grant=NONE injection=not-exercised seccomp=not-installed"
+        val nonregular = prepareNonregular(apps[0], roots[0].descriptor.value, resources, receipts)
+        createEscapeSymlinks(apps[0], outside, forbidden)
+        val ruleset = createKernelRuleset(native, abi, roots, support, resources)
+        receipts += "RULESET fd=${ruleset.fd.value} abi=$abi handled=${Landlock.getFullAccessMask(abi)} net=0 application-grant=12 support-grant=4"
+        return KernelFixture(apps, outside, roots, forbidden, proc, procOwner, dev, ruleset, nonregular)
     }
 
-    private fun retireSetupOwners(
-        worker: Thread?,
-        resources: List<AutoCloseable>,
-        receipts: MutableList<String>,
-        original: Throwable?,
-    ): Throwable? {
-        var failure = original
-        if (worker?.isAlive != true) {
-            resources.asReversed().forEach { owner ->
-                runCatching { owner.close() }.exceptionOrNull()?.let { cleanup ->
-                    failure = CleanupFailures.merge(failure, cleanup)
+    private fun collectSupportPaths(receipts: MutableList<String>): List<Path> =
+        buildList {
+            val modules = Path.of(System.getProperty("java.home"), "lib/modules")
+            if (Files.exists(modules)) {
+                check(Files.isRegularFile(modules))
+                add(modules.toRealPath())
+            }
+            System.getProperty("java.class.path").split(File.pathSeparator).forEach { entry ->
+                val path = Path.of(entry).toRealPath()
+                if (Files.isDirectory(path)) {
+                    receipts += "PRELOAD_ONLY class-directory=$path grant=NONE"
+                } else {
+                    check(path.toString().endsWith(".jar") && Files.isRegularFile(path))
+                    add(path)
                 }
             }
-        } else {
-            receipts += "OWNERS_RETAINED worker-alive=true child-process-retirement-required"
+        }.distinct()
+
+    private fun createEscapeSymlinks(
+        app: Path,
+        outside: Path,
+        forbidden: PreparedPath,
+    ) {
+        Files.createSymbolicLink(app.resolve("final-link"), outside.resolve("target"))
+        Files.createSymbolicLink(app.resolve("middle-link"), outside)
+        Files.createSymbolicLink(app.resolve("dangling-link"), outside.resolve("absent"))
+        Files.createSymbolicLink(app.resolve("user-proc"), Path.of("/proc/self/fd/${forbidden.descriptor.value}"))
+    }
+
+    private fun createKernelRuleset(
+        native: NativeEngine,
+        abi: Int,
+        roots: List<PreparedPath>,
+        support: List<PreparedPath>,
+        resources: MutableList<AutoCloseable>,
+    ): LandlockRuleset<RulesetState.Building> =
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val fd = when (val created = Landlock.tryCreateRuleset(Landlock.getFullAccessMask(abi), 0L, abi, native)) {
+                    is LandlockFdOutcome.Ok -> created.fd
+                    is LandlockFdOutcome.Err -> error("create ruleset errno=${created.errno}")
+                }
+                resources += SupervisorOwnedFd(fd, native.fileSystem)
+                val rules = LandlockRuleset<RulesetState.Building>(fd, native)
+                roots.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR) }
+                support.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE) }
+                rules
+            }
         }
-        return failure
+
+    private fun warmUpLocalPaths(
+        native: NativeEngine,
+        root0: PreparedPath,
+        procOwner: SupervisorOwnedFd,
+    ) {
+        // Exercise the exact local code paths before restricting directory-based class reads.
+        val warm = Trace(native)
+        transaction(warm, root0, procOwner, "target", "original-owned-object", false) {}
+        rejectNonregular(warm, root0, procOwner, "directory")
+        val warmProbe = OwnedProcFdReopen(warm.engine, warm::metadata)
+        check(warmProbe.acquire(root0.descriptor, "final-link") is SupervisorDescriptorResult.Denied)
+        listOf(
+            "io.mazewall.landlock.LandlockRestrictOutcome\$Ok",
+            "io.mazewall.landlock.LandlockRestrictOutcome\$Err",
+            "io.mazewall.landlock.LandlockRuleset",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorDescriptorResult\$Denied",
+        ).forEach { Class.forName(it) }
+    }
+
+    private fun runWorkerTask(
+        case: KernelCase,
+        fixture: KernelFixture,
+        trace: Trace,
+        variants: List<Barrier>,
+        barriers: ArrayBlockingQueue<Int>,
+        releases: ArrayBlockingQueue<Boolean>,
+        inspection: ArrayBlockingQueue<Int>,
+        inspectionRelease: ArrayBlockingQueue<Boolean>,
+        escapeProbe: OwnedProcFdReopen,
+    ) {
+        check(!Thread.currentThread().isVirtual)
+        if (case != KernelCase.BASELINE) {
+            when (val installed = Landlock.tryEnforceRuleset(fixture.ruleset, processWide = false)) {
+                is LandlockRestrictOutcome.Ok -> trace.events += "INSTALLED thread=${Thread.currentThread().name} processWide=false"
+                is LandlockRestrictOutcome.Err -> error("restrict_self errno=${installed.errno}")
+            }
+        }
+        check(
+            inspection.offer(
+                trace.engine.process
+            .gettid()
+            .value,
+                10,
+                TimeUnit.SECONDS,
+            ),
+        )
+        check(inspectionRelease.poll(10, TimeUnit.SECONDS) == true) { "worker envelope inspection timeout" }
+        executeWorkerKernelCase(case, fixture, trace, variants, barriers, releases, escapeProbe)
+        check(trace.live.isEmpty()) { "Measured descriptors remain live: ${trace.live}" }
+    }
+
+    private fun executeWorkerKernelCase(
+        case: KernelCase,
+        fixture: KernelFixture,
+        trace: Trace,
+        variants: List<Barrier>,
+        barriers: ArrayBlockingQueue<Int>,
+        releases: ArrayBlockingQueue<Boolean>,
+        escapeProbe: OwnedProcFdReopen,
+    ) {
+        when (case) {
+            KernelCase.BASELINE -> {
+                transaction(trace, fixture.roots[0], fixture.procOwner, "target", "original-owned-object", false) {}
+                transaction(trace, fixture.forbidden, fixture.procOwner, "target", "forbidden-distinct-object", false) {}
+            }
+            KernelCase.ALLOWED -> transaction(trace, fixture.roots[0], fixture.procOwner, "target", "original-owned-object", false) {}
+            KernelCase.FORBIDDEN -> transaction(trace, fixture.forbidden, fixture.procOwner, "target", "forbidden-distinct-object", true) {}
+            KernelCase.RENAME_REPLACE, KernelCase.ROOT_RENAME_REPLACE, KernelCase.UNLINK, KernelCase.MOVE_OUTSIDE ->
+                runMutationVariants(case, fixture, trace, variants, barriers, releases)
+            KernelCase.NONREGULAR -> {
+                fixture.nonregular.forEach { rejectNonregular(trace, fixture.roots[0], fixture.procOwner, it) }
+                rejectNonregular(trace, fixture.dev, fixture.procOwner, "null")
+                trace.events += "UNQUALIFIED block-device: no safe provisioned fixture"
+            }
+            KernelCase.ESCAPES -> runEscapeChecks(fixture, trace, escapeProbe)
+        }
+    }
+
+    private fun runMutationVariants(
+        case: KernelCase,
+        fixture: KernelFixture,
+        trace: Trace,
+        variants: List<Barrier>,
+        barriers: ArrayBlockingQueue<Int>,
+        releases: ArrayBlockingQueue<Boolean>,
+    ) {
+        variants.forEachIndexed { index, barrier ->
+            trace.events += "VARIANT $case $barrier"
+            var signalled = false
+            val mutate = {
+                check(!signalled)
+                signalled = true
+                check(barriers.offer(index, 10, TimeUnit.SECONDS))
+                check(releases.poll(10, TimeUnit.SECONDS) == true) { "mutation release timeout" }
+            }
+            trace.afterFirstMetadata = if (barrier == Barrier.AFTER_METADATA) mutate else null
+            transaction(trace, fixture.roots[index], fixture.procOwner, "target", "original-owned-object", false, case == KernelCase.UNLINK, true) {
+                if (barrier == Barrier.AFTER_ACQUIRE) mutate()
+            }
+            check(signalled)
+            trace.afterFirstMetadata = null
+        }
+    }
+
+    private fun runEscapeChecks(
+        fixture: KernelFixture,
+        trace: Trace,
+        escapeProbe: OwnedProcFdReopen,
+    ) {
+        listOf(
+            "../outside/target",
+            fixture.outside.resolve("target").toString(),
+            "../application-0-sibling/target",
+            "final-link",
+            "middle-link/target",
+            "dangling-link",
+            "user-proc/target",
+        ).forEach { suffix ->
+            val before = trace.reopens
+            try {
+                when (val result = escapeProbe.acquire(fixture.roots[0].descriptor, suffix)) {
+                    is SupervisorDescriptorResult.Denied -> check(result.errno == 40 || result.errno == 18) { "escape errno=${result.errno}" }
+                    is SupervisorDescriptorResult.Opened -> result.descriptor.use { error("Escape acquired: $suffix") }
+                }
+            } catch (rejected: IllegalArgumentException) {
+                check(suffix.startsWith('/') || ".." in suffix.split('/'))
+                trace.events += "LEXICAL_REJECT suffix=$suffix cause=$rejected"
+            }
+            check(trace.reopens == before)
+        }
+        when (val magic = escapeProbe.acquire(fixture.proc.descriptor, "${fixture.forbidden.descriptor.value}/target")) {
+            is SupervisorDescriptorResult.Denied -> check(magic.errno == 40 || magic.errno == 18) { "proc magic-link errno=${magic.errno}" }
+            is SupervisorDescriptorResult.Opened -> magic.descriptor.use { error("User proc magic link acquired") }
+        }
+        check(trace.reopens == 0 && trace.readable == 0 && trace.reads == 0)
+        trace.events += "UNQUALIFIED bind-mount/mount-race: no separately provisioned fixture; resolve=0x0f asserted by host tests"
+    }
+
+    private fun coordinateWorkerBarriers(
+        case: KernelCase,
+        fixture: KernelFixture,
+        worker: Thread,
+        task: FutureTask<Unit>,
+        trace: Trace,
+        inspection: ArrayBlockingQueue<Int>,
+        inspectionRelease: ArrayBlockingQueue<Boolean>,
+        barriers: ArrayBlockingQueue<Int>,
+        releases: ArrayBlockingQueue<Boolean>,
+        variants: List<Barrier>,
+        receipts: MutableList<String>,
+    ) {
+        awaitWorker(worker, release = {
+            inspectionRelease.offer(true)
+            releases.offer(true)
+        }, retired = {
+            receipts += trace.events.toList()
+            receipts += "WORKER_RETIRED case=$case acquires=${trace.acquires} reopens=${trace.reopens} readable=${trace.readable} reads=${trace.reads} closes=${trace.closes} live=${trace.live}"
+        }) {
+            val tid = inspection.poll(10, TimeUnit.SECONDS)
+            if (tid == null && task.isDone) task.get(10, TimeUnit.SECONDS)
+            check(tid != null) { "worker installation/inspection barrier timeout" }
+            val status = Files.readString(Path.of("/proc/self/task/$tid/status"))
+            if (case != KernelCase.BASELINE) {
+                check(status.lineSequence().any { it.startsWith("NoNewPrivs:") && it.substringAfter(':').trim() == "1" })
+            }
+            receipts += "WORKER_ENVELOPE tid=$tid status=$status"
+            val lsm = runCatching { Files.readString(Path.of("/proc/self/task/$tid/attr/current")) }
+            receipts += "WORKER_LSM tid=$tid receipt=${lsm.fold({ it }, { "UNREADABLE $it" })}"
+            check(inspectionRelease.offer(true, 10, TimeUnit.SECONDS))
+            if (isMutation(case)) {
+                variants.forEachIndexed { index, barrier ->
+                    val ready = barriers.poll(10, TimeUnit.SECONDS)
+                    if (ready == null && task.isDone) task.get(10, TimeUnit.SECONDS)
+                    check(ready == index) { "mutation acquisition/metadata barrier timeout $case $barrier" }
+                    mutate(case, fixture.apps[index], fixture.outside, index)
+                    receipts += "MUTATED case=$case variant=$barrier"
+                    check(releases.offer(true, 10, TimeUnit.SECONDS))
+                }
+            }
+            task.get(10, TimeUnit.SECONDS)
+        }
     }
 
     context(arena: NativeArena)
@@ -790,34 +856,6 @@ class OwnedProcFdReopenKernelTest {
         return listOf("directory", "fifo", "socket")
     }
 
-    private fun awaitFifo(fifo: Process) {
-        var interrupted = Thread.interrupted()
-        var failure: Throwable? = null
-
-        fun attempt(action: () -> Unit) {
-            runCatching(action).exceptionOrNull()?.let { caught ->
-                if (caught is InterruptedException) interrupted = true
-                failure = CleanupFailures.merge(failure, caught)
-            }
-            interrupted = Thread.interrupted() || interrupted
-        }
-        try {
-            attempt {
-                if (interrupted) throw InterruptedException("FIFO await was already interrupted")
-                check(fifo.waitFor(10, TimeUnit.SECONDS)) { "mkfifo timeout" }
-                check(fifo.exitValue() == 0) { "mkfifo failed exit=${fifo.exitValue()} stderr=${fifo.errorStream.readAllBytes().toString(Charsets.UTF_8)}" }
-            }
-            attempt { if (fifo.isAlive) fifo.destroyForcibly() }
-            attempt { check(fifo.waitFor(10, TimeUnit.SECONDS)) { "mkfifo retirement timeout" } }
-            attempt { fifo.inputStream.close() }
-            attempt { fifo.errorStream.close() }
-            attempt { fifo.outputStream.close() }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
-        failure?.let { throw it }
-    }
-
     private fun isMutation(case: KernelCase): Boolean =
         when (case) {
         KernelCase.RENAME_REPLACE, KernelCase.ROOT_RENAME_REPLACE, KernelCase.UNLINK, KernelCase.MOVE_OUTSIDE -> true
@@ -844,95 +882,5 @@ class OwnedProcFdReopenKernelTest {
             KernelCase.MOVE_OUTSIDE -> Files.move(app.resolve("target"), outside.resolve("moved-$index"))
             KernelCase.BASELINE, KernelCase.ALLOWED, KernelCase.FORBIDDEN, KernelCase.NONREGULAR, KernelCase.ESCAPES -> error("Not a mutation: $case")
         }
-    }
-
-    private fun write(
-        path: Path,
-        bytes: String,
-    ) {
-        Files.writeString(path, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
-    }
-
-    private fun attributes(path: Path): BasicFileAttributes = Files.readAttributes(path, BasicFileAttributes::class.java)
-
-    private fun descriptorInventory(
-        forbidden: Path,
-        receipts: MutableList<String>,
-        descriptors: () -> List<Path> = { Files.list(Path.of("/proc/self/fd")).use { it.toList() } },
-        readLink: (Path) -> Path = { Files.readSymbolicLink(it) },
-        readInfo: (Path) -> String = { Files.readString(it) },
-    ) {
-        descriptors().forEach { path ->
-            val result = runCatching {
-                val target = readLink(path)
-                val info = readInfo(Path.of("/proc/self/fdinfo/${path.fileName}"))
-                val flags = info
-                    .lineSequence()
-                    .first { it.startsWith("flags:") }
-                    .substringAfter(':')
-                    .trim()
-                    .toLong(8)
-                if (target == forbidden) {
-                    check(flags and NativeConstants.O_PATH.toLong() != 0L) { "Forbidden readable preopen: $path" }
-                }
-                "INHERITED_OR_SETUP fd=${path.fileName} target=$target info=${info.replace('\n', ';')}"
-            }
-            receipts += result.getOrElse { failure ->
-                if (failure !is NoSuchFileException) throw failure
-                val disappearance = runCatching { readLink(path) }.exceptionOrNull()
-                if (disappearance !is NoSuchFileException) {
-                    if (disappearance != null) throw disappearance
-                    throw failure
-                }
-                "INVENTORY_TRANSIENT fd=${path.fileName} cause=$failure"
-            }
-        }
-    }
-
-    private fun environment(
-        root: Path,
-        abi: Int,
-    ) {
-        check(root.fileSystem.provider().scheme == "file")
-        println(
-            "ENV kernel=${System.getProperty(
-                "os.version",
-            )} arch=${System.getProperty(
-                "os.arch",
-            )} java=${System.getProperty(
-                "java.runtime.version",
-            )} vendor=${System.getProperty("java.vendor")} vm=${System.getProperty("java.vm.name")} provider=${root.fileSystem.provider()} abi=$abi fs=${Files.getFileStore(root)}",
-        )
-        listOf(
-            "/proc/sys/kernel/osrelease",
-            "/proc/sys/kernel/version",
-            "/proc/sys/kernel/ostype",
-            "/proc/version",
-            "/proc/self/status",
-            "/proc/self/uid_map",
-            "/proc/self/gid_map",
-            "/proc/self/attr/current",
-            "/sys/kernel/security/lsm",
-            "/proc/cmdline",
-        ).forEach { name ->
-            val result = runCatching { Files.readString(Path.of(name)) }
-            println("ENV $name=${result.fold({ it }, { "UNREADABLE $it" })}")
-        }
-        listOf("pid", "mnt", "user").forEach { println("NAMESPACE $it=${Files.readSymbolicLink(Path.of("/proc/self/ns/$it"))}") }
-        val config = Path.of("/boot/config-${System.getProperty("os.version")}")
-        val configReceipt = runCatching { Files.readAllLines(config).filter { it.contains("LANDLOCK") || it.startsWith("CONFIG_LSM=") || it.startsWith("CONFIG_SECURITY=") } }
-        println("KERNEL_CONFIG path=$config receipt=${configReceipt.fold({ it.toString() }, { "UNREADABLE $it" })}")
-        println("PREEXISTING_MAPPINGS ${Files.readString(Path.of("/proc/self/maps"))}")
-        val mounts = Files.readAllLines(Path.of("/proc/self/mountinfo"))
-        listOf(root, Path.of("/proc/self/fd"), Path.of("/dev/null")).forEach { path ->
-            val matching = mounts
-                .filter { line ->
-                val mount = line.split(' ')[4]
-                path.toString() == mount || path.toString().startsWith(if (mount == "/") "/" else "$mount/")
-            }.maxBy { it.split(' ')[4].length }
-            println("MOUNT path=$path entry=$matching key=${attributes(path).fileKey()}")
-        }
-        println("LIMIT security-envelope=observed-not-reconstructed config=not-qualified worker-only-external-restrictions=unknown helper-equivalence=not-exercised")
     }
 }

@@ -1,2 +1,0 @@
-enforcer/src/freshJvmTest/kotlin/io/mazewall/enforcer/supervisor/SupervisorOpenHelperIntegrationTest.kt|<error severity="warning" message="Function acquireForHandoff is nested too deeply." source="detekt.NestedBlockDepth" />
-enforcer/src/freshJvmTest/kotlin/io/mazewall/seccomp/SupervisorAcceptIntegrationTest.kt|<error severity="warning" message="The function exercise appears to be too complex based on Cognitive Complexity (complexity: 47). Defined maximum allowed complexity for methods is set to &apos;25&apos;" source="detekt.CognitiveComplexMethod" />

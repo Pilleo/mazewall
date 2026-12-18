@@ -192,70 +192,87 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
 
     @Test
     @EnabledIfLinuxAndSupported
-        fun `reproduce prctl PR_CAP_AMBIENT_RAISE bypass`() {
+    fun `reproduce prctl PR_CAP_AMBIENT_RAISE bypass`() {
         val executor = Executors.newSingleThreadExecutor()
         val entered = AtomicBoolean()
         val denied = AtomicReference<LinuxNative.SyscallResult.Error<*>>()
         val thrown = AtomicReference<IllegalStateException>()
         val policy = prctlFixturePolicy()
-
         try {
             executor
                 .submit(
                     Callable {
-                        ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
-                        receipt.requireInstalled()
-                        runCatching {
-                        entered.set(true)
-                        assertEquals(1L, LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("prctl(PR_GET_NO_NEW_PRIVS)"))
-                        val r =
-                        LinuxNative.process.prctl(
-                            PrctlCommand.CapAmbient(2L, 15L),
-                        )
-
-                        if (r is LinuxNative.SyscallResult.Error) {
-                            if (r.errno == 22) {
-                                throw IllegalStateException("SECURITY BYPASS: prctl(PR_CAP_AMBIENT) reached kernel (EINVAL instead of EPERM)")
-                            }
-                            if (r.errno != 1) {
-                                throw IllegalStateException("SECURITY BYPASS: prctl(PR_CAP_AMBIENT) reached kernel (errno ${r.errno} instead of EPERM)")
-                            }
-                        }
-                        if (r is LinuxNative.SyscallResult.Error) denied.set(r)
-                        try {
-                            r.getOrThrow("prctl(PR_CAP_AMBIENT)")
-                        } catch (failure: IllegalStateException) {
-                            thrown.set(failure)
-                            throw failure
-                        }
-                        }.getOrElse {
-                            throw io.mazewall.enforcer.internal
-                            .containmentFailureForCaller(it)
-                        }
-                        }
+                        runCapAmbientProbe(policy, entered, denied, thrown)
                     },
                 ).get(10, java.util.concurrent.TimeUnit.SECONDS)
             throw IllegalStateException("CRITICAL SECURITY BYPASS: prctl(PR_CAP_AMBIENT) succeeded")
         } catch (e: ExecutionException) {
-            val cause = e.cause
-            if (cause is ContainmentViolationException) {
-                assertTrue(entered.get(), "Native callback must have entered")
-                val result = assertNotNull(denied.get(), "Native prctl must have returned an error")
-                assertEquals(1, result.errno)
-                assertEquals(-1L, result.rawValue)
-                val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
-                assertEquals(IllegalStateException::class, original::class)
-                assertEquals("prctl(PR_CAP_AMBIENT) failed with errno=1 (EPERM) (raw return=-1)", original.message)
-                assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
-                return
-            }
-            if (cause is IllegalStateException && cause.message?.contains("BYPASS") == true) {
-                fail(cause.message)
-            }
-            throw e
+            assertCapAmbientViolation(e.cause, entered, denied, thrown, e)
         } finally {
             executor.shutdown()
             assertTrue(executor.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
         }
+    }
+
+    private fun runCapAmbientProbe(
+        policy: Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled>,
+        entered: AtomicBoolean,
+        denied: AtomicReference<LinuxNative.SyscallResult.Error<*>>,
+        thrown: AtomicReference<IllegalStateException>,
+    ) {
+        ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
+            receipt.requireInstalled()
+            runCatching {
+                entered.set(true)
+                assertEquals(1L, LinuxNative.process.prctl(PrctlCommand.GetNoNewPrivs).getOrThrow("prctl(PR_GET_NO_NEW_PRIVS)"))
+                val r = LinuxNative.process.prctl(PrctlCommand.CapAmbient(2L, 15L))
+                if (r is LinuxNative.SyscallResult.Error) {
+                    check(r.errno != 22) { "SECURITY BYPASS: prctl(PR_CAP_AMBIENT) reached kernel (EINVAL instead of EPERM)" }
+                    check(r.errno == 1) { "SECURITY BYPASS: prctl(PR_CAP_AMBIENT) reached kernel (errno ${r.errno} instead of EPERM)" }
+                    denied.set(r)
+                }
+                capturePrctlFailure("prctl(PR_CAP_AMBIENT)", r, thrown)
+            }.getOrElse {
+                throw io.mazewall.enforcer.internal
+                    .containmentFailureForCaller(it)
+            }
+        }
+    }
+
+    private fun capturePrctlFailure(
+        label: String,
+        result: LinuxNative.SyscallResult<Long, *>,
+        thrown: AtomicReference<IllegalStateException>,
+    ) {
+        try {
+            result.getOrThrow(label)
+        } catch (failure: IllegalStateException) {
+            thrown.set(failure)
+            throw failure
+        }
+    }
+
+    private fun assertCapAmbientViolation(
+        cause: Throwable?,
+        entered: AtomicBoolean,
+        denied: AtomicReference<LinuxNative.SyscallResult.Error<*>>,
+        thrown: AtomicReference<IllegalStateException>,
+        outer: ExecutionException,
+    ) {
+        if (cause is ContainmentViolationException) {
+            assertTrue(entered.get(), "Native callback must have entered")
+            val result = assertNotNull(denied.get(), "Native prctl must have returned an error")
+            assertEquals(1, result.errno)
+            assertEquals(-1L, result.rawValue)
+            val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
+            assertEquals(IllegalStateException::class, original::class)
+            assertEquals("prctl(PR_CAP_AMBIENT) failed with errno=1 (EPERM) (raw return=-1)", original.message)
+            assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
+            return
+        }
+        if (cause is IllegalStateException && cause.message?.contains("BYPASS") == true) {
+            fail(cause.message)
+        }
+        throw outer
     }
 }
