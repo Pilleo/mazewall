@@ -56,6 +56,7 @@ const volatile __u8 discover_enabled = 0;
 #define FLAG_EXEC_RELATIVE    (1U << 4)
 #define FLAG_ABSTRACT_UNIX    (1U << 5)
 #define FLAG_IS_JSPAWNHELPER  (1U << 6)
+#define FLAG_ARGV_TRUNCATED   (1U << 7)
 
 struct target_meta {
 	__u64 start_ticks;
@@ -810,17 +811,29 @@ static __always_inline int handle_exec_syscall(struct pt_regs *ctx, __u32 syscal
 				__builtin_memset(ext->argv_slots[i], 0, EXEC_ARGV_SLOT_SIZE);
 				if (!stopped) {
 					const char *arg_ptr = NULL;
-					if (bpf_probe_read_user(&arg_ptr, sizeof(arg_ptr), (const void *)(argv_ptr + (__u64)i * sizeof(char *))) != 0 || !arg_ptr) {
+					if (bpf_probe_read_user(&arg_ptr, sizeof(arg_ptr), (const void *)(argv_ptr + (__u64)i * sizeof(char *))) != 0) {
+						scratch->flags_bits |= FLAG_ARGV_TRUNCATED;
+						stopped = true;
+					} else if (!arg_ptr) {
 						stopped = true;
 					} else {
 						long arc = bpf_probe_read_user_str(ext->argv_slots[i], EXEC_ARGV_SLOT_SIZE, arg_ptr);
 						if (arc <= 0) {
+							scratch->flags_bits |= FLAG_ARGV_TRUNCATED;
 							stopped = true;
 						} else {
 							argc++;
 							total_len += (__u16)arc;
+							if ((__u32)arc == EXEC_ARGV_SLOT_SIZE)
+								scratch->flags_bits |= FLAG_ARGV_TRUNCATED;
 						}
 					}
+				}
+			}
+			if (!stopped) {
+				const char *extra_ptr = NULL;
+				if (bpf_probe_read_user(&extra_ptr, sizeof(extra_ptr), (const void *)(argv_ptr + (__u64)EXEC_ARGV_SLOTS * sizeof(char *))) != 0 || extra_ptr != NULL) {
+					scratch->flags_bits |= FLAG_ARGV_TRUNCATED;
 				}
 			}
 			scratch->payload.exec.argc_captured = argc;
@@ -871,9 +884,19 @@ int handle_bind(struct pt_regs *ctx)
 	return handle_net_syscall(ctx, EVENT_BIND, SYS_NR_BIND);
 }
 
+static __always_inline bool is_enrolled_tgid(void)
+{
+	__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	if (tgid == 0 || (self_tgid != 0 && tgid == self_tgid))
+		return false;
+	return bpf_map_lookup_elem(&target_pids, &tgid) != NULL;
+}
+
 SEC("kprobe/__x64_sys_clone3")
 int handle_clone3(struct pt_regs *ctx)
 {
+	if (!is_enrolled_tgid())
+		return 0;
 	struct pt_regs *sys_regs = (struct pt_regs *)PT_REGS_PARM1(ctx);
 	__u64 uargs_ptr = 0, size = 0;
 	if (BPF_CORE_READ_INTO(&uargs_ptr, sys_regs, di) != 0)
@@ -899,6 +922,8 @@ int handle_vfork(struct pt_regs *ctx)
 SEC("kprobe/__x64_sys_clone")
 int handle_clone(struct pt_regs *ctx)
 {
+	if (!is_enrolled_tgid())
+		return 0;
 	struct pt_regs *sys_regs = (struct pt_regs *)PT_REGS_PARM1(ctx);
 	__u64 flags = 0;
 	if (BPF_CORE_READ_INTO(&flags, sys_regs, di) != 0)

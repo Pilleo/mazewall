@@ -134,7 +134,7 @@ func BuildSBOB040(name, subject string, workloads []WorkloadEnrichment) ([]byte,
 				if !ok {
 					continue
 				}
-				args := sbobExecArgs(o.ExecArgs)
+				args := sbobExecArgs(o.ExecArgs, o.ExecArgsTruncated)
 				dedupKey := sbobPath + "\x00" + strings.Join(args, "\x00")
 				if _, exists := execMap[dedupKey]; !exists {
 					execMap[dedupKey] = sbobExec{Path: sbobPath, Args: args}
@@ -318,7 +318,7 @@ func toSBOBPath(normPath string) (string, bool) {
 	return "/" + strings.Join(outSegs, "/"), true
 }
 
-func sbobExecArgs(raw []string) []string {
+func sbobExecArgs(raw []string, truncated bool) []string {
 	if len(raw) == 0 {
 		return []string{sbobExecRunToken}
 	}
@@ -328,9 +328,17 @@ func sbobExecArgs(raw []string) []string {
 			out[i] = sbobPathOneToken
 			continue
 		}
+		// A 127+ byte captured slot equals ExecArgvSlotSize-1 and may have hit the BPF slot cap.
+		if truncated && len(arg) >= 127 {
+			out[i] = sbobPathOneToken
+			continue
+		}
 		if strings.Contains(arg, "/") && strings.Count(arg, sbobExecRunToken) >= 2 {
 			return []string{sbobExecRunToken}
 		}
+	}
+	if truncated && out[len(out)-1] != sbobExecRunToken {
+		out = append(out, sbobExecRunToken)
 	}
 	return out
 }

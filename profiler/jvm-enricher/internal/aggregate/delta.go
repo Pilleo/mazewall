@@ -53,7 +53,6 @@ type partitionState struct {
 	JVMBuildID          string
 	JVMSHA256           string
 	Quality             schema.QualityCounts
-	Rejections          []schema.UnpinnedRejection
 	Buckets             map[string]*classBucket
 	TruncatedCategories map[string]bool
 }
@@ -249,6 +248,7 @@ func (a *Aggregator) Record(ev otelwire.EnrichedEvent, meta discovery.LocalConta
 		NetAddr:           ev.Event.NetAddr,
 		NetPort:           portPtr,
 		ExecArgs:          slices.Clone(ev.Event.ExecArgs),
+		ExecArgsTruncated: ev.Event.ExecArgsTruncated,
 		SpawnCorrelated:   ev.Event.FlagsBits&otelwire.FlagSpawnCorrelated != 0,
 		CanonicalStackID:  ev.CanonicalStackID,
 		NormalizedStackID: normStackID,
@@ -325,6 +325,10 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 		a.truncatedTotal += uint64(len(trunc))
 		p.TruncatedCategories = make(map[string]bool)
 
+		if len(obsList) == 0 && p.Quality == (schema.QualityCounts{}) && len(trunc) == 0 {
+			continue
+		}
+
 		cd := schema.ContainerDelta{
 			PodUID:              p.PodUID,
 			ContainerID:         p.ContainerID,
@@ -341,6 +345,7 @@ func (a *Aggregator) FlushWindow(nowNS uint64, rejections []schema.UnpinnedRejec
 		p.Quality = schema.QualityCounts{}
 		doc.Containers = append(doc.Containers, cd)
 	}
+	a.partitions = make(map[string]*partitionState)
 
 	if len(rejections) > 0 && len(doc.Containers) > 0 {
 		doc.Containers[0].UnpinnedRejections = slices.Clone(rejections)

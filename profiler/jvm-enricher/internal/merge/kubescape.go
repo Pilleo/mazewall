@@ -308,7 +308,46 @@ func pathMatchesPattern(obsPath, pattern string) bool {
 		dir := strings.TrimSuffix(patClean, "/*")
 		return strings.HasPrefix(obsClean, dir+"/")
 	}
-	return false
+	obsSegs := strings.Split(strings.TrimPrefix(obsClean, "/"), "/")
+	patSegs := strings.Split(strings.TrimPrefix(patClean, "/"), "/")
+	if len(obsSegs) != len(patSegs) {
+		return false
+	}
+	for i := range obsSegs {
+		if !segmentMatchesPattern(obsSegs[i], patSegs[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func segmentMatchesPattern(obsSeg, patSeg string) bool {
+	if obsSeg == patSeg || patSeg == "*" || patSeg == sbobPathOneToken {
+		return true
+	}
+	if !strings.Contains(patSeg, sbobPathOneToken) {
+		return false
+	}
+	parts := strings.Split(patSeg, sbobPathOneToken)
+	if !strings.HasPrefix(obsSeg, parts[0]) || !strings.HasSuffix(obsSeg, parts[len(parts)-1]) {
+		return false
+	}
+	pos := len(parts[0])
+	endLimit := len(obsSeg) - len(parts[len(parts)-1])
+	if pos > endLimit {
+		return false
+	}
+	for _, mid := range parts[1 : len(parts)-1] {
+		if mid == "" {
+			continue
+		}
+		idx := strings.Index(obsSeg[pos:endLimit], mid)
+		if idx < 0 {
+			return false
+		}
+		pos += idx + len(mid)
+	}
+	return true
 }
 
 func flagsShareAny(have, want []string) bool {

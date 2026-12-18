@@ -328,3 +328,39 @@ func TestEventLinuxSyscallName(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeExecArgvTruncatedFlag(t *testing.T) {
+	le := binary.LittleEndian
+
+	// Case 1: With captured argv slots + FlagArgvTruncated
+	bufWithArgs := make([]byte, EventSize+ExecArgvExtraSize)
+	le.PutUint16(bufWithArgs[56:58], uint16(EventExec))
+	le.PutUint16(bufWithArgs[58:60], FlagArgvTruncated)
+	p := bufWithArgs[64:384]
+	copy(p[16:272], "/usr/bin/java\x00")
+	p[274] = 2
+	copy(bufWithArgs[EventSize:], "/usr/bin/java\x00")
+	copy(bufWithArgs[EventSize+ExecArgvSlotSize:], "-version\x00")
+
+	ev1, err := DecodeEvent(bufWithArgs)
+	if err != nil {
+		t.Fatalf("DecodeEvent failed: %v", err)
+	}
+	if !ev1.ExecArgsTruncated || len(ev1.ExecArgs) != 2 {
+		t.Fatalf("expected ExecArgsTruncated=true with 2 args, got truncated=%v args=%v", ev1.ExecArgsTruncated, ev1.ExecArgs)
+	}
+
+	// Case 2: argc == 0 + FlagArgvTruncated still sets ExecArgsTruncated
+	bufNoArgs := make([]byte, EventSize)
+	le.PutUint16(bufNoArgs[56:58], uint16(EventExec))
+	le.PutUint16(bufNoArgs[58:60], FlagArgvTruncated)
+	copy(bufNoArgs[64+16:64+272], "/usr/bin/java\x00")
+
+	ev2, err := DecodeEvent(bufNoArgs)
+	if err != nil {
+		t.Fatalf("DecodeEvent no-args failed: %v", err)
+	}
+	if !ev2.ExecArgsTruncated || len(ev2.ExecArgs) != 0 {
+		t.Fatalf("expected ExecArgsTruncated=true with 0 args, got truncated=%v args=%v", ev2.ExecArgsTruncated, ev2.ExecArgs)
+	}
+}

@@ -53,6 +53,7 @@ const (
 	FlagExecRelative    uint16 = 1 << 4
 	FlagAbstractUnix    uint16 = 1 << 5
 	FlagIsJspawnhelper  uint16 = 1 << 6
+	FlagArgvTruncated   uint16 = 1 << 7
 )
 
 const (
@@ -141,11 +142,12 @@ type Event struct {
 	NetFD       int32
 
 	// execve / execveat fields
-	ExecDirFD      int32
-	ExecFlags      uint32
-	ExecParentTGID uint32
-	ExecParentTID  uint32
-	ExecArgs       []string
+	ExecDirFD         int32
+	ExecFlags         uint32
+	ExecParentTGID    uint32
+	ExecParentTID     uint32
+	ExecArgs          []string
+	ExecArgsTruncated bool
 }
 
 // DecodeEvent decodes a raw 384-byte (or 1408-byte exec+argv) little-endian ringbuffer sample.
@@ -215,6 +217,7 @@ func DecodeEvent(raw []byte) (Event, error) {
 		ev.ExecParentTGID = le.Uint32(payload[8:12])
 		ev.ExecParentTID = le.Uint32(payload[12:16])
 		ev.Path = cString(payload[16:272])
+		ev.ExecArgsTruncated = ev.FlagsBits&FlagArgvTruncated != 0
 		argc := int(payload[274])
 		if argc > 0 && len(raw) >= EventSize+ExecArgvExtraSize {
 			if argc > ExecArgvSlots {

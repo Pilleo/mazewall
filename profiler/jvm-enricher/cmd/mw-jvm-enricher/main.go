@@ -65,9 +65,10 @@ type observationSummary struct {
 	NetProto         string                `json:"net_proto,omitempty"`
 	NetAddr          string                `json:"net_addr,omitempty"`
 	NetPort          *uint16               `json:"net_port,omitempty"`
-	SpawnCorrelated  bool                  `json:"spawn_correlated,omitempty"`
-	ExecArgs         []string              `json:"exec_args,omitempty"`
-	CanonicalStackID string                `json:"canonical_stack_id"`
+	SpawnCorrelated   bool                  `json:"spawn_correlated,omitempty"`
+	ExecArgs          []string              `json:"exec_args,omitempty"`
+	ExecArgsTruncated bool                  `json:"exec_args_truncated,omitempty"`
+	CanonicalStackID  string                `json:"canonical_stack_id"`
 	Frames           []otelwire.StackFrame `json:"frames"`
 	Count            uint64                `json:"count"`
 	FirstSeenNS      uint64                `json:"first_seen_ns"`
@@ -544,18 +545,19 @@ func parsePIDCSV(raw string) ([]uint32, error) {
 }
 
 type legacyObsKey struct {
-	pid        uint32
-	syscall    string
-	dirfd      int32
-	flags      uint64
-	resolve    uint64
-	path       string
-	netProto   string
-	netAddr    string
-	netPort    uint16
-	netHasPort bool
-	argsKey    string
-	stackID    string
+	pid           uint32
+	syscall       string
+	dirfd         int32
+	flags         uint64
+	resolve       uint64
+	path          string
+	netProto      string
+	netAddr       string
+	netPort       uint16
+	netHasPort    bool
+	argsKey       string
+	argsTruncated bool
+	stackID       string
 }
 
 type legacyCollector struct {
@@ -596,18 +598,19 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 	}
 	argsKey := strings.Join(ev.Event.ExecArgs, "\x00")
 	k := legacyObsKey{
-		pid:        ev.Event.TGID,
-		syscall:    ev.Event.LinuxSyscallName(),
-		dirfd:      ev.Event.DirFD,
-		flags:      ev.Event.OpenFlags,
-		resolve:    ev.Event.OpenResolve,
-		path:       ev.Event.Path,
-		netProto:   ev.Event.NetProto,
-		netAddr:    ev.Event.NetAddr,
-		netPort:    ev.Event.NetPort,
-		netHasPort: ev.Event.NetHasPort,
-		argsKey:    argsKey,
-		stackID:    ev.CanonicalStackID,
+		pid:           ev.Event.TGID,
+		syscall:       ev.Event.LinuxSyscallName(),
+		dirfd:         ev.Event.DirFD,
+		flags:         ev.Event.OpenFlags,
+		resolve:       ev.Event.OpenResolve,
+		path:          ev.Event.Path,
+		netProto:      ev.Event.NetProto,
+		netAddr:       ev.Event.NetAddr,
+		netPort:       ev.Event.NetPort,
+		netHasPort:    ev.Event.NetHasPort,
+		argsKey:       argsKey,
+		argsTruncated: ev.Event.ExecArgsTruncated,
+		stackID:       ev.CanonicalStackID,
 	}
 	cur, ok := l.obsMap[k]
 	if !ok {
@@ -617,19 +620,20 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 			portPtr = &p
 		}
 		l.obsMap[k] = &observationSummary{
-			PID:              ev.Event.TGID,
-			CgroupID:         ev.Event.CgroupID,
-			Syscall:          ev.Event.LinuxSyscallName(),
-			DirFD:            ev.Event.DirFD,
-			OpenFlags:        ev.Event.OpenFlags,
-			OpenResolve:      ev.Event.OpenResolve,
-			Path:             ev.Event.Path,
-			NetProto:         ev.Event.NetProto,
-			NetAddr:          ev.Event.NetAddr,
-			NetPort:          portPtr,
-			SpawnCorrelated:  ev.Event.FlagsBits&otelwire.FlagSpawnCorrelated != 0,
-			ExecArgs:         ev.Event.ExecArgs,
-			CanonicalStackID: ev.CanonicalStackID,
+			PID:               ev.Event.TGID,
+			CgroupID:          ev.Event.CgroupID,
+			Syscall:           ev.Event.LinuxSyscallName(),
+			DirFD:             ev.Event.DirFD,
+			OpenFlags:         ev.Event.OpenFlags,
+			OpenResolve:       ev.Event.OpenResolve,
+			Path:              ev.Event.Path,
+			NetProto:          ev.Event.NetProto,
+			NetAddr:           ev.Event.NetAddr,
+			NetPort:           portPtr,
+			SpawnCorrelated:   ev.Event.FlagsBits&otelwire.FlagSpawnCorrelated != 0,
+			ExecArgs:          ev.Event.ExecArgs,
+			ExecArgsTruncated: ev.Event.ExecArgsTruncated,
+			CanonicalStackID:  ev.CanonicalStackID,
 			Frames:           ev.Frames,
 			Count:            1,
 			FirstSeenNS:      ev.Event.CaptureBootNS,

@@ -1,6 +1,8 @@
 package aggregate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"regexp"
@@ -134,33 +136,34 @@ func DecodeOpenFlags(flags uint64) []string {
 	case 2:
 		out = append(out, "O_RDWR")
 	}
+	remaining := flags &^ uint64(0x3)
 	bitFlags := []struct {
 		mask uint64
 		name string
 	}{
-		{0o100, "O_CREAT"},
-		{0o200, "O_EXCL"},
-		{0o1000, "O_TRUNC"},
-		{0o2000, "O_APPEND"},
-		{0o4000, "O_NONBLOCK"},
-		{0o10000, "O_DSYNC"},
-		{0o40000, "O_DIRECT"},
-		{0o200000, "O_DIRECTORY"},
-		{0o400000, "O_NOFOLLOW"},
-		{0o2000000, "O_CLOEXEC"},
-		{0o4010000, "O_SYNC"},
-		{0o10000000, "O_PATH"},
-		{0o20200000, "O_TMPFILE"},
+		// Compound flags first so matching strips component bits cleanly.
+		{0x410000, "O_TMPFILE"},
+		{0x101000, "O_SYNC"},
+		{0x40, "O_CREAT"},
+		{0x80, "O_EXCL"},
+		{0x100, "O_NOCTTY"},
+		{0x200, "O_TRUNC"},
+		{0x400, "O_APPEND"},
+		{0x800, "O_NONBLOCK"},
+		{0x1000, "O_DSYNC"},
+		{0x2000, "O_ASYNC"},
+		{0x4000, "O_DIRECT"},
+		{0x8000, "O_LARGEFILE"},
+		{0x10000, "O_DIRECTORY"},
+		{0x20000, "O_NOFOLLOW"},
+		{0x40000, "O_NOATIME"},
+		{0x80000, "O_CLOEXEC"},
+		{0x200000, "O_PATH"},
 	}
 	for _, bf := range bitFlags {
-		if bf.mask == 0o4010000 || bf.mask == 0o20200000 {
-			if (flags & bf.mask) == bf.mask {
-				out = append(out, bf.name)
-			}
-			continue
-		}
-		if (flags & bf.mask) != 0 {
+		if (remaining & bf.mask) == bf.mask {
 			out = append(out, bf.name)
+			remaining &^= bf.mask
 		}
 	}
 	slices.Sort(out)
@@ -197,7 +200,16 @@ func BuildBehaviorKey(ev otelwire.Event) (class string, behaviorKey string, norm
 			return "exec", "exec:<empty-fd>", "", nil
 		}
 		p := NormalizePath(ev.Path, ev.ExecDirFD)
-		return "exec", fmt.Sprintf("exec:%s", p), p, nil
+		if len(ev.ExecArgs) == 0 && !ev.ExecArgsTruncated {
+			return "exec", fmt.Sprintf("exec:%s", p), p, nil
+		}
+		joined := strings.Join(ev.ExecArgs, "\x00")
+		if ev.ExecArgsTruncated {
+			joined += "\x01truncated"
+		}
+		sum := sha256.Sum256([]byte(joined))
+		fp := hex.EncodeToString(sum[:8])
+		return "exec", fmt.Sprintf("exec:%s:argv=%s", p, fp), p, nil
 
 	case otelwire.EventConnect, otelwire.EventBind:
 		dir := "egress"

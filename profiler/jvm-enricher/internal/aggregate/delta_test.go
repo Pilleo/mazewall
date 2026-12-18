@@ -3,6 +3,7 @@ package aggregate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +170,107 @@ func TestAggregatorQuotasIsolationCollapseAndRetentionGC(t *testing.T) {
 	}
 	if !strings.HasPrefix(filepath.Base(path3), "delta-node-a-000003-") {
 		t.Fatalf("unexpected seq naming on %q", path3)
+	}
+
+	// Idle flush emits zero empty zombie containers and resets partitions map; recording afterward recreates cleanly.
+	docIdle := agg.FlushWindow(600, nil)
+	if len(docIdle.Containers) != 0 {
+		t.Fatalf("expected idle flush to emit 0 containers after partition eviction, got %d", len(docIdle.Containers))
+	}
+	recordOpen("/etc/hosts")
+	docRecreated := agg.FlushWindow(700, nil)
+	if len(docRecreated.Containers) != 1 || len(docRecreated.Containers[0].Observations) != 1 {
+		t.Fatalf("expected recreated partition after idle eviction, got %+v", docRecreated.Containers)
+	}
+}
+
+func TestAggregatorMultiArgvSameCallSiteAndOpenFlagsParity(t *testing.T) {
+	agg := NewAggregator(Options{Node: "node-argv", WindowStartNS: 100})
+	meta := discovery.LocalContainerMeta{PodUID: "pod-argv", ContainerID: "cid-argv", CgroupID: 77}
+	target := allowlist.AdmittedTarget{
+		PID:        200,
+		CgroupID:   77,
+		Label:      allowlist.Temurin25Label,
+		JVMBuildID: allowlist.Temurin25BuildID,
+		JVMSHA256:  allowlist.Temurin25JVMSHA256,
+	}
+	frames := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "App.exec"}}
+	cid, _ := schema.CanonicalStackID(schema.JVMScope{Label: target.Label, JVMBuildID: target.JVMBuildID, JVMSHA256: target.JVMSHA256}, frames)
+
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event: otelwire.Event{
+			Kind:          otelwire.EventExec,
+			SyscallNR:     59,
+			Path:          "/usr/bin/git",
+			ExecArgs:      []string{"/usr/bin/git", "status"},
+			CaptureBootNS: 110,
+		},
+	}, meta)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event: otelwire.Event{
+			Kind:              otelwire.EventExec,
+			SyscallNR:         59,
+			Path:              "/usr/bin/git",
+			ExecArgs:          []string{"/usr/bin/git", "fetch"},
+			ExecArgsTruncated: true,
+			CaptureBootNS:     120,
+		},
+	}, meta)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event: otelwire.Event{
+			Kind:          otelwire.EventExec,
+			SyscallNR:     59,
+			Path:          "/bin/echo",
+			CaptureBootNS: 130,
+		},
+	}, meta)
+
+	doc := agg.FlushWindow(200, nil)
+	if len(doc.Containers) != 1 || len(doc.Containers[0].Observations) != 3 {
+		t.Fatalf("expected 3 distinct exec observations preserved, got %+v", doc.Containers)
+	}
+	byKey := make(map[string]schema.DeltaObservation)
+	for _, o := range doc.Containers[0].Observations {
+		byKey[o.BehaviorKey] = o
+	}
+	if _, ok := byKey["exec:/bin/echo"]; !ok {
+		t.Fatalf("expected legacy path-only behavior_key 'exec:/bin/echo', got keys in %+v", byKey)
+	}
+	truncCount := 0
+	for k, o := range byKey {
+		if o.Path == "/usr/bin/git" {
+			if !strings.HasPrefix(k, "exec:/usr/bin/git:argv=") {
+				t.Fatalf("expected argv-fingerprinted behavior_key for git, got %q", k)
+			}
+			if o.ExecArgsTruncated {
+				truncCount++
+			}
+		}
+	}
+	if truncCount != 1 {
+		t.Fatalf("expected 1 truncated git observation, got %d", truncCount)
+	}
+
+	// OpenFlags parity with OpenFlagsDecoder.kt (x86_64)
+	if got := DecodeOpenFlags(0x101000); !slices.Equal(got, []string{"O_RDONLY", "O_SYNC"}) {
+		t.Fatalf("O_SYNC decode = %v, want [O_RDONLY O_SYNC]", got)
+	}
+	if got := DecodeOpenFlags(0x410000 | 0x2); !slices.Equal(got, []string{"O_RDWR", "O_TMPFILE"}) {
+		t.Fatalf("O_TMPFILE decode = %v, want [O_RDWR O_TMPFILE]", got)
+	}
+	if got := DecodeOpenFlags(0x100 | 0x2000 | 0x8000 | 0x40000); !slices.Equal(got, []string{"O_ASYNC", "O_LARGEFILE", "O_NOATIME", "O_NOCTTY", "O_RDONLY"}) {
+		t.Fatalf("extra OpenFlags decode = %v", got)
 	}
 }

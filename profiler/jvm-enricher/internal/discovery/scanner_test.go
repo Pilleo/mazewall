@@ -318,3 +318,59 @@ func TestScannerCachesRejectedPIDUntilStartTicksChanges(t *testing.T) {
 		t.Fatalf("expected reused pid 102 admitted and rejection cleared: act=%+v rej=%+v", act, rej3)
 	}
 }
+
+func TestScannerCachesSameCgroupIsolationRejection(t *testing.T) {
+	procRoot := t.TempDir()
+	cgRoot := t.TempDir()
+
+	pinnedELF := buildTestELF(allowlist.Temurin25BuildID)
+	pinnedSum := sha256.Sum256(pinnedELF)
+	al, err := allowlist.NewWithRoots(allowlist.Config{
+		SchemaVersion: 1,
+		Entries: []allowlist.Entry{{
+			Label:      "test-temurin-25",
+			JVMBuildID: allowlist.Temurin25BuildID,
+			JVMSHA256:  hex.EncodeToString(pinnedSum[:]),
+		}},
+	}, procRoot, cgRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selfCg := "/system.slice/collector.service"
+	writeFakeProcProcess(t, procRoot, cgRoot, 205, 1000, 800, selfCg, pinnedELF)
+	resolvedMeta, err := al.VerifyTarget(205, 800)
+	if err != nil {
+		t.Fatalf("VerifyTarget setup failed: %v", err)
+	}
+
+	host := preflight.HostInfo{
+		RootCgroupID: 1,
+		SelfPID:      999,
+		SelfCgroupID: resolvedMeta.CgroupID,
+	}
+
+	reg := &fakeRegistrar{}
+	s := NewScanner(al, host, reg, nil)
+	s.procRoot = procRoot
+	if err := s.ScanOnce(); err != nil {
+		t.Fatalf("initial ScanOnce failed: %v", err)
+	}
+	act, rej := s.Snapshot()
+	if len(act) != 0 || len(rej) != 1 || rej[0].Reason != "isolation_rejected" || rej[0].PID != 205 {
+		t.Fatalf("expected isolation_rejected for pid 205 sharing SelfCgroupID, got act=%+v rej=%+v", act, rej)
+	}
+
+	// Corrupt map_files while keeping StartTicks=800: cached isolation rejection prevents re-hashing libjvm.so.
+	mapFile := filepath.Join(procRoot, "205", "map_files", "7f0000000000-7f0000001000")
+	if err := os.WriteFile(mapFile, []byte("corrupted"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ScanOnce(); err != nil {
+		t.Fatalf("second ScanOnce failed: %v", err)
+	}
+	_, rej2 := s.Snapshot()
+	if len(rej2) != 1 || rej2[0].Reason != "isolation_rejected" || rej2[0].Error != rej[0].Error {
+		t.Fatalf("expected cached isolation_rejected preserved across scans, got %+v", rej2)
+	}
+}
