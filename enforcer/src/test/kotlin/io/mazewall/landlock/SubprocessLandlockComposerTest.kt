@@ -4,6 +4,9 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
@@ -12,11 +15,14 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockNetPortAttrSegment
 import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
+import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -260,5 +266,130 @@ internal class SubprocessLandlockComposerTest {
         assertThrows<IllegalStateException> {
             SystemTlsCertDiscovery.discoverTrustPaths(listOf(tempDir.resolve("nope1"), tempDir.resolve("nope2")))
         }
+    }
+
+    @Test
+    fun `char device grants give write access only to null and zero while random devices stay read-only`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeExec = Files.write(tempDir.resolve("tool"), byteArrayOf(0))
+        val fdToPath = mutableMapOf<Int, String>()
+        val pathToMask = mutableMapOf<String, Long>()
+        var nextFd = 100
+        val engine =
+            object : MockNativeEngine() {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    when (nr) {
+                        NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
+                            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(77L).testAcquisition()
+                        NativeConstants.LANDLOCK_ADD_RULE_NR -> {
+                            val pathAttr = LandlockPathBeneathAttrSegment((a3 as NativeArg.MemoryArg).value.unwrap)
+                            val path = fdToPath[pathAttr.getParentFd()]
+                            if (path != null) {
+                                pathToMask[path] = pathAttr.getAllowedAccess()
+                            }
+                            LinuxNative.SyscallResult.Success(0L)
+                        }
+                        else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        engine.fileSystem.onOpen = { pathSeg, _, _ ->
+            val fd = nextFd++
+            fdToPath[fd] = pathSeg.readString(0L)
+            LinuxNative.SyscallResult.Success(fd.toLong())
+        }
+
+        val spec =
+            MazewallProcess
+                .builder(fakeExec)
+                .withoutSystemLibraries()
+                .buildSpec()
+        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 5, native = engine).use { _ ->
+            val devNullMask = pathToMask[Path.of("/dev/null").toRealPath().toString()]
+            val devZeroMask = pathToMask[Path.of("/dev/zero").toRealPath().toString()]
+            val urandomMask = pathToMask[Path.of("/dev/urandom").toRealPath().toString()]
+            val randomMask = pathToMask[Path.of("/dev/random").toRealPath().toString()]
+
+            val expectedRw =
+                Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                    Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
+                    Landlock.LANDLOCK_ACCESS_FS_TRUNCATE
+            assertEquals(expectedRw, devNullMask)
+            assertEquals(expectedRw, devZeroMask)
+            assertEquals(Landlock.LANDLOCK_ACCESS_FS_READ_FILE, urandomMask)
+            assertEquals(Landlock.LANDLOCK_ACCESS_FS_READ_FILE, randomMask)
+        }
+    }
+
+    @Test
+    fun `validateFilesystemAbiSupport rejects renameat renameat2 and linkat below ABI_REFER`() {
+        for (syscall in listOf(Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.LINKAT)) {
+            val policy =
+                PolicyDefinition<PolicyScope.ProcessWideSafe>(
+                    defaultAction = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                    syscallActions = mapOf(syscall to SeccompAction.ACT_ALLOW),
+                )
+            val failure =
+                assertThrows<UnsupportedOperationException> {
+                    Landlock.validateFilesystemAbiSupport(
+                        abi = LandlockRules.ABI_REFER - 1,
+                        policy = policy,
+                        fallback = Platform.FallbackBehavior.FAIL,
+                    )
+                }
+            assertTrue(failure.message.orEmpty().contains("ABI v1"), "Expected ABI error for $syscall")
+        }
+    }
+
+    @Test
+    fun `enforce passes LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON only when logNewExec is true on ABI 7+`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeExec = Files.write(tempDir.resolve("tool"), byteArrayOf(0))
+        val restrictFlags = mutableListOf<Long>()
+        val engine =
+            object : MockNativeEngine() {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    when (nr) {
+                        NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
+                            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(77L).testAcquisition()
+                        NativeConstants.LANDLOCK_ADD_RULE_NR -> LinuxNative.SyscallResult.Success(0L)
+                        NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> {
+                            restrictFlags.add((a2 as NativeArg.LongArg).value)
+                            LinuxNative.SyscallResult.Success(0L)
+                        }
+                        else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(91L) }
+
+        val spec = MazewallProcess.builder(fakeExec).withoutSystemLibraries().buildSpec()
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).use { ruleset ->
+            assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = true))
+        }
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 6, native = engine).use { ruleset ->
+            assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = true))
+        }
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).use { ruleset ->
+            assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = false))
+        }
+
+        assertEquals(listOf(Landlock.LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON, 0L, 0L), restrictFlags)
     }
 }

@@ -8,7 +8,7 @@ internal object PortalWorkerOpenFiles {
 
     fun apply(args: Array<String>): Int? {
         val cap = parse(args) ?: return null
-        val inherited = PortalOpenFileLimit.read(ProcessHandle.current().pid())
+        val inherited = PortalOpenFileLimit.readSelf()
         LinuxNative.process
             .setOpenFileLimit(minOf(inherited.soft, cap.toLong()), minOf(inherited.hard, cap.toLong()))
             .getOrThrow("install worker open-file limit")

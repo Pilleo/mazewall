@@ -1,7 +1,7 @@
 ---
 status: experimental
 owner_packages: ["io.mazewall.portal", "io.mazewall.portal.worker", "io.mazewall.portal.codegen"]
-last_verified: 2026-12-15
+last_verified: 2026-12-18
 ---
 
 # Process Portals (`:portals:*`)
@@ -12,13 +12,14 @@ Process Portals isolate untrusted first-party JVM components in separate worker 
 
 - **Modules**:
   - `:portals:runtime`: `PortalRuntime`, `ProcessBroker`, `PortalChannel`, framed binary RPC, `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 enforcement, host reply accounting.
-  - `:portals:worker`: Child entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install (`hotspot-jit-filesystem-no-process-no-network-signal-scope-v3`), strict `PortalDispatcherTable`. Worker classes never load inside the broker JVM.
+  - `:portals:worker`: Child entrypoint (`PortalWorkerMain`), permanent pre-exec Landlock (Linux 5.13+ / ABI v1+) + `TSYNC` Seccomp baseline (`hotspot-jit-pre-exec-landlock-signal-scope-v4` on ABI v6+, `hotspot-jit-pre-exec-landlock-seccomp-signal-v4` on ABI v1–v5; post-exec ABI 8+ `...-v3` retained for `PortalIsolatedLauncherService`), and strict `PortalDispatcherTable`. Worker classes never load inside the broker JVM.
   - `:portals:codegen`: Gradle + KotlinPoet plugin validating service contracts (`BoundaryTypes`), computing structural schema fingerprints, generating host stubs, worker dispatchers, and digest-addressed `portalWorkerBundle` ZIPs.
 - **Worker Launch & Permanent Baseline**:
   1. Broker verifies archive SHA-256 and exact sorted `lib/*.jar` cache entries (`NOFOLLOW_LINKS`, real directories only).
-  2. Broker optionally configures delegated cgroup v2 (`memory.max`, `cpu.max`, `pids.max`, `io.max`), attaches child PID, verifies `pids.current <= pids.max`, lowers `RLIMIT_NOFILE`, and sends session/PID authorization.
-  3. `PortalWorkerMain` validates bundle/manifest/classloader generation, installs Landlock (ABI 8+ `TSYNC` with signal scope) **before** Seccomp-BPF (`NO_EXEC`, no network, no `ptrace`/cross-process inspection), freezes `PortalDispatcherTable`, and emits a format-2/3 `READY` record over the socket (stdout alone is never trusted).
-  4. The static worker baseline lasts the physical OS process lifetime. Optional isolated-UID/PID/mount daemon mode (`PortalIsolatedLauncherService`) is documented in [portal-service-isolation.md](../guides/portal-service-isolation.md).
+  2. For direct workers, broker spawns `PortalWorkerMain` via `PreExecLandlockLauncher` (`flags = 0`, `ProcAccess.NONE`, `-XX:-UsePerfData`, `-XX:-UseContainerSupport`, `-XX:ActiveProcessorCount=<N>`, `--pre-exec-landlock`, `--landlock-canary`, plus `LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON` on ABI v7+ when `PortalDenialObservation` is active), attaches optional delegated cgroup v2 (`memory.max`, `cpu.max`, `pids.max`, `io.max`), and lowers `RLIMIT_NOFILE`.
+  3. Broker checks `SO_PEERCRED` (`pid` matches child PID and UID/GID match broker), broker-observed `/proc/<pid>/fd` descriptor inventory (`PortalStartupDescriptors.checkBrokerObserved`), cgroup membership, and `RLIMIT_NOFILE` (`getrlimit` on worker side) before sending session/PID authorization.
+  4. `PortalWorkerMain` proves pre-exec Landlock via kernel probes (`PR_GET_NO_NEW_PRIVS == 1`, `EACCES` on `/`, `/proc/self/status`, `/proc/self/comm`, and canary — never trusting CLI flags alone), installs `PortalWorkerSeccompComposer` via `SECCOMP_FILTER_FLAG_TSYNC` (closing ABI v1–v5 `kill`/`tgkill`, `fcntl(F_SETOWN*)`, signal/async `ioctl`, `prlimit64`, `fork`/`vfork`/non-thread `clone`, FS mutation, network, and inspection gaps), freezes `PortalDispatcherTable`, and emits a format-2/3 `READY` record with the negotiated `v4` policy baseline (stdout alone is never trusted).
+  5. The static worker baseline lasts the physical OS process lifetime. Optional isolated-UID/PID/mount daemon mode (`PortalIsolatedLauncherService`, still post-exec ABI 8+ `TSYNC`) is documented in [portal-service-isolation.md](../guides/portal-service-isolation.md).
 - **One-way `Capability.ReadFd` Delegation**: Broker resolves `openReadOnly(rootId, relative)` under immutable `grantRoots` using `openat2` + `RESOLVE_BENEATH` (regular files only), then passes descriptors one at a time via `SCM_RIGHTS`. Workers can never pass FDs back to the broker.
 - **Service Modes & Single Deadline**: `STATEFUL_SINGLETON` permits one worker and one admitted call at a time (unknown completion/failure terminates the group without replay). Every broker call enforces one non-resetting monotonic deadline across queue admission, socket framing, `SCM_RIGHTS`, and reply read; timeouts retire the worker OS process.
 

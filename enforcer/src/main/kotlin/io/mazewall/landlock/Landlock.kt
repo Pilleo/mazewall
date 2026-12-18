@@ -127,6 +127,10 @@ internal object Landlock {
     /** Apply ruleset to all threads of the process. ABI v8+ (Linux 7.0). */
     private const val LANDLOCK_RESTRICT_SELF_TSYNC = (1L shl 3)
 
+    /** Enable audit logging for restrictions after execve(). ABI v7+ (Linux 6.15+). */
+    internal const val LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON = (1L shl 1)
+    internal const val ABI_AUDIT_LOG = 7
+
     private const val ABI_V3 = 3
     private const val ABI_V5 = 5
     private const val ABI_IPC_SCOPING = 6
@@ -351,7 +355,15 @@ internal object Landlock {
         fallback: Platform.FallbackBehavior,
     ) {
         val unsupportedErrors = mutableListOf<String>()
-        if (abi < LandlockRules.ABI_REFER && (policy.isSyscallAllowed(Syscall.RENAME) || policy.isSyscallAllowed(Syscall.LINK))) {
+        if (abi < LandlockRules.ABI_REFER &&
+            (
+                policy.isSyscallAllowed(Syscall.RENAME) ||
+                    policy.isSyscallAllowed(Syscall.RENAMEAT) ||
+                    policy.isSyscallAllowed(Syscall.RENAMEAT2) ||
+                    policy.isSyscallAllowed(Syscall.LINK) ||
+                    policy.isSyscallAllowed(Syscall.LINKAT)
+            )
+        ) {
             unsupportedErrors.add("Policy allows rename/link syscalls, but this kernel is too old (ABI v$abi)")
         }
         if (abi < LandlockRules.ABI_TRUNCATE && (policy.isSyscallAllowed(Syscall.TRUNCATE) || policy.isSyscallAllowed(Syscall.FTRUNCATE))) {
@@ -460,12 +472,13 @@ internal object Landlock {
         ruleset: LandlockRuleset<RulesetState.Building>,
         processWide: Boolean = false,
         onRestrictionApplied: () -> Unit = {},
+        extraFlags: Long = 0L,
     ): LandlockRestrictOutcome {
         val prctlResult = ruleset.native.process.prctl(PrctlCommand.SetNoNewPrivs(true))
         if (prctlResult is LinuxNative.SyscallResult.Error) {
             return LandlockRestrictOutcome.Err(prctlResult.errno)
         }
-        val flags = if (processWide) LANDLOCK_RESTRICT_SELF_TSYNC else 0L
+        val flags = (if (processWide) LANDLOCK_RESTRICT_SELF_TSYNC else 0L) or extraFlags
         val restrictResult = ruleset.native.raw.syscall(
             NativeConstants.LANDLOCK_RESTRICT_SELF_NR,
             io.mazewall.platform.syscall.NativeArg

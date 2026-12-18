@@ -18,28 +18,65 @@ internal object PortalStartupDescriptors {
     private const val ACCESS_MODE_MASK = 3
     private const val FILE_TYPE_MASK = 0xf000
     private const val CHARACTER_DEVICE = 0x2000
+    private val SOCKET_LINK = Regex("socket:\\[[0-9]+]")
 
     fun check(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         require(socket.isLiveForIo() && socket.value >= FIRST_EXTRA_DESCRIPTOR) { "strict worker control socket is unavailable" }
-        val bootstrapFiles = bootstrapFiles()
+        val bootstrapFiles = bootstrapFiles(System.getProperty("java.class.path"))
         // Close the directory stream before resolving its entries so its own handles cannot be counted.
         val numbers = Files.newDirectoryStream(descriptors).use { entries -> entries.map { it.fileName.toString().toInt() } }
         require(socket.value in numbers) { "strict worker control socket is absent" }
         for (number in numbers) {
             if (number < FIRST_EXTRA_DESCRIPTOR || number == socket.value) continue
-            require(checkBootstrapFile(number, bootstrapFiles)) { "strict worker descriptor inventory rejected descriptor $number" }
+            require(checkBootstrapFile(descriptors, descriptorInfo, number, bootstrapFiles)) {
+                "strict worker descriptor inventory rejected descriptor $number"
+            }
         }
     }
 
-    private fun bootstrapFiles(): MutableSet<PortalDescriptorIdentity> {
+    fun checkBrokerObserved(
+        pid: Long,
+        workerClasspath: String,
+        workerBundle: Path? = null,
+    ) {
+        val fdDir = Path.of("/proc/$pid/fd")
+        val fdInfoDir = Path.of("/proc/$pid/fdinfo")
+        val bootstrapFiles = bootstrapFiles(workerClasspath, workerBundle)
+        val numbers = Files.newDirectoryStream(fdDir).use { entries -> entries.map { it.fileName.toString().toInt() } }
+        var socketCount = 0
+        for (number in numbers) {
+            if (number < FIRST_EXTRA_DESCRIPTOR) continue
+            if (isSocketDescriptor(fdDir.resolve(number.toString()))) {
+                socketCount++
+                require(socketCount == 1) { "strict worker exposes unexpected additional socket descriptor $number" }
+                continue
+            }
+            require(checkBootstrapFile(fdDir, fdInfoDir, number, bootstrapFiles)) {
+                "broker-observed worker descriptor inventory rejected descriptor $number"
+            }
+        }
+        require(socketCount == 1) { "strict worker control socket is absent from procfs" }
+    }
+
+    private fun isSocketDescriptor(entry: Path): Boolean =
+        try {
+            Files.readSymbolicLink(entry).toString().matches(SOCKET_LINK)
+        } catch (_: NoSuchFileException) {
+            false
+        }
+
+    private fun bootstrapFiles(
+        classpathString: String,
+        workerBundle: Path? = null,
+    ): MutableSet<PortalDescriptorIdentity> {
         val runtimeImage = Path.of(System.getProperty("java.home"), "lib", "modules")
-        val classpath = System
-            .getProperty("java.class.path")
+        val classpath = classpathString
             .split(File.pathSeparatorChar)
             .filter(String::isNotEmpty)
             .map(Path::of)
         val entropy = listOf(Path.of("/dev/random"), Path.of("/dev/urandom")).filter(::isCharacterDevice)
-        val files = listOf(runtimeImage) + classpath.filter(Files::isRegularFile) + entropy
+        val bundleFiles = workerBundle?.takeIf(Files::isRegularFile)?.let(::listOf).orEmpty()
+        val files = listOf(runtimeImage) + classpath.filter(Files::isRegularFile) + bundleFiles + entropy
         return files.mapTo(mutableSetOf(), PortalDescriptorIdentity::measure)
     }
 
@@ -52,18 +89,20 @@ internal object PortalStartupDescriptors {
         }
 
     private fun checkBootstrapFile(
+        fdDir: Path,
+        fdInfoDir: Path,
         number: Int,
         bootstrapFiles: MutableSet<PortalDescriptorIdentity>,
     ): Boolean {
         val entry = number.toString()
         val identity = try {
-            PortalDescriptorIdentity.measure(descriptors.resolve(entry))
+            PortalDescriptorIdentity.measure(fdDir.resolve(entry))
         } catch (_: NoSuchFileException) {
             // A closed descriptor has no live resource to authorize. All other errors fail startup.
             return true
         }
         val flags = Files
-            .readAllLines(descriptorInfo.resolve(entry))
+            .readAllLines(fdInfoDir.resolve(entry))
             .single { it.startsWith("flags:") }
             .substringAfter(':')
             .trim()

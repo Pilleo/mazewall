@@ -1,0 +1,199 @@
+package io.mazewall.enforcer.api
+
+import io.mazewall.enforcer.diagnostics.requirePlatformThread
+import io.mazewall.enforcer.state.ContainerState
+import io.mazewall.enforcer.state.ContainmentRegistryEffect
+import io.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
+import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.landlock.Landlock
+import io.mazewall.landlock.LandlockIpcScope
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.PrctlCommand
+import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.seccomp.PortalWorkerSeccompComposer
+import io.mazewall.seccomp.PureJavaBpfEngine
+import io.mazewall.seccomp.SeccompPlatformProbe
+import java.nio.file.Path
+
+/** Verified worker containment receipt combining kernel-attested pre-exec Landlock and post-boot `TSYNC` Seccomp. */
+@MazewallInternal
+public class PreExecWorkerContainmentReceipt internal constructor(
+    public val installationReceipt: InstallationReceipt,
+    public val landlockAbi: Int,
+    public val signalScopedByLandlock: Boolean,
+)
+
+/**
+ * Verifies inherited pre-exec Landlock enforcement via kernel probes (never trusting CLI flags)
+ * and installs the hardened worker `SECCOMP_FILTER_FLAG_TSYNC` baseline on Linux 5.13+ (ABI v1+).
+ */
+@MazewallInternal
+public object PortalWorkerContainment {
+    private const val MIN_LANDLOCK_ABI = 1
+    private const val ABI_IPC_SCOPING = 6
+    private const val ROOT_DIR = "/"
+    private const val PROC_STATUS = "/proc/self/status"
+    private const val PROC_COMM = "/proc/self/comm"
+
+    public fun installOnPreExecLandlockedDedicatedProcess(probeCanary: Path? = null): PreExecWorkerContainmentReceipt {
+        requirePlatformThread()
+        check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
+        check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
+            "Dedicated process containment forbids fallback"
+        }
+        val currentState = ContainerState.resolveCurrentState()
+        currentState.installationFailure?.let { throw it }
+        check(currentState.filterDepth == 0) {
+            "Pre-exec worker containment requires a fresh uncontained Seccomp state"
+        }
+        val abi = Landlock.getAbiVersion()
+        check(abi >= MIN_LANDLOCK_ABI) {
+            "Pre-exec worker containment requires Landlock ABI v1+ (observed v$abi)"
+        }
+        val native = LinuxNative.snapshot()
+        return installVerified(
+            native = native,
+            abi = abi,
+            selfPid = ProcessHandle.current().pid().toInt(),
+            probeCanary = probeCanary,
+        )
+    }
+
+    internal fun installVerified(
+        native: NativeEngine,
+        abi: Int,
+        selfPid: Int,
+        probeCanary: Path? = null,
+        arch: Arch = Arch.current(),
+    ): PreExecWorkerContainmentReceipt {
+        verifyPreExecLandlockActive(native, probeCanary)
+        val program = PortalWorkerSeccompComposer.compile(arch, selfPid)
+        val definition = workerPolicyDefinition()
+        val compiled = CompiledSandbox(definition, program)
+        val scope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS else LandlockIpcScope.NONE
+        val receipt =
+            ContainmentStateRegistry.withProcessWriteLock {
+                InstallationReceipt.preloadForSeccompInstall()
+                val tsyncSupported = SeccompPlatformProbe.isSeccompTsyncSupported(native)
+                check(tsyncSupported) { "Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+." }
+                val publish =
+                    ContainmentRegistryEffectInterpreter.prepare(
+                        ContainmentRegistryEffect.SeccompInstalled(
+                            processWide = true,
+                            policy = definition,
+                        ),
+                    )
+                PureJavaBpfEngine.installWithPublication(
+                    compiled,
+                    processWide = true,
+                    native = native,
+                    isLinux = true,
+                    tsyncSupported = true,
+                    arch = arch,
+                ) {
+                    publish()
+                }
+                InstallationReceipt.installed(
+                    processWide = true,
+                    requestedPolicy = definition,
+                    fallback = Platform.FallbackBehavior.FAIL,
+                    landlockApplied = true,
+                    progress = InstallationProgress(processWide = true, seccompApplied = true, landlockApplied = true),
+                    landlockScope = scope,
+                )
+            }
+        return PreExecWorkerContainmentReceipt(
+            installationReceipt = receipt,
+            landlockAbi = abi,
+            signalScopedByLandlock = abi >= ABI_IPC_SCOPING,
+        )
+    }
+
+    /** Proves inherited `no_new_privs` plus `READ_DIR`, `READ_FILE`, `WRITE_FILE`, and optional canary enforcement. */
+    internal fun verifyPreExecLandlockActive(
+        native: NativeEngine,
+        probeCanary: Path? = null,
+    ) {
+        val nnp = native.process.prctl(PrctlCommand.GetNoNewPrivs)
+        check(nnp is LinuxNative.SyscallResult.Success && nnp.value == 1L) {
+            "Pre-exec Landlock attestation failed: PR_GET_NO_NEW_PRIVS is not 1 ($nnp)"
+        }
+        assertOpenDeniedWithEacces(
+            native,
+            ROOT_DIR,
+            NativeConstants.O_RDONLY or NativeConstants.O_DIRECTORY or NativeConstants.O_CLOEXEC,
+            "root directory read_dir probe",
+        )
+        assertOpenDeniedWithEacces(
+            native,
+            PROC_STATUS,
+            NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC,
+            "proc self status read_file probe",
+        )
+        assertOpenDeniedWithEacces(
+            native,
+            PROC_COMM,
+            NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC,
+            "proc self comm write_file probe",
+        )
+        if (probeCanary != null) {
+            val canaryPath = probeCanary.toString()
+            assertOpenDeniedWithEacces(
+                native,
+                canaryPath,
+                NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC,
+                "broker canary read probe",
+            )
+            assertOpenDeniedWithEacces(
+                native,
+                canaryPath,
+                NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC,
+                "broker canary write probe",
+            )
+        }
+    }
+
+    private fun assertOpenDeniedWithEacces(
+        native: NativeEngine,
+        path: String,
+        flags: Int,
+        label: String,
+    ) {
+        val result =
+            NativeArena.ofConfined().use { arena ->
+                native.fileSystem.open(arena.allocateFrom(path), OpenFlags(flags), 0)
+            }
+        when (result) {
+            is LinuxNative.SyscallResult.Success -> {
+                result.getFdOrThrow(label, FileDescriptorRole.Generic).close(native.fileSystem)
+                error("Pre-exec Landlock attestation failed: $label unexpectedly succeeded on $path")
+            }
+            is LinuxNative.SyscallResult.Error -> {
+                check(result.errno == NativeConstants.EACCES) {
+                    "Pre-exec Landlock attestation failed: $label expected EACCES on $path but got errno=${result.errno}"
+                }
+            }
+        }
+    }
+
+    public fun expectedWorkerPolicy(): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition()
+
+    private fun workerPolicyDefinition(): PolicyDefinition<PolicyScope.ProcessWideSafe> =
+        PolicyDefinition<PolicyScope.ProcessWideSafe>(
+            defaultAction = SeccompAction.ACT_ALLOW,
+            syscallActions =
+                PortalWorkerSeccompComposer.UNCONDITIONAL_EPERM_SYSCALLS.associateWith {
+                    SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
+                },
+            allowMmapExec = true,
+        ).frozenCopy()
+}

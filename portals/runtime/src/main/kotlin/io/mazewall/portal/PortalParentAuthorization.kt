@@ -178,6 +178,36 @@ internal object PortalParentResources {
         return launchDigest("${membership}nofile=${files.soft}:${files.hard}\n")
     }
 
+    fun measureBrokerPreExec(
+        pid: Long,
+        requireCgroup: Boolean,
+        maxOpenFiles: Int? = null,
+    ): String {
+        if (requireCgroup) membership(pid)
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verify(pid, it) }
+        return preExecDigest(requireCgroup, files)
+    }
+
+    fun measureWorkerPreExec(
+        requireCgroup: Boolean,
+        maxOpenFiles: Int? = null,
+    ): String {
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verifySelfWithoutProc(it) }
+        return preExecDigest(requireCgroup, files)
+    }
+
+    internal fun preExecDigest(
+        requireCgroup: Boolean,
+        files: PortalOpenFileLimit?,
+    ): String {
+        if (!requireCgroup && files == null) return "none"
+        val raw = buildString {
+            if (requireCgroup) append("cgroup=broker-verified\n")
+            if (files != null) append("nofile=${files.soft}:${files.hard}\n")
+        }
+        return launchDigest(raw)
+    }
+
     private fun membership(pid: Long): String {
         val actual = java.nio.file.Files
             .readString(

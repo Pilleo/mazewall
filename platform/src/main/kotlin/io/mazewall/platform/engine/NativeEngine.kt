@@ -246,6 +246,11 @@ internal interface NativeProcess {
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    fun getOpenFileLimit(
+        softAndHardOut: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     fun prctl(command: io.mazewall.platform.syscall.PrctlCommand): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     fun pidfdOpen(

@@ -1,0 +1,79 @@
+package io.mazewall.enforcer.api
+
+import io.mazewall.enforcer.subprocess.SubprocessLauncher
+import io.mazewall.platform.lifecycle.MazewallInternal
+import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Path
+
+/**
+ * Validated request to spawn a worker process with pre-exec Landlock inheritance only.
+ *
+ * Unlike `MazewallProcess`, this preserves the exact caller-prepared environment map so
+ * portal worker launch contracts (`STRICT` empty env, `OPERATOR` markers, `INHERITED`)
+ * remain verifiable before post-boot `TSYNC` Seccomp installation.
+ */
+@MazewallInternal
+public class PreExecLandlockLaunchRequest(
+    command: List<String>,
+    public val workingDir: Path,
+    readOnlyPaths: Set<Path>,
+    environment: Map<String, String>,
+    public val redirectErrorStream: Boolean = true,
+    public val logNewExec: Boolean = false,
+) {
+    public val command: List<String> = java.util.List.copyOf(command)
+    public val readOnlyPaths: Set<Path> = java.util.Set.copyOf(readOnlyPaths)
+    public val environment: Map<String, String> = java.util.Map.copyOf(environment)
+
+    init {
+        require(this.command.isNotEmpty()) { "command must not be empty" }
+    }
+}
+
+/** Spawned process handle plus kernel-observed pre-exec Landlock metadata. */
+@MazewallInternal
+public class PreExecLandlockLaunchResult internal constructor(
+    public val process: Process,
+    public val landlockAbi: Int,
+    public val signalScopedByLandlock: Boolean,
+)
+
+/**
+ * Internal pre-exec Landlock spawner shared by `:portals:runtime` without exposing
+ * internal `:enforcer` or `:platform` packages across JPMS module boundaries.
+ */
+@MazewallInternal
+@OptIn(MazewallExperimental::class)
+public object PreExecLandlockLauncher {
+    public fun start(request: PreExecLandlockLaunchRequest): PreExecLandlockLaunchResult {
+        val spec =
+            ProcessSandboxSpec(
+                command = request.command,
+                workingDir = request.workingDir,
+                readOnlyPaths = request.readOnlyPaths,
+                readWritePaths = emptySet(),
+                extraExecutables = emptySet(),
+                environment = request.environment,
+                options =
+                    ProcessPolicyOptions(
+                        includeSystemLibraries = true,
+                        procAccess = ProcAccess.NONE,
+                        networkPolicy = ProcessNetworkPolicy.DenyAll,
+                        degradedPolicy = ProcessDegradedPolicy.STRICT,
+                    ),
+                redirects =
+                    ProcessRedirects(
+                        stdinRedirect = Redirect.PIPE,
+                        stdoutRedirect = Redirect.PIPE,
+                        stderrRedirect = Redirect.PIPE,
+                        redirectErrorStream = request.redirectErrorStream,
+                    ),
+            )
+        val outcome = SubprocessLauncher.startLandlockOnly(spec, logNewExec = request.logNewExec)
+        return PreExecLandlockLaunchResult(
+            process = outcome.process,
+            landlockAbi = outcome.landlockAbi,
+            signalScopedByLandlock = outcome.signalScopedByLandlock,
+        )
+    }
+}

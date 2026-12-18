@@ -318,6 +318,10 @@ internal open class MockNativeProcess : NativeProcess {
     public var lastArchPrctlLong: Long? = null
     public var lastArchPrctlAddr: ManagedSegment? = null
 
+    public var onGetOpenFileLimit: (softAndHardOut: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = {
+        LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
+    }
+
     override fun gettid() = tid
 
     override fun prctl(
@@ -352,6 +356,8 @@ internal open class MockNativeProcess : NativeProcess {
     override fun getpgid(pid: Int) = onGetpgid(pid)
 
     override fun getpgrp() = onGetpgrp()
+
+    override fun getOpenFileLimit(softAndHardOut: ManagedSegment) = onGetOpenFileLimit(softAndHardOut)
 }
 
 internal open class MockNativeSubprocess : NativeSubprocess {

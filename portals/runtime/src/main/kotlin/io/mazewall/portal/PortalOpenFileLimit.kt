@@ -1,5 +1,9 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -15,7 +19,30 @@ internal data class PortalOpenFileLimit(
     companion object {
         const val ARGUMENT = "--worker-max-open-files"
         private const val CAP_SYS_RESOURCE = 24
+        private const val RLIMIT_PAIR_BYTES = 16L
         private val ROW = Regex("Max open files\\s+(\\S+)\\s+(\\S+)\\s+files\\s*")
+
+        fun readSelf(engine: NativeEngine = LinuxNative.snapshot()): PortalOpenFileLimit =
+            NativeArena.ofConfined().use { arena ->
+                val bounds = arena.allocate(RLIMIT_PAIR_BYTES)
+                engine.process.getOpenFileLimit(bounds).getOrThrow("read worker open-file limit")
+                val soft = nativeBound(bounds.readLong(0L))
+                val hard = nativeBound(bounds.readLong(Long.SIZE_BYTES.toLong()))
+                PortalOpenFileLimit(soft, hard)
+            }
+
+        fun verifySelfWithoutProc(
+            ceiling: Int,
+            engine: NativeEngine = LinuxNative.snapshot(),
+        ): PortalOpenFileLimit {
+            val observed = readSelf(engine)
+            if (observed.hard > ceiling) {
+                throw PortalIsolationException("worker open-file limit ${observed.soft}/${observed.hard} exceeds configured cap $ceiling")
+            }
+            return observed
+        }
+
+        private fun nativeBound(value: Long): Long = if (value < 0L) Long.MAX_VALUE else value
 
         fun read(pid: Long): PortalOpenFileLimit {
             val row = Files

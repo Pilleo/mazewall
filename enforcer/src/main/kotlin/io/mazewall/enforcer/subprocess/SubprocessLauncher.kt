@@ -18,21 +18,12 @@ import io.mazewall.landlock.SubprocessLandlockComposer
 import io.mazewall.landlock.SubprocessLandlockRuleset
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.engine.getFdPairOrThrow
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
-import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.subprocess.ChildCloseStrategy
-import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
-import io.mazewall.platform.subprocess.STDERR_FD
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import io.mazewall.platform.subprocess.SubprocessPipeInputStream
@@ -41,11 +32,7 @@ import io.mazewall.platform.subprocess.SubprocessReaper
 import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
-import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
-import io.mazewall.platform.subprocess.duplicateHostFdToSafeSlot
 import io.mazewall.platform.subprocess.isFdMissingCloseOnExec
-import io.mazewall.platform.subprocess.isHostFdOpen
-import io.mazewall.platform.subprocess.normalizeChildStdioFd
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.seccomp.BpfProgram
@@ -57,7 +44,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
-import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -66,9 +52,12 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
-internal typealias OwnedGenericFd = FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>
-internal typealias OwnedPipeFd = FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>
-internal typealias OwnedAnyFd = FileDescriptor<*, FdState.Open, FdOwnership.Owned>
+@OptIn(MazewallExperimental::class)
+internal data class PreExecLandlockOutcome(
+    val process: SandboxedProcess,
+    val landlockAbi: Int,
+    val signalScopedByLandlock: Boolean,
+)
 
 private sealed interface SpawnThreadOutcome {
     data class Spawned(
@@ -92,19 +81,6 @@ private sealed interface HandoffState {
     data object Consumed : HandoffState
 }
 
-internal data class PreparedStdio(
-    val bindings: List<Dup2Binding>,
-    val childOwnedFds: List<OwnedAnyFd>,
-    val parentStdinFd: OwnedPipeFd?,
-    val parentStdoutFd: OwnedPipeFd?,
-    val parentStderrFd: OwnedPipeFd?,
-    val parentProxyFd: OwnedUnixSocketFd? = null,
-) {
-    fun parentOwnedFds(): List<OwnedAnyFd> = listOfNotNull(parentStdinFd, parentStdoutFd, parentStderrFd, parentProxyFd)
-
-    fun allOwnedFds(): List<OwnedAnyFd> = childOwnedFds + parentOwnedFds()
-}
-
 private data class SpawnExecutionInputs(
     val engine: NativeEngine,
     val poller: SubprocessEpollPoller,
@@ -114,8 +90,10 @@ private data class SpawnExecutionInputs(
     val envp: List<String>,
     val fileActionsPlan: SubprocessFileActionsPlan,
     val landlock: SubprocessLandlockRuleset,
-    val bpfProgram: BpfProgram<BpfStatus.Verified>,
+    val bpfProgram: BpfProgram<BpfStatus.Verified>?,
     val stdio: PreparedStdio,
+    val ownerLabel: String = "MazewallProcess",
+    val logNewExec: Boolean = false,
 )
 
 /**
@@ -127,9 +105,8 @@ private data class SpawnExecutionInputs(
  */
 @OptIn(MazewallExperimental::class)
 internal object SubprocessLauncher {
-    private const val STDIN_FD = 0
-    private const val STDOUT_FD = 1
-    private val DEV_NULL_PATH = Path.of("/dev/null")
+    private const val MIN_LANDLOCK_ABI = 1
+    private const val ABI_IPC_SCOPING = 6
     private val PROC_SELF_FD = Path.of("/proc/self/fd")
 
     internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
@@ -230,6 +207,83 @@ internal object SubprocessLauncher {
         )
     }
 
+    /** Launches a JVM or worker process under pre-exec Landlock only (`flags = 0`), leaving Seccomp for child startup. */
+    @Throws(IOException::class)
+    fun startLandlockOnly(
+        spec: ProcessSandboxSpec,
+        engine: NativeEngine = LinuxNative.snapshot(),
+        pollerProvider: () -> SubprocessEpollPoller = { sharedPoller },
+        isLinux: Boolean = Platform.isLinux,
+        landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
+        arch: Arch = Arch.current(),
+        logNewExec: Boolean = false,
+    ): PreExecLandlockOutcome {
+        if (!isLinux) {
+            throw UnsupportedPlatformException("Portal worker pre-exec Landlock requires Linux.")
+        }
+        val landlockAbi = verifyLandlockOnlyPrerequisites(engine, landlockAbiProvider)
+        ContainmentChildLaunch.requireUnfiltered("Portal worker")
+        val caps = engine.subprocess.spawnCapabilities()
+        val resolvedWorkingDir = resolveWorkingDirectory(spec.workingDir)
+        val linkages = parseExecutableLinkages(spec)
+        val resolvedExecutable = linkages.keys.first()
+        val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine)
+        val process =
+            ResourceRetirement.runWithRollback(
+                action = {
+                    val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
+                    val stdio = prepareStdio(spec, engine, minUnreservedFd)
+                    val closeStrategy =
+                        if (caps.hasAddCloseFromNp) {
+                            ChildCloseStrategy.CloseFrom(minUnreservedFd)
+                        } else {
+                            ChildCloseStrategy.CloseRangeUnshare(minUnreservedFd)
+                        }
+                    val inputs =
+                        SpawnExecutionInputs(
+                            engine = engine,
+                            poller = pollerProvider(),
+                            arch = arch,
+                            resolvedExecutable = resolvedExecutable,
+                            argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
+                            envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
+                            fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
+                            landlock = landlock,
+                            bpfProgram = null,
+                            stdio = stdio,
+                            ownerLabel = "Portal worker",
+                            logNewExec = logNewExec,
+                        )
+                    launchAndAwait(inputs)
+                },
+                rollback = { landlock.close() },
+            )
+        return PreExecLandlockOutcome(
+            process = process,
+            landlockAbi = landlockAbi,
+            signalScopedByLandlock = landlockAbi >= ABI_IPC_SCOPING,
+        )
+    }
+
+    private fun verifyLandlockOnlyPrerequisites(
+        engine: NativeEngine,
+        landlockAbiProvider: () -> Int,
+    ): Int {
+        val caps = engine.subprocess.spawnCapabilities()
+        if (!caps.hasAddChdirNp) {
+            throw UnsupportedKernelFeatureException(
+                "posix_spawn_file_actions_addchdir_np is required for Portal worker pre-exec Landlock",
+            )
+        }
+        val landlockAbi = landlockAbiProvider()
+        if (landlockAbi < MIN_LANDLOCK_ABI) {
+            throw UnsupportedKernelFeatureException(
+                "Landlock LSM ABI v1+ is required for Portal worker pre-exec Landlock (current ABI v$landlockAbi)",
+            )
+        }
+        return landlockAbi
+    }
+
     internal fun verifySpawnCapabilities(
         engine: NativeEngine,
         degradedPolicy: ProcessDegradedPolicy,
@@ -321,209 +375,7 @@ internal object SubprocessLauncher {
         spec: ProcessSandboxSpec,
         engine: NativeEngine,
         minSafeFd: Int = MIN_SAFE_CHILD_FD,
-    ): PreparedStdio {
-        val hostStdioOpen = BooleanArray(MIN_SAFE_CHILD_FD) { fdNum -> isHostFdOpen(engine, fdNum) }
-        val childOwned = mutableListOf<OwnedAnyFd>()
-        val bindings = mutableListOf<Dup2Binding>()
-        var parentStdin: OwnedPipeFd? = null
-        var parentStdout: OwnedPipeFd? = null
-        var parentStderr: OwnedPipeFd? = null
-        var parentProxy: OwnedUnixSocketFd? = null
-
-        return ResourceRetirement.runWithRollback(
-            action = {
-                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd)?.let { parentStdin = it }
-                val stdoutSourceFd =
-                    prepareOutputRedirect(
-                        redirect = spec.stdoutRedirect,
-                        targetFd = STDOUT_FD,
-                        engine = engine,
-                        childOwned = childOwned,
-                        bindings = bindings,
-                        hostTargetOpen = hostStdioOpen[STDOUT_FD],
-                        minSafeFd = minSafeFd,
-                    ) { parentStdout = it }
-                if (spec.redirectErrorStream) {
-                    bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings, minSafeFd)
-                } else {
-                    prepareOutputRedirect(
-                        redirect = spec.stderrRedirect,
-                        targetFd = STDERR_FD,
-                        engine = engine,
-                        childOwned = childOwned,
-                        bindings = bindings,
-                        hostTargetOpen = hostStdioOpen[STDERR_FD],
-                        minSafeFd = minSafeFd,
-                    ) { parentStderr = it }
-                }
-                prepareProxy(spec.networkPolicy, engine, minSafeFd)?.let { proxy ->
-                    childOwned.add(proxy.childProxyFd)
-                    bindings.add(proxy.binding)
-                    parentProxy = proxy.parentProxyFd
-                }
-                PreparedStdio(
-                    bindings = bindings,
-                    childOwnedFds = childOwned,
-                    parentStdinFd = parentStdin,
-                    parentStdoutFd = parentStdout,
-                    parentStderrFd = parentStderr,
-                    parentProxyFd = parentProxy,
-                )
-            },
-            rollback = {
-                closeDescriptorsQuietly(engine, listOfNotNull(parentStdin, parentStdout, parentStderr, parentProxy) + childOwned)
-            },
-        )
-    }
-
-    private fun prepareInputRedirect(
-        redirect: Redirect,
-        engine: NativeEngine,
-        childOwned: MutableList<OwnedAnyFd>,
-        bindings: MutableList<Dup2Binding>,
-        hostStdinOpen: Boolean,
-        minSafeFd: Int,
-    ): OwnedPipeFd? =
-        when (redirect.type()) {
-            Redirect.Type.PIPE -> {
-                val (readEnd, writeEnd) = createPipePair(engine)
-                configurePipeNonBlocking(engine, writeEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, readEnd, extraClose = writeEnd, minSafeFd = minSafeFd)
-                childOwned.add(normalizedChild)
-                bindings.add(Dup2Binding(normalizedChild.value, STDIN_FD))
-                writeEnd
-            }
-            Redirect.Type.INHERIT -> {
-                if (!hostStdinOpen) {
-                    val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
-                    childOwned.add(normalized)
-                    bindings.add(Dup2Binding(normalized.value, STDIN_FD))
-                }
-                null
-            }
-            Redirect.Type.READ -> {
-                val file = requireNotNull(redirect.file()) { "Redirect.Type.READ requires a non-null file" }
-                val fileFd = openRedirectFile(engine, file.path, NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
-                childOwned.add(normalized)
-                bindings.add(Dup2Binding(normalized.value, STDIN_FD))
-                null
-            }
-            else -> throw IllegalArgumentException("Unsupported stdin redirect type: ${redirect.type()}")
-        }
-
-    private fun prepareOutputRedirect(
-        redirect: Redirect,
-        targetFd: Int,
-        engine: NativeEngine,
-        childOwned: MutableList<OwnedAnyFd>,
-        bindings: MutableList<Dup2Binding>,
-        hostTargetOpen: Boolean,
-        minSafeFd: Int,
-        onParentPipe: (OwnedPipeFd) -> Unit,
-    ): Int? {
-        if (redirect == Redirect.DISCARD) {
-            val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-            val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
-            childOwned.add(normalized)
-            bindings.add(Dup2Binding(normalized.value, targetFd))
-            return normalized.value
-        }
-        val redirectType: Redirect.Type = redirect.type()
-        return when (redirectType) {
-            Redirect.Type.PIPE -> {
-                val (readEnd, writeEnd) = createPipePair(engine)
-                configurePipeNonBlocking(engine, readEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, writeEnd, extraClose = readEnd, minSafeFd = minSafeFd)
-                childOwned.add(normalizedChild)
-                bindings.add(Dup2Binding(normalizedChild.value, targetFd))
-                onParentPipe(readEnd)
-                normalizedChild.value
-            }
-            Redirect.Type.INHERIT -> {
-                if (hostTargetOpen) {
-                    null
-                } else {
-                    val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
-                    childOwned.add(normalized)
-                    bindings.add(Dup2Binding(normalized.value, targetFd))
-                    normalized.value
-                }
-            }
-            Redirect.Type.WRITE, Redirect.Type.APPEND -> {
-                val file = requireNotNull(redirect.file()) { "File redirect requires a non-null file" }
-                val modeFlag = if (redirect.type() == Redirect.Type.APPEND) NativeConstants.O_APPEND else NativeConstants.O_TRUNC
-                val flags = NativeConstants.O_WRONLY or NativeConstants.O_CREAT or modeFlag or NativeConstants.O_CLOEXEC
-                val fileFd = openRedirectFile(engine, file.path, flags, NativeConstants.DEFAULT_FILE_CREATE_MODE)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
-                childOwned.add(normalized)
-                bindings.add(Dup2Binding(normalized.value, targetFd))
-                normalized.value
-            }
-            Redirect.Type.READ -> throw IllegalArgumentException("Unsupported output redirect type: ${redirect.type()}")
-        }
-    }
-
-    private fun bindMergedStderr(
-        stdoutSourceFd: Int?,
-        engine: NativeEngine,
-        childOwned: MutableList<OwnedAnyFd>,
-        bindings: MutableList<Dup2Binding>,
-        minSafeFd: Int,
-    ) {
-        if (stdoutSourceFd != null) {
-            bindings.add(Dup2Binding(stdoutSourceFd, STDERR_FD))
-            return
-        }
-        val duped = duplicateHostFdToSafeSlot(engine, STDOUT_FD, minSafeFd)
-        childOwned.add(duped)
-        bindings.add(Dup2Binding(duped.value, STDERR_FD))
-    }
-
-    private fun normalizeOrRollback(
-        engine: NativeEngine,
-        childPipe: OwnedPipeFd,
-        extraClose: OwnedPipeFd,
-        minSafeFd: Int,
-    ): OwnedPipeFd =
-        ResourceRetirement.runWithRollback(
-            action = { normalizeChildStdioFd(engine, childPipe, FileDescriptorRole.Pipe, minSafeFd) },
-            rollback = { closeDescriptorsQuietly(engine, listOf(extraClose)) },
-        )
-
-    private fun createPipePair(engine: NativeEngine): Pair<OwnedPipeFd, OwnedPipeFd> =
-        NativeArena.ofConfined().use { arena ->
-            val pipeFds = arena.allocate(2L * Int.SIZE_BYTES, Int.SIZE_BYTES.toLong())
-            engine.subprocess
-                .pipe2(pipeFds, NativeConstants.O_CLOEXEC)
-                .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
-        }
-
-    private fun configurePipeNonBlocking(
-        engine: NativeEngine,
-        pipeFd: OwnedPipeFd,
-        closeOnFailure: List<OwnedAnyFd>,
-    ) {
-        ResourceRetirement.runWithRollback(
-            action = { configureNonBlockingPipeFd(engine, pipeFd) },
-            rollback = { closeDescriptorsQuietly(engine, closeOnFailure) },
-        )
-    }
-
-    private fun openRedirectFile(
-        engine: NativeEngine,
-        path: String,
-        flags: Int,
-        mode: Int,
-    ): OwnedGenericFd =
-        NativeArena.ofConfined().use { arena ->
-            val pathSeg = arena.allocateFrom(path)
-            return engine.fileSystem
-                .open(pathSeg, OpenFlags(flags), mode)
-                .getFdOrThrow("open($path)", FileDescriptorRole.Generic)
-        }
+    ): PreparedStdio = SubprocessStdioPreparation.prepareStdio(spec, engine, minSafeFd)
 
     private fun launchAndAwait(inputs: SpawnExecutionInputs): SandboxedProcess {
         val future = CompletableFuture<SpawnThreadOutcome>()
@@ -580,7 +432,7 @@ internal object SubprocessLauncher {
 
     private fun executeEphemeralSpawnStages(inputs: SpawnExecutionInputs): Int =
         ContainmentStateRegistry.withProcessReadLock {
-            ContainmentChildLaunch.requireUnfiltered("MazewallProcess")
+            ContainmentChildLaunch.requireUnfiltered(inputs.ownerLabel)
             val request =
                 SubprocessSpawnRequest(
                     engine = inputs.engine,
@@ -589,22 +441,34 @@ internal object SubprocessLauncher {
                     envpStrings = inputs.envp,
                     fileActionsPlan = inputs.fileActionsPlan,
                 )
+            val program = inputs.bpfProgram
+            if (program == null) {
+                return@withProcessReadLock SubprocessSpawnHelper.spawn(request) {
+                    enforcePreparedLandlock(inputs.landlock, inputs.logNewExec)
+                }
+            }
             var pid = -1
-            SubprocessSeccompComposer.withPreparedProgram(inputs.bpfProgram, inputs.engine) { sockFprog ->
+            SubprocessSeccompComposer.withPreparedProgram(program, inputs.engine) { sockFprog ->
                 pid =
                     SubprocessSpawnHelper.spawn(request) {
-                        val landlock = inputs.landlock
-                        if (landlock is SubprocessLandlockRuleset.Prepared) {
-                            val result = landlock.enforce()
-                            if (result !is LandlockApplyResult.Applied) {
-                                result.orThrow()
-                            }
-                        }
+                        enforcePreparedLandlock(inputs.landlock, inputs.logNewExec)
                         SubprocessSeccompComposer.installPrepared(inputs.arch, sockFprog, inputs.engine)
                     }
             }
             pid
         }
+
+    private fun enforcePreparedLandlock(
+        landlock: SubprocessLandlockRuleset,
+        logNewExec: Boolean = false,
+    ) {
+        if (landlock is SubprocessLandlockRuleset.Prepared) {
+            val result = landlock.enforce(logNewExec)
+            if (result !is LandlockApplyResult.Applied) {
+                result.orThrow()
+            }
+        }
+    }
 
     private fun completeHandoff(
         inputs: SpawnExecutionInputs,
