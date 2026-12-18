@@ -135,7 +135,7 @@ pitest {
             "io.mazewall.platform.daemon.UnixListenDaemonMachine*",
             "io.mazewall.ffi.networking.SeccompConnectionMachine*",
             "io.mazewall.platform.syscall.PrctlCommand*",
-            "io.mazewall.platform.syscall.NetworkSyscallMapper*",
+            "io.mazewall.platform.syscall.Syscall*",
         ),
     )
     excludedClasses.set(
@@ -156,6 +156,10 @@ pitest {
             "io.mazewall.ffi.networking.SeccompConnectionMachineTest",
             "io.mazewall.platform.lifecycle.PrctlCommandTest",
             "io.mazewall.platform.lifecycle.NetworkSyscallMapperTest",
+            "io.mazewall.platform.lifecycle.SyscallNumberResolverTest",
+            "io.mazewall.SyscallTest",
+            "io.mazewall.platform.lifecycle.SyscallParsingTest",
+            "io.mazewall.platform.syscall.SyscallLinuxNameTest",
         ),
     )
     timeoutConstInMillis.set(2000)

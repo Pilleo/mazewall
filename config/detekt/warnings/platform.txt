@@ -1,6 +1,0 @@
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />
-platform/src/main/kotlin/io/mazewall/platform/syscall/Arch.kt|<error severity="warning" message="Constructor parameter names should match the pattern: [a-z][A-Za-z0-9]*" source="detekt.ConstructorParameterNaming" />

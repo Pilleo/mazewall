@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package io.mazewall.platform.seccomp
 
 import io.mazewall.enforcer.api.MockNativeEngine

@@ -48,4 +48,57 @@ class CleanupFailuresTest {
             Thread.interrupted()
         }
     }
+
+    @Test
+    fun `runWithCleanup runs all steps when an earlier cleanup step throws on happy path`() {
+        var secondStepRan = false
+        val thrown =
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                ResourceRetirement.runWithCleanup(
+                    action = {},
+                    cleanup = {
+                        attempt { throw IllegalStateException("first cleanup failure") }
+                        attempt { secondStepRan = true }
+                    },
+                )
+            }
+        assertTrue(secondStepRan)
+        assertEquals("first cleanup failure", thrown.message)
+    }
+
+    @Test
+    fun `runWithCleanup promotes fatal cleanup Error over action failure and runs remaining steps`() {
+        var secondStepRan = false
+        val fatal = AssertionError("fatal cleanup")
+        val thrown =
+            org.junit.jupiter.api.assertThrows<AssertionError> {
+                ResourceRetirement.runWithCleanup(
+                    action = { throw java.io.IOException("action failure") },
+                    cleanup = {
+                        attempt { throw fatal }
+                        attempt { secondStepRan = true }
+                    },
+                )
+            }
+        assertTrue(secondStepRan)
+        assertSame(fatal, thrown)
+        assertTrue(thrown.suppressed.any { it is java.io.IOException && it.message == "action failure" })
+    }
+
+    @Test
+    fun `runWithCleanup does not clear a pre-existing interrupt flag before action executes`() {
+        Thread.interrupted()
+        Thread.currentThread().interrupt()
+        try {
+            val seenInterruptedInAction =
+                ResourceRetirement.runWithCleanup(
+                    action = { Thread.currentThread().isInterrupted },
+                    cleanup = {},
+                )
+            assertTrue(seenInterruptedInAction)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
 }

@@ -28,3 +28,14 @@ To ensure mazewall is production-grade, secure, and maintainable, all code chang
 
 Use compiler exhaustiveness, explicit API/ABI checks, and existing Detekt rules for enforceable requirements. Review purity, domain modeling, ownership, and minimum visibility in connected code; do not substitute a lexical source scan for those judgments.
 
+## Honest Suppression & Test-Smell Policy
+
+- **Fix the root cause when refactoring improves quality:** Remove a suppression only when doing so genuinely improves design, safety, or clarity. Never remove a suppression by weakening error semantics (for example, demoting fatal `Error` or introducing self-suppression), breaking public ABI, adding reflection/AOT overhead, or silencing a check cosmetically.
+- **Keep legitimate suppressions with structured rationale:** Keeping `@Suppress` / `@SuppressWarnings` is mandatory when the alternative makes code worse or breaks compatibility. Every kept suppression must carry `SUPPRESSION-RATIONALE: [<category>] <invariant>` with one of:
+  1. `abi-freeze` — frozen Linux UAPI or exported `*.api` parameter/member names (e.g., `Arch` Linux UAPI syscall fields `rt_sigaction`, `rt_sigprocmask`, `rt_sigreturn`, `sched_yield`, `clock_gettime`, `exit_group`).
+  2. `cleanup-boundary` / `host-boundary` — resource-cleanup folds preserving fatal `Error` promotion via `CleanupFailures.merge` (`FileDescriptor.use`, `FileDescriptor.closeArena`), fail-closed top-level daemon/session catch boundaries, or FFM/JDK host interop (including narrow `@SuppressWarnings("deprecation")` for malformed/custom-handler `URL` test fixtures).
+  3. `security-encapsulation-proof` — tests proving that private capability tokens or internal runtime state cannot be forged or accessed without violating language encapsulation.
+- **Explicit catch-bypass prohibition (production code):** Never use `kotlin.runCatching` (which swallows fatal `Error`) or catch-variable naming tricks (`ignored`, `expected*`) to bypass `TooGenericExceptionCaught`. Narrow to the concrete expected exception, fold cleanup failures through `CleanupFailures.merge` / `ResourceRetirement`, or add an explicit `TooGenericExceptionCaught` suppression with a `SUPPRESSION-RATIONALE:`.
+- **Keep `Syscall` in `ElseCaseInsteadOfExhaustiveWhen.ignoredSubjectTypes`** for profiler collectors (`ProfileObservationEbpfCollector`, `SubprocessUserNotifCollector`) that legitimately match only a small subset of syscalls.
+- **Test smells are production smells first:** Treat test reflection surgery, `INVISIBLE_MEMBER` suppressions, and blind `Thread.sleep` loops as signals to inspect production design (missing sealed state machines, unexposed internal pure helpers, mutable singleton hooks, missing completion handles). Distinguish real production smells from irreducible security-encapsulation proofs where widening `private` to `internal` would emit JVM `ACC_PUBLIC` in an exported JPMS package.
+

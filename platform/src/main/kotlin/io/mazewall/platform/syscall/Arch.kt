@@ -93,17 +93,23 @@ public data class Arch(
     public val lseek: Int,
     public val munmap: Int,
     public val brk: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val rt_sigaction: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val rt_sigprocmask: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val rt_sigreturn: Int,
     public val pread64: Int,
     public val pwrite64: Int,
     public val fcntl: Int,
     public val futex: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val sched_yield: Int,
     public val getrandom: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val clock_gettime: Int,
     public val exit: Int,
+    @Suppress("ConstructorParameterNaming") // SUPPRESSION-RATIONALE: [abi-freeze] Frozen Linux UAPI ABI name in platform.api.
     public val exit_group: Int,
     public val fsync: Int,
     public val fdatasync: Int,

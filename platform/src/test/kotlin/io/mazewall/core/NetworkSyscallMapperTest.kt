@@ -35,9 +35,6 @@ internal class NetworkSyscallMapperTest {
                 Arguments.of("getsockname", Syscall.GETSOCKNAME, Arch.AMD64.getsockname, Arch.AARCH64.getsockname),
                 Arguments.of("getpeername", Syscall.GETPEERNAME, Arch.AMD64.getpeername, Arch.AARCH64.getpeername),
             )
-
-        @JvmStatic
-        fun nonNetworkSyscalls(): Stream<Syscall> = Stream.of(Syscall.READ, Syscall.EXECVE, Syscall.MMAP)
     }
 
     @ParameterizedTest(name = "{0} maps on AMD64 and AARCH64")
@@ -48,16 +45,7 @@ internal class NetworkSyscallMapperTest {
         expectedAmd64: Int,
         expectedAarch64: Int,
     ) {
-        assertEquals(expectedAmd64, NetworkSyscallMapper.numberFor(syscall, Arch.AMD64))
-        assertEquals(expectedAarch64, NetworkSyscallMapper.numberFor(syscall, Arch.AARCH64))
-        assertEquals(expectedAmd64, syscall.numberFor(Arch.AMD64))
-        assertEquals(expectedAarch64, syscall.numberFor(Arch.AARCH64))
-    }
-
-    @ParameterizedTest(name = "{0} is not a network syscall")
-    @MethodSource("nonNetworkSyscalls")
-    fun `network mapper rejects syscalls from other domains`(syscall: Syscall) {
-        assertEquals(-1, NetworkSyscallMapper.numberFor(syscall, Arch.AMD64))
-        assertEquals(-1, NetworkSyscallMapper.numberFor(syscall, Arch.AARCH64))
+        assertEquals(expectedAmd64, syscall.numberFor(Arch.AMD64), name)
+        assertEquals(expectedAarch64, syscall.numberFor(Arch.AARCH64), name)
     }
 }

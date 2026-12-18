@@ -297,7 +297,7 @@ public final class SpringOperationBinder {
         }
     }
 
-    private static boolean sameOrdinaryJarOrigin(Class<?> selected, Class<?> declaring) {
+    static boolean sameOrdinaryJarOrigin(Class<?> selected, Class<?> declaring) {
         var selectedSource = selected.getProtectionDomain().getCodeSource();
         var declaringSource = declaring.getProtectionDomain().getCodeSource();
         if (selected.getClassLoader() != declaring.getClassLoader() || selectedSource == null || declaringSource == null) return false;

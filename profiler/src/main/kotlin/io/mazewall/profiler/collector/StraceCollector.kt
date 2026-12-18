@@ -3,6 +3,7 @@ package io.mazewall.profiler.collector
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.process.snapshotDescendants
 import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.ObservationSource
@@ -122,49 +123,56 @@ internal class StraceCollector(
         obs is ProfileObservation.Syscall &&
             obs.name in setOf("IO_URING_SETUP", "IO_URING_ENTER", "IO_URING_REGISTER")
 
-    @Suppress("ThrowingExceptionFromFinally", "TooGenericExceptionCaught")
-    private fun spawnAndRead(workloadClass: Class<out TraceableWorkload>): String {
-        var tempLogDir: Path? = null
-        var tempOut: Path? = null
-        var tempErr: Path? = null
-        var ownedProcess: OwnedStraceProcess? = null
-        var primary: Throwable? = null
-        try {
-            tempLogDir = Files.createTempDirectory("strace_prof_")
-            tempOut = Files.createTempFile("strace_prof_", ".out")
-            tempErr = Files.createTempFile("strace_prof_", ".err")
+    private fun spawnAndRead(workloadClass: Class<out TraceableWorkload>): String =
+        executeTraceSession(StraceProcessTree::terminate) { tempLogDir, tempOut, tempErr, registerProcess ->
             val cmd = listOf(
                 "strace",
                 "-ff",
                 "-e",
                 "trace=file,network",
                 "-o",
-                checkNotNull(tempLogDir).resolve(TRACE_FILE_PREFIX).toAbsolutePath().toString(),
+                tempLogDir.resolve(TRACE_FILE_PREFIX).toAbsolutePath().toString(),
                 System.getProperty("java.home") + "/bin/java",
                 "-cp",
                 System.getProperty("java.class.path"),
                 "io.mazewall.profiler.strace.StraceWorkloadRunner",
                 workloadClass.name,
             )
-            ownedProcess = StraceProcessTree.start(cmd, tempOut, tempErr)
+            val ownedProcess = StraceProcessTree.start(cmd, tempOut, tempErr)
+            registerProcess(ownedProcess)
             StraceProcessTree.await(ownedProcess, workloadTimeout, "child strace process")
             val exitCode = ownedProcess.process.exitValue()
             check(exitCode == 0) {
-                "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(checkNotNull(tempOut))}, Stderr: ${Files.readString(checkNotNull(tempErr))}"
+                "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(tempOut)}, Stderr: ${Files.readString(tempErr)}"
             }
-            return readPerThreadTraceLogs(checkNotNull(tempLogDir))
-        } catch (failure: Throwable) {
-            primary = failure
-            throw failure
-        } finally {
-            runCleanupStep(primary) { ownedProcess?.let(StraceProcessTree::terminate) }
-            tempLogDir?.let { dir ->
-                runCleanupStep(primary) { deleteDirectoryTree(dir) }
-            }
-            listOfNotNull(tempOut, tempErr).forEach { file ->
-                runCleanupStep(primary) { Files.deleteIfExists(file) }
-            }
+            readPerThreadTraceLogs(tempLogDir)
         }
+
+    internal fun executeTraceSession(
+        terminateProcess: (OwnedStraceProcess) -> Unit = StraceProcessTree::terminate,
+        block: (tempLogDir: Path, tempOut: Path, tempErr: Path, registerProcess: (OwnedStraceProcess) -> Unit) -> String,
+    ): String {
+        var tempLogDir: Path? = null
+        var tempOut: Path? = null
+        var tempErr: Path? = null
+        var ownedProcess: OwnedStraceProcess? = null
+        return ResourceRetirement.runWithCleanup(
+            action = {
+                val logDir = Files.createTempDirectory("strace_prof_").also { tempLogDir = it }
+                val out = Files.createTempFile("strace_prof_", ".out").also { tempOut = it }
+                val err = Files.createTempFile("strace_prof_", ".err").also { tempErr = it }
+                block(logDir, out, err) { ownedProcess = it }
+            },
+            cleanup = {
+                attempt { ownedProcess?.let(terminateProcess) }
+                tempLogDir?.let { dir ->
+                    attempt { deleteDirectoryTree(dir) }
+                }
+                listOfNotNull(tempOut, tempErr).forEach { file ->
+                    attempt { Files.deleteIfExists(file) }
+                }
+            },
+        )
     }
 }
 
@@ -422,15 +430,5 @@ internal object StraceProcessTree {
 
     private class CleanupInterruption(
         var seen: Boolean,
-    )
-}
-
-private inline fun runCleanupStep(
-    primary: Throwable?,
-    action: () -> Unit,
-) {
-    runCatching(action).fold(
-        onSuccess = {},
-        onFailure = { cleanup -> primary?.addSuppressed(cleanup) ?: throw cleanup },
     )
 }

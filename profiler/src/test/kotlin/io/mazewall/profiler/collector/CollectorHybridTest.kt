@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CollectorHybridTest {
@@ -276,5 +277,35 @@ class CollectorHybridTest {
             .of("/no/such/ebpf.log"),
         )
         assertFailsWith<IncompleteProfileException> { collector.start() }
+    }
+
+    @Test
+    fun `strace collector deletes temp dirs and files even when process termination throws`() {
+        var createdLogDir: java.nio.file.Path? = null
+        var createdOut: java.nio.file.Path? = null
+        var createdErr: java.nio.file.Path? = null
+        val started = ProcessBuilder("true").start()
+        try {
+            started.waitFor()
+            val collector = StraceCollector()
+            assertFailsWith<IllegalStateException> {
+                collector.executeTraceSession(
+                    terminateProcess = { throw IllegalStateException("terminate boom") },
+                    block = { logDir, out, err, register ->
+                        createdLogDir = logDir
+                        createdOut = out
+                        createdErr = err
+                        Files.writeString(logDir.resolve("trace.1"), "openat(AT_FDCWD, \"/etc/hosts\", O_RDONLY) = 3\n")
+                        register(OwnedStraceProcess(started, pgid = null))
+                        "trace"
+                    },
+                )
+            }
+            assertFalse(Files.exists(checkNotNull(createdLogDir)), "temp strace dir must not leak when terminate throws")
+            assertFalse(Files.exists(checkNotNull(createdOut)), "temp stdout file must not leak when terminate throws")
+            assertFalse(Files.exists(checkNotNull(createdErr)), "temp stderr file must not leak when terminate throws")
+        } finally {
+            started.destroyForcibly()
+        }
     }
 }

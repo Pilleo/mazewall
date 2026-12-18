@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package io.mazewall.platform.subprocess
 
 import io.mazewall.ffi.NativeConstants
