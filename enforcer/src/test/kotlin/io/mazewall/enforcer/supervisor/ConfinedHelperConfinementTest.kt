@@ -184,19 +184,24 @@ class ConfinedHelperConfinementTest {
         observation.time.requireCommon(observation.time)
     }
 
+    private fun mutateProcFile(
+        fileName: String,
+        transform: (String) -> String,
+    ): (Path, String) -> String = { path, text -> if (path.fileName.toString() == fileName) transform(text) else text }
+
     @Test
     fun `missing duplicate changed task malformed maps and permission observations refuse`() {
         val changes: List<(Path, String) -> String> = listOf(
-            { path, text -> if (path.fileName.toString() == "status") text.replace("Uid:", "Missing:") else text },
-            { path, text -> if (path.fileName.toString() == "status") text + "Uid:\t1 1 1 1\n" else text },
-            { path, text -> if (path.fileName.toString() == "status") text.replace("Pid:\t321", "Pid:\t322") else text },
-            { path, text -> if (path.fileName.toString() == "status") text.replace("4294967295", "4294967296") else text },
-            { path, text -> if (path.fileName.toString() == "uid_map") "0 0 garbage\n" else text },
-            { path, text -> if (path.fileName.toString() == "gid_map") "" else text },
-            { path, text -> if (path.fileName.toString() == "mountinfo") "truncated mount\n" else text },
-            { path, text -> if (path.fileName.toString() == "stat") text.replace("123 (", "124 (") else text },
-            { path, text -> if (path.fileName.toString() == "status") "x".repeat(65537) else text },
-            { path, text -> if (path.fileName.toString() == "timens_offsets") text.replace("monotonic 0 0", "monotonic 0 1") else text },
+            mutateProcFile("status") { it.replace("Uid:", "Missing:") },
+            mutateProcFile("status") { it + "Uid:\t1 1 1 1\n" },
+            mutateProcFile("status") { it.replace("Pid:\t321", "Pid:\t322") },
+            mutateProcFile("status") { it.replace("4294967295", "4294967296") },
+            mutateProcFile("uid_map") { "0 0 garbage\n" },
+            mutateProcFile("gid_map") { "" },
+            mutateProcFile("mountinfo") { "truncated mount\n" },
+            mutateProcFile("stat") { it.replace("123 (", "124 (") },
+            mutateProcFile("status") { "x".repeat(65537) },
+            mutateProcFile("timens_offsets") { it.replace("monotonic 0 0", "monotonic 0 1") },
         )
         changes.forEach { change -> assertFails { observer(change).observeAncestry(Pid(123), Tid(321), HelperSecurityObservation.Lineage.Bootstrap) } }
         val denied = AccessDeniedException("status")

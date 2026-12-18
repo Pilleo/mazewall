@@ -103,51 +103,76 @@ internal object DeploymentPackagingFixture {
         }
         val jar = root.resolve("application.jar")
         JarOutputStream(Files.newOutputStream(jar), manifest).use { output ->
-            ZipInputStream(checkNotNull(javaClass.getResourceAsStream("/packaging/spring-boot-loader-4.1.1.jar"))).use { input ->
-                var entry = input.nextEntry
-                while (entry != null) {
-                    if (entry.name != "META-INF/MANIFEST.MF") {
-                        val bytes = input.readAllBytes()
-                        if (modifyLoader && entry.name == "org/springframework/boot/loader/launch/LaunchedClassLoader.class") {
-                            // Harmless SourceFile mutation: executable but not supported original loader bytes.
-                            val marker = "LaunchedClassLoader.java".toByteArray()
-                            val index = bytes.indices.first { offset -> offset + marker.size <= bytes.size && marker.indices.all { bytes[offset + it] == marker[it] } }
-                            bytes[index] = 'C'.code.toByte()
-                        }
-                        write(output, entry.name, bytes)
-                    }
-                    entry = input.nextEntry
-                }
-            }
+            copyBootLoaderEntries(output, modifyLoader)
             write(output, "BOOT-INF/classes/", byteArrayOf())
             write(output, "BOOT-INF/classes/fixture/Launch.class", fixtures.launch)
             if (library) {
-                val inner = ByteArrayOutputStream()
-                JarOutputStream(inner).use { nested ->
-                    write(nested, "fixture/Operation.class", operationBytes)
-                    write(nested, "application.properties", propertiesBytes)
-                    if (nestedMutation == "traversal") write(nested, "../outside.txt", "escape".toByteArray())
-                    if (nestedMutation == "duplicate") write(nested, "fixture/Duplicate.class", operationBytes)
-                    if (nestedMutation?.startsWith("central-") == true) {
-                        write(nested, "first.properties", "first".toByteArray())
-                        write(nested, "other.properties", "other".toByteArray())
-                    }
-                }
-                val innerBytes = inner.toByteArray()
-                if (nestedMutation == "duplicate") replaceEntryName(innerBytes, "fixture/Duplicate.class", "fixture/Operation.class")
-                if (nestedMutation?.startsWith("central-") == true) mutateCentralOnly(innerBytes, nestedMutation)
-                write(output, "BOOT-INF/lib/operation.jar", innerBytes, true)
+                writeNestedOperationLibrary(output, operationBytes, propertiesBytes, nestedMutation)
             } else {
                 write(output, "BOOT-INF/classes/fixture/Operation.class", operationBytes)
                 write(output, "BOOT-INF/classes/application.properties", propertiesBytes)
             }
-            if (inherited) {
-                val base = ByteArrayOutputStream()
-                JarOutputStream(base).use { write(it, "fixture/Base.class", fixtures.inheritedBase) }
-                write(output, "BOOT-INF/lib/base.jar", base.toByteArray(), true)
-            }
+            if (inherited) writeInheritedBaseLibrary(output)
         }
         return jar
+    }
+
+    private fun copyBootLoaderEntries(
+        output: JarOutputStream,
+        modifyLoader: Boolean,
+    ) {
+        ZipInputStream(checkNotNull(javaClass.getResourceAsStream("/packaging/spring-boot-loader-4.1.1.jar"))).use { input ->
+            var entry = input.nextEntry
+            while (entry != null) {
+                if (entry.name != "META-INF/MANIFEST.MF") {
+                    val bytes = input.readAllBytes()
+                    maybeMutateBootLoaderClass(entry.name, bytes, modifyLoader)
+                    write(output, entry.name, bytes)
+                }
+                entry = input.nextEntry
+            }
+        }
+    }
+
+    private fun maybeMutateBootLoaderClass(
+        entryName: String,
+        bytes: ByteArray,
+        modifyLoader: Boolean,
+    ) {
+        if (!modifyLoader || entryName != "org/springframework/boot/loader/launch/LaunchedClassLoader.class") return
+        // Harmless SourceFile mutation: executable but not supported original loader bytes.
+        val marker = "LaunchedClassLoader.java".toByteArray()
+        val index = bytes.indices.first { offset -> offset + marker.size <= bytes.size && marker.indices.all { bytes[offset + it] == marker[it] } }
+        bytes[index] = 'C'.code.toByte()
+    }
+
+    private fun writeNestedOperationLibrary(
+        output: JarOutputStream,
+        operationBytes: ByteArray,
+        propertiesBytes: ByteArray,
+        nestedMutation: String?,
+    ) {
+        val inner = ByteArrayOutputStream()
+        JarOutputStream(inner).use { nested ->
+            write(nested, "fixture/Operation.class", operationBytes)
+            write(nested, "application.properties", propertiesBytes)
+            if (nestedMutation == "traversal") write(nested, "../outside.txt", "escape".toByteArray())
+            if (nestedMutation == "duplicate") write(nested, "fixture/Duplicate.class", operationBytes)
+            if (nestedMutation?.startsWith("central-") == true) {
+                write(nested, "first.properties", "first".toByteArray())
+                write(nested, "other.properties", "other".toByteArray())
+            }
+        }
+        val innerBytes = inner.toByteArray()
+        if (nestedMutation == "duplicate") replaceEntryName(innerBytes, "fixture/Duplicate.class", "fixture/Operation.class")
+        if (nestedMutation?.startsWith("central-") == true) mutateCentralOnly(innerBytes, nestedMutation)
+        write(output, "BOOT-INF/lib/operation.jar", innerBytes, true)
+    }
+
+    private fun writeInheritedBaseLibrary(output: JarOutputStream) {
+        val base = ByteArrayOutputStream()
+        JarOutputStream(base).use { write(it, "fixture/Base.class", fixtures.inheritedBase) }
+        write(output, "BOOT-INF/lib/base.jar", base.toByteArray(), true)
     }
 
     private fun replaceEntryName(

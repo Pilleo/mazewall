@@ -38,6 +38,29 @@ class SupervisorReplyAllocationTest {
             }
         }
 
+    private class AcceptWorkerSync {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = AtomicReference<Thread>()
+        val uncaught = AtomicReference<Throwable>()
+        val fatalObserved = CountDownLatch(1)
+    }
+
+    private data class FailureExpectation(
+        val async: Boolean,
+        val fatal: Boolean,
+        val failure: Throwable,
+    )
+
+    private data class FailureObservation(
+        val handled: Boolean?,
+        val escaped: Throwable?,
+        val uncaught: Throwable?,
+        val faults: Int,
+        val finalAction: LoopAction,
+        val nextHandled: Boolean,
+    )
+
     private fun verifyFailure(
         async: Boolean,
         failCreation: Boolean,
@@ -46,64 +69,98 @@ class SupervisorReplyAllocationTest {
         val fixture = SupervisorBoundaryFixture()
         val failure = if (fatal) OutOfMemoryError("reply preparation failed") else IllegalStateException("reply preparation failed")
         val faults = AtomicInteger()
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val worker = AtomicReference<Thread>()
-        val uncaught = AtomicReference<Throwable>()
-        val fatalObserved = CountDownLatch(1)
-        fixture.engine.networking.onAccept4 = { _, _, _, _ ->
-            worker.set(Thread.currentThread())
-            Thread.currentThread().uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error ->
-                uncaught.set(error)
-                fatalObserved.countDown()
-            }
-            entered.countDown()
-            release.awaitOrFail("release accept after reply callback registration")
-            SupervisorBoundaryFixture.success(51004)
-        }
-        val handler = fixture.handlerWithReplyArena {
-            if (failCreation) {
-                faults.incrementAndGet()
-                throw failure
-            }
-            FaultingNativeArena.failingAllocation(1) {
-                faults.incrementAndGet()
-                throw failure
-            }
-        }
+        val sync = AcceptWorkerSync()
+        configureAcceptWorker(fixture, sync)
+        val handler = createFaultingReplyHandler(fixture, failCreation, failure, faults)
         NativeArena.ofConfined().use { arena ->
             var handled: Boolean? = null
             val escaped = try {
-                handled = handler.processNotification(fixture.notification(arena, if (async) Arch.AMD64.accept else Arch.AMD64.open), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
+                handled = handler.processNotification(
+                    fixture.notification(arena, if (async) Arch.AMD64.accept else Arch.AMD64.open),
+                    arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                )
                 null
             } catch (error: Throwable) {
                 error
             } finally {
-                if (async) release.countDown()
+                if (async) sync.release.countDown()
             }
-            if (async) {
-                entered.awaitOrFail("accept worker entered")
-                fixture.awaitSessionClosed()
-                if (fatal) fatalObserved.awaitOrFail("fatal completion delivered to uncaught handler")
-            }
+            awaitAsyncAcceptCompletion(fixture, sync, async, fatal)
             val finalAction = with(arena) {
                 handler.handleActiveListener(arena.allocate(Layouts.POLLFD, 2), arena.allocate(Layouts.SECCOMP_NOTIF), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
             }
             fixture.responseId = 43
             val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
             val nextHandled = handler.processNotification(next, arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
-            assertAll(
-                { if (async) assertTrue(handled == true) else assertEquals(if (fatal) null else false, handled) },
-                { assertSame(if (fatal && !async) failure else null, escaped) },
-                { assertSame(if (fatal && async) failure else null, uncaught.get()) },
-                { assertEquals(1, faults.get()) },
-                { assertEquals(LoopAction.Break, finalAction) },
-                { assertFalse(nextHandled) },
-                { assertEquals(emptyList<KernelReply>(), fixture.replies) },
-                { assertEquals(if (async) listOf(51005, 51006, 51004) else emptyList(), fixture.closed, "unconsumed effect owns its source descriptor") },
-                { assertEquals(if (async) 1 else 0, fixture.writeCount) },
-                { assertEquals(1, fixture.sockets.closeCalledCount.get()) },
+            assertFailureOutcome(
+                fixture = fixture,
+                expected = FailureExpectation(async, fatal, failure),
+                observed = FailureObservation(handled, escaped, sync.uncaught.get(), faults.get(), finalAction, nextHandled),
             )
         }
+    }
+
+    private fun configureAcceptWorker(
+        fixture: SupervisorBoundaryFixture,
+        sync: AcceptWorkerSync,
+    ) {
+        fixture.engine.networking.onAccept4 = { _, _, _, _ ->
+            sync.worker.set(Thread.currentThread())
+            Thread.currentThread().uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error ->
+                sync.uncaught.set(error)
+                sync.fatalObserved.countDown()
+            }
+            sync.entered.countDown()
+            sync.release.awaitOrFail("release accept after reply callback registration")
+            SupervisorBoundaryFixture.success(51004)
+        }
+    }
+
+    private fun createFaultingReplyHandler(
+        fixture: SupervisorBoundaryFixture,
+        failCreation: Boolean,
+        failure: Throwable,
+        faults: AtomicInteger,
+    ) = fixture.handlerWithReplyArena {
+        if (failCreation) {
+            faults.incrementAndGet()
+            throw failure
+        }
+        FaultingNativeArena.failingAllocation(1) {
+            faults.incrementAndGet()
+            throw failure
+        }
+    }
+
+    private fun awaitAsyncAcceptCompletion(
+        fixture: SupervisorBoundaryFixture,
+        sync: AcceptWorkerSync,
+        async: Boolean,
+        fatal: Boolean,
+    ) {
+        if (!async) return
+        sync.entered.awaitOrFail("accept worker entered")
+        fixture.awaitSessionClosed()
+        if (fatal) sync.fatalObserved.awaitOrFail("fatal completion delivered to uncaught handler")
+    }
+
+    private fun assertFailureOutcome(
+        fixture: SupervisorBoundaryFixture,
+        expected: FailureExpectation,
+        observed: FailureObservation,
+    ) {
+        val (async, fatal, failure) = expected
+        assertAll(
+            { if (async) assertTrue(observed.handled == true) else assertEquals(if (fatal) null else false, observed.handled) },
+            { assertSame(if (fatal && !async) failure else null, observed.escaped) },
+            { assertSame(if (fatal && async) failure else null, observed.uncaught) },
+            { assertEquals(1, observed.faults) },
+            { assertEquals(LoopAction.Break, observed.finalAction) },
+            { assertFalse(observed.nextHandled) },
+            { assertEquals(emptyList<KernelReply>(), fixture.replies) },
+            { assertEquals(if (async) listOf(51005, 51006, 51004) else emptyList(), fixture.closed, "unconsumed effect owns its source descriptor") },
+            { assertEquals(if (async) 1 else 0, fixture.writeCount) },
+            { assertEquals(1, fixture.sockets.closeCalledCount.get()) },
+        )
     }
 }
