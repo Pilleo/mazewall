@@ -161,6 +161,10 @@ internal class TraceeProcAuthority private constructor(
         private const val PAGE_BYTES = 4096
         private const val PAGE_MASK = PAGE_BYTES - 1L
 
+        private fun requireMatchingTask(condition: Boolean) {
+            if (!condition) throw TraceeAuthorityFailure(NativeConstants.ESRCH)
+        }
+
         @Suppress("TooGenericExceptionCaught") // Roll back every acquired descriptor on construction failure.
         context(arena: NativeArena)
         fun capture(tid: Int, engine: NativeEngine): TraceeProcAuthority {
@@ -170,7 +174,7 @@ internal class TraceeProcAuthority private constructor(
             try {
                 val status = readFile(proc, "status", MAX_STATUS_BYTES, engine)
                 val tgid = field(status, "Tgid:")
-                if (field(status, "Pid:") != tid) throw TraceeAuthorityFailure(NativeConstants.ESRCH)
+                requireMatchingTask(field(status, "Pid:") == tid)
                 val ppid = field(status, "PPid:")
                 val exactThread = tid != tgid
                 pidfd = own(
@@ -183,7 +187,7 @@ internal class TraceeProcAuthority private constructor(
                 // A surviving pinned /proc/task directory cannot alias a reused task.
                 // Recheck after pidfd acquisition before any memory/import operation.
                 val verified = readFile(proc, "status", MAX_STATUS_BYTES, engine)
-                if (field(verified, "Tgid:") != tgid || field(verified, "Pid:") != tid) throw TraceeAuthorityFailure(NativeConstants.ESRCH)
+                requireMatchingTask(field(verified, "Tgid:") == tgid && field(verified, "Pid:") == tid)
                 return TraceeProcAuthority(engine, proc, TraceeTaskIdentity(tid, tgid, pidfd), ppid)
             } catch (failure: Throwable) {
                 val cleanup = SocketCleanup(failure)

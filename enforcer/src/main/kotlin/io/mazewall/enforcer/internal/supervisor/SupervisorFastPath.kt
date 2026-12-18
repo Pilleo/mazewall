@@ -25,14 +25,19 @@ internal object SupervisorFastPath {
     ): Path? {
         val path = java.nio.file.Paths
             .get(pathStr)
-        if (path.isAbsolute) {
-            return when (val resolution = BypassPaths.resolveForPolicy(path)) {
-                is BypassPaths.PathResolution.Resolved -> resolution.path
-                is BypassPaths.PathResolution.Missing,
-                is BypassPaths.PathResolution.Unsafe,
-                -> null
-            }
+        return if (path.isAbsolute) {
+            resolvePolicyPath(path)
+        } else {
+            resolveRelativePath(pid, dirfd, path, pathStr)
         }
+    }
+
+    private fun resolveRelativePath(
+        pid: Int,
+        dirfd: TraceeDirFd,
+        path: Path,
+        pathStr: String,
+    ): Path? =
         try {
             val baseDir = if (dirfd.value == AT_FDCWD) {
                 java.nio.file.Paths
@@ -43,18 +48,13 @@ internal object SupervisorFastPath {
                     .get("/proc/$pid/fd/${dirfd.value}")
                     .toRealPath()
             }
-            return when (val resolution = BypassPaths.resolveForPolicy(baseDir.resolve(path))) {
-                is BypassPaths.PathResolution.Resolved -> resolution.path
-                is BypassPaths.PathResolution.Missing,
-                is BypassPaths.PathResolution.Unsafe,
-                -> null
-            }
+            resolvePolicyPath(baseDir.resolve(path))
         } catch (_: java.nio.file.NoSuchFileException) {
             // /proc/<pid>/cwd or /proc/<pid>/fd/<dirfd> is gone. Do not invent a
             // path under a daemon bypass root; fail closed and let the caller deny.
-            return null
+            null
         } catch (_: java.io.FileNotFoundException) {
-            return null
+            null
         } catch (expectedResolutionFailure: Exception) {
             logger.severe {
                 "Critical error during baseDir or /proc resolution for pid=$pid dirfd=${dirfd.value} " +
@@ -62,5 +62,12 @@ internal object SupervisorFastPath {
             }
             throw expectedResolutionFailure
         }
-    }
+
+    private fun resolvePolicyPath(candidate: Path): Path? =
+        when (val resolution = BypassPaths.resolveForPolicy(candidate)) {
+            is BypassPaths.PathResolution.Resolved -> resolution.path
+            is BypassPaths.PathResolution.Missing,
+            is BypassPaths.PathResolution.Unsafe,
+            -> null
+        }
 }

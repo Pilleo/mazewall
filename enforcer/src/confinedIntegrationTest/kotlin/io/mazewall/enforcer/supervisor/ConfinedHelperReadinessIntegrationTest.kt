@@ -437,7 +437,7 @@ class ConfinedHelperReadinessIntegrationTest {
         }
         val plan = field(domain.resource, "helperPlan") as PreparedHelperReadPlan
         val session = field(domain.resource, "helperSession") as ConfinedHelperSession
-        val channel = field(session, "channel") as ConfinedHelperChannel
+        val channel = session.readyChannel()
         val deadline = ConfinedDeadline.mint(native) { 5_000_000_000 }
         val binding = plan.manifest.binding
         val request = ConfinedReadRequest(binding, 1, HelperPurpose.Application, 0, "file")

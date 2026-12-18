@@ -1,0 +1,336 @@
+package io.mazewall.enforcer.internal.supervisor
+
+import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
+import io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
+import io.mazewall.ffi.enforcer.networking.helperValue
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Tid
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+
+internal sealed interface ConfinedHelperPreparation {
+    data class Ready(
+        val binding: ConfinedBinding,
+        val session: ConfinedHelperSession,
+    ) : ConfinedHelperPreparation
+
+    data class Rejected(
+        val reason: ConfinedRejectReason,
+        val cause: Throwable,
+    ) : ConfinedHelperPreparation
+}
+
+internal class ConfinedHelperSession(
+    private val plan: PreparedHelperReadPlan,
+    private val context: SupervisorContext,
+    private val native: NativeEngine,
+    private val cancelled: () -> Boolean,
+    private val observations: HelperSecurityObservation = HelperSecurityObservation(),
+) {
+    private class ActiveConnection(
+        val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        val channel: ConfinedHelperChannel,
+    )
+
+    private sealed interface State {
+        data object Unprepared : State
+
+        data object Preparing : State
+
+        class Ready(
+            val connection: ActiveConnection,
+        ) : State
+
+        data object Stopped : State
+
+        class ReceiptRecorded(
+            val receipt: ConfinedHelperProtocol.Frame.Retired,
+        ) : State
+
+        data object Retired : State
+    }
+
+    private val lock = ReentrantLock()
+    private val stopping = AtomicBoolean()
+
+    @Volatile private var state: State = State.Unprepared
+    val retired: Boolean get() = state is State.Retired
+
+    internal fun readyChannel(): ConfinedHelperChannel = checkNotNull((state as? State.Ready)?.connection?.channel) { "Confined helper is not Ready" }
+
+    internal fun matchesOriginal(
+        plan: PreparedHelperReadPlan,
+        context: SupervisorContext,
+    ): Boolean = this.plan === plan && this.context === context
+
+    internal fun authenticateLiveSocket(target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        check(state is State.Ready && !stopping.get()) { "Confined helper is not Ready" }
+        plan.validate()
+        authenticate(target)
+        check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
+    }
+
+    internal fun sendAuthenticatedLivePrelude(
+        target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        bytes: ByteArray,
+        deadline: ConfinedDeadline,
+    ) {
+        check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
+        ConfinedHelperChannel(native, target, { stopping.get() || cancelled() }, context.daemonProcess::isAlive).send(bytes, deadline)
+        check(state is State.Ready && !stopping.get()) { "Confined helper stopped during Live handoff" }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A failed readiness observation quarantines the session before worker installation.
+    fun requireReady(
+        binding: ConfinedBinding,
+        deadline: ConfinedDeadline,
+    ) {
+        acquire(deadline)
+        try {
+            val current = state
+            check(current is State.Ready && !stopping.get() && binding == plan.manifest.binding) {
+                "Confined helper is not Ready for this generation"
+            }
+            try {
+                plan.validate()
+                authenticate(current.connection.socket)
+                val connected = current.connection.channel
+                check(connected.pollFrame(deadline) == null) { "Unsolicited confined helper response after Ready" }
+                connected.checkDeadline(deadline)
+            } catch (failure: Throwable) {
+                state = State.Stopped
+                val cleanup = SocketCleanup()
+                cleanup.attempt { throw failure }
+                cleanup.attempt { closeSocket(current.connection.socket) }
+                cleanup.rethrow()
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // One ownership rollback retains the original fatal identity before refusing ordinary failures.
+    fun prepare(deadline: ConfinedDeadline): ConfinedHelperPreparation {
+        try {
+            acquire(deadline)
+        } catch (failure: Exception) {
+            stopping.set(true)
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            val rejection = ConfinedHelperRejection.classify(failure, ConfinedRejectReason.RuntimeClosure)
+            return ConfinedHelperPreparation.Rejected(rejection.reason, rejection)
+        }
+        try {
+            check(state is State.Unprepared) { "Confined parent setup is already spent" }
+            state = State.Preparing
+            var openSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+            var activeTransfer: SupervisorOwnedFd? = null
+            try {
+                val connection = runPreparationHandshake(
+                    deadline = deadline,
+                    onSocket = { openSocket = it },
+                    onTransfer = { activeTransfer = it },
+                )
+                state = State.Ready(connection)
+                return ConfinedHelperPreparation.Ready(plan.manifest.binding, this)
+            } catch (failure: Throwable) {
+                state = State.Stopped
+                val cleanup = SocketCleanup()
+                cleanup.attempt { throw failure }
+                cleanup.attempt {
+                    activeTransfer?.close()
+                    activeTransfer = null
+                }
+                cleanup.attempt {
+                    openSocket?.let(::closeSocket)
+                    openSocket = null
+                }
+                if (cleanup.failure is Error) cleanup.rethrow()
+                val rejection = ConfinedHelperRejection.classify(requireNotNull(cleanup.failure), ConfinedRejectReason.RuntimeClosure)
+                return ConfinedHelperPreparation.Rejected(rejection.reason, rejection)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun runPreparationHandshake(
+        deadline: ConfinedDeadline,
+        onSocket: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit,
+        onTransfer: (SupervisorOwnedFd?) -> Unit,
+    ): ActiveConnection {
+        plan.validate()
+        val connection = connect(deadline, cleanup = false, onSocket = onSocket)
+        val connected = connection.channel
+        val binding = plan.manifest.binding
+        connected.sendFrame(ConfinedHelperProtocol.Frame.Setup(plan.manifest, deadline))
+        expect(connected, ConfinedHelperProtocol.Frame.Control(ConfinedHelperProtocol.ControlTag.SetupAccepted, binding, deadline), deadline)
+        for (index in plan.manifest.capabilities.indices) {
+            connected.checkDeadline(deadline)
+            val transfer = plan.duplicateForTransfer(index)
+            onTransfer(transfer)
+            connected.sendFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Offer, binding, index, deadline))
+            expect(connected, ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Expected, binding, index, deadline), deadline)
+            connected.sendDescriptor(transfer, deadline)
+            expect(connected, ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Received, binding, index, deadline), deadline)
+            transfer.close()
+            onTransfer(null)
+        }
+        connected.sendFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Complete, binding, plan.manifest.capabilities.size, deadline))
+        expect(connected, ConfinedHelperProtocol.Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, binding, deadline), deadline)
+        plan.validate()
+        connected.checkDeadline(deadline)
+        return connection
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A failed receipt never releases the plan; failed socket close retains its exact owner.
+    fun retire(deadline: ConfinedDeadline) {
+        stopping.set(true)
+        acquire(deadline)
+        try {
+            val current = state
+            if (current is State.Retired) return
+            var activeSocket = (current as? State.Ready)?.connection?.socket
+            val readyChannel = (current as? State.Ready)?.connection?.channel
+            var recordedReceipt = (current as? State.ReceiptRecorded)?.receipt
+            state = State.Stopped
+            try {
+                if (recordedReceipt == null) {
+                    val connection = acquireRetireConnection(activeSocket, readyChannel, deadline) { activeSocket = it }
+                    val receipt = requestRetirement(connection, deadline)
+                    recordedReceipt = receipt
+                    state = State.ReceiptRecorded(receipt)
+                }
+                activeSocket?.let(::closeSocket)
+                activeSocket = null
+                state = State.Retired
+            } catch (failure: Throwable) {
+                val cleanup = SocketCleanup()
+                cleanup.attempt { throw failure }
+                cleanup.attempt {
+                    activeSocket?.let(::closeSocket)
+                    activeSocket = null
+                }
+                cleanup.rethrow()
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun acquireRetireConnection(
+        existingSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+        existingChannel: ConfinedHelperChannel?,
+        deadline: ConfinedDeadline,
+        onSocket: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit,
+    ): ActiveConnection =
+        if (existingSocket != null && existingChannel != null) {
+            ActiveConnection(existingSocket, existingChannel)
+        } else {
+            existingSocket?.let(::closeSocket)
+            connect(deadline, cleanup = true, onSocket = onSocket)
+        }
+
+    private fun requestRetirement(
+        connection: ActiveConnection,
+        deadline: ConfinedDeadline,
+    ): ConfinedHelperProtocol.Frame.Retired {
+        authenticate(connection.socket)
+        val binding = plan.manifest.binding
+        connection.channel.sendFrame(ConfinedHelperProtocol.Frame.Control(ConfinedHelperProtocol.ControlTag.Retire, binding, deadline))
+        val received = connection.channel.receiveFrame(deadline).frame
+        val helper = requireNotNull(context.confinedHelper).identity
+        check(
+            received is ConfinedHelperProtocol.Frame.Retired &&
+                received.binding == binding &&
+                received.deadline == deadline &&
+                received.helperPid == helper.pid &&
+                received.helperStartTicks == helper.startTimeTicks,
+        ) {
+            "Confined retirement receipt differs from the acquired helper"
+        }
+        return received
+    }
+
+    private fun acquire(deadline: ConfinedDeadline) {
+        if (!lock.tryLock(deadline.remainingNanos(ConfinedDeadline.now(native)), TimeUnit.NANOSECONDS)) {
+            throw TimeoutException("Confined parent I/O is still active")
+        }
+    }
+
+    private fun connect(
+        deadline: ConfinedDeadline,
+        cleanup: Boolean,
+        onSocket: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit,
+    ): ActiveConnection {
+        deadline.remainingNanos(ConfinedDeadline.now(native))
+        val result = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC or NativeConstants.O_NONBLOCK.toInt(), 0)
+        result.helperValue("acquire parent helper control socket")
+        val acquired = result.getFdOrThrow("acquire parent helper control socket", FileDescriptorRole.UnixSocket)
+        onSocket(acquired)
+        val connected = ConfinedHelperChannel(
+            native,
+            acquired,
+            {
+                Thread.currentThread().isInterrupted || (!cleanup && state !is State.Stopped && (stopping.get() || cancelled()))
+            },
+            context.daemonProcess::isAlive,
+        )
+        connected.connect(context.socketPath, deadline)
+        authenticate(acquired)
+        connected.checkDeadline(deadline)
+        connected.send(byteArrayOf(0xe4.toByte()), deadline)
+        return ActiveConnection(acquired, connected)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Peer and ancestry refusal preserves native permission errno and original observation evidence.
+    private fun authenticate(acquired: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        try {
+            val bootstrap = requireNotNull(context.confinedBootstrap)
+            requireNotNull(context.confinedHelper)
+            bootstrap.requireCommon()
+            observations.requirePeer(SupervisorHelperCredentials.observe(native, acquired), bootstrap.child)
+            val daemon = observations.observeAncestry(bootstrap.child.identity.pid, Tid(bootstrap.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
+            check(daemon.identity == bootstrap.child.identity) { "Confined daemon incarnation changed" }
+            daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+            val lineage = HelperSecurityObservation.Lineage.entries.single { entry ->
+                plan.manifest.ancestry.canonical
+                    .endsWith("lineage=${entry.wire}\n")
+            }
+            val parent = observations.observeAncestry(plan.binding.ownerPid, native.process.gettid(), lineage)
+            check(
+                parent.identity == bootstrap.parent.identity &&
+                    parent.identity.startTimeTicks == plan.binding.ownerStartTicks &&
+                    parent.ancestry.canonical == plan.manifest.ancestry.canonical,
+            ) { "Confined parent ancestry differs" }
+            parent.requireLineage(bootstrap.parent, lineage)
+        } catch (failure: Exception) {
+            throw ConfinedHelperRejection.classify(failure, ConfinedRejectReason.Ancestry)
+        }
+    }
+
+    private fun expect(
+        channel: ConfinedHelperChannel,
+        expected: ConfinedHelperProtocol.Frame,
+        deadline: ConfinedDeadline,
+    ) {
+        val received = channel.receiveFrame(deadline).frame
+        check(received.binding == expected.binding && received.deadline == expected.deadline) { "Confined parent response binding or deadline differs" }
+        if (received is ConfinedHelperProtocol.Frame.Rejected) throw ConfinedHelperRejection(received.reason, received.errno)
+        check(received == expected) { "Unexpected confined parent response" }
+    }
+
+    private fun closeSocket(target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        SupervisorOwnedFd(target, native.fileSystem).close()
+    }
+}

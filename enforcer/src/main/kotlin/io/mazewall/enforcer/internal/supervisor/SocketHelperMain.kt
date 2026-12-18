@@ -37,29 +37,33 @@ internal object SocketHelperMain {
                 .verify(LinuxNative, channel, args[1].toLong())
             if (args.size == CONFINED_ARGS) {
                 confined(channel, Pid(args[1].toInt()), LinuxNative.snapshot())
-                return@attempt
-            }
-            val input = DataInputStream(System.`in`)
-            val output = DataOutputStream(System.out)
-            while (true) {
-                val tag = try {
-                    input.readUnsignedByte()
-                } catch (_: EOFException) {
-                    return@attempt
-                }
-                if (tag == TraceeAuthorityProtocol.OPERATION) {
-                    TraceeAuthorityHelper.serve(input, output) { descriptor ->
-                        if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) throw IOException("Authority descriptor send failed")
-                    }
-                    continue
-                }
-                val operation = SocketHelperProtocol.readOperation(input, tag)
-                val result = receiveOperation(channel, operation)
-                sendResult(output, channel, result)
+            } else {
+                serveLegacy(channel)
             }
         }
         cleanup.attempt { RealSocketManager.close(channel) }
         cleanup.rethrow()
+    }
+
+    private fun serveLegacy(channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        val input = DataInputStream(System.`in`)
+        val output = DataOutputStream(System.out)
+        while (true) {
+            val tag = try {
+                input.readUnsignedByte()
+            } catch (_: EOFException) {
+                return
+            }
+            if (tag == TraceeAuthorityProtocol.OPERATION) {
+                TraceeAuthorityHelper.serve(input, output) { descriptor ->
+                    if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) throw IOException("Authority descriptor send failed")
+                }
+                continue
+            }
+            val operation = SocketHelperProtocol.readOperation(input, tag)
+            val result = receiveOperation(channel, operation)
+            sendResult(output, channel, result)
+        }
     }
 
     private fun confined(

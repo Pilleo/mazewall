@@ -79,22 +79,36 @@ internal class NotificationReader(
         deadline: Deadline,
     ): Long {
         var eintrCount = 0
+        var count = 0L
         while (deadline.remainingMillis() > 0) {
             if (Thread.currentThread().isInterrupted) {
                 logger.warning("[SUPERVISOR-DIAGNOSTIC] JVM validation poll interrupted.")
-                return 0L
+                break
             }
-            when (val result = engine.raw.poll(pollFd, SINGLE_POLL_FD, deadline.remainingMillis())) {
-                is LinuxNative.SyscallResult.Success -> return result.value
-                is LinuxNative.SyscallResult.Error -> {
-                    if (result.errno != NativeConstants.EINTR) return 0L
-                    eintrCount++
-                    if (!backoffAfterEintr(eintrCount)) return 0L
-                }
+            val step = pollStep(pollFd, deadline, eintrCount)
+            if (step != null) {
+                count = step
+                break
             }
+            eintrCount++
         }
-        return 0L
+        return count
     }
+
+    private fun pollStep(
+        pollFd: ManagedSegment,
+        deadline: Deadline,
+        eintrCount: Int,
+    ): Long? =
+        when (val result = engine.raw.poll(pollFd, SINGLE_POLL_FD, deadline.remainingMillis())) {
+            is LinuxNative.SyscallResult.Success -> result.value
+            is LinuxNative.SyscallResult.Error ->
+                if (result.errno == NativeConstants.EINTR && backoffAfterEintr(eintrCount + 1)) {
+                    null
+                } else {
+                    0L
+                }
+        }
 
     private fun backoffAfterEintr(eintrCount: Int): Boolean =
         when {
