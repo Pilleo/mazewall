@@ -187,8 +187,10 @@ public class ProcessBroker internal constructor(
     public fun start() {
         synchronized(registries.lifecycleGate) {
             val transition = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartRequested)
-            check(transition is ProcessBrokerLifecycleTransition.Advanced) { (transition as ProcessBrokerLifecycleTransition.ProtocolViolation).reason }
-            lifecycle = transition.state
+            lifecycle = when (transition) {
+                is ProcessBrokerLifecycleTransition.Advanced -> transition.state
+                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(transition.reason)
+            }
             startupCancelled = false
             startupCompletion = CountDownLatch(1)
         }
@@ -601,8 +603,10 @@ public class ProcessBroker internal constructor(
             if (lifecycle == ProcessBrokerLifecycle.Closed) return@synchronized ClosePreparation.AlreadyClosed
             if (lifecycle == ProcessBrokerLifecycle.Closing) return@synchronized ClosePreparation.Wait(checkNotNull(closeOperation))
             val transition = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.CloseRequested)
-            check(transition is ProcessBrokerLifecycleTransition.Advanced) { (transition as ProcessBrokerLifecycleTransition.ProtocolViolation).reason }
-            lifecycle = transition.state
+            lifecycle = when (transition) {
+                is ProcessBrokerLifecycleTransition.Advanced -> transition.state
+                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(transition.reason)
+            }
             startupCancelled = true
             val operation = CloseOperation(Deadline.afterMillis(limits.closeTimeoutMs), CompletableFuture())
             closeOperation = operation

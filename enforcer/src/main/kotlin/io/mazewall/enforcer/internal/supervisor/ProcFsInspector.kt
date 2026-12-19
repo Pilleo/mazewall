@@ -24,7 +24,11 @@ internal object ProcFsInspector {
      * Reads the parent pid from /proc/<pid>/stat (field 4, after the parenthesized comm),
      * falling back to 0 when unavailable.
      */
-    fun getPpid(pid: Int): Int = (readPpid(pid) as? PidObservation.Observed)?.value ?: 0
+    fun getPpid(pid: Int): Int =
+        when (val observation = readPpid(pid)) {
+            is PidObservation.Observed -> observation.value
+            PidObservation.Unavailable, PidObservation.Malformed -> 0
+        }
 
     /** Preserves whether `/proc` supplied a pid instead of collapsing failure into zero. */
     fun readPpid(pid: Int): PidObservation {

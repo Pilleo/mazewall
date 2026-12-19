@@ -1,0 +1,172 @@
+package io.mazewall.platform.socket
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+/**
+ * Bounded binary wire reader over [DataInputStream]. Every variable-sized allocation is
+ * range-checked before allocation and UTF-8 decoding rejects malformed sequences.
+ */
+@JvmInline
+internal value class BoundedWireReader(
+    val input: DataInputStream,
+) {
+    fun readBoundedInt(
+        range: IntRange,
+        label: String,
+    ): Int {
+        val value = input.readInt()
+        if (value !in range) throw IOException("Invalid $label: $value")
+        return value
+    }
+
+    fun readBytes(
+        maxBytes: Int,
+        label: String = "bytes",
+    ): ByteArray {
+        val length = readBoundedInt(0..maxBytes, "$label length")
+        return ByteArray(length).also(input::readFully)
+    }
+
+    fun readUtf8(
+        maxBytes: Int,
+        label: String = "string",
+    ): String = decodeStrictUtf8(readBytes(maxBytes, label), label)
+
+    fun readNullableUtf8(
+        maxBytes: Int,
+        label: String = "string",
+    ): String? {
+        val length = readBoundedInt(-1..maxBytes, "$label length")
+        if (length < 0) return null
+        val bytes = ByteArray(length).also(input::readFully)
+        return decodeStrictUtf8(bytes, label)
+    }
+
+    inline fun <T> readList(
+        maxItems: Int,
+        label: String = "list",
+        readItem: (BoundedWireReader) -> T,
+    ): List<T> {
+        val count = readBoundedInt(0..maxItems, "$label size")
+        val result = ArrayList<T>(count)
+        repeat(count) {
+            result.add(readItem(this))
+        }
+        return result
+    }
+
+    fun readStringMap(
+        maxItems: Int,
+        maxStringBytes: Int,
+        label: String = "map",
+    ): Map<String, String> {
+        val count = readBoundedInt(0..maxItems, "$label size")
+        val map = LinkedHashMap<String, String>(count)
+        repeat(count) {
+            map[readUtf8(maxStringBytes, "$label key")] = readUtf8(maxStringBytes, "$label value")
+        }
+        return map
+    }
+
+    private companion object {
+        fun decodeStrictUtf8(
+            bytes: ByteArray,
+            label: String,
+        ): String =
+            try {
+                StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (failure: CharacterCodingException) {
+                throw IOException("Invalid UTF-8 in $label", failure)
+            }
+    }
+}
+
+/**
+ * Bounded binary wire writer over [DataOutputStream], matching [BoundedWireReader] length framing.
+ */
+@JvmInline
+internal value class BoundedWireWriter(
+    val output: DataOutputStream,
+) {
+    fun writeBoundedSize(
+        size: Int,
+        maxItems: Int,
+        label: String = "collection",
+    ) {
+        require(size in 0..maxItems) { "$label size out of bounds: $size" }
+        output.writeInt(size)
+    }
+
+    fun writeBytes(
+        bytes: ByteArray,
+        maxBytes: Int,
+        label: String = "bytes",
+    ) {
+        require(bytes.size <= maxBytes) { "$label exceeds $maxBytes bytes" }
+        output.writeInt(bytes.size)
+        output.write(bytes)
+    }
+
+    fun writeUtf8(
+        value: String,
+        maxBytes: Int,
+        label: String = "string",
+    ) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        require(bytes.size <= maxBytes) { "$label exceeds $maxBytes UTF-8 bytes" }
+        output.writeInt(bytes.size)
+        output.write(bytes)
+    }
+
+    fun writeNullableUtf8(
+        value: String?,
+        maxBytes: Int,
+        label: String = "string",
+    ) {
+        if (value == null) {
+            output.writeInt(-1)
+        } else {
+            writeUtf8(value, maxBytes, label)
+        }
+    }
+
+    inline fun <T> writeList(
+        items: List<T>,
+        maxItems: Int,
+        label: String = "list",
+        writeItem: (BoundedWireWriter, T) -> Unit,
+    ) {
+        writeBoundedSize(items.size, maxItems, label)
+        for (item in items) {
+            writeItem(this, item)
+        }
+    }
+
+    fun writeStringMap(
+        map: Map<String, String>,
+        maxItems: Int,
+        maxStringBytes: Int,
+        label: String = "map",
+    ) {
+        writeBoundedSize(map.size, maxItems, label)
+        for ((key, value) in map) {
+            writeUtf8(key, maxStringBytes, "$label key")
+            writeUtf8(value, maxStringBytes, "$label value")
+        }
+    }
+
+    fun flush() {
+        output.flush()
+    }
+}

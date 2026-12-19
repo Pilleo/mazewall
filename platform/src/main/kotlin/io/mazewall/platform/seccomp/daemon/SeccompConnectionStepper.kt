@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.networking.SeccompConnection
 import io.mazewall.ffi.networking.SeccompConnectionEvent
+import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.engine.recover
@@ -46,6 +47,7 @@ internal class SeccompConnectionHooks(
         ) -> SeccompNotifHandler
     )? = null,
     val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
+    val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
 )
 
 /** Result of the bounded daemon handshake acknowledgement write. */

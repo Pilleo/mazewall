@@ -3,11 +3,11 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.socket.BoundedWireReader
+import io.mazewall.platform.socket.BoundedWireWriter
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 /** Private bounded frames. Only descriptor-producing terminal effects carry one SCM_RIGHTS fd. */
 internal object TraceeAuthorityProtocol {
@@ -181,22 +181,12 @@ internal object TraceeAuthorityProtocol {
         output: DataOutputStream,
         path: String?,
     ) {
-        val bytes = path?.toByteArray(Charsets.UTF_8)
-        require(bytes == null || (bytes.size <= MAX_PATH && '\u0000' !in path))
-        output.writeInt(bytes?.size ?: -1)
-        bytes?.let(output::write)
+        require(path == null || '\u0000' !in path)
+        BoundedWireWriter(output).writeNullableUtf8(path, MAX_PATH, "authority path")
     }
 
     fun readPath(input: DataInputStream): String? {
-        val length = bounded(input.readInt(), -1..MAX_PATH, "path length")
-        if (length < 0) return null
-        val bytes = ByteArray(length).also(input::readFully)
-        val path = Charsets.UTF_8
-            .newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
+        val path = BoundedWireReader(input).readNullableUtf8(MAX_PATH, "authority path") ?: return null
         if ('\u0000' in path) throw IOException("NUL in authority path")
         return path
     }

@@ -396,6 +396,11 @@ class ManagedRuntimeDispatcherTest {
                     virtualCaller.join(5_000);
                     assertFalse(virtualCaller.isAlive());
                     assertTrue(cleanupDone.await(5, TimeUnit.SECONDS));
+                    long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (domain.diagnostics().getUnfinishedInvocations() > 0 && System.nanoTime() < deadlineNanos) {
+                        java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                    }
+                    assertEquals(0, domain.diagnostics().getUnfinishedInvocations());
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new AssertionError(interrupted);

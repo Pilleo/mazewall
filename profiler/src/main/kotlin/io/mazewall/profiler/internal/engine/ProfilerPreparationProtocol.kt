@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.socket.BoundedWireWriter
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionCause
 import io.mazewall.profiler.api.PathResolutionFailure
@@ -54,11 +55,9 @@ internal object ProfilerPreparationProtocol {
         event: SyscallEvent<SyscallEventState.Resolved>,
     ) {
         val frame = TraceEventEncoder.encode(event)
-        require(frame.size <= MAX_FRAME_BYTES)
         output.writeLong(request.notification.id)
         output.writeInt(request.notification.arch)
-        output.writeInt(frame.size)
-        output.write(frame)
+        BoundedWireWriter(output).writeBytes(frame, MAX_FRAME_BYTES, "preparation response")
         output.flush()
     }
 

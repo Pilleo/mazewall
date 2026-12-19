@@ -125,7 +125,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         assertEquals("", cat.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
         assertEquals(0, cat.waitFor())
 
-        repeat(45) {
+        repeat(135) {
             val proc = MazewallProcess.builder(Path.of("/bin/true")).start()
             proc.outputStream.close()
             assertEquals("", proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))

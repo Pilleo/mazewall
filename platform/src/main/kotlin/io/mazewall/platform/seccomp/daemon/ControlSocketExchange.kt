@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.socket.NonblockingUnixStream
 
 @MazewallInternal
 internal class ControlSocketFailure(
@@ -52,14 +53,8 @@ internal class ControlSocketExchange(
         require(responseSize >= 0)
         require(minimumResponseSize in 0..responseSize)
         // This is the daemon's private control endpoint, never a tracee open-file description.
-        val flags = raw.fcntl(socket, NativeConstants.F_GETFL, 0)
-        when (flags) {
-            is LinuxNative.SyscallResult.Error -> throw ControlSocketFailure(flags.errno)
-            is LinuxNative.SyscallResult.Success -> when (val configured = raw.fcntl(socket, NativeConstants.F_SETFL, flags.value or NativeConstants.O_NONBLOCK)) {
-                is LinuxNative.SyscallResult.Error -> throw ControlSocketFailure(configured.errno)
-                is LinuxNative.SyscallResult.Success -> Unit
-            }
-        }
+        val configured = NonblockingUnixStream.setNonblocking(raw, socket)
+        if (configured is LinuxNative.SyscallResult.Error) throw ControlSocketFailure(configured.errno)
     }
 
     /** SUPPRESSION-RATIONALE: Null means Await; each partial transfer yields immediately to preserve one I/O attempt per poll. */
@@ -97,19 +92,9 @@ internal class ControlSocketExchange(
             }
             is LinuxNative.SyscallResult.Success -> {
                 if (result.value <= 0L) return false
-                val revents = pollFd.getRevents().toInt()
-                val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
-                val hangup = NativeConstants.POLLHUP.toInt()
-                val readableHangup = event == NativeConstants.POLLIN && (revents and NativeConstants.POLLIN.toInt()) != 0
-                val isReady =
-                    when {
-                        (revents and fatalEvents) != 0 -> false
-                        readableHangup -> true
-                        (revents and hangup) != 0 -> false
-                        (revents and event.toInt()) != 0 -> true
-                        else -> false
-                    }
-                if (!isReady) throw ControlSocketFailure(NativeConstants.EIO)
+                if (!NonblockingUnixStream.isPollEventReady(pollFd.getRevents().toInt(), event)) {
+                    throw ControlSocketFailure(NativeConstants.EIO)
+                }
                 true
             }
         }

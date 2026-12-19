@@ -6,6 +6,7 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
 import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.params.ParameterizedTest
@@ -168,9 +169,14 @@ class ConfinedHelperRelayTest {
         }
 
         private fun verifyLocalRootDeadline(accepted: ByteArray): Boolean {
-            parent.native.onPoll = { _, _, timeout ->
+            parent.native.onPoll = { fds, _, timeout ->
                 parent.now += timeout * 1_000_000L
-                LinuxNative.SyscallResult.Success(if (parent.outgoing.size() > accepted.size) 0L else 1L)
+                val ready = if (parent.outgoing.size() > accepted.size) 0L else 1L
+                if (ready > 0L) {
+                    val pfd = PollFdSegment.of(fds)
+                    pfd.setRevents(pfd.getEvents())
+                }
+                LinuxNative.SyscallResult.Success(ready)
             }
             try {
                 assertFailsWith<TimeoutException> {

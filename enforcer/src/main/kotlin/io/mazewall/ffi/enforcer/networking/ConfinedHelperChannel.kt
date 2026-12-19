@@ -23,6 +23,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.io.EOFException
@@ -145,8 +146,7 @@ internal class ConfinedHelperChannel(
 
     init {
         check(socket.isLiveForIo()) { "Helper socket has retired" }
-        val flags = native.raw.fcntl(socket, NativeConstants.F_GETFL, 0).helperValue("get helper socket flags")
-        check(native.raw.fcntl(socket, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).helperValue("set nonblocking helper socket") == 0L)
+        check(NonblockingUnixStream.setNonblocking(native.raw, socket).helperValue("set nonblocking helper socket") == 0L)
     }
 
     fun sendDescriptor(
@@ -326,9 +326,7 @@ internal class ConfinedHelperChannel(
             val count = progress(result, "poll helper channel")
             guard(deadline)
             if (count == null || count == 0L) return@use false
-            val returned = poll.getRevents().toInt()
-            val readableHangup = events == NativeConstants.POLLIN && returned and NativeConstants.POLLIN.toInt() != 0
-            if (count != 1L || returned and (POLL_ERROR or POLL_INVALID) != 0 || (returned and POLL_HANGUP != 0 && !readableHangup)) throw IOException("Helper channel poll failed")
+            if (count != 1L || !NonblockingUnixStream.isPollEventReady(poll.getRevents().toInt(), events)) throw IOException("Helper channel poll failed")
             true
         }
 
@@ -362,9 +360,6 @@ internal class ConfinedHelperChannel(
         const val DONTWAIT = 0x40
         const val NOSIGNAL = 0x4000
         const val BYTE_MASK = 0xff
-        const val POLL_ERROR = 8
-        const val POLL_HANGUP = 16
-        const val POLL_INVALID = 32
         const val MAX_FRAME_BYTES = 65536 + 15
     }
 }

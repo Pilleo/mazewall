@@ -12,6 +12,7 @@ import io.mazewall.ffi.memory.CmsghdrSegment
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.MsghdrSegment
+import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.native
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
@@ -123,11 +124,15 @@ class ConfinedHelperChannelTest {
                 buffer.value.writeLong(8, now % 1_000_000_000)
                 LinuxNative.SyscallResult.Success(0L)
             }
-            native.onPoll = { _, count, timeout ->
+            native.onPoll = { fds, count, timeout ->
                 assertEquals(1L, count)
                 assertTrue(timeout in 1..25)
                 polls += timeout
                 now += timeout * 1_000_000L
+                if (pollResult > 0L) {
+                    val pfd = PollFdSegment.of(fds)
+                    pfd.setRevents(pfd.getEvents())
+                }
                 LinuxNative.SyscallResult.Success(pollResult)
             }
             native.fileSystem.onClose = { fd ->

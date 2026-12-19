@@ -165,6 +165,34 @@ public enum class Syscall private constructor(
 
     public companion object {
         private val byLinuxName: Map<String, Syscall> = entries.associateBy(Syscall::linuxName)
+        private val byArchAndNumber: Map<Arch, Map<Int, Syscall>> =
+            mapOf(
+                Arch.AMD64 to buildMap {
+                    for (syscall in Syscall.entries) {
+                        val nr = syscall.numberFor(Arch.AMD64)
+                        if (nr >= 0) putIfAbsent(nr, syscall)
+                    }
+                },
+                Arch.AARCH64 to buildMap {
+                    for (syscall in Syscall.entries) {
+                        val nr = syscall.numberFor(Arch.AARCH64)
+                        if (nr >= 0) putIfAbsent(nr, syscall)
+                    }
+                },
+            )
+
+        /** Reverse lookup from an architecture-specific syscall number, or null if unknown. */
+        internal fun fromNumber(
+            arch: Arch,
+            nr: Int,
+        ): Syscall? {
+            val table = byArchAndNumber[arch]
+            return when {
+                nr < 0 -> null
+                table != null -> table[nr]
+                else -> entries.firstOrNull { it.numberFor(arch) == nr }
+            }
+        }
 
         /** Null if [name] is not a [Syscall] enum constant (e.g. recvmsg). */
         public fun tryParse(name: String): Syscall? = entries.find { it.name == name.uppercase(Locale.US) }

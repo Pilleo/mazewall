@@ -22,6 +22,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.socket.NonblockingUnixStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -129,13 +130,9 @@ internal class SupervisorValidationChannel(
     }
 
     private fun configureSocketNonblocking() {
-        val flags = when (val result = native.raw.fcntl(socketFd, NativeConstants.F_GETFL, 0)) {
-            is LinuxNative.SyscallResult.Success -> result.value
-            is LinuxNative.SyscallResult.Error -> throw java.io.IOException("validation fcntl F_GETFL errno=${result.errno}")
-        }
-        when (val result = native.raw.fcntl(socketFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK)) {
-            is LinuxNative.SyscallResult.Success -> Unit
-            is LinuxNative.SyscallResult.Error -> throw java.io.IOException("validation fcntl F_SETFL errno=${result.errno}")
+        val result = NonblockingUnixStream.setNonblocking(native.raw, socketFd)
+        if (result is LinuxNative.SyscallResult.Error) {
+            throw java.io.IOException("validation fcntl nonblocking errno=${result.errno}")
         }
     }
 
@@ -319,15 +316,10 @@ internal class SupervisorValidationChannel(
                     ValidationPollOutcome.Retry
                 }
             }
-            val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
-            val hangup = NativeConstants.POLLHUP.toInt()
-            val readableHangup = expectedEvent == NativeConstants.POLLIN && (reventsRaw and NativeConstants.POLLIN.toInt()) != 0
-            return when {
-                (reventsRaw and fatalEvents) != 0 -> ValidationPollOutcome.Failure.PeerClosed
-                readableHangup -> ValidationPollOutcome.Ready
-                (reventsRaw and hangup) != 0 -> ValidationPollOutcome.Failure.PeerClosed
-                (reventsRaw and expectedEvent.toInt()) != 0 -> ValidationPollOutcome.Ready
-                else -> ValidationPollOutcome.Failure.PeerClosed
+            return if (NonblockingUnixStream.isPollEventReady(reventsRaw, expectedEvent)) {
+                ValidationPollOutcome.Ready
+            } else {
+                ValidationPollOutcome.Failure.PeerClosed
             }
         }
     }
